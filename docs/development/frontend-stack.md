@@ -31,6 +31,7 @@ Soybean Admin（壳）
 
 - 公共组件：`components/common/markdown-editor.vue`，基于 Milkdown Crepe，`v-model` 始终为纯 Markdown 字符串。
 - 样式必须同时导入 `@milkdown/crepe/theme/common/style.css`（结构/工具栏样式）与主题 CSS（如 `theme/classic.css`，仅颜色变量）；只导主题会导致编辑器完全无样式。
+- `--crepe-color-outline` 被 Crepe 实心用于工具栏/块手柄/悬浮条图标的 color/fill/stroke（边框用途均混 80% 透明），必须映射文本级灰（亮色 #767c82、暗色 #a7abb3），不得映射边框色，否则图标几乎不可见。
 - 支持 `placeholder`、`disabled`、`maxlength`、`height`；主题实时跟随 `themeStore.darkMode`，调用方不得自行初始化 Crepe 或复制生命周期逻辑。
 - 当前禁用 Crepe ImageBlock。图片和文件只能接入统一附件体系，禁止将 base64、Object Key 或永久 URL 直接写入 Markdown 设置值。
 - AI 提示词源码编辑继续使用 `markdown-prompt-editor.vue`，只读聊天渲染继续使用 `markdown-renderer.vue`，不因本组件替换。

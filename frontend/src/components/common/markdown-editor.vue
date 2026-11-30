@@ -127,7 +127,8 @@ watch(
   --crepe-color-on-surface: var(--n-text-color, #333639);
   --crepe-color-on-surface-variant: var(--n-text-color-2, #767c82);
   --crepe-color-primary: var(--n-color-target, #18a058);
-  --crepe-color-outline: var(--n-border-color, #d9d9df);
+  /* outline 在 Crepe 中实心用于图标 color/fill/stroke，边框均混 80% 透明，故映射文本级灰而非边框色 */
+  --crepe-color-outline: var(--n-text-color-2, #767c82);
   --crepe-color-hover: var(--n-color-hover, #f3f3f5);
   --crepe-color-selected: var(--n-color-pressed, #e8e8ec);
 }
@@ -139,7 +140,7 @@ watch(
   --crepe-color-on-background: #e5e7eb;
   --crepe-color-on-surface: #e5e7eb;
   --crepe-color-on-surface-variant: #a7abb3;
-  --crepe-color-outline: #56565c;
+  --crepe-color-outline: #a7abb3;
   --crepe-color-hover: #38383d;
   --crepe-color-selected: #424248;
 }
