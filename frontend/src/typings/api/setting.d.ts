@@ -3,6 +3,7 @@ declare namespace Api {
     type FieldType =
       | 'text'
       | 'textarea'
+      | 'richtext'
       | 'number'
       | 'boolean'
       | 'select'

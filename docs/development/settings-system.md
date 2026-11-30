@@ -14,7 +14,8 @@
 - `RegisterCategory` / `RegisterDefinition`（经 `app.App`）
 - Category / Definition key 全局唯一；Definition 必须引用已注册 Category
 - tenant surface 启用 `tenant` 与 `user` scope；`platform` scope 仍保留未启用
-- 字段类型：`text` / `textarea` / `number` / `boolean` / `select` / `multi_select` / `remote_select` / `color` / `secret`
+- 字段类型：`text` / `textarea` / `richtext` / `number` / `boolean` / `select` / `multi_select` / `remote_select` / `color` / `secret`
+- `richtext` 的值协议与 `textarea` 一致，存储纯 Markdown 字符串并支持 `min_length` / `max_length`；管理端统一使用 `MarkdownEditor`，图片和文件必须经附件体系，禁止 base64 内嵌上传
 - `multi_select` 默认只接受注册选项；确有业务需要时可显式启用 `allow_custom_values`，并用 `custom_value_pattern` 限制自定义值格式
 - `remote_select` 必须声明同源 `/api/v1/...` 选项 endpoint、固定参数和 label/value 字段映射；endpoint 自身负责 Action 权限与租户隔离，禁止前端按 Setting key 硬编码业务请求
 - 图标：Iconify `collection:name`，默认 `mdi`

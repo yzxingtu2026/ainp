@@ -122,6 +122,25 @@ func TestSettingMultiSelectCustomValues(t *testing.T) {
 	}
 }
 
+func TestSettingRichtextValidation(t *testing.T) {
+	maxLength := 10
+	def := setting.Definition{
+		Key: "general.richtext",
+		Fields: []setting.Field{{
+			Key: "content", Type: setting.FieldRichtext, Label: "Content", Required: true, MaxLength: &maxLength,
+		}},
+	}
+	if err := setting.ValidateValues(def, map[string]any{"content": "# Hello"}); err != nil {
+		t.Fatalf("valid richtext rejected: %v", err)
+	}
+	if err := setting.ValidateValues(def, map[string]any{"content": 12}); err == nil {
+		t.Fatal("richtext must reject non-string values")
+	}
+	if err := setting.ValidateValues(def, map[string]any{"content": "12345678901"}); err == nil {
+		t.Fatal("richtext must enforce max_length")
+	}
+}
+
 func TestSettingCustomValuesSchemaConstraints(t *testing.T) {
 	category := map[string]setting.Category{
 		"general": {Key: "general", Title: "General", Icon: "mdi:cog-outline", Surface: auth.RealmTenant},

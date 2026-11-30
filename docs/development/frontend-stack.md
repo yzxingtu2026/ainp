@@ -27,6 +27,15 @@ Soybean Admin（壳）
 └── 业务菜单 ← 平台 Metadata / 后端动态路由（icon 为 Iconify 字符串）
 ```
 
+## Markdown 富文本编辑器
+
+- 公共组件：`components/common/markdown-editor.vue`，基于 Milkdown Crepe，`v-model` 始终为纯 Markdown 字符串。
+- 样式必须同时导入 `@milkdown/crepe/theme/common/style.css`（结构/工具栏样式）与主题 CSS（如 `theme/classic.css`，仅颜色变量）；只导主题会导致编辑器完全无样式。
+- `--crepe-color-outline` 被 Crepe 实心用于工具栏/块手柄/悬浮条图标的 color/fill/stroke（边框用途均混 80% 透明），必须映射文本级灰（亮色 #767c82、暗色 #a7abb3），不得映射边框色，否则图标几乎不可见。
+- 支持 `placeholder`、`disabled`、`maxlength`、`height`；主题实时跟随 `themeStore.darkMode`，调用方不得自行初始化 Crepe 或复制生命周期逻辑。
+- 当前禁用 Crepe ImageBlock。图片和文件只能接入统一附件体系，禁止将 base64、Object Key 或永久 URL 直接写入 Markdown 设置值。
+- AI 提示词源码编辑继续使用 `markdown-prompt-editor.vue`，只读聊天渲染继续使用 `markdown-renderer.vue`，不因本组件替换。
+
 ## Select 空值契约
 
 业务单选优先使用 `AppSelect`，可选值在 UI 模型中使用 `null` 表示未选择；API 请求边界再根据 DTO 需要显式转换为 `undefined` 或 `''`。禁止使用 `value || fallback` 转换 Select 值，因为 `0` 与合法空字符串都可能是业务值。

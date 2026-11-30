@@ -7,6 +7,7 @@ import { SYSTEM_ACTIONS } from '@/constants/system';
 import { ATTACHMENT_RESOURCE_TYPES } from '@/constants/attachment';
 import SvgIcon from '@/components/custom/svg-icon.vue';
 import RemoteSelect from '@/components/common/remote-select.vue';
+import MarkdownEditor from '@/components/common/markdown-editor.vue';
 import {
   fetchNavigationIndexStatus,
   fetchSettingList,
@@ -480,6 +481,13 @@ onBeforeUnmount(clearIndexPoll);
                     v-model:value="(formModel[field.key] as string)"
                     type="textarea"
                     :maxlength="field.max_length"
+                  />
+                  <MarkdownEditor
+                    v-else-if="field.type === 'richtext'"
+                    v-model="(formModel[field.key] as string)"
+                    :maxlength="field.max_length"
+                    :disabled="!can(SYSTEM_ACTIONS.settingUpdate)"
+                    height="360px"
                   />
                   <NInputNumber
                     v-else-if="field.type === 'number'"

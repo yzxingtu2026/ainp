@@ -12,6 +12,7 @@ type FieldType string
 const (
 	FieldText         FieldType = "text"
 	FieldTextarea     FieldType = "textarea"
+	FieldRichtext     FieldType = "richtext"
 	FieldNumber       FieldType = "number"
 	FieldBoolean      FieldType = "boolean"
 	FieldSelect       FieldType = "select"
@@ -23,7 +24,7 @@ const (
 
 func (t FieldType) Valid() bool {
 	switch t {
-	case FieldText, FieldTextarea, FieldNumber, FieldBoolean, FieldSelect, FieldMultiSelect, FieldRemoteSelect, FieldColor, FieldSecret:
+	case FieldText, FieldTextarea, FieldRichtext, FieldNumber, FieldBoolean, FieldSelect, FieldMultiSelect, FieldRemoteSelect, FieldColor, FieldSecret:
 		return true
 	default:
 		return false
@@ -288,7 +289,7 @@ func validateField(defKey string, field *Field) error {
 		if field.Min != nil && field.Max != nil && *field.Min > *field.Max {
 			return fmt.Errorf("field min > max in %s.%s", defKey, field.Key)
 		}
-	case FieldText, FieldTextarea, FieldRemoteSelect, FieldSecret:
+	case FieldText, FieldTextarea, FieldRichtext, FieldRemoteSelect, FieldSecret:
 		if field.MinLength != nil && field.MaxLength != nil && *field.MinLength > *field.MaxLength {
 			return fmt.Errorf("field min_length > max_length in %s.%s", defKey, field.Key)
 		}
