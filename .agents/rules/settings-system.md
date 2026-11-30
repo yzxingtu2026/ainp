@@ -5,6 +5,7 @@
 - **管理端读写**必须走 `system.SettingService`（Action：`system.setting_list|get|update|reset`）；禁止业务/Handler 直接写 `tenant_setting_values` 或绕过校验与审计。
 - **业务只读**经 `setting.Provider.Get` 或模块类型化封装（如 `SettingService.Preferences(ctx)`）；禁止散落字符串 key + 手工 JSON；业务侧不自行 Save，写操作统一走管理 Action。
 - 用户可见设置用统一动态表单；禁止后端下发组件路径/脚本。
+- `richtext` 存储纯 Markdown，沿用字符串长度校验并由公共 `MarkdownEditor` 渲染；图片/文件必须走附件体系，禁止 base64 写入设置值。
 - user scope 只允许 authenticated self Action；tenant/user 只能来自 AuthContext，管理员也不得代读代改私人偏好。
 - `profile.runtime_preferences` 经类型化 `UserSettingService.Preferences` 读取；IANA 时区服务端校验，审计只记 key/revision，不记值。
 - `general.runtime_defaults` 只承载租户 timezone/locale 回退；可信 Runtime Context 必须按 user → tenant → system 解析来源。

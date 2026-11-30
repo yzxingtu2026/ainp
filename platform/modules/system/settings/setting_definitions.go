@@ -32,6 +32,9 @@ func RegisterExampleSettings(a *app.App) error {
 	if err := registerVisibilityDemoSetting(a); err != nil {
 		return err
 	}
+	if err := registerRichtextDemoSetting(a); err != nil {
+		return err
+	}
 	if err := registerAttachmentUploadPolicySetting(a); err != nil {
 		return err
 	}
@@ -48,6 +51,22 @@ func RegisterExampleSettings(a *app.App) error {
 		return err
 	}
 	return registerAssistantPersonalizationSetting(a)
+}
+
+func registerRichtextDemoSetting(a *app.App) error {
+	return a.RegisterSettingDefinition(setting.Definition{
+		Key: "general.richtext_demo", CategoryKey: "general",
+		Title: "富文本示例", TitleKey: "setting.definition.general.richtext_demo.title",
+		Description: "Markdown 存储的富文本编辑示例", DescriptionKey: "setting.definition.general.richtext_demo.description",
+		Scope: setting.ScopeTenant, Surface: auth.RealmTenant,
+		Permission: ActionSettingList, Order: 30, SchemaVersion: 1,
+		Fields: []setting.Field{{
+			Key: "content", Type: setting.FieldRichtext,
+			Label: "示例内容", LabelKey: "setting.field.general.richtext_demo.content.label",
+			Description: "保存值为纯 Markdown；本期不支持图片上传", DescriptionKey: "setting.field.general.richtext_demo.content.description",
+			Required: true, Default: "# 欢迎使用富文本编辑器\n\n这里的内容将以 **Markdown** 格式保存。", MaxLength: intPtr(5000),
+		}},
+	})
 }
 
 const (
