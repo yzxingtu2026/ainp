@@ -57,7 +57,7 @@ PR CI → Linux/CJK 门禁（不在合入 main 后重复运行）
 
 ### 2.1 三种权限分离
 
-1. **CI 发布角色**：GitHub OIDC 换取短期 STS；只允许该项目 release 前缀的 `oss:PutObject` / `oss:GetObject`（重试核验）。不要授予 ECS 或配置/数据库备份读取权限。
+1. **CI 发布身份**：公网 GitHub 优先用 OIDC 换取短期 STS；纯内网 forge 可使用专用 RAM 子用户的静态 AK/SK。两种模式都只允许该项目 release 前缀的列举、`oss:PutObject` / `oss:GetObject`（重试核验），不要授予删除、ECS 或配置/数据库备份读取权限。
 2. **管理员部署角色**：本地 Alibaba Cloud CLI profile 使用短期凭证/角色；按地域、项目标签约束 `ecs:RunInstances`、`ecs:DescribeInstances`、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:DescribeCloudAssistantStatus` 及指定实例角色的 `ram:PassRole`。RunCommand 是 root 执行权限，绝不能交给公开 PR。
 3. **ECS 实例 RAM 角色**：仅读当前项目 release/config 对象，写/读（幂等核验用）自己的 backup 前缀；不允许上传/覆盖 release、删除备份或管理 ECS。通过 **IMDSv2** 获取短期凭证，不写长期 AK。
 
@@ -69,7 +69,7 @@ OSS：私有桶、禁止公共 ACL、启用服务端加密；release 与配置/�
 
 ### 2.2 首次配置后的 OSS 连接测试
 
-先运行 `Check OSS Release Access`，无需构建应用或创建正式 Tag。工作流复用 `release` environment 的五个变量和 OIDC 角色，手动执行，PR CI 不访问云资源。
+先运行 `Check OSS Release Access`，无需构建应用或创建正式 Tag。工作流复用 `release` environment 的 OSS 变量，并按仓库配置选择 OIDC 或静态 AK/SK，手动执行，PR CI 不访问云资源。
 
 - 工作流文件必须先通过 PR 进入默认分支，GitHub 才开放 `workflow_dispatch`。合入前只能做离线测试，不能把它记录成真实云端通过。
 - 在 `release` environment 设置允许 `main`（手动预检）及正式版本 Tag 的部署规则，并按团队权限配置审批；不要为方便测试向所有分支开放发布角色。
@@ -86,7 +86,7 @@ gh workflow run check-oss.yml --ref main -f project=ainp
 
 ### 2.3 测试原生发包
 
-合入默认分支后，使用 `Test Native Release` 手动验证完整的“Linux 构建 → 私有 OSS”链路。工作流只允许从项目配置的默认分支运行（AINP 为 `main`），版本固定为 `v0.0.0-ci`，先验证本地包的 manifest、归档、SHA256 和安全解包，再通过同一 OIDC 角色上传并逐对象读回验证四个文件。它不会创建 GitHub Release、ECS 或生产变更。
+合入默认分支后，使用 `Test Native Release` 手动验证完整的“Linux 构建 → 私有 OSS”链路。工作流只允许从项目配置的默认分支运行（AINP 为 `main`），版本固定为 `v0.0.0-ci`，先验证本地包的 manifest、归档、SHA256 和安全解包，再通过同一发布身份上传并逐对象读回验证四个文件。它不会创建 GitHub Release、ECS 或生产变更。
 
 测试对象路径为 `releases/ainp/v0.0.0-ci/<commit>/`。重复运行同一提交必须命中不可变对象的同内容重试；不同内容或覆盖保护失败必须失败。`cloud.py` 仅允许 `-ci` 包进入明确标记为 `environment=test` 的测试环境；生产初始化、更新和回滚仍必须使用稳定版本。
 
@@ -116,7 +116,7 @@ Actions → **Test Native Release** → **Run workflow**，分支选择 `main`�
 
 ## 3. 仓库 CI / 发布配置
 
-GitHub environment **release** 配置变量：
+GitHub/Gitea environment **release** 配置变量：
 
 | 变量 | 含义 |
 |---|---|
@@ -125,6 +125,38 @@ GitHub environment **release** 配置变量：
 | `OSS_PREFIX` | 例如 `releases`，不以 `/` 开头 |
 | `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` | 公司 RAM OIDC provider |
 | `ALIBABA_CLOUD_RELEASE_ROLE_ARN` | 受限 CI 发布角色 |
+
+发布凭证支持两种互斥路径：
+
+- **OIDC（GitHub 推荐）**：不配置下述静态 Secrets，同时完整配置 `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` 与 `ALIBABA_CLOUD_RELEASE_ROLE_ARN`。工作流保持现有 OIDC 换取临时凭证的行为。
+- **静态 AK/SK（纯内网 forge）**：配置仓库 Secrets `ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID` 与 `ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET`。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。
+
+静态身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用。以下 policy 示例将 bucket `example-release-artifacts` 的列举限制到 `releases/<project>/*`，并只允许在该前缀读写发布对象；替换 bucket 与 `<project>` 后再配置，禁止增加删除或跨项目前缀权限：
+
+```json
+{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["oss:ListObjects"],
+      "Resource": ["acs:oss:*:*:example-release-artifacts"],
+      "Condition": {
+        "StringLike": {
+          "oss:Prefix": ["releases/<project>/*"]
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["oss:GetObject", "oss:PutObject"],
+      "Resource": ["acs:oss:*:*:example-release-artifacts/releases/<project>/*"]
+    }
+  ]
+}
+```
+
+静态凭证属于长期凭证：在 forge Secrets 中保存，不写入变量、配置文件或日志；建立固定轮换周期并记录责任人。轮换时先创建新 AK/SK、更新两个 Secrets，再运行 `Check OSS Release Access` 和 `Test Native Release` 验证读写与不可变重试，确认通过后立即禁用并删除旧 AK/SK。若验证失败，恢复旧 Secrets 并保持旧凭证有效直至问题定位完成。
 
 既有 `RELEASE_NOTES_*` 可选变量/Secret 保留，模型失败降级确定性发布说明。
 

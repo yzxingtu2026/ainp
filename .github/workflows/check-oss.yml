@@ -29,19 +29,63 @@ jobs:
           OSS_PREFIX: ${{ vars.OSS_PREFIX }}
           ROLE: ${{ vars.ALIBABA_CLOUD_RELEASE_ROLE_ARN }}
           PROVIDER: ${{ vars.ALIBABA_CLOUD_OIDC_PROVIDER_ARN }}
+          RELEASE_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID }}
+          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET }}
         run: |
-          for variable in OSS_BUCKET OSS_ENDPOINT OSS_PREFIX ROLE PROVIDER; do
+          for variable in OSS_BUCKET OSS_ENDPOINT OSS_PREFIX; do
             if [ -z "${!variable}" ]; then
               echo "::error::Missing release environment variable: $variable"
               exit 1
             fi
           done
-      - uses: aliyun/configure-aliyun-credentials-action@1e5248c8d5d93a8781ac344a68e19a43341e79e6
-        id: credentials
+          if [ -n "$RELEASE_ACCESS_KEY_ID" ] || [ -n "$RELEASE_ACCESS_KEY_SECRET" ]; then
+            for variable in RELEASE_ACCESS_KEY_ID RELEASE_ACCESS_KEY_SECRET; do
+              if [ -z "${!variable}" ]; then
+                echo "::error::Missing static release credential: $variable"
+                exit 1
+              fi
+            done
+          else
+            for variable in ROLE PROVIDER; do
+              if [ -z "${!variable}" ]; then
+                echo "::error::Missing OIDC release environment variable: $variable"
+                exit 1
+              fi
+            done
+          fi
+      - name: Configure OIDC release credentials
+        uses: aliyun/configure-aliyun-credentials-action@1e5248c8d5d93a8781ac344a68e19a43341e79e6
+        id: oidc-credentials
+        if: env.RELEASE_ACCESS_KEY_ID == '' && env.RELEASE_ACCESS_KEY_SECRET == ''
+        env:
+          RELEASE_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID }}
+          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET }}
         with:
           oidc-provider-arn: ${{ vars.ALIBABA_CLOUD_OIDC_PROVIDER_ARN }}
           role-to-assume: ${{ vars.ALIBABA_CLOUD_RELEASE_ROLE_ARN }}
           audience: sts.aliyuncs.com
+      - name: Select release credentials
+        id: credentials
+        env:
+          RELEASE_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID }}
+          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET }}
+          OIDC_ACCESS_KEY_ID: ${{ steps.oidc-credentials.outputs.aliyun-access-key-id }}
+          OIDC_ACCESS_KEY_SECRET: ${{ steps.oidc-credentials.outputs.aliyun-access-key-secret }}
+          OIDC_SECURITY_TOKEN: ${{ steps.oidc-credentials.outputs.aliyun-security-token }}
+        run: |
+          if [ -n "$RELEASE_ACCESS_KEY_ID" ]; then
+            {
+              printf 'aliyun-access-key-id=%s\n' "$RELEASE_ACCESS_KEY_ID"
+              printf 'aliyun-access-key-secret=%s\n' "$RELEASE_ACCESS_KEY_SECRET"
+              echo 'aliyun-security-token='
+            } >> "$GITHUB_OUTPUT"
+          else
+            {
+              printf 'aliyun-access-key-id=%s\n' "$OIDC_ACCESS_KEY_ID"
+              printf 'aliyun-access-key-secret=%s\n' "$OIDC_ACCESS_KEY_SECRET"
+              printf 'aliyun-security-token=%s\n' "$OIDC_SECURITY_TOKEN"
+            } >> "$GITHUB_OUTPUT"
+          fi
       - name: Test private OSS release access
         env:
           ALIBABA_CLOUD_ACCESS_KEY_ID: ${{ steps.credentials.outputs.aliyun-access-key-id }}
