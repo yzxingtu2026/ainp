@@ -537,7 +537,7 @@ class CloudTest(unittest.TestCase):
             self.assertIn("PLAN ONLY", output.getvalue())
 
     def test_fixed_template_and_no_arbitrary_cli_profile(self):
-        for change in ({"launch_template": {"id": "lt-demo", "version": "Latest"}}, {"profile": "profile;evil"}, {"environment": "../production"}, {"release_oss_endpoint": "https://attacker.example.com"}):
+        for change in ({"launch_template": {"id": "lt-demo", "version": "Latest"}}, {"profile": "profile;evil"}, {"environment": "../production"}, {"release_oss_endpoint": "https://attacker.example.com"}, {"allow_prepaid": True}, {"allow_prepaid": "true"}):
             with self.subTest(change=change), self.assertRaises(common.DeployError):
                 cloud.validate_target({**self.target(), **change})
 
@@ -856,6 +856,74 @@ class CloudTest(unittest.TestCase):
         api.call.return_value = {"Instances": {"Instance": [{"InstanceId": "i-one", "InstanceChargeType": "PostPaid", "Tags": {"Tag": []}}]}}
         with self.assertRaisesRegex(common.DeployError, "ownership"):
             cloud.describe_instance(api, "i-one", self.target())
+
+    def instance(self, charge_type="PostPaid", **changes):
+        value = {"InstanceId": "i-one", "InstanceChargeType": charge_type, "Status": "Running",
+                 "Tags": {"Tag": [{"TagKey": "ainp-project", "TagValue": "ainp"},
+                                   {"TagKey": "ainp-environment", "TagValue": "production"}]},
+                 "OperationLocks": {"LockReason": []}}
+        value.update(changes)
+        return value
+
+    def test_existing_prepaid_instance_requires_opt_in_and_valid_lifecycle(self):
+        api = mock.Mock()
+        api.call.return_value = {"Instances": {"Instance": [self.instance(
+            "PrePaid", ExpiredTime="2099-12-31T16:00Z")]}}
+        target = {**self.target(), "instance_id": "i-one"}
+        target.pop("launch_template")
+        with self.assertRaisesRegex(common.DeployError, "allow_prepaid"):
+            cloud.describe_instance(api, "i-one", target)
+        cloud.describe_instance(api, "i-one", {**target, "allow_prepaid": True})
+
+    def test_prepaid_lifecycle_and_unknown_charge_type_fail_closed(self):
+        target = {**self.target(), "instance_id": "i-one", "allow_prepaid": True}
+        target.pop("launch_template")
+        cases = (
+            (self.instance("PrePaid"), "missing ExpiredTime"),
+            (self.instance("PrePaid", ExpiredTime="not-a-time"), "invalid ExpiredTime"),
+            (self.instance("PrePaid", ExpiredTime="2020-01-01T00:00Z"), "has expired"),
+            (self.instance("PrePaid", ExpiredTime="2099-12-31T16:00Z", OperationLocks={"LockReason": [{"LockReason": "financial"}]}), "operation locks"),
+            (self.instance("PrePaid", ExpiredTime="2099-12-31T16:00Z", OperationLocks=[]), "operation locks"),
+            (self.instance("SpotPaid"), "unsupported ECS charge type"),
+        )
+        for instance, message in cases:
+            api = mock.Mock()
+            api.call.return_value = {"Instances": {"Instance": [instance]}}
+            with self.subTest(message=message), self.assertRaisesRegex(common.DeployError, message):
+                cloud.describe_instance(api, "i-one", target)
+
+    def test_prepaid_opt_in_is_an_explicit_non_resource_policy_change(self):
+        target = {**self.target(), "instance_id": "i-one"}
+        target.pop("launch_template")
+        state = {
+            "target_sha256": hashlib.sha256(json.dumps(target, sort_keys=True).encode()).hexdigest(),
+            "target_binding": cloud.target_binding(target),
+            "target_policy": {"allow_prepaid": False},
+            "config_key": target["config_key"],
+            "config_sha256": target["config_sha256"],
+        }
+        opted_in = {**target, "allow_prepaid": True}
+        fingerprint = hashlib.sha256(json.dumps(opted_in, sort_keys=True).encode()).hexdigest()
+        cloud.validate_target_binding(state, opted_in, fingerprint, "update")
+        with self.assertRaisesRegex(common.DeployError, "only update"):
+            cloud.validate_target_binding(state, opted_in, fingerprint, "rollback")
+
+    def test_status_checks_instance_lifecycle_before_polling(self):
+        target = {**self.target(), "instance_id": "i-one", "allow_prepaid": True}
+        target.pop("launch_template")
+        fingerprint = hashlib.sha256(json.dumps(target, sort_keys=True).encode()).hexdigest()
+        state = {"target_sha256": fingerprint, "target_binding": cloud.target_binding(target),
+                 "target_policy": {"allow_prepaid": True}, "config_key": target["config_key"],
+                 "config_sha256": target["config_sha256"], "instance_id": "i-one", "invoke_id": "t-one"}
+        api = mock.Mock()
+        api.call.return_value = {"Instances": {"Instance": [self.instance(
+            "PrePaid", ExpiredTime="2020-01-01T00:00Z")]}}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cloud, "Alibaba", return_value=api), \
+                mock.patch.object(cloud, "poll") as poll, self.assertRaisesRegex(common.DeployError, "has expired"):
+            path = Path(d) / "state.json"
+            common.atomic_json(path, state)
+            cloud.execute(target, None, "status", path, status_only=True)
+        poll.assert_not_called()
 
     def test_uncertain_creation_never_creates_second_instance(self):
         with tempfile.TemporaryDirectory() as d:

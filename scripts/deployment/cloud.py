@@ -2,6 +2,7 @@
 """Alibaba CLI controller: plan by default; persist identifiers before side effects."""
 import argparse
 import base64
+import datetime
 import hashlib
 import io
 import json
@@ -124,9 +125,11 @@ def validate_target(c):
     if c.get("instance_id"):
         require(re.fullmatch(r"i-[a-z0-9]+", c["instance_id"]), "invalid instance ID")
     else:
+        require("allow_prepaid" not in c, "allow_prepaid is only valid for an existing instance_id")
         template = c["launch_template"]
         require(re.fullmatch(r"lt-[a-z0-9]+", template["id"]), "invalid launch template")
         require(type(template["version"]) is int and template["version"] >= 1, "pin numeric launch template version, not Latest/Default")
+    require(type(c.get("allow_prepaid", False)) is bool, "allow_prepaid must be boolean")
     return c
 
 
@@ -291,7 +294,24 @@ def describe_instance(api, instance_id, target):
     instance = instances[0]
     tags = {t["TagKey"]: t["TagValue"] for t in instance.get("Tags", {}).get("Tag", [])}
     require(tags.get("ainp-project") == target["project"] and tags.get("ainp-environment") == target["environment"], "instance ownership tags do not match target")
-    require(instance.get("InstanceChargeType") == "PostPaid", "baseline only manages postpaid ECS")
+    charge_type = instance.get("InstanceChargeType")
+    require(charge_type in ("PostPaid", "PrePaid"), "unsupported ECS charge type")
+    if charge_type == "PrePaid":
+        require(target.get("allow_prepaid") is True, "prepaid ECS requires target allow_prepaid=true")
+        expired_time = instance.get("ExpiredTime")
+        require(isinstance(expired_time, str) and expired_time, "prepaid ECS is missing ExpiredTime")
+        try:
+            expires_at = datetime.datetime.fromisoformat(expired_time.replace("Z", "+00:00"))
+        except ValueError as error:
+            raise DeployError("prepaid ECS has invalid ExpiredTime") from error
+        require(expires_at.tzinfo is not None, "prepaid ECS ExpiredTime must include timezone")
+        require(expires_at > datetime.datetime.now(datetime.timezone.utc), "prepaid ECS has expired")
+        progress(f"prepaid ECS {instance_id}: expires={expires_at.astimezone(datetime.timezone.utc).isoformat().replace('+00:00', 'Z')}")
+    operation_locks = instance.get("OperationLocks", {})
+    require(isinstance(operation_locks, dict), "invalid ECS operation locks")
+    locks = operation_locks.get("LockReason", [])
+    require(isinstance(locks, list), "invalid ECS operation locks")
+    require(not locks, "ECS has operation locks (for example overdue payment); resolve them before deployment")
     return instance
 
 
@@ -388,11 +408,12 @@ def _validate_recovery_state(state, target, reference, action):
 
 
 CONFIG_FIELDS = ("config_key", "config_sha256")
+TARGET_POLICY_FIELDS = ("allow_prepaid",)
 
 
 def target_binding(target):
-    """Resource identity excludes the two immutable private config selectors."""
-    return {field: value for field, value in target.items() if field not in CONFIG_FIELDS}
+    """Resource identity excludes mutable private config selectors and target policy."""
+    return {field: value for field, value in target.items() if field not in CONFIG_FIELDS + TARGET_POLICY_FIELDS}
 
 
 def validate_target_binding(state, target, fingerprint, action):
@@ -400,9 +421,11 @@ def validate_target_binding(state, target, fingerprint, action):
         return
     require(action == "update", "target differs from persisted binding; only update can rotate private configuration")
     require(state.get("target_binding") == target_binding(target), "target resource binding differs from persisted state")
-    require(state.get("config_key") != target["config_key"] and
-            state.get("config_sha256") != target["config_sha256"],
-            "private configuration rotation requires a new OSS key and SHA256")
+    config_changed = (state.get("config_key") != target["config_key"] and
+                      state.get("config_sha256") != target["config_sha256"])
+    policy_changed = any(state.get("target_policy", {}).get(field, False) != target.get(field, False)
+                         for field in TARGET_POLICY_FIELDS)
+    require(config_changed or policy_changed, "target change requires private configuration rotation or an explicit policy change")
 
 
 def execute(target, reference, action, statepath, confirm=False, status_only=False):
@@ -416,6 +439,8 @@ def execute(target, reference, action, statepath, confirm=False, status_only=Fal
         api = Alibaba(target)
         if status_only:
             require(state.get("invoke_id"), "no recorded invocation; inspect creation/dispatch audit, do not create again")
+            require(state.get("instance_id"), "deployment state is missing the target instance")
+            describe_instance(api, state["instance_id"], target)
             poll(api, state, statepath, timeout=10)
             return
         if state.get("status") in ("dispatching", "creating"):
@@ -434,6 +459,7 @@ def execute(target, reference, action, statepath, confirm=False, status_only=Fal
         state = {
             "target_sha256": fingerprint,
             "target_binding": target_binding(target),
+            "target_policy": {field: target.get(field, False) for field in TARGET_POLICY_FIELDS},
             "config_key": target.get("config_key"),
             "config_sha256": target.get("config_sha256"),
             "client_token": state.get("client_token") or str(uuid.uuid4()),

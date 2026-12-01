@@ -2,7 +2,7 @@
 
 - 正式 Linux 应用产物是同版本 API/Worker/migrate 二进制 + 静态 Web，不新增 ACR/GHCR 构建或自建运维面板；Docker/Compose 仅保留存量兼容。
 - 部署公共实现统一在 scripts/deployment，下游差异用 build/target/private 配置；不得各业务另抄发布脚本。
-- 云操作默认 plan，显式 apply；仅固定数字版本启动模板、按量实例、RAM/STS/IMDSv2；创建/下发前落盘幂等账本，超时未知不得盲重试。
+- 云操作默认 plan，显式 apply；仅固定数字版本启动模板、RAM/STS/IMDSv2；新购仅按量，已有包年包月实例须 target 显式 opt-in 并通过到期/锁定检查；创建/下发前落盘幂等账本，超时未知不得盲重试。
 - 首次云发布前运行手动 OSS 预检（专用 `_checks/` 对象）；上传成功不等于覆盖保护成立，版本控制不能替代禁止覆盖。
 - 正式部署使用 `--version`，经已认证 gh 解析 Published 稳定 Release 引用、校验 Tag commit 并留存防漂移；默认读取项目配置的仓库；显式 `--repository` 必须一致。该入口 plan 只读 GitHub 且不写文件、不调阿里云；`--release` 保留离线引用和 CI 精确选包能力。团队仍须受控共享账本与串行执行。
 - 测试发包仅从 `main` 手动运行固定 `v0.0.0-ci`，必须本地包校验与 OSS 四对象读回；`-ci` 包禁止进入 ECS 生产部署。
