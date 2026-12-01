@@ -1748,6 +1748,45 @@ class HostTransactionTest(unittest.TestCase):
 
 
 class StorageTest(unittest.TestCase):
+    config = {"endpoint": "https://oss-cn-example.aliyuncs.com", "bucket": "release-bucket", "prefix": "releases"}
+
+    def test_bucket_uses_static_auth_without_security_token(self):
+        oss2 = mock.MagicMock()
+        static_auth = oss2.Auth.return_value
+        with mock.patch.dict(sys.modules, {"oss2": oss2}), mock.patch.dict(os.environ, {
+            "ALIBABA_CLOUD_ACCESS_KEY_ID": "id",
+            "ALIBABA_CLOUD_ACCESS_KEY_SECRET": "secret",
+            "ALIBABA_CLOUD_SECURITY_TOKEN": "",
+        }, clear=True):
+            storage.bucket(self.config)
+        oss2.Auth.assert_called_once_with("id", "secret")
+        oss2.StsAuth.assert_not_called()
+        oss2.Bucket.assert_called_once_with(static_auth, self.config["endpoint"], self.config["bucket"], connect_timeout=30)
+
+    def test_bucket_uses_sts_auth_with_security_token(self):
+        oss2 = mock.MagicMock()
+        sts_auth = oss2.StsAuth.return_value
+        with mock.patch.dict(sys.modules, {"oss2": oss2}), mock.patch.dict(os.environ, {
+            "ALIBABA_CLOUD_ACCESS_KEY_ID": "id",
+            "ALIBABA_CLOUD_ACCESS_KEY_SECRET": "secret",
+            "ALIBABA_CLOUD_SECURITY_TOKEN": "token",
+        }, clear=True):
+            storage.bucket(self.config)
+        oss2.StsAuth.assert_called_once_with("id", "secret", "token")
+        oss2.Auth.assert_not_called()
+        oss2.Bucket.assert_called_once_with(sts_auth, self.config["endpoint"], self.config["bucket"], connect_timeout=30)
+
+    def test_bucket_rejects_incomplete_access_key_credentials(self):
+        oss2 = mock.MagicMock()
+        with mock.patch.dict(sys.modules, {"oss2": oss2}), mock.patch.dict(os.environ, {
+            "ALIBABA_CLOUD_ACCESS_KEY_ID": "id",
+            "ALIBABA_CLOUD_ACCESS_KEY_SECRET": "",
+            "ALIBABA_CLOUD_SECURITY_TOKEN": "",
+        }, clear=True), self.assertRaisesRegex(common.DeployError, "OSS access key credentials required"):
+            storage.bucket(self.config)
+        oss2.Auth.assert_not_called()
+        oss2.StsAuth.assert_not_called()
+
     def test_metadata_requires_token_and_disables_proxies(self):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b"token"
