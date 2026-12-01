@@ -131,7 +131,7 @@ GitHub/Gitea environment **release** 配置变量：
 - **OIDC（GitHub 推荐）**：不配置下述静态 Secrets，同时完整配置 `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` 与 `ALIBABA_CLOUD_RELEASE_ROLE_ARN`。工作流保持现有 OIDC 换取临时凭证的行为。
 - **静态 AK/SK（纯内网 forge）**：配置仓库 Secrets `ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID` 与 `ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET`。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。
 
-静态身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用。以下 policy 示例将 bucket `example-release-artifacts` 的列举限制到 `releases/<project>/*`，并只允许在该前缀读写发布对象；替换 bucket 与 `<project>` 后再配置，禁止增加删除或跨项目前缀权限：
+静态身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用。aguo 发布身份同时承担原生包和商户 APK 发布：原生包写入 `yzxingtu` bucket 的 `releases/aguo-ai-dining/*`，商户 APK 写入 `aguo` bucket 的 `androidapk/*`。以下 policy 按两个前缀分别授权；原生包不允许删除，商户 APK 因发布回滚需要额外允许设置对象 ACL 和删除。其他项目应替换 bucket/前缀并按实际发布操作收窄，禁止跨项目前缀权限：
 
 ```json
 {
@@ -140,17 +140,37 @@ GitHub/Gitea environment **release** 配置变量：
     {
       "Effect": "Allow",
       "Action": ["oss:ListObjects"],
-      "Resource": ["acs:oss:*:*:example-release-artifacts"],
+      "Resource": ["acs:oss:*:*:yzxingtu"],
       "Condition": {
         "StringLike": {
-          "oss:Prefix": ["releases/<project>/*"]
+          "oss:Prefix": ["releases/aguo-ai-dining/*"]
         }
       }
     },
     {
       "Effect": "Allow",
       "Action": ["oss:GetObject", "oss:PutObject"],
-      "Resource": ["acs:oss:*:*:example-release-artifacts/releases/<project>/*"]
+      "Resource": ["acs:oss:*:*:yzxingtu/releases/aguo-ai-dining/*"]
+    },
+    {
+      "Effect": "Allow",
+      "Action": ["oss:ListObjects"],
+      "Resource": ["acs:oss:*:*:aguo"],
+      "Condition": {
+        "StringLike": {
+          "oss:Prefix": ["androidapk/*"]
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "oss:GetObject",
+        "oss:PutObject",
+        "oss:PutObjectAcl",
+        "oss:DeleteObject"
+      ],
+      "Resource": ["acs:oss:*:*:aguo/androidapk/*"]
     }
   ]
 }

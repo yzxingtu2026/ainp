@@ -26,8 +26,10 @@ def bucket(config, role=None):
     import oss2
     oss_config(config)
     credentials = metadata_credentials(role) if role else tuple(os.environ[k] for k in ("ALIBABA_CLOUD_ACCESS_KEY_ID", "ALIBABA_CLOUD_ACCESS_KEY_SECRET", "ALIBABA_CLOUD_SECURITY_TOKEN"))
-    require(all(credentials), "temporary STS credentials required")
-    return oss2.Bucket(oss2.StsAuth(*credentials), config["endpoint"], config["bucket"], connect_timeout=30)
+    access_key_id, access_key_secret, security_token = credentials
+    require(access_key_id and access_key_secret, "OSS access key credentials required")
+    auth = oss2.StsAuth(*credentials) if security_token else oss2.Auth(access_key_id, access_key_secret)
+    return oss2.Bucket(auth, config["endpoint"], config["bucket"], connect_timeout=30)
 
 
 def download(config, object_key, destination, expected_sha, role):
