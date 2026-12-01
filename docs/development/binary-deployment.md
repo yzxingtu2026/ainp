@@ -57,7 +57,7 @@ PR CI → Linux/CJK 门禁（不在合入 main 后重复运行）
 
 ### 2.1 三种权限分离
 
-1. **CI 发布身份**：公网 GitHub 优先用 OIDC 换取短期 STS；纯内网 forge 可使用专用 RAM 子用户的静态 AK/SK。两种模式都只允许该项目 release 前缀的列举、`oss:PutObject` / `oss:GetObject`（重试核验），不要授予删除、ECS 或配置/数据库备份读取权限。
+1. **CI 发布身份**：公网 GitHub 优先用 OIDC 换取短期 STS；纯内网 forge 可使用专用 RAM 子用户的静态 AK/SK。原生包 release 前缀只允许列举、`oss:PutObject` / `oss:GetObject`（重试核验），禁止删除；商户 APK 回滚前缀可额外允许 `oss:PutObjectAcl` 与 `oss:DeleteObject`。不要授予 ECS 或配置/数据库备份读取权限。
 2. **管理员部署角色**：本地 Alibaba Cloud CLI profile 使用短期凭证/角色；按地域、项目标签约束 `ecs:RunInstances`、`ecs:DescribeInstances`、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:DescribeCloudAssistantStatus` 及指定实例角色的 `ram:PassRole`。RunCommand 是 root 执行权限，绝不能交给公开 PR。
 3. **ECS 实例 RAM 角色**：仅读当前项目 release/config 对象，写/读（幂等核验用）自己的 backup 前缀；不允许上传/覆盖 release、删除备份或管理 ECS。通过 **IMDSv2** 获取短期凭证，不写长期 AK。
 
@@ -116,7 +116,7 @@ Actions → **Test Native Release** → **Run workflow**，分支选择 `main`�
 
 ## 3. 仓库 CI / 发布配置
 
-GitHub/Gitea environment **release** 配置变量：
+GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 
 | 变量 | 含义 |
 |---|---|
