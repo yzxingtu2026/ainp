@@ -5,6 +5,9 @@ on:
       version:
         required: true
         type: string
+      ref:
+        type: string
+        default: ""
       config:
         type: string
         default: ""
@@ -33,6 +36,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Resolve project build contract
         id: project
         env:

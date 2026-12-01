@@ -144,6 +144,43 @@ class ReleaseValidationTest(unittest.TestCase):
                 with self.assertRaisesRegex(release.ReleaseError, message):
                     release.preflight("v1.2.3")
 
+    def dispatch_responses(self, overrides=None):
+        repository = self.repository
+        responses = {
+            ("git", "config", "--get", "remote.origin.url"): f"https://github.com/{repository}.git",
+            ("gh", "auth", "status", "--hostname", "github.com"): "",
+            ("git", "ls-remote", "--tags", "origin", "refs/tags/v1.2.3", "refs/tags/v1.2.3^{}"): "tag-object\trefs/tags/v1.2.3\nabc\trefs/tags/v1.2.3^{}",
+            ("git", "ls-remote", "--tags", "origin", "refs/tags/platform/v1.2.3", "refs/tags/platform/v1.2.3^{}"): "platform-tag-object\trefs/tags/platform/v1.2.3\nabc\trefs/tags/platform/v1.2.3^{}",
+        }
+        responses.update(overrides or {})
+
+        def fake_run(*args, check=True):
+            del check
+            return responses[args]
+
+        return fake_run
+
+    def test_dispatch_preflight_accepts_existing_paired_tags(self):
+        with mock.patch.object(release, "run", side_effect=self.dispatch_responses()):
+            self.assertEqual(release.dispatch_preflight("v1.2.3"), "abc")
+
+    def test_dispatch_preflight_rejects_missing_or_drifted_tags(self):
+        platform_refs = ("git", "ls-remote", "--tags", "origin", "refs/tags/platform/v1.2.3", "refs/tags/platform/v1.2.3^{}")
+        cases = [
+            ({platform_refs: ""}, "does not exist"),
+            ({platform_refs: "platform-tag-object\trefs/tags/platform/v1.2.3\ndef\trefs/tags/platform/v1.2.3^{}"}, "different commits"),
+        ]
+        for overrides, message in cases:
+            with self.subTest(message=message), mock.patch.object(release, "run", side_effect=self.dispatch_responses(overrides)):
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    release.dispatch_preflight("v1.2.3")
+
+    def test_dispatch_preflight_rejects_gitea_forge(self):
+        self.project["forge"] = {"type": "gitea", "server": "https://gitea.example.com"}
+        with mock.patch.object(release, "run", side_effect=self.dispatch_responses()):
+            with self.assertRaisesRegex(release.ReleaseError, "GitHub Actions only"):
+                release.dispatch_preflight("v1.2.3")
+
 
 if __name__ == "__main__":
     unittest.main()
