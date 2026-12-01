@@ -182,10 +182,10 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 
 - `.github/workflows/native-build.yml`：可复用构建（不持有云权限）。Go/Node/pnpm、固定 MuPDF，CJK 测试、CLI 启动 smoke、动态库检查、前端构建、SHA256 清单。
 - `.github/workflows/ci.yml`：只监听 Pull Request，保留 backend/frontend/windows/repository gates，替换 `containers` 为 **`linux-release`** 聚合门禁。合入 `main` 不再重复运行完整构建；分支保护仍须要求这些 PR checks，不能仅删除旧 job 而不更新规则。
-- `.github/workflows/release-binaries.yml`：根 Tag 与 `platform/` Tag 同提交，并通过 GitHub API 找到产生该 `main` 提交的已合并 PR，再校验该 PR head 的完整 CI 成功；私有 OSS 发布成功后发布 GitHub Release。已发布 Release 重跑跳过，不重新生成或覆盖包。
+- `.github/workflows/release-binaries.yml`：根 Tag 与 `platform/` Tag 同提交，并通过 GitHub API 找到产生该 `main` 提交的已合并 PR，再校验该 PR head 的完整 CI 成功；私有 OSS 发布成功后发布 GitHub Release。已发布 Release 重跑跳过，不重新生成或覆盖包。支持 `workflow_dispatch` 手动输入已存在的版本号重跑（构建/发布始终检出 Tag 对应提交，不移动 Tag）。
 - `.github/workflows/test-native-release.yml`：仅允许项目默认分支手动运行固定 `v0.0.0-ci`，验证完整包上传和 OSS 读回；不创建 Release/ECS。该包只能用于 `environment=test` 的真实 ECS 验收，不能用于生产部署。
 - 不再有 GHCR 推送/SSH 自动演示部署。旧 Docker/Compose 文件仅为存量兼容，不属于新发布主路径。
-- 发布入口仍为仓库根目录 `python3 scripts/release.py vX.Y.Z`；需干净且同步项目默认分支。
+- 发布入口仍为仓库根目录 `python3 scripts/release.py vX.Y.Z`；需干净且同步项目默认分支。失败重跑用 `python3 scripts/release.py vX.Y.Z --dispatch` 对已推送的配对 Tag 手动触发工作流，不重推 Tag。
 
 发布包只有 `bin/*`、`web/*` 和 `release.json`；源码、私有配置、数据库密码、证书私钥、state、附件不得混入。`reference.json` 记录项目/版本/commit/平台/OSS key/包 SHA256，从**可信 CI Release**取得，不从用户提交或未经审核消息复制；SHA256 是完整性校验，不替代来源信任或签名。
 

@@ -124,20 +124,60 @@ def preflight(version: str) -> tuple[str, str]:
     return head, oss_bucket
 
 
+def dispatch_preflight(version: str) -> str:
+    """Validate the existing remote tag pair for a manual workflow dispatch.
+
+    Tags are immutable, so a failed or interrupted release run is retried by
+    dispatching the workflow against the already-pushed tags instead of
+    pushing them again. The workflow itself re-validates CI and skips
+    already-published releases.
+    """
+
+    validate_version(version)
+    if PROJECT.get("forge", {}).get("type", "github") == "gitea":
+        raise ReleaseError("--dispatch supports GitHub Actions only; trigger the Gitea workflow from its UI")
+    remote = run("git", "config", "--get", "remote.origin.url")
+    validate_remote(remote)
+    run("gh", "auth", "status", "--hostname", "github.com")
+    commits = set()
+    for tag in project.tags(PROJECT, version):
+        output = run("git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
+        entries = {}
+        for line in output.splitlines():
+            sha, _, ref = line.partition("\t")
+            if sha and ref:
+                entries[ref] = sha
+        commit = entries.get(f"refs/tags/{tag}^{{}}") or entries.get(f"refs/tags/{tag}")
+        if not commit:
+            raise ReleaseError(f"remote tag does not exist: {tag}")
+        commits.add(commit)
+    if len(commits) != 1:
+        raise ReleaseError(f"release tags for {version} point to different commits")
+    return commits.pop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("version", type=validate_version)
     parser.add_argument("--yes", action="store_true", help="skip interactive confirmation")
+    parser.add_argument("--dispatch", action="store_true", help="manually trigger the release workflow for existing remote tags instead of pushing new tags")
     args = parser.parse_args()
     try:
-        commit, oss_bucket = preflight(args.version)
-        print(f"Version: {args.version}\nCommit: {commit}\nRepository: {REPOSITORY}\nArtifact bucket: {oss_bucket}")
-        if not args.yes and input("Push immutable annotated tag? [y/N] ").strip().lower() not in {"y", "yes"}:
-            raise ReleaseError("release cancelled")
-        release_tags = project.tags(PROJECT, args.version)
-        for tag in release_tags:
-            run("git", "tag", "--annotate", tag, "--message", f"Release {args.version}")
-        run("git", "push", "--atomic", "origin", *(f"refs/tags/{tag}" for tag in release_tags))
+        if args.dispatch:
+            commit = dispatch_preflight(args.version)
+            print(f"Version: {args.version}\nCommit: {commit}\nRepository: {REPOSITORY}\nMode: manual workflow dispatch")
+            if not args.yes and input("Dispatch release workflow? [y/N] ").strip().lower() not in {"y", "yes"}:
+                raise ReleaseError("release cancelled")
+            run("gh", "workflow", "run", "release-binaries.yml", "--repo", REPOSITORY, "--ref", DEFAULT_BRANCH, "--field", f"version={args.version}")
+        else:
+            commit, oss_bucket = preflight(args.version)
+            print(f"Version: {args.version}\nCommit: {commit}\nRepository: {REPOSITORY}\nArtifact bucket: {oss_bucket}")
+            if not args.yes and input("Push immutable annotated tag? [y/N] ").strip().lower() not in {"y", "yes"}:
+                raise ReleaseError("release cancelled")
+            release_tags = project.tags(PROJECT, args.version)
+            for tag in release_tags:
+                run("git", "tag", "--annotate", tag, "--message", f"Release {args.version}")
+            run("git", "push", "--atomic", "origin", *(f"refs/tags/{tag}" for tag in release_tags))
         forge = PROJECT.get("forge", {"type": "github"})
         server = forge.get("server", "https://github.com").rstrip("/")
         print(f"Actions: {server}/{REPOSITORY}/actions/workflows/release-binaries.yml")
