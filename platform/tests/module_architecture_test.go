@@ -30,6 +30,32 @@ func TestOfficialDownstreamModuleArchitecture(t *testing.T) {
 	})
 }
 
+func TestDownstreamAttachmentCleanupAndThumbContractsUseStableImports(t *testing.T) {
+	root := newArchitectureFixture(t)
+	writeArchitectureFiles(t, root, map[string]string{
+		"modules/orders/register.go": `package orders
+import (
+    "context"
+    "github.com/yzxingtu2026/ainp/platform/framework/app"
+    "github.com/yzxingtu2026/ainp/platform/framework/attachment"
+    "github.com/yzxingtu2026/ainp/platform/framework/job"
+    "github.com/yzxingtu2026/ainp/platform/modules/system"
+    "gorm.io/gorm"
+)
+type Module struct{}
+func (Module) ID() string { return "orders" }
+func (Module) Register(a *app.App) error {
+    var cleaner attachment.ResourceLinkCleaner = a.PlatformResources.AttachmentLinks
+    _, _ = cleaner.UnbindByResourceScopes(context.Background(), (*gorm.DB)(nil), []attachment.ResourceLinkCleanupScope{{ResourceType:"orders.order", ResourceID:"o"}})
+    _, _ = a.Jobs.Enqueuer.Enqueue(context.Background(), job.EnqueueInput{Type: system.TypeGenerateThumb, Payload: system.GenerateThumbPayload{AttachmentID:"a", ContentType:"image/png"}})
+    return nil
+}
+`,
+		"modules/orders/catalog/service.go": "package catalog\n",
+	})
+	assertArchitecturePasses(t, modulecheck.Config{Profile: modulecheck.ProfileDownstream, ModulesRoot: filepath.Join(root, "modules"), TestsRoot: filepath.Join(root, "tests")})
+}
+
 func TestAICapabilityDependencyGraph(t *testing.T) {
 	root := newArchitectureFixture(t)
 	writeArchitectureFiles(t, root, map[string]string{

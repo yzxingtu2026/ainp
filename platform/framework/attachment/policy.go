@@ -14,14 +14,45 @@ type AccessPolicy interface {
 	CanAccess(ctx context.Context, tenantID, userID, resourceID, field string) error
 }
 
+// CleanupPolicy authorizes administrative, resource-scoped link cleanup.
+// It is deliberately separate from ordinary attachment access and uploader ownership.
+type CleanupPolicy interface {
+	ResourceType() string
+	CanCleanup(ctx context.Context, tenantID, operatorID, resourceID string, fields []string) error
+}
+
 // PolicyRegistry holds code-registered attachment access policies.
 type PolicyRegistry struct {
-	mu       sync.RWMutex
-	policies map[string]AccessPolicy
+	mu              sync.RWMutex
+	policies        map[string]AccessPolicy
+	cleanupPolicies map[string]CleanupPolicy
 }
 
 func NewPolicyRegistry() *PolicyRegistry {
-	return &PolicyRegistry{policies: make(map[string]AccessPolicy)}
+	return &PolicyRegistry{policies: make(map[string]AccessPolicy), cleanupPolicies: make(map[string]CleanupPolicy)}
+}
+
+func (r *PolicyRegistry) RegisterCleanup(policy CleanupPolicy) error {
+	if policy == nil || policy.ResourceType() == "" {
+		return fmt.Errorf("attachment cleanup policy and resource_type required")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.cleanupPolicies[policy.ResourceType()]; ok {
+		return fmt.Errorf("duplicate attachment cleanup policy: %s", policy.ResourceType())
+	}
+	r.cleanupPolicies[policy.ResourceType()] = policy
+	return nil
+}
+
+func (r *PolicyRegistry) AllowCleanup(ctx context.Context, resourceType, tenantID, operatorID, resourceID string, fields []string) error {
+	r.mu.RLock()
+	p, ok := r.cleanupPolicies[resourceType]
+	r.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("attachment cleanup policy not registered: %s", resourceType)
+	}
+	return p.CanCleanup(ctx, tenantID, operatorID, resourceID, append([]string(nil), fields...))
 }
 
 func (r *PolicyRegistry) Register(policy AccessPolicy) error {
@@ -60,6 +91,20 @@ func (r *PolicyRegistry) Allow(ctx context.Context, resourceType, tenantID, user
 type FuncPolicy struct {
 	Type string
 	Fn   func(ctx context.Context, tenantID, userID, resourceID, field string) error
+}
+
+type FuncCleanupPolicy struct {
+	Type string
+	Fn   func(ctx context.Context, tenantID, operatorID, resourceID string, fields []string) error
+}
+
+func (p FuncCleanupPolicy) ResourceType() string { return p.Type }
+
+func (p FuncCleanupPolicy) CanCleanup(ctx context.Context, tenantID, operatorID, resourceID string, fields []string) error {
+	if p.Fn == nil {
+		return fmt.Errorf("attachment cleanup policy fn is nil")
+	}
+	return p.Fn(ctx, tenantID, operatorID, resourceID, fields)
 }
 
 func (p FuncPolicy) ResourceType() string { return p.Type }

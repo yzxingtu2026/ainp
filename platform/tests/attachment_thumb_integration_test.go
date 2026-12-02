@@ -63,6 +63,10 @@ func TestAttachmentThumbSkippedAndVariantGate(t *testing.T) {
 
 	application := app.New(&config.Config{}, testDB, nil, nil)
 	attachStorage(t, application)
+	application.Jobs, err = job.NewRuntime(testDB, job.RuntimeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := system.Register(application); err != nil {
 		t.Fatal(err)
 	}
@@ -142,6 +146,23 @@ func TestAttachmentThumbSkippedAndVariantGate(t *testing.T) {
 	))); appErrorCode(err) != errs.CodeNotFound {
 		t.Fatalf("pending thumb should be unavailable, err=%v", err)
 	}
+	// The stable root-facade DTO survives Enqueuer serialization and is handled
+	// by the existing registered worker without a shadow protocol.
+	publicEnqueuer := &recordingJobEnqueuer{}
+	if _, err := publicEnqueuer.Enqueue(ctxA, job.EnqueueInput{Type: system.TypeGenerateThumb, Payload: system.GenerateThumbPayload{AttachmentID: imgPrep.Attachment.ID, ContentType: "image/png"}}); err != nil {
+		t.Fatal(err)
+	}
+	encodedPayload, err := json.Marshal(publicEnqueuer.inputs[0].Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thumbHandler, ok := application.Jobs.Registry.Handler(system.TypeGenerateThumb)
+	if !ok {
+		t.Fatal("registered thumb handler missing")
+	}
+	if err := thumbHandler.Handle(ctxA, job.Envelope{TenantID: "tenant-a", Realm: auth.RealmTenant, ActorID: "user-a"}, encodedPayload, thumbTestReporter{}); err != nil {
+		t.Fatalf("public thumb payload was not handled: %v", err)
+	}
 
 	rc, _, err := application.Storage.Open(ctxA, imgRow.ObjectKey)
 	if err != nil {
@@ -217,7 +238,10 @@ func TestAttachmentThumbSkippedAndVariantGate(t *testing.T) {
 	}
 	requeued := map[string]bool{}
 	for _, input := range enqueuer.inputs {
-		payload := input.Payload.(systemjobs.GenerateThumbPayload)
+		if input.Type != system.TypeGenerateThumb {
+			t.Fatalf("unexpected public thumb job type: %s", input.Type)
+		}
+		payload := input.Payload.(system.GenerateThumbPayload)
 		requeued[payload.AttachmentID] = true
 	}
 	if !requeued["thumb-pending"] || !requeued["thumb-retryable"] || requeued["thumb-permanent"] || requeued["thumb-historical"] {
@@ -234,6 +258,11 @@ func TestAttachmentThumbSkippedAndVariantGate(t *testing.T) {
 }
 
 func thumbStatusPtr(value status.AttachmentThumbStatus) *status.AttachmentThumbStatus { return &value }
+
+type thumbTestReporter struct{}
+
+func (thumbTestReporter) Progress(context.Context, int, string) error { return nil }
+func (thumbTestReporter) SetResultRef(context.Context, string) error  { return nil }
 
 func mustPNG(t *testing.T, w, h int) []byte {
 	t.Helper()

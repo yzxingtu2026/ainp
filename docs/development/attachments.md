@@ -98,6 +98,9 @@ Local Provider 返回本服务流式 URL；未来 S3/OSS 可换预签名 URL，�
 ## 业务绑定与访问策略
 
 - HTTP 入口复用 `AttachmentService.BindResource` / `UnbindResource`；业务模块只依赖 `attachment.ResourceLinker` + 强类型 `ResourceLinkRequest`。
+- 下游业务级联删除使用 `app.App.PlatformResources.AttachmentLinks.UnbindByResourceScopes`，并传入业务现有的 `*gorm.DB` 事务与 `[]attachment.ResourceLinkCleanupScope`。边界为可信 tenant + resource type/id + 可选 fields；fields 为空表示该资源全部字段。契约不接受 attachment ID，只删除 scope 内 links，不会误删同一附件的其他资源绑定。
+- cleanup 是 link-first：不读取或锁定附件行，可清理 ready、pending、failed、deleting、软删除附件及附件行缺失后的 orphan link。每种 resource type 必须显式注册独立 `CleanupPolicy`，由 policy 基于事务内业务资源和 AuthContext 校验 cleanup 权限；不得复用普通 `AccessPolicy` 或 uploader-only 语义。
+- 批量清理拒绝空批次、重复 scope 和重复 field；零匹配 scope 作为幂等成功计入 `Missing`，`Deleted` 为实际删除 link 行数。匹配 link 使用稳定顺序行锁串行化并发删除。调用方必须从事务回调返回清理错误，确保业务行与整批 link 一起提交或回滚。
 - 业务创建/更新/删除资源时必须把当前 GORM 事务传给 `ResourceLinker`，使资源事实与 `attachment_links` 原子提交；禁止业务直写链接表。
 - `ResourceLinker` 会重新校验 AuthContext、附件 tenant/ready 状态与 AccessPolicy；策略可通过受控事务上下文读取尚未提交的资源行。
 - `resource_type` 必须代码注册 `attachment.AccessPolicy`；**未注册默认拒绝**，禁止仅凭同租户访问任意附件。
@@ -117,6 +120,10 @@ Local Provider 返回本服务流式 URL；未来 S3/OSS 可换预签名 URL，�
 - DB 与 ObjectStore 非同一事务：先标 `deleting`，再删 **thumb + 原图**；对象失败保持 `deleting`，对外不再暴露下载。
 - 有 `attachment_links` 时禁止直接删除，须先 Unbind。
 - `CleanupExpired`：清理过期 pending/failed，并重试 `deleting` 对象删除（含 thumb）。
+
+## 手动重试缩略图
+
+下游对存量或失败附件显式重试缩略图时，只从 `platform/modules/system` 根 facade 使用 `system.TypeGenerateThumb` 与 `system.GenerateThumbPayload`，再经统一 `job.Enqueuer` 入队。根 facade 是现有 Worker handler DTO 的类型别名，Job schema version 与 JSON 字段保持一致；禁止硬编码 `attachment.generate_thumb`、复制 payload，或导入 `modules/system/attachments/jobs`、`modules/system/jobs` 实现子包。
 
 ## Action / 审计 / 传输端点
 

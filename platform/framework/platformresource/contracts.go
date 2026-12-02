@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 )
 
@@ -214,13 +215,14 @@ type AccountIdentityAdministrationService interface {
 // Worker module registration through app.App.
 type Services struct {
 	Attachments                   AttachmentReader
+	AttachmentLinks               attachment.ResourceLinkCleaner
 	Principals                    PrincipalService
 	AccountIdentities             AccountIdentityService
 	AccountIdentityAdministration AccountIdentityAdministrationService
 }
 
 func (s Services) Validate() error {
-	if s.Attachments == nil || s.Principals == nil || s.AccountIdentities == nil || s.AccountIdentityAdministration == nil {
+	if s.Attachments == nil || s.AttachmentLinks == nil || s.Principals == nil || s.AccountIdentities == nil || s.AccountIdentityAdministration == nil {
 		return ErrUnavailable
 	}
 	return nil

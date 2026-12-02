@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,6 +29,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments/jobs"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AttachmentService struct {
@@ -395,6 +397,79 @@ func (s *AttachmentService) UnbindResource(ctx context.Context, tx *gorm.DB, req
 		return errs.NewKey(errs.CodeNotFound, "attachment.link_not_found", "attachment link not found")
 	}
 	return nil
+}
+
+func (s *AttachmentService) UnbindByResourceScopes(ctx context.Context, tx *gorm.DB, scopes []attachment.ResourceLinkCleanupScope) (attachment.ResourceLinkCleanupResult, error) {
+	result := attachment.ResourceLinkCleanupResult{}
+	if tx == nil {
+		return result, errs.NewKey(errs.CodeInternal, "attachment.transaction_required", "attachment resource transaction is required")
+	}
+	if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+		return result, errs.NewKey(errs.CodeInternal, "attachment.transaction_required", "attachment resource transaction is required")
+	}
+	if len(scopes) == 0 {
+		return result, errs.ValidationKey("common.validation_failed", "attachment resource cleanup scopes are required")
+	}
+	normalized := make([]attachment.ResourceLinkCleanupScope, 0, len(scopes))
+	seen := make(map[string]struct{}, len(scopes))
+	for _, scope := range scopes {
+		if err := scope.Validate(); err != nil {
+			return result, errs.ValidationKey("common.validation_failed", err.Error())
+		}
+		scope.Fields = append([]string(nil), scope.Fields...)
+		sort.Strings(scope.Fields)
+		for i := 1; i < len(scope.Fields); i++ {
+			if scope.Fields[i] == scope.Fields[i-1] {
+				return result, errs.ValidationKey("common.validation_failed", "duplicate attachment resource cleanup field")
+			}
+		}
+		key := scope.ResourceType + "\x00" + scope.ResourceID + "\x00" + strings.Join(scope.Fields, "\x00")
+		if _, exists := seen[key]; exists {
+			return result, errs.ValidationKey("common.validation_failed", "duplicate attachment resource cleanup scope")
+		}
+		seen[key] = struct{}{}
+		normalized = append(normalized, scope)
+	}
+	sort.Slice(normalized, func(i, j int) bool {
+		left := normalized[i].ResourceType + "\x00" + normalized[i].ResourceID + "\x00" + strings.Join(normalized[i].Fields, "\x00")
+		right := normalized[j].ResourceType + "\x00" + normalized[j].ResourceID + "\x00" + strings.Join(normalized[j].Fields, "\x00")
+		return left < right
+	})
+	tenantID, userID, err := tenantIdentity(ctx)
+	if err != nil {
+		return result, err
+	}
+	repos, repoErr := newAttachmentRepositories(ctx, tx)
+	if repoErr != nil {
+		return attachment.ResourceLinkCleanupResult{}, repoErr
+	}
+	policyCtx := attachment.WithResourceLinkOperation(attachment.WithResourceTransaction(ctx, tx), attachment.ResourceLinkCleanup)
+	for _, scope := range normalized {
+		if err = s.policies.AllowCleanup(policyCtx, scope.ResourceType, tenantID, userID, scope.ResourceID, scope.Fields); err != nil {
+			return attachment.ResourceLinkCleanupResult{}, errs.NewKey(errs.CodeForbidden, "attachment.resource_forbidden", err.Error())
+		}
+	}
+	for _, scope := range normalized {
+		where := "resource_type=? AND resource_id=?"
+		args := []any{scope.ResourceType, scope.ResourceID}
+		if len(scope.Fields) > 0 {
+			where += " AND field IN ?"
+			args = append(args, scope.Fields)
+		}
+		if _, lockErr := repos.links.Clauses(clause.Locking{Strength: "UPDATE"}).Order("id").Find(where, args...); lockErr != nil {
+			return attachment.ResourceLinkCleanupResult{}, mapAttachmentError(lockErr)
+		}
+		deleted := repos.links.DeleteWhere(where, args...)
+		if deleted.Error != nil {
+			return attachment.ResourceLinkCleanupResult{}, mapAttachmentError(deleted.Error)
+		}
+		if deleted.RowsAffected == 0 {
+			result.Missing++
+		} else {
+			result.Deleted += int(deleted.RowsAffected)
+		}
+	}
+	return result, nil
 }
 
 func (s *AttachmentService) ListByResource(ctx context.Context, input json.RawMessage) (any, error) {

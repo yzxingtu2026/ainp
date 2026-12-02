@@ -173,6 +173,7 @@ func Register(a *app.App) error {
 	attachSvc := NewAttachmentService(a.DB, a.Storage, a.TransferTokens, a.AttachmentPolicies, policyProvider)
 	attachSvc.SetModelRuntimeProvider(func() aimodelruntime.GenerationRuntime { return a.AIModelRuntime })
 	a.PlatformResources.Attachments = attachSvc.ResourceReader()
+	a.PlatformResources.AttachmentLinks = attachSvc
 	a.PlatformResources.Principals = access.NewPrincipalResourceService(a.DB, a.Auditor)
 	a.PlatformResources.AccountIdentities = identityResourceSvc
 	a.PlatformResources.AccountIdentityAdministration = identityResourceSvc
