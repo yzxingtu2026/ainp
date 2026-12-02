@@ -466,8 +466,16 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 
 func countLinks(t *testing.T, db *gorm.DB, tenantID, attachmentID, resourceID string) int64 {
 	t.Helper()
-	var count int64
-	if err := db.Model(&systemmodel.AttachmentLink{}).Where("tenant_id=? AND attachment_id=? AND resource_id=?", tenantID, attachmentID, resourceID).Count(&count).Error; err != nil {
+	tdb, err := tenant.TenantDB(platformResourceContext(tenantID, "link-counter"), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, err := tenant.NewTenantRepository[systemmodel.AttachmentLink](tdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, err := repo.Where("attachment_id=? AND resource_id=?", attachmentID, resourceID).Count()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return count
