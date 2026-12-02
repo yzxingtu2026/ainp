@@ -24,6 +24,20 @@ class GiteaNotFound(DeployError):
     """The requested Gitea resource does not exist."""
 
 
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parsed = urllib.parse.urlsplit(url)
+    scheme = parsed.scheme.lower()
+    port = parsed.port if parsed.port is not None else {"http": 80, "https": 443}.get(scheme)
+    return scheme, (parsed.hostname or "").lower(), port
+
+
+class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _origin(req.full_url) != _origin(newurl):
+            raise DeployError("Gitea API refused a cross-origin redirect")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _credential(server: str) -> tuple[str, str] | None:
     token = os.getenv("GITEA_TOKEN") or os.getenv("GITHUB_TOKEN")
     if token:
@@ -58,7 +72,8 @@ class Client:
             headers["Authorization"] = "Basic " + base64.b64encode(f"{self.auth[0]}:{self.auth[1]}".encode()).decode()
         request = urllib.request.Request(self.server + path, data=body, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            opener = urllib.request.build_opener(_SameOriginRedirectHandler())
+            with opener.open(request, timeout=60) as response:
                 raw = response.read(MAX_RESPONSE + 1)
         except urllib.error.HTTPError as error:
             if error.code == 404:
@@ -129,8 +144,12 @@ class Client:
         require(type(release.get("id")) is int and release["id"] > 0, "invalid Gitea release identity")
         if release.get("draft") is not True:
             raise DeployError("Gitea release already published; refusing to overwrite immutable metadata")
-        payload = json.dumps({"name": title, "body": notes, "draft": True}).encode()
-        return json.loads(self._request("PATCH", self.repo_path(repository, f"/releases/{release['id']}"), body=payload, content_type="application/json"))
+        payload = json.dumps({"name": title, "body": notes, "draft": True, "prerelease": False}).encode()
+        updated = json.loads(self._request("PATCH", self.repo_path(repository, f"/releases/{release['id']}"), body=payload, content_type="application/json"))
+        require(updated.get("id") == release["id"] and updated.get("tag_name") == tag
+                and updated.get("draft") is True and updated.get("prerelease") is False,
+                "Gitea draft Release update did not preserve stable Release identity")
+        return updated
 
     def upload_release_asset(self, repository: str, release_id: int, path: str, content: bytes) -> dict:
         boundary = "ainp-" + uuid.uuid4().hex
@@ -152,11 +171,36 @@ class Client:
                 require(type(asset_id) is int and asset_id > 0, "invalid Gitea release asset identity")
                 self._request("DELETE", self.repo_path(repository, f"/releases/{release_id}/assets/{asset_id}"))
         for name, content in assets.items():
-            self.upload_release_asset(repository, release_id, name, content)
+            uploaded = self.upload_release_asset(repository, release_id, name, content)
+            require(uploaded.get("name") in (None, name) and uploaded.get("size") in (None, len(content)),
+                    f"Gitea release asset upload mismatch: {name}")
         refreshed = self.release(repository, release.get("tag_name", ""))
-        names = [asset.get("name") for asset in refreshed.get("assets", [])]
-        require(all(names.count(name) == 1 for name in assets), "managed Gitea release assets are missing or ambiguous")
+        require(refreshed.get("id") == release_id and refreshed.get("tag_name") == release.get("tag_name")
+                and refreshed.get("draft") is True and refreshed.get("prerelease") is False,
+                "Gitea draft Release identity or state changed during upload")
+        managed = [asset for asset in refreshed.get("assets", []) if asset.get("name") in MANAGED_RELEASE_ASSETS]
+        require({asset.get("name") for asset in managed} == set(assets)
+                and len(managed) == len(assets),
+                "managed Gitea release asset set is incomplete or ambiguous")
+        require(all(type(asset.get("id")) is int and asset["id"] > 0
+                    and asset.get("size") == len(assets[asset["name"]]) for asset in managed),
+                "managed Gitea release asset identity or size mismatch")
+
+    def validate_published_release(self, release: dict, tag: str, expected_assets: set[str]) -> None:
+        require(expected_assets <= MANAGED_RELEASE_ASSETS and {"reference.json", "release.json", "SHA256SUMS"} <= expected_assets,
+                "invalid expected managed Gitea release assets")
+        require(type(release.get("id")) is int and release["id"] > 0 and release.get("tag_name") == tag
+                and release.get("draft") is False and release.get("prerelease") is False
+                and isinstance(release.get("published_at"), str) and release["published_at"],
+                "existing Gitea Release is not a valid published stable Release; repair or delete it, then rerun")
+        assets = release.get("assets")
+        require(isinstance(assets, list), "invalid Gitea Release assets")
+        managed = [asset for asset in assets if asset.get("name") in MANAGED_RELEASE_ASSETS]
+        require({asset.get("name") for asset in managed} == expected_assets and len(managed) == len(expected_assets)
+                and all(type(asset.get("id")) is int and asset["id"] > 0
+                        and type(asset.get("size")) is int and asset["size"] >= 0 for asset in managed),
+                "published Gitea Release has missing, duplicate, or unexpected managed assets; repair or delete it, then rerun")
 
     def publish_release(self, repository: str, release_id: int) -> dict:
-        payload = json.dumps({"draft": False}).encode()
+        payload = json.dumps({"draft": False, "prerelease": False}).encode()
         return json.loads(self._request("PATCH", self.repo_path(repository, f"/releases/{release_id}"), body=payload, content_type="application/json"))

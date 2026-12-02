@@ -83,9 +83,18 @@ jobs:
           from scripts.deployment import project
           from scripts.deployment.gitea import Client, GiteaNotFound
           cfg = project.load()
+          client = Client(cfg["forge"]["server"])
+          tag = os.environ["GITHUB_REF_NAME"]
           try:
-              release = Client(cfg["forge"]["server"]).release(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"])
-              print("true" if release.get("draft") is False else "false")
+              release = client.release(os.environ["GITHUB_REPOSITORY"], tag)
+              if release.get("draft") is False:
+                  expected = {"reference.json", "release.json", "SHA256SUMS"}
+                  if os.environ["GITHUB_REPOSITORY"] == "yzxingtu2026/ainp":
+                      expected.add("deployment-baseline.json")
+                  client.validate_published_release(release, tag, expected)
+                  print("true")
+              else:
+                  print("false")
           except GiteaNotFound:
               print("false")
           PY
@@ -249,6 +258,8 @@ jobs:
                   assets[name] = path.read_bytes()
           client.replace_managed_assets(repository, release, assets)
           client.publish_release(repository, release["id"])
+          published = client.release(repository, tag)
+          client.validate_published_release(published, tag, set(assets))
           PY
           else
             if state="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)"; then
