@@ -303,6 +303,30 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 	ctxA := platformResourceContext("tenant-a", "admin-a", "orders:cleanup")
 	ctxDenied := platformResourceContext("tenant-a", "actor-a")
 	ctxB := platformResourceContext("tenant-b", "admin-b", "orders:cleanup")
+	attachmentRepo := func(ctx context.Context) *tenant.Repository[systemmodel.Attachment] {
+		t.Helper()
+		tdb, repoErr := tenant.TenantDB(ctx, db)
+		if repoErr != nil {
+			t.Fatal(repoErr)
+		}
+		repo, repoErr := tenant.NewTenantRepository[systemmodel.Attachment](tdb)
+		if repoErr != nil {
+			t.Fatal(repoErr)
+		}
+		return repo
+	}
+	linkRepo := func(ctx context.Context) *tenant.Repository[systemmodel.AttachmentLink] {
+		t.Helper()
+		tdb, repoErr := tenant.TenantDB(ctx, db)
+		if repoErr != nil {
+			t.Fatal(repoErr)
+		}
+		repo, repoErr := tenant.NewTenantRepository[systemmodel.AttachmentLink](tdb)
+		if repoErr != nil {
+			t.Fatal(repoErr)
+		}
+		return repo
+	}
 	for _, row := range []systemmodel.Attachment{
 		{ID: "ready", TenantID: "tenant-a", Provider: "local", ObjectKey: "ready", OriginalName: "ready.txt", ContentType: "text/plain", Status: status.AttachmentReady, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
 		{ID: "pending", TenantID: "tenant-a", Provider: "local", ObjectKey: "pending", OriginalName: "pending.txt", ContentType: "text/plain", Status: status.AttachmentPending, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
@@ -315,7 +339,7 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 		if row.TenantID == "tenant-b" {
 			createCtx = ctxB
 		}
-		if err := db.WithContext(createCtx).Create(&row).Error; err != nil {
+		if err := attachmentRepo(createCtx).Create(&row); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -325,7 +349,7 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 		if tenantID == "tenant-b" {
 			createCtx = ctxB
 		}
-		if err := db.WithContext(createCtx).Create(&systemmodel.AttachmentLink{ID: id, TenantID: tenantID, AttachmentID: attachmentID, ResourceType: "example.order", ResourceID: resourceID, Field: field}).Error; err != nil {
+		if err := linkRepo(createCtx).Create(&systemmodel.AttachmentLink{ID: id, TenantID: tenantID, AttachmentID: attachmentID, ResourceType: "example.order", ResourceID: resourceID, Field: field}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -337,7 +361,11 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 	createLink("orphan-link", "tenant-a", "missing-row", "order-1", "documents")
 	createLink("shared-attachment-link", "tenant-a", "ready", "order-2", "documents")
 	createLink("other-tenant-link", "tenant-b", "other-tenant", "order-1", "documents")
-	if err := db.WithContext(ctxA).Delete(&systemmodel.Attachment{}, "id = ?", "soft-deleted").Error; err != nil {
+	if deleted := attachmentRepo(ctxA).DeleteWhere("id = ?", "soft-deleted"); deleted.Error != nil || deleted.RowsAffected != 1 {
+		err := deleted.Error
+		if err == nil {
+			err = fmt.Errorf("soft delete affected %d rows", deleted.RowsAffected)
+		}
 		t.Fatal(err)
 	}
 	scopes := []attachment.ResourceLinkCleanupScope{{ResourceType: "example.order", ResourceID: "order-1"}}
