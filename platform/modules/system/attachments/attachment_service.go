@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"path"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -395,6 +396,70 @@ func (s *AttachmentService) UnbindResource(ctx context.Context, tx *gorm.DB, req
 		return errs.NewKey(errs.CodeNotFound, "attachment.link_not_found", "attachment link not found")
 	}
 	return nil
+}
+
+func (s *AttachmentService) UnbindResources(ctx context.Context, tx *gorm.DB, requests []attachment.ResourceLinkRequest) (attachment.ResourceLinkCleanupResult, error) {
+	result := attachment.ResourceLinkCleanupResult{}
+	if tx == nil {
+		return result, errs.NewKey(errs.CodeInternal, "attachment.transaction_required", "attachment resource transaction is required")
+	}
+	if _, ok := tx.Statement.ConnPool.(gorm.TxCommitter); !ok {
+		return result, errs.NewKey(errs.CodeInternal, "attachment.transaction_required", "attachment resource transaction is required")
+	}
+	if len(requests) == 0 {
+		return result, errs.ValidationKey("common.validation_failed", "attachment resource cleanup requests are required")
+	}
+	seen := make(map[attachment.ResourceLinkRequest]struct{}, len(requests))
+	attachmentIDs := make(map[string]struct{}, len(requests))
+	for _, req := range requests {
+		if err := req.Validate(); err != nil {
+			return result, errs.ValidationKey("common.validation_failed", err.Error())
+		}
+		if _, exists := seen[req]; exists {
+			return result, errs.ValidationKey("common.validation_failed", "duplicate attachment resource cleanup request")
+		}
+		seen[req] = struct{}{}
+		attachmentIDs[req.AttachmentID] = struct{}{}
+	}
+	tenantID, userID, err := tenantIdentity(ctx)
+	if err != nil {
+		return result, err
+	}
+	orderedIDs := make([]string, 0, len(attachmentIDs))
+	for id := range attachmentIDs {
+		orderedIDs = append(orderedIDs, id)
+	}
+	sort.Strings(orderedIDs)
+	for _, id := range orderedIDs {
+		if err = dblock.WithTimeout(ctx, 10*time.Second, func(lockCtx context.Context) error {
+			return dblock.LockForTenant(tx.WithContext(lockCtx), "attachments", tenantID, id)
+		}); err != nil {
+			return attachment.ResourceLinkCleanupResult{}, errs.NewKey(errs.CodeNotFound, "attachment.not_found", "attachment not found")
+		}
+	}
+	repos, repoErr := newAttachmentRepositories(ctx, tx)
+	if repoErr != nil {
+		return attachment.ResourceLinkCleanupResult{}, repoErr
+	}
+	for _, req := range requests {
+		if _, repoErr = repos.attachments.First("id=?", req.AttachmentID); repoErr != nil {
+			return attachment.ResourceLinkCleanupResult{}, errs.NewKey(errs.CodeNotFound, "attachment.not_found", "attachment not found")
+		}
+		policyCtx := attachment.WithResourceLinkOperation(attachment.WithResourceTransaction(ctx, tx), attachment.ResourceLinkUnbind)
+		if err = s.policies.Allow(policyCtx, req.ResourceType, tenantID, userID, req.ResourceID, req.Field); err != nil {
+			return attachment.ResourceLinkCleanupResult{}, errs.NewKey(errs.CodeForbidden, "attachment.resource_forbidden", err.Error())
+		}
+		deleted := repos.links.DeleteWhere("attachment_id=? AND resource_type=? AND resource_id=? AND field=?", req.AttachmentID, req.ResourceType, req.ResourceID, req.Field)
+		if deleted.Error != nil {
+			return attachment.ResourceLinkCleanupResult{}, mapAttachmentError(deleted.Error)
+		}
+		if deleted.RowsAffected == 0 {
+			result.Missing++
+		} else {
+			result.Deleted++
+		}
+	}
+	return result, nil
 }
 
 func (s *AttachmentService) ListByResource(ctx context.Context, input json.RawMessage) (any, error) {

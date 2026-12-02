@@ -36,6 +36,20 @@ type ResourceLinker interface {
 	UnbindResource(context.Context, *gorm.DB, ResourceLinkRequest) error
 }
 
+type ResourceLinkCleanupResult struct {
+	Deleted int `json:"deleted"`
+	Missing int `json:"missing"`
+}
+
+// ResourceLinkCleaner removes only the exact resource links supplied by the caller.
+// The transaction is mandatory. Duplicate requests are rejected before mutation;
+// missing links are idempotent and reported in Missing. Implementations serialize
+// concurrent cleanup for the same attachment, so a later caller observes Missing.
+// Callers must return any error from their transaction callback to roll back the batch.
+type ResourceLinkCleaner interface {
+	UnbindResources(context.Context, *gorm.DB, []ResourceLinkRequest) (ResourceLinkCleanupResult, error)
+}
+
 type resourceTransactionKey struct{}
 type resourceLinkOperationKey struct{}
 

@@ -157,6 +157,10 @@ AINP 已发布历史继续保存在 `schema_migrations`，不得插入、重排�
 
 资源请求必须携带可信 tenant/principal AuthContext，API 与 Worker 使用同一注入实例。`AccountIdentities` 只管理当前 `ainp.account` 的外部身份绑定，不接受客户端 tenant/account 字段，也不替代 Authenticator、Session 或权限模型。缺少上下文、跨租户、策略拒绝、非 ready、variant/对象缺失统一 fail-closed，不返回 object key、Transfer Token、裸 DB 或 GORM Model。完整 owner、前置条件、错误边界和版本策略见 `platform-resource-contracts.md`。
 
+业务级联删除附件关联时，从 `app.App.PlatformResources.AttachmentLinks` 获取事务型 cleaner，将业务已有 `*gorm.DB` 事务和精确的 `[]attachment.ResourceLinkRequest` 传给 `UnbindResources`。它允许清理非 ready 附件 link，但不会开放 model、表或按 attachment ID 的无范围删除；tenant、注册 policy 和资源四元组仍逐项校验。重复输入拒绝，缺失 link 幂等计数，并发按附件串行化；调用方须把错误返回给事务回调以回滚整个业务批次。
+
+手动重试缩略图只使用 `platform/modules/system` 根 facade 的 `system.TypeGenerateThumb`、`system.GenerateThumbPayload` 和统一 `job.Enqueuer`。这些导出直接别名现有 Worker 协议，不得硬编码任务类型、复制 JSON DTO 或导入 system 实现子包。
+
 ## 原生部署基线
 
 生产部署使用统一的 [二进制 + OSS + ECS SOP](binary-deployment.md)，应用不再要求镜像构建。

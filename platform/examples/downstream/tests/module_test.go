@@ -20,6 +20,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagent"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
@@ -29,6 +30,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/platformresource"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/host"
+	"gorm.io/gorm"
 )
 
 func TestOneModuleDeclarationBuildsAPIAndWorkerCompositions(t *testing.T) {
@@ -269,7 +271,7 @@ func TestExternalModuleContributesAtomicAICreateToDefaultContract(t *testing.T) 
 		t.Fatal(err)
 	}
 	application.Jobs = &job.Runtime{Registry: job.NewRegistry()}
-	application.PlatformResources = platformresource.Services{Attachments: fakeAttachmentResources{}, Principals: fakePrincipalResources{}, AccountIdentities: fakeAccountIdentityResources{}, AccountIdentityAdministration: fakeAccountIdentityAdministrationResources{}}
+	application.PlatformResources = platformresource.Services{Attachments: fakeAttachmentResources{}, AttachmentLinks: fakeAttachmentLinkCleaner{}, Principals: fakePrincipalResources{}, AccountIdentities: fakeAccountIdentityResources{}, AccountIdentityAdministration: fakeAccountIdentityAdministrationResources{}}
 	if err := (orders.Module{}).Register(application); err != nil {
 		t.Fatal(err)
 	}
@@ -316,6 +318,12 @@ func TestExternalModuleContributesAtomicAICreateToDefaultContract(t *testing.T) 
 }
 
 type fakeAttachmentResources struct{}
+
+type fakeAttachmentLinkCleaner struct{}
+
+func (fakeAttachmentLinkCleaner) UnbindResources(context.Context, *gorm.DB, []attachment.ResourceLinkRequest) (attachment.ResourceLinkCleanupResult, error) {
+	return attachment.ResourceLinkCleanupResult{}, nil
+}
 
 func (fakeAttachmentResources) Open(context.Context, platformresource.AttachmentOpenRequest) (*platformresource.AttachmentContent, error) {
 	return &platformresource.AttachmentContent{Metadata: platformresource.AttachmentMetadata{ID: "attachment-1", Size: 0}, Reader: http.NoBody}, nil

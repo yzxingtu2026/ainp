@@ -9,6 +9,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/storage"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments"
+	attachmentjobs "github.com/yzxingtu2026/ainp/platform/modules/system/attachments/jobs"
 	"gorm.io/gorm"
 )
 
@@ -26,9 +27,11 @@ type (
 	UploadPolicyView                = attachments.UploadPolicyView
 	AttachmentResourceReader        = attachments.ResourceReader
 	KnowledgeSourceResolver         = attachments.KnowledgeSourceResolver
+	GenerateThumbPayload            = attachmentjobs.GenerateThumbPayload
 )
 
 const (
+	TypeGenerateThumb           = attachmentjobs.TypeGenerateThumb
 	InspectStatusReady          = attachments.InspectStatusReady
 	InspectStatusEmpty          = attachments.InspectStatusEmpty
 	InspectStatusLowQuality     = attachments.InspectStatusLowQuality

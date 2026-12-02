@@ -259,3 +259,155 @@ UPDATE attachments SET status = ? WHERE id IN (SELECT id FROM scoped)`, prep.Att
 func platformResourceContext(tenantID, principalID string, permissions ...string) context.Context {
 	return auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: tenantID, PrincipalID: principalID, Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: principalID}, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, RequestID: uuid.NewString(), Client: "test", Permissions: permissions})
 }
+
+func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("AINP_TEST_DATABASE_DSN is not set")
+	}
+	admin, err := database.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "ainp_link_cleanup_" + uuid.NewString()[:8]
+	if err := admin.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
+	db, err := database.Open(dsn + " search_path=" + schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := system.AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []tenant.Tenant{{ID: "tenant-a", Name: "A", Status: status.ActivationEnabled}, {ID: "tenant-b", Name: "B", Status: status.ActivationEnabled}} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	application := app.New(&config.Config{}, db, nil, nil)
+	if err := application.AttachmentPolicies.Register(attachment.FuncPolicy{Type: "example.order", Fn: func(_ context.Context, _, _, resourceID, _ string) error {
+		if resourceID == "denied" {
+			return platformresource.ErrForbidden
+		}
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := system.Register(application); err != nil {
+		t.Fatal(err)
+	}
+	ctxA := platformResourceContext("tenant-a", "actor-a")
+	for _, row := range []systemmodel.Attachment{
+		{ID: "ready", TenantID: "tenant-a", Provider: "local", ObjectKey: "ready", OriginalName: "ready.txt", ContentType: "text/plain", Status: status.AttachmentReady, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
+		{ID: "pending", TenantID: "tenant-a", Provider: "local", ObjectKey: "pending", OriginalName: "pending.txt", ContentType: "text/plain", Status: status.AttachmentPending, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
+		{ID: "failed", TenantID: "tenant-a", Provider: "local", ObjectKey: "failed", OriginalName: "failed.txt", ContentType: "text/plain", Status: status.AttachmentFailed, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
+		{ID: "other-tenant", TenantID: "tenant-b", Provider: "local", ObjectKey: "other", OriginalName: "other.txt", ContentType: "text/plain", Status: status.AttachmentReady, UploaderID: "actor-b", UploaderKind: string(auth.PrincipalKindAccount)},
+	} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	createLink := func(id, tenantID, attachmentID, resourceID, field string) {
+		t.Helper()
+		if err := db.Create(&systemmodel.AttachmentLink{ID: id, TenantID: tenantID, AttachmentID: attachmentID, ResourceType: "example.order", ResourceID: resourceID, Field: field}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	createLink("ready-link", "tenant-a", "ready", "order-1", "documents")
+	createLink("pending-link", "tenant-a", "pending", "order-1", "documents")
+	createLink("failed-link", "tenant-a", "failed", "order-1", "documents")
+	createLink("unrelated-link", "tenant-a", "ready", "order-2", "documents")
+	createLink("other-tenant-link", "tenant-b", "other-tenant", "order-1", "documents")
+	requests := []attachment.ResourceLinkRequest{
+		{AttachmentID: "ready", ResourceType: "example.order", ResourceID: "order-1", Field: "documents"},
+		{AttachmentID: "pending", ResourceType: "example.order", ResourceID: "order-1", Field: "documents"},
+		{AttachmentID: "failed", ResourceType: "example.order", ResourceID: "order-1", Field: "documents"},
+	}
+	var cleanup attachment.ResourceLinkCleanupResult
+	if err := db.WithContext(ctxA).Transaction(func(tx *gorm.DB) error {
+		var cleanupErr error
+		cleanup, cleanupErr = application.PlatformResources.AttachmentLinks.UnbindResources(ctxA, tx, requests)
+		return cleanupErr
+	}); err != nil || cleanup.Deleted != 3 || cleanup.Missing != 0 {
+		t.Fatalf("mixed cleanup result=%#v err=%v", cleanup, err)
+	}
+	if countLinks(t, db, "tenant-a", "ready", "order-2") != 1 || countLinks(t, db, "tenant-b", "other-tenant", "order-1") != 1 {
+		t.Fatal("cleanup deleted a link outside the exact input set")
+	}
+	if err := db.WithContext(ctxA).Transaction(func(tx *gorm.DB) error {
+		var cleanupErr error
+		cleanup, cleanupErr = application.PlatformResources.AttachmentLinks.UnbindResources(ctxA, tx, requests)
+		return cleanupErr
+	}); err != nil || cleanup.Deleted != 0 || cleanup.Missing != 3 {
+		t.Fatalf("idempotent cleanup result=%#v err=%v", cleanup, err)
+	}
+	if err := db.WithContext(ctxA).Transaction(func(tx *gorm.DB) error {
+		_, cleanupErr := application.PlatformResources.AttachmentLinks.UnbindResources(ctxA, tx, []attachment.ResourceLinkRequest{requests[0], requests[0]})
+		return cleanupErr
+	}); err == nil {
+		t.Fatal("duplicate requests must be rejected")
+	}
+	createLink("rollback-ready", "tenant-a", "ready", "rollback", "documents")
+	createLink("rollback-failed", "tenant-a", "failed", "denied", "documents")
+	rollbackRequests := []attachment.ResourceLinkRequest{
+		{AttachmentID: "ready", ResourceType: "example.order", ResourceID: "rollback", Field: "documents"},
+		{AttachmentID: "failed", ResourceType: "example.order", ResourceID: "denied", Field: "documents"},
+	}
+	if err := db.WithContext(ctxA).Transaction(func(tx *gorm.DB) error {
+		_, cleanupErr := application.PlatformResources.AttachmentLinks.UnbindResources(ctxA, tx, rollbackRequests)
+		return cleanupErr
+	}); err == nil || countLinks(t, db, "tenant-a", "ready", "rollback") != 1 || countLinks(t, db, "tenant-a", "failed", "denied") != 1 {
+		t.Fatal("policy denial must roll back the complete cleanup batch")
+	}
+	if err := db.WithContext(ctxA).Transaction(func(tx *gorm.DB) error {
+		_, cleanupErr := application.PlatformResources.AttachmentLinks.UnbindResources(ctxA, tx, []attachment.ResourceLinkRequest{{AttachmentID: "other-tenant", ResourceType: "example.order", ResourceID: "order-1", Field: "documents"}})
+		return cleanupErr
+	}); err == nil || countLinks(t, db, "tenant-b", "other-tenant", "order-1") != 1 {
+		t.Fatal("cross-tenant cleanup must fail without deleting the link")
+	}
+	createLink("concurrent-link", "tenant-a", "pending", "concurrent", "documents")
+	results := make(chan attachment.ResourceLinkCleanupResult, 2)
+	errorsCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var got attachment.ResourceLinkCleanupResult
+			err := db.WithContext(ctxA).Transaction(func(tx *gorm.DB) error {
+				var cleanupErr error
+				got, cleanupErr = application.PlatformResources.AttachmentLinks.UnbindResources(ctxA, tx, []attachment.ResourceLinkRequest{{AttachmentID: "pending", ResourceType: "example.order", ResourceID: "concurrent", Field: "documents"}})
+				return cleanupErr
+			})
+			results <- got
+			errorsCh <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	close(errorsCh)
+	for err := range errorsCh {
+		if err != nil {
+			t.Fatalf("concurrent cleanup failed: %v", err)
+		}
+	}
+	deleted, missing := 0, 0
+	for got := range results {
+		deleted += got.Deleted
+		missing += got.Missing
+	}
+	if deleted != 1 || missing != 1 {
+		t.Fatalf("concurrent cleanup deleted=%d missing=%d", deleted, missing)
+	}
+}
+
+func countLinks(t *testing.T, db *gorm.DB, tenantID, attachmentID, resourceID string) int64 {
+	t.Helper()
+	var count int64
+	if err := db.Model(&systemmodel.AttachmentLink{}).Where("tenant_id=? AND attachment_id=? AND resource_id=?", tenantID, attachmentID, resourceID).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
