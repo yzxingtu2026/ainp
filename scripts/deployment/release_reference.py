@@ -54,7 +54,7 @@ def resolve(repository, requested_version, project, forge=None):
     require(type(asset.get("id")) is int and asset["id"] > 0 and (gitea or asset.get("state") == "uploaded")
             and type(asset.get("size")) is int and 0 < asset["size"] <= REFERENCE_LIMIT,
             "invalid reference.json asset")
-    raw = client.asset(repository, int(release["id"]), asset["id"]) if client else github(f"{prefix}/releases/assets/{asset['id']}", accept="application/octet-stream")
+    raw = client.asset(asset) if client else github(f"{prefix}/releases/assets/{asset['id']}", accept="application/octet-stream")
     require(len(raw) == asset["size"], "reference.json asset size mismatch")
     if asset.get("digest"):
         require(asset["digest"] == "sha256:" + hashlib.sha256(raw).hexdigest(), "reference.json asset digest mismatch")

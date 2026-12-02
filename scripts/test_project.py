@@ -48,7 +48,7 @@ class ProjectTest(unittest.TestCase):
                 project.validate_repository(cfg, project.configured_origin(root), cfg["repository"])
 
     def test_invalid_config_is_rejected(self):
-        for field, value in (("platform_version", "latest"), ("tag_strategy", "guess"), ("required_checks", []), ("build_config", "../secrets.json"), ("repository", "example/.."), ("default_branch", "main\nvalue=bad")):
+        for field, value in (("platform_version", "latest"), ("tag_strategy", "guess"), ("required_checks", [""]), ("build_config", "../secrets.json"), ("repository", "example/.."), ("default_branch", "main\nvalue=bad")):
             with self.subTest(field=field), tempfile.TemporaryDirectory() as temp:
                 cfg = self.config()
                 cfg[field] = value
@@ -56,6 +56,14 @@ class ProjectTest(unittest.TestCase):
                 path.write_text(json.dumps(cfg))
                 with self.assertRaises(project.ProjectError):
                     project.load(path)
+
+    def test_empty_required_checks_are_explicitly_supported(self):
+        cfg = self.config()
+        cfg["required_checks"] = []
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "project.json"
+            path.write_text(json.dumps(cfg))
+            self.assertEqual(project.load(path)["required_checks"], [])
 
     def test_gitea_forge_is_validated_and_defaults_remain_github(self):
         cfg = self.config()
@@ -68,6 +76,16 @@ class ProjectTest(unittest.TestCase):
         project.validate_repository(cfg, "https://gitea.example.com/example/application.git")
         cfg["forge"] = {"type": "gitea", "server": "http://gitea.example.com"}
         project.validate_repository(cfg, "http://gitea.example.com/example/application.git")
+
+    def test_gitea_forge_rejects_server_subpaths(self):
+        cfg = self.config()
+        for server in ("https://gitea.example.com/gitea", "https://gitea.example.com/gitea/"):
+            with self.subTest(server=server), tempfile.TemporaryDirectory() as temp:
+                cfg["forge"] = {"type": "gitea", "server": server}
+                path = Path(temp) / "project.json"
+                path.write_text(json.dumps(cfg))
+                with self.assertRaisesRegex(project.ProjectError, "without a path"):
+                    project.load(path)
 
     def test_build_contract_exposes_downstream_toolchain_and_composition(self):
         cfg = self.config()
@@ -174,6 +192,28 @@ class ProjectTest(unittest.TestCase):
         self.assertNotIn("yzxingtu2026", flattened)
         self.assertNotIn("platform/v", flattened)
         self.assertIn("fetch origin trunk", flattened)
+
+    def test_empty_checks_still_resolve_merged_pr_without_querying_status(self):
+        cfg = self.config()
+        cfg["required_checks"] = []
+        calls = []
+        def run(*args, **kwargs):
+            calls.append(args)
+            responses = {
+                ("git", "rev-parse", "--show-toplevel"): str(Path.cwd()),
+                ("git", "branch", "--show-current"): cfg["default_branch"],
+                ("git", "config", "--get", "remote.origin.url"): "https://github.com/example/application.git",
+                ("git", "rev-parse", "HEAD"): "abc",
+                ("git", "rev-parse", "origin/main"): "abc",
+                ("gh", "api", "repos/example/application/commits/abc/pulls?per_page=100"): json.dumps([dict(base={"ref": "main"}, merged_at="now", merge_commit_sha="abc", head={"sha": "head"})]),
+                ("gh", "variable", "get", "OSS_BUCKET", "--env", "release"): "private-bucket",
+            }
+            return responses.get(args, "")
+        with mock.patch.dict(release.os.environ, {"GITHUB_REPOSITORY": cfg["repository"]}), mock.patch.multiple(
+                release, PROJECT=cfg, REPOSITORY=cfg["repository"], DEFAULT_BRANCH="main", REQUIRED_CHECKS=set()), \
+                mock.patch.object(release, "run", side_effect=run):
+            self.assertEqual(release.preflight("v1.2.3"), ("abc", "private-bucket"))
+        self.assertFalse(any("check-runs" in " ".join(call) for call in calls))
 
     def test_application_push_is_single_tag_atomic(self):
         cfg = self.config()

@@ -29,6 +29,7 @@ LEGACY_AGENT_RULES = {
     ".agent/rules/binary-deployment.md",
     ".agent/rules/release-versioning.md",
 }
+LEGACY_INTEGRATIONS = {".github/workflows/deployment-baseline.yml"}
 # Independent minima prevent a policy edit from quietly dropping critical dependencies.
 REQUIRED = {
     *("scripts/deployment/" + name for name in (
@@ -46,7 +47,6 @@ REQUIRED = {
     "deploy/linux/private.example.json", POLICY, "deploy/baseline/manifest.schema.json",
     "docs/development/deployment-baseline.md", "docs/development/binary-deployment.md",
     ".agents/rules/binary-deployment.md", ".agents/rules/release-versioning.md",
-    ".github/workflows/deployment-baseline.yml",
     "deploy/baseline/examples/project.json", "deploy/baseline/examples/build.json",
     "deploy/baseline/examples/build-web-apps.json",
     "deploy/baseline/templates/gitignore.txt", "deploy/baseline/templates/agent-registration.txt",
@@ -71,7 +71,7 @@ def allowed(path):
     return (path.startswith("scripts/deployment/") and path.endswith((".py", ".sh"))
             or path.startswith("deploy/baseline/examples/") and path.endswith(".json")
             or path.startswith("deploy/baseline/templates/") and path.endswith(".txt")
-            or path in REQUIRED or path in LEGACY_AGENT_RULES
+            or path in REQUIRED or path in LEGACY_AGENT_RULES or path in LEGACY_INTEGRATIONS
             or path == "docs/development/release-versioning.md")
 
 
@@ -242,7 +242,7 @@ def plan(root, manifest, adopt=()):
         actual = fingerprint(path)
         expected = {k: previous[k] for k in ("sha256", "mode")} if previous else None
         new = {k: desired[k] for k in ("sha256", "mode")} if desired else None
-        if previous and actual != expected:
+        if previous and actual != expected and not (desired is None and actual is None):
             conflicts.append(f"{name}: local drift (restore old bytes/mode or preserve your change elsewhere)")
         elif not previous and actual is not None and (name not in adopt or actual != new):
             conflicts.append(f"{name}: unmanaged collision (review ownership; --adopt requires identical bytes/mode)")
@@ -349,8 +349,6 @@ def verify(root):
         require(isinstance(recorded, dict) and field in recorded, "Admin baseline source commit field missing")
         recorded = recorded[field]
     require(recorded == state["manifest"]["commit"], "Admin baseline source commit differs from deployment baseline")
-    workflow = safe_path(root, ".github/workflows/deployment-baseline.yml")
-    require("scripts/deployment/baseline.py verify" in workflow.read_text(), "deployment verification CI missing")
     ignore = safe_path(root, ".gitignore").read_text()
     for item in ("/.deploy-state/", "/dist-release/", "/deploy/linux/*.local.json", "/.deployment-baseline"):
         require(item in ignore, f"gitignore integration missing: {item}")

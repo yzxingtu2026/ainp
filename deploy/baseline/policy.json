@@ -36,7 +36,6 @@
     ".github/workflows/native-build.yml": ".github/workflows/native-build.yml",
     ".github/workflows/release-binaries.yml": ".github/workflows/release-binaries.yml",
     ".github/workflows/test-native-release.yml": ".github/workflows/test-native-release.yml",
-    ".github/workflows/check-oss.yml": ".github/workflows/check-oss.yml",
-    ".github/workflows/deployment-baseline.yml": ".github/workflows/deployment-baseline.yml"
+    ".github/workflows/check-oss.yml": ".github/workflows/check-oss.yml"
   }
 }

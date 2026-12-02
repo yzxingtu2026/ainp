@@ -20,5 +20,5 @@
 - 回滚只接受该主机已成功部署的版本及显式 schema 兼容确认；真实 Worker 任务/SSL 自动续期/灾备需独立验收，不以离线测试冒充。
 - 外部 PG 显式选择专用网络 `sslmode=disable` 或 `verify-full` + CA，不做静默 TLS 降级；示例默认前者。
 - 部署实时输出仅使用固定标签的 `AINP_PROGRESS` 阶段/心跳，禁止输出私有配置、argv 或原始异常；底层输出保留 root-only 主机日志，本地增量读取并去重。
-- 部署工具升级必须同步发布版本的 manifest/lock，先 plan、显式 apply、再 verify 实际文件；禁止强制覆盖本地漂移、项目配置或账本。首次接入必须逐文件确认归属并显式停用旧镜像发布工作流；步骤见 docs/development/deployment-baseline.md。
+- 部署工具升级必须同步发布版本的 manifest/lock，先 plan、显式 apply、再 verify 实际文件；禁止强制覆盖本地漂移、项目配置或账本。下游 CI 触发策略由下游拥有，部署基线不强制安装独立 PR workflow。首次接入必须逐文件确认归属并显式停用旧镜像发布工作流；步骤见 docs/development/deployment-baseline.md。
 - 详规见 docs/development/binary-deployment.md。

@@ -84,6 +84,22 @@ class BaselineTest(unittest.TestCase):
             self.assertEqual((self.root / "scripts/deployment/cloud.py").read_text(), "changed = True\n")
             self.assertEqual(b.plan(self.root, new), [])
 
+    def test_retired_managed_workflow_allows_missing_or_plans_delete(self):
+        workflow = ".github/workflows/deployment-baseline.yml"
+        old = copy.deepcopy(self.manifest)
+        old.update(version="v0.6.1", commit="9" * 40)
+        path = ROOT / workflow
+        old["files"][workflow] = {"source": workflow, "owner": "integration", "sha256": b.sha256(path), "mode": "0644"}
+        b.apply(self.root, self.source, old)
+        new = copy.deepcopy(self.manifest)
+        new.update(version="v1.1.0", commit="b" * 40)
+        actions = b.plan(self.root, new)
+        self.assertIn(("delete", workflow), {(action["action"], action["path"]) for action in actions})
+        (self.root / workflow).unlink()
+        self.assertNotIn(workflow, {action["path"] for action in b.plan(self.root, new)})
+        b.apply(self.root, self.source, new)
+        self.assertNotIn(workflow, b.read_lock(self.root)["manifest"]["files"])
+
     def test_unmanaged_files_need_explicit_identical_adoption(self):
         path = self.root / "scripts/deployment/cloud.py"
         path.parent.mkdir(parents=True)
@@ -285,7 +301,6 @@ class BaselineTest(unittest.TestCase):
                 ("backend/go.mod", "require github.com/yzxingtu2026/ainp/platform v1.1.0\n"),
                 ("admin/admin-baseline.json", '{"commit":"other"}'),
                 ("scripts/deployment/cloud.py", "local drift"),
-                (".github/workflows/deployment-baseline.yml", "disabled"),
                 (".gitignore", ""),
                 (".agents/rules/main.md", ""),
                 (".agents/rules/binary-deployment.md", "local drift"),

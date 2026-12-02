@@ -30,7 +30,9 @@ Go 构建通过 `-ldflags -X` 注入 `framework/buildinfo` 的私有变量；`ai
 
 GitHub Release 只附元数据，不公开应用包或环境秘密。中文发布说明基于受限 commit/PR 事实，模型不可编辑发布元数据；异常降级不阻塞发布。
 
-`scripts/release.py` 仍从干净、同步 main 推送配对 Tag，但会先将 `main` 合并提交追溯到唯一的已合并 PR，并检查该 PR head 的必需 CI；同时检查 OSS 发布配置而非 DEMO_URL。生产更新/回滚是管理员单独显式动作，与创建 Release 解耦。
+`scripts/release.py` 仍从干净、同步 main 推送配对 Tag，但会先将 `main` 合并提交追溯到唯一的已合并 PR；`required_checks` 非空时检查该 PR head 的必需 CI，显式为空时不查询 commit status。两种模式都同时检查 OSS 发布配置而非 DEMO_URL。生产更新/回滚是管理员单独显式动作，与创建 Release 解耦。
+
+Gitea Release 读取附件时使用 metadata 中与配置 Gitea 完全同源的下载 URL；逐跳重定向不得跨 origin 或转发凭据，并校验大小、可用 digest 与 `reference.json` 内容契约；annotated Tag 必须 peel 到最终 commit。Draft 重跑先删除全部受管 metadata 附件，再整组上传并复核 Release 身份、稳定状态、完整受管集合、唯一性及大小，之后才允许 Published。已 Published Release 仅在稳定状态和必需受管附件完整唯一时允许幂等跳过，损坏状态必须失败并人工修复。只有 API 404 表示资源不存在，认证、网络与服务端错误不得降级为创建新 Release。
 
 部署命令、RAM/OIDC、基础设施准备、SSL 生命周期与下游接入见 [原生部署 SOP](binary-deployment.md)。分支保护须将旧 `containers` required check 改为 `linux-release`；旧 [容器部署基线](../deployment/containers.md) 仅用于存量兼容，不是新项目主路径。
 

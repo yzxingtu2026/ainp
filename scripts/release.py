@@ -111,7 +111,9 @@ def preflight(version: str) -> tuple[str, str]:
         if run("git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"):
             raise ReleaseError(f"remote tag already exists: {tag}")
     ci_head = merged_pull_request_head_sha(head)
-    if gitea:
+    if not REQUIRED_CHECKS:
+        missing = set()
+    elif gitea:
         missing = REQUIRED_CHECKS - GiteaClient(PROJECT["forge"]["server"]).successful_checks(REPOSITORY, ci_head, REQUIRED_CHECKS)
     else:
         payload = json.loads(run("gh", "api", f"repos/{REPOSITORY}/commits/{ci_head}/check-runs?per_page=100"))
