@@ -44,6 +44,13 @@ class GiteaTest(unittest.TestCase):
             with self.subTest(url=url), self.assertRaisesRegex(gitea.DeployError, "untrusted"):
                 client.asset({"browser_download_url": url})
 
+    def test_server_must_be_an_origin_without_a_path(self):
+        with mock.patch.object(gitea, "_credential", return_value=None):
+            self.assertEqual(gitea.Client("https://gitea.example/").server, "https://gitea.example")
+            for server in ("https://gitea.example/gitea", "https://gitea.example/gitea/"):
+                with self.subTest(server=server), self.assertRaisesRegex(gitea.DeployError, "without a path"):
+                    gitea.Client(server)
+
     def test_cross_origin_redirect_never_forwards_authorization(self):
         received = []
 
@@ -88,6 +95,37 @@ class GiteaTest(unittest.TestCase):
             target.shutdown()
             origin.server_close()
             target.server_close()
+
+    def test_same_origin_redirects_are_followed(self):
+        class Redirect(http.server.BaseHTTPRequestHandler):
+            status = 302
+
+            def do_GET(self):
+                if self.path == "/target":
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"content")
+                    return
+                self.send_response(self.status)
+                self.send_header("Location", "/target")
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+
+        origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+        thread = threading.Thread(target=origin.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = gitea.Client.__new__(gitea.Client)
+            client.server, client.auth = f"http://127.0.0.1:{origin.server_port}", ("ci", "secret")
+            for status in (301, 302, 303, 307, 308):
+                with self.subTest(status=status):
+                    Redirect.status = status
+                    self.assertEqual(client.asset({"browser_download_url": client.server + "/asset"}), b"content")
+        finally:
+            origin.shutdown()
+            origin.server_close()
 
     def test_annotated_and_lightweight_tags_resolve_to_commit(self):
         client = gitea.Client.__new__(gitea.Client)
@@ -161,6 +199,7 @@ class GiteaTest(unittest.TestCase):
             {**release, "published_at": None},
             {**release, "assets": release["assets"][:-1]},
             {**release, "assets": release["assets"] + [dict(release["assets"][0])]},
+            {**release, "assets": [{**asset, "size": 0} for asset in release["assets"]]},
         ]
         for value in broken:
             with self.subTest(value=value), self.assertRaisesRegex(gitea.DeployError, "repair or delete"):

@@ -35,7 +35,11 @@ class _SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if _origin(req.full_url) != _origin(newurl):
             raise DeployError("Gitea API refused a cross-origin redirect")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return super().redirect_request(req, fp, 307 if code == 308 else code, msg, headers, newurl)
+
+    # Python 3.10 does not register HTTP 308 as a redirect status.
+    def http_error_308(self, req, fp, code, msg, headers):
+        return self.http_error_302(req, fp, code, msg, headers)
 
 
 def _credential(server: str) -> tuple[str, str] | None:
@@ -58,8 +62,9 @@ def _credential(server: str) -> tuple[str, str] | None:
 class Client:
     def __init__(self, server: str):
         parsed = urllib.parse.urlsplit(server.rstrip("/"))
-        require(parsed.scheme in ("http", "https") and parsed.netloc and not parsed.query and not parsed.fragment,
-                "Gitea server must be an absolute HTTP(S) URL")
+        require(parsed.scheme in ("http", "https") and parsed.netloc and parsed.path in ("", "/")
+                and not parsed.query and not parsed.fragment,
+                "Gitea server must be an HTTP(S) origin without a path")
         self.server = server.rstrip("/")
         self.auth = _credential(self.server)
 
@@ -198,7 +203,7 @@ class Client:
         managed = [asset for asset in assets if asset.get("name") in MANAGED_RELEASE_ASSETS]
         require({asset.get("name") for asset in managed} == expected_assets and len(managed) == len(expected_assets)
                 and all(type(asset.get("id")) is int and asset["id"] > 0
-                        and type(asset.get("size")) is int and asset["size"] >= 0 for asset in managed),
+                        and type(asset.get("size")) is int and asset["size"] > 0 for asset in managed),
                 "published Gitea Release has missing, duplicate, or unexpected managed assets; repair or delete it, then rerun")
 
     def publish_release(self, repository: str, release_id: int) -> dict:

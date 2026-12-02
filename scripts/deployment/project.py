@@ -37,7 +37,9 @@ def load(path=DEFAULT_CONFIG):
     else:
         server = forge.get("server", "")
         parsed = urlsplit(server)
-        require(parsed.scheme in ("http", "https") and parsed.netloc and not parsed.query and not parsed.fragment and server.rstrip("/") == server, "Gitea forge requires an absolute server URL")
+        require(parsed.scheme in ("http", "https") and parsed.netloc and parsed.path in ("", "/")
+                and not parsed.query and not parsed.fragment and server.rstrip("/") == server,
+                "Gitea forge requires an HTTP(S) origin without a path")
     require(cfg["schema"] == 1, "unsupported project configuration")
     require(isinstance(cfg["project"], str) and re.fullmatch(r"[a-z][a-z0-9-]{1,30}", cfg["project"]), "invalid project name")
     require(isinstance(cfg["repository"], str) and re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", cfg["repository"]) and cfg["repository"].split("/")[1] not in (".", ".."), "invalid project repository")

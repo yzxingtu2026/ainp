@@ -77,6 +77,16 @@ class ProjectTest(unittest.TestCase):
         cfg["forge"] = {"type": "gitea", "server": "http://gitea.example.com"}
         project.validate_repository(cfg, "http://gitea.example.com/example/application.git")
 
+    def test_gitea_forge_rejects_server_subpaths(self):
+        cfg = self.config()
+        for server in ("https://gitea.example.com/gitea", "https://gitea.example.com/gitea/"):
+            with self.subTest(server=server), tempfile.TemporaryDirectory() as temp:
+                cfg["forge"] = {"type": "gitea", "server": server}
+                path = Path(temp) / "project.json"
+                path.write_text(json.dumps(cfg))
+                with self.assertRaisesRegex(project.ProjectError, "without a path"):
+                    project.load(path)
+
     def test_build_contract_exposes_downstream_toolchain_and_composition(self):
         cfg = self.config()
         with tempfile.TemporaryDirectory() as temp:
