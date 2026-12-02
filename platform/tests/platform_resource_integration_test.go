@@ -302,6 +302,7 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 	}
 	ctxA := platformResourceContext("tenant-a", "admin-a", "orders:cleanup")
 	ctxDenied := platformResourceContext("tenant-a", "actor-a")
+	ctxB := platformResourceContext("tenant-b", "admin-b", "orders:cleanup")
 	for _, row := range []systemmodel.Attachment{
 		{ID: "ready", TenantID: "tenant-a", Provider: "local", ObjectKey: "ready", OriginalName: "ready.txt", ContentType: "text/plain", Status: status.AttachmentReady, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
 		{ID: "pending", TenantID: "tenant-a", Provider: "local", ObjectKey: "pending", OriginalName: "pending.txt", ContentType: "text/plain", Status: status.AttachmentPending, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
@@ -310,13 +311,21 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 		{ID: "soft-deleted", TenantID: "tenant-a", Provider: "local", ObjectKey: "soft", OriginalName: "soft.txt", ContentType: "text/plain", Status: status.AttachmentReady, UploaderID: "actor-a", UploaderKind: string(auth.PrincipalKindAccount)},
 		{ID: "other-tenant", TenantID: "tenant-b", Provider: "local", ObjectKey: "other", OriginalName: "other.txt", ContentType: "text/plain", Status: status.AttachmentReady, UploaderID: "actor-b", UploaderKind: string(auth.PrincipalKindAccount)},
 	} {
-		if err := db.Create(&row).Error; err != nil {
+		createCtx := ctxA
+		if row.TenantID == "tenant-b" {
+			createCtx = ctxB
+		}
+		if err := db.WithContext(createCtx).Create(&row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	createLink := func(id, tenantID, attachmentID, resourceID, field string) {
 		t.Helper()
-		if err := db.Create(&systemmodel.AttachmentLink{ID: id, TenantID: tenantID, AttachmentID: attachmentID, ResourceType: "example.order", ResourceID: resourceID, Field: field}).Error; err != nil {
+		createCtx := ctxA
+		if tenantID == "tenant-b" {
+			createCtx = ctxB
+		}
+		if err := db.WithContext(createCtx).Create(&systemmodel.AttachmentLink{ID: id, TenantID: tenantID, AttachmentID: attachmentID, ResourceType: "example.order", ResourceID: resourceID, Field: field}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
