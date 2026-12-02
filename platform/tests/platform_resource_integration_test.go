@@ -287,6 +287,7 @@ func TestAttachmentResourceLinkCleanupContract(t *testing.T) {
 		}
 	}
 	application := app.New(&config.Config{}, db, nil, nil)
+	attachStorage(t, application)
 	if err := application.AttachmentPolicies.RegisterCleanup(attachment.FuncCleanupPolicy{Type: "example.order", Fn: func(ctx context.Context, tenantID, _, resourceID string, _ []string) error {
 		ac := auth.MustFromContext(ctx)
 		if tenantID != ac.TenantID || !ac.HasPermission("orders:cleanup") || resourceID == "denied" {
