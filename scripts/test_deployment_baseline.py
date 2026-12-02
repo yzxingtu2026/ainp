@@ -86,11 +86,18 @@ class BaselineTest(unittest.TestCase):
 
     def test_retired_managed_workflow_allows_missing_or_plans_delete(self):
         workflow = ".github/workflows/deployment-baseline.yml"
+        source = Path(self.temp.name) / "source"
+        for entry in self.manifest["files"].values():
+            path = source / entry["source"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / entry["source"], path)
+        path = source / workflow
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("name: retired deployment baseline\n")
         old = copy.deepcopy(self.manifest)
         old.update(version="v0.6.1", commit="9" * 40)
-        path = ROOT / workflow
         old["files"][workflow] = {"source": workflow, "owner": "integration", "sha256": b.sha256(path), "mode": "0644"}
-        b.apply(self.root, self.source, old)
+        b.apply(self.root, source, old)
         new = copy.deepcopy(self.manifest)
         new.update(version="v1.1.0", commit="b" * 40)
         actions = b.plan(self.root, new)
