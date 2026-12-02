@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.parse
@@ -16,6 +17,11 @@ except ImportError:
     from common import DeployError, require
 
 MAX_RESPONSE = 2 * 1024 * 1024
+MANAGED_RELEASE_ASSETS = frozenset(("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json"))
+
+
+class GiteaNotFound(DeployError):
+    """The requested Gitea resource does not exist."""
 
 
 def _credential(server: str) -> tuple[str, str] | None:
@@ -54,7 +60,11 @@ class Client:
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 raw = response.read(MAX_RESPONSE + 1)
-        except (OSError, urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as error:
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                raise GiteaNotFound("Gitea resource not found") from error
+            raise DeployError(f"Gitea API request failed with HTTP {error.code}; check credentials and server status") from error
+        except (OSError, urllib.error.URLError, TimeoutError) as error:
             raise DeployError("Gitea API request failed; check server, credentials and repository access") from error
         require(len(raw) <= MAX_RESPONSE, "Gitea API response exceeds limit")
         return raw
@@ -73,15 +83,31 @@ class Client:
     def release(self, repository: str, tag: str):
         return self.json(self.repo_path(repository, "/releases/tags/" + urllib.parse.quote(tag, safe="")))
 
-    def asset(self, repository: str, release_id: int, asset_id: int) -> bytes:
-        return self._request("GET", self.repo_path(repository, f"/releases/{release_id}/assets/{asset_id}"), accept="application/octet-stream")
+    def asset(self, asset: dict) -> bytes:
+        url = asset.get("browser_download_url")
+        require(isinstance(url, str), "Gitea release asset has no download URL")
+        expected, parsed = urllib.parse.urlsplit(self.server), urllib.parse.urlsplit(url)
+        require(parsed.scheme == expected.scheme and parsed.netloc == expected.netloc and parsed.hostname == expected.hostname
+                and parsed.port == expected.port and not parsed.username
+                and not parsed.password and not parsed.fragment, "untrusted Gitea release asset download URL")
+        path = urllib.parse.urlunsplit(("", "", parsed.path, parsed.query, ""))
+        return self._request("GET", path, accept="application/octet-stream")
 
     def tag_commit(self, repository: str, tag: str) -> str:
         value = self.json(self.repo_path(repository, "/git/refs/tags/" + urllib.parse.quote(tag, safe="")))
         if isinstance(value, list):
             require(len(value) == 1, "Gitea tag reference is ambiguous")
             value = value[0]
-        return str((value.get("object") or {}).get("sha") or value.get("sha") or "")
+        target = value.get("object") or value
+        for _ in range(10):
+            sha, kind = str(target.get("sha") or ""), target.get("type")
+            require(re.fullmatch(r"[0-9a-f]{40}", sha) is not None, "invalid Gitea tag target")
+            if kind in (None, "commit"):
+                return sha
+            require(kind == "tag", "Gitea tag does not resolve to a commit")
+            annotated = self.json(self.repo_path(repository, "/git/tags/" + sha))
+            target = annotated.get("object") or {}
+        raise DeployError("Gitea annotated tag chain exceeds limit")
 
     def merged_pr_head_sha(self, repository: str, merge_sha: str, base: str) -> str:
         prs = self.json(self.repo_path(repository, f"/pulls?state=closed&base={urllib.parse.quote(base, safe='')}&limit=100"))
@@ -97,7 +123,7 @@ class Client:
         path = self.repo_path(repository, "/releases/tags/" + urllib.parse.quote(tag, safe=""))
         try:
             release = self.json(path)
-        except DeployError:
+        except GiteaNotFound:
             payload = json.dumps({"tag_name": tag, "name": title, "body": notes, "draft": True, "prerelease": False}).encode()
             release = json.loads(self._request("POST", self.repo_path(repository, "/releases"), body=payload, content_type="application/json"))
         require(type(release.get("id")) is int and release["id"] > 0, "invalid Gitea release identity")
@@ -112,6 +138,24 @@ class Client:
         body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"{filename}\"\r\n"
                 "Content-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
         return json.loads(self._request("POST", self.repo_path(repository, f"/releases/{release_id}/assets?name={filename}"), body=body, content_type=f"multipart/form-data; boundary={boundary}"))
+
+    def replace_managed_assets(self, repository: str, release: dict, assets: dict[str, bytes]) -> None:
+        require(set(assets) <= MANAGED_RELEASE_ASSETS and {"reference.json", "release.json", "SHA256SUMS"} <= set(assets),
+                "invalid managed Gitea release assets")
+        release_id = release.get("id")
+        require(type(release_id) is int and release_id > 0 and release.get("draft") is True, "managed assets require a draft Gitea release")
+        existing = release.get("assets", [])
+        require(isinstance(existing, list), "invalid Gitea release assets")
+        for asset in existing:
+            if asset.get("name") in MANAGED_RELEASE_ASSETS:
+                asset_id = asset.get("id")
+                require(type(asset_id) is int and asset_id > 0, "invalid Gitea release asset identity")
+                self._request("DELETE", self.repo_path(repository, f"/releases/{release_id}/assets/{asset_id}"))
+        for name, content in assets.items():
+            self.upload_release_asset(repository, release_id, name, content)
+        refreshed = self.release(repository, release.get("tag_name", ""))
+        names = [asset.get("name") for asset in refreshed.get("assets", [])]
+        require(all(names.count(name) == 1 for name in assets), "managed Gitea release assets are missing or ambiguous")
 
     def publish_release(self, repository: str, release_id: int) -> dict:
         payload = json.dumps({"draft": False}).encode()

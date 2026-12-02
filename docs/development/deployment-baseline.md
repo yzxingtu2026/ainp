@@ -12,7 +12,7 @@
 | --- | --- |
 | upstream | scripts/deployment、发布与发布说明入口、必要 Python 测试、MuPDF 脚本、示例、规则、文档受哈希管理 |
 | project | deploy/linux/project.json、build.json 由下游拥有；工具不创建、不覆盖、不删除 |
-| integration | 独立命名的原生/发布/预检/部署基线工作流逐文件接入；既有文件需明确确认归属，接入后受三方比较保护 |
+| integration | 独立命名的原生/发布/预检工作流逐文件接入；既有文件需明确确认归属，接入后受三方比较保护。下游是否安装部署基线校验工作流由自身 CI 策略决定 |
 
 不会覆盖整个 `.github/workflows`、`.gitignore`、`.agents/rules/main.md` 或业务目录。`.agents/rules/binary-deployment.md` 与 `.agents/rules/release-versioning.md` 由 manifest 锁定；gitignore 与 `.agents/rules/main.md` 登记按 `deploy/baseline/templates` 手工合并，verify 检查必需集成。已废弃的 `.agents/adapters/rules.json` 不属于部署基线契约。现有 integration 文件如有业务步骤，先将业务步骤抽到独立工作流，再审查是否采用上游文件；不能用强制覆盖绕过差异。
 
@@ -24,7 +24,7 @@ AINP 使用 `deploy/linux/project.json`，保持 `main`、原 required checks �
 
 - repository 必须是自身仓库；发布预检、工作流与按版本部署都核对实际 remote/Actions repository。
 - `tag_strategy=application` 只创建应用根 Tag，绝不推送 platform 配对 Tag。Go 依赖仍固定消费 AINP 的 platform 版本。
-- `required_checks` 指向自己 PR 的门禁名称；发布追溯自身默认分支合并 PR 的精确 head，不能借用 AINP CI。
+- `required_checks` 指向自己 PR 的门禁名称；显式空列表表示项目不使用自动 PR checks。两种配置都必须追溯自身默认分支合并 PR 的精确 head，不能借用 AINP CI；空列表不查询 commit status。
 - `go_dir=backend`，单 Web 使用 `frontend_dir=admin`；多 Web 从 `deploy/baseline/examples/build-web-apps.json` 建立配置，`web_apps` 存在时可省略 `frontend_dir`，每项 source/mount/command/env/health 校验见 [多 Web 应用发布](binary-deployment.md#多-web-应用发布issue-374--376)。三个 commands 指向业务 composition；Host 默认不装配 Demo，禁止用官方演示入口代替业务入口。
 - `build.json` 同时声明受约束的 `node_version`、`pnpm_version`、`admin_application`、`admin_modules` 和 `go_private`。`admin_application`/`admin_modules` 由原生打包脚本强制注入 Vite，不能依赖 runner 环境中的未声明变量；`go_private` 只声明模块匹配模式，不包含凭据。
 - `cjk_test_package=github.com/yzxingtu2026/ainp/platform/contracts/pdfcjk` 在项目固定的 Go 依赖中执行三个公开 PDF 测试。使用完整 MuPDF 1.28.2 与 `extlib,static`，三项必须实际 PASS，不接受 skip 或 `[no tests to run]`。该包仅使用公开解析 API，不复制 internal 实现。
@@ -61,7 +61,7 @@ plan 默认模式，只读取来源与目标；不修改下游文件、锁定记
 
 ## 后续升级、冲突与恢复
 
-升级同时更新期望 platform 版本、Go/Admin 与部署文件，重新对固定新 Tag/commit plan/apply/verify。工具以旧 lock 为祖先进行三方比较：新增文件不接管未托管路径；修改文件要求本地匹配旧版；删除仅限旧版托管且本地未改动文件；项目拥有文件始终保留。旧 lock 中同版本来源发生变化时拒绝执行。依赖闭包（`REQUIRED`）绑定生成它的工具版本，只在解析出的来源 manifest 与 verify 收敛的目标 manifest 上强制，不用当前版本的闭包回卡历史 lock；因此后续版本新增的必需文件不会阻断从旧 lock 升级，升级会把它们作为新增文件写入。
+升级同时更新期望 platform 版本、Go/Admin 与部署文件，重新对固定新 Tag/commit plan/apply/verify。工具以旧 lock 为祖先进行三方比较：新增文件不接管未托管路径；修改文件要求本地匹配旧版；删除仅限旧版托管且本地未改动文件；旧版受管文件已由下游删除且新 manifest 同样移除时直接收敛 lock，不再误报漂移；项目拥有文件始终保留。旧 lock 中同版本来源发生变化时拒绝执行。依赖闭包（`REQUIRED`）绑定生成它的工具版本，只在解析出的来源 manifest 与 verify 收敛的目标 manifest 上强制，不用当前版本的闭包回卡历史 lock；因此后续版本新增的必需文件不会阻断从旧 lock 升级，升级会把它们作为新增文件写入。
 
 从仍锁定 `.agent/rules/binary-deployment.md` 与 `.agent/rules/release-versioning.md` 的历史版本升级时，先确保工作树与旧 lock 的字节和模式完全一致，再使用包含 `.agents` 契约的正式 Published Release 执行 plan。计划必须明确删除两个旧的 manifest-managed 路径并新增对应的 `.agents/rules/` 路径；apply 后的新 lock 只记录 `.agents` 目标。不得伪造 lock、修改旧文件或用强制覆盖绕过 local drift。
 
@@ -79,7 +79,7 @@ recover 先检查全部文件仍处于旧/期望新状态，再恢复旧文件�
 
 ## CI 与验证边界
 
-部署基线工作流执行 `python3 scripts/deployment/baseline.py verify`：检查实际运行文件的原始字节与可执行位、部署依赖、项目仓库/配置、期望 platform 与 Go/Admin 来源、工作流和 Agent/gitignore 集成。Agent 集成要求 `.agents/rules/main.md` 引用 `binary-deployment`，并由 lock 校验两个受管规则；不存在 `.agents/adapters/` 时仍应通过。将 `deployment-baseline` 加入下游 required checks；保留自身 Go/Admin/业务测试与 Ubuntu 22.04 native-build 门禁。
+`python3 scripts/deployment/baseline.py verify` 检查实际运行文件的原始字节与可执行位、部署依赖、项目仓库/配置、期望 platform 与 Go/Admin 来源、受管工作流和 Agent/gitignore 集成。Agent 集成要求 `.agents/rules/main.md` 引用 `binary-deployment`，并由 lock 校验两个受管规则；不存在 `.agents/adapters/` 时仍应通过。下游可按自身 CI 策略在已有工作流中调用 verify、安装可选示例工作流，或仅本地执行；部署基线不托管、也不硬编码要求 `.github/workflows/deployment-baseline.yml`。自身 Go/Admin/业务测试与 Ubuntu 22.04 native-build 门禁按项目策略保留。
 
 上游 Python 测试覆盖两个版本新增/修改/删除、幂等、未托管冲突、字节/模式漂移、来源失败、恶意路径、私有配置保护和失败恢复。独立 Linux fixture 使用 backend/admin、自己的仓库标识、应用单 Tag 和三个业务 composition 入口，执行真实 PDF/CJK 与 API/Worker/migrate/Web 构建。PR fixture 可以显式连接当前源码以验证尚未发布的新能力；这不是正式来源接入，正式 plan/apply 仍只接受已发布版本。
 

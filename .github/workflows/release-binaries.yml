@@ -67,7 +67,9 @@ jobs:
           for release_tag in project.tags(PROJECT, tag):
               assert subprocess.check_output(["git", "rev-list", "-n", "1", release_tag], text=True).strip() == sha
           ci_sha = merged_pull_request_head_sha(sha)
-          if forge.get("type") == "gitea":
+          if not REQUIRED_CHECKS:
+              pass
+          elif forge.get("type") == "gitea":
               from scripts.deployment.gitea import Client
               assert REQUIRED_CHECKS <= Client(forge["server"]).successful_checks(os.environ["GITHUB_REPOSITORY"], ci_sha, REQUIRED_CHECKS), "required CI checks did not pass"
           else:
@@ -79,12 +81,12 @@ jobs:
             published="$(python3 - <<'PY'
           import os
           from scripts.deployment import project
-          from scripts.deployment.gitea import Client
+          from scripts.deployment.gitea import Client, GiteaNotFound
           cfg = project.load()
           try:
               release = Client(cfg["forge"]["server"]).release(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"])
               print("true" if release.get("draft") is False else "false")
-          except Exception:
+          except GiteaNotFound:
               print("false")
           PY
             )"
@@ -240,10 +242,12 @@ jobs:
           client = Client(cfg["forge"]["server"])
           repository, tag = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"]
           release = client.ensure_draft_release(repository, tag, tag, Path("release-notes.md").read_text())
+          assets = {}
           for name in ("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json"):
               path = Path("dist-release") / name
               if path.is_file():
-                  client.upload_release_asset(repository, release["id"], name, path.read_bytes())
+                  assets[name] = path.read_bytes()
+          client.replace_managed_assets(repository, release, assets)
           client.publish_release(repository, release["id"])
           PY
           else

@@ -47,6 +47,21 @@ class ReleaseReferenceTest(unittest.TestCase):
     def test_resolves_published_asset_by_id_and_checks_tag_commit(self):
         self.assertEqual(self.resolve(), self.reference)
 
+    def test_gitea_uses_attachment_download_url_and_peeled_tag(self):
+        raw = json.dumps(self.reference).encode()
+        asset = dict(name="reference.json", id=123, size=len(raw),
+                     browser_download_url="https://gitea.example/owner/repo/releases/download/v1.2.3/reference.json")
+        release = dict(id=7, tag_name="v1.2.3", draft=False, prerelease=False,
+                       published_at="now", assets=[asset])
+        client = mock.Mock()
+        client.release.return_value = release
+        client.asset.return_value = raw
+        client.tag_commit.return_value = self.reference["commit"]
+        with mock.patch.object(rr, "GiteaClient", return_value=client):
+            self.assertEqual(rr.resolve(self.repo, "v1.2.3", self.project,
+                                        {"type": "gitea", "server": "https://gitea.example"}), self.reference)
+        client.asset.assert_called_once_with(asset)
+
     def test_asset_digest_optional_for_older_github_assets(self):
         self.assertEqual(self.resolve(change_release=lambda r: r["assets"][0].pop("digest")), self.reference)
 
