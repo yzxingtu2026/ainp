@@ -98,8 +98,9 @@ Local Provider 返回本服务流式 URL；未来 S3/OSS 可换预签名 URL，�
 ## 业务绑定与访问策略
 
 - HTTP 入口复用 `AttachmentService.BindResource` / `UnbindResource`；业务模块只依赖 `attachment.ResourceLinker` + 强类型 `ResourceLinkRequest`。
-- 下游业务级联删除使用 `app.App.PlatformResources.AttachmentLinks.UnbindResources`，并传入业务现有的 `*gorm.DB` 事务与完整 `[]attachment.ResourceLinkRequest`。该契约可精确清理 ready、pending、failed 附件的 link，但仍逐项校验可信 tenant、已注册 `AccessPolicy`、resource type/id/field；不得用附件 ID 扩大为全 link 删除。
-- 批量清理拒绝空批次和重复四元组；不存在的 link 作为幂等成功计入 `Missing`，实际删除计入 `Deleted`。同一附件的并发清理由租户行锁串行化，后到请求观察到 `Missing`。调用方必须从事务回调返回清理错误，确保业务行与整批 link 一起提交或回滚。
+- 下游业务级联删除使用 `app.App.PlatformResources.AttachmentLinks.UnbindByResourceScopes`，并传入业务现有的 `*gorm.DB` 事务与 `[]attachment.ResourceLinkCleanupScope`。边界为可信 tenant + resource type/id + 可选 fields；fields 为空表示该资源全部字段。契约不接受 attachment ID，只删除 scope 内 links，不会误删同一附件的其他资源绑定。
+- cleanup 是 link-first：不读取或锁定附件行，可清理 ready、pending、failed、deleting、软删除附件及附件行缺失后的 orphan link。每种 resource type 必须显式注册独立 `CleanupPolicy`，由 policy 基于事务内业务资源和 AuthContext 校验 cleanup 权限；不得复用普通 `AccessPolicy` 或 uploader-only 语义。
+- 批量清理拒绝空批次、重复 scope 和重复 field；零匹配 scope 作为幂等成功计入 `Missing`，`Deleted` 为实际删除 link 行数。匹配 link 使用稳定顺序行锁串行化并发删除。调用方必须从事务回调返回清理错误，确保业务行与整批 link 一起提交或回滚。
 - 业务创建/更新/删除资源时必须把当前 GORM 事务传给 `ResourceLinker`，使资源事实与 `attachment_links` 原子提交；禁止业务直写链接表。
 - `ResourceLinker` 会重新校验 AuthContext、附件 tenant/ready 状态与 AccessPolicy；策略可通过受控事务上下文读取尚未提交的资源行。
 - `resource_type` 必须代码注册 `attachment.AccessPolicy`；**未注册默认拒绝**，禁止仅凭同租户访问任意附件。

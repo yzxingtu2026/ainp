@@ -41,13 +41,30 @@ type ResourceLinkCleanupResult struct {
 	Missing int `json:"missing"`
 }
 
-// ResourceLinkCleaner removes only the exact resource links supplied by the caller.
-// The transaction is mandatory. Duplicate requests are rejected before mutation;
-// missing links are idempotent and reported in Missing. Implementations serialize
-// concurrent cleanup for the same attachment, so a later caller observes Missing.
+type ResourceLinkCleanupScope struct {
+	ResourceType string   `json:"resource_type"`
+	ResourceID   string   `json:"resource_id"`
+	Fields       []string `json:"fields,omitempty"`
+}
+
+func (s ResourceLinkCleanupScope) Validate() error {
+	if s.ResourceType == "" || s.ResourceID == "" {
+		return fmt.Errorf("resource_type and resource_id are required")
+	}
+	for _, field := range s.Fields {
+		if field == "" {
+			return fmt.Errorf("cleanup fields must not be empty")
+		}
+	}
+	return nil
+}
+
+// ResourceLinkCleaner removes every link in the supplied business-resource scopes.
+// The transaction is mandatory. Fields empty means all fields for that resource.
+// Missing counts scopes which matched no links; Deleted counts removed link rows.
 // Callers must return any error from their transaction callback to roll back the batch.
 type ResourceLinkCleaner interface {
-	UnbindResources(context.Context, *gorm.DB, []ResourceLinkRequest) (ResourceLinkCleanupResult, error)
+	UnbindByResourceScopes(context.Context, *gorm.DB, []ResourceLinkCleanupScope) (ResourceLinkCleanupResult, error)
 }
 
 type resourceTransactionKey struct{}
@@ -56,12 +73,13 @@ type resourceLinkOperationKey struct{}
 type ResourceLinkOperation string
 
 const (
-	ResourceLinkBind   ResourceLinkOperation = "bind"
-	ResourceLinkUnbind ResourceLinkOperation = "unbind"
+	ResourceLinkBind    ResourceLinkOperation = "bind"
+	ResourceLinkUnbind  ResourceLinkOperation = "unbind"
+	ResourceLinkCleanup ResourceLinkOperation = "cleanup"
 )
 
-// WithResourceTransaction lets an AccessPolicy observe business rows written in the
-// same transaction. Only ResourceLinker implementations should attach this value.
+// WithResourceTransaction lets a resource policy observe business rows written in
+// the same transaction. Only ResourceLinker/Cleaner implementations should attach it.
 func WithResourceTransaction(ctx context.Context, tx *gorm.DB) context.Context {
 	if tx == nil {
 		return ctx

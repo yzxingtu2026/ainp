@@ -63,6 +63,10 @@ func TestAttachmentThumbSkippedAndVariantGate(t *testing.T) {
 
 	application := app.New(&config.Config{}, testDB, nil, nil)
 	attachStorage(t, application)
+	application.Jobs, err = job.NewRuntime(testDB, job.RuntimeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := system.Register(application); err != nil {
 		t.Fatal(err)
 	}

@@ -321,7 +321,7 @@ type fakeAttachmentResources struct{}
 
 type fakeAttachmentLinkCleaner struct{}
 
-func (fakeAttachmentLinkCleaner) UnbindResources(context.Context, *gorm.DB, []attachment.ResourceLinkRequest) (attachment.ResourceLinkCleanupResult, error) {
+func (fakeAttachmentLinkCleaner) UnbindByResourceScopes(context.Context, *gorm.DB, []attachment.ResourceLinkCleanupScope) (attachment.ResourceLinkCleanupResult, error) {
 	return attachment.ResourceLinkCleanupResult{}, nil
 }
 

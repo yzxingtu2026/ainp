@@ -46,7 +46,7 @@ type Module struct{}
 func (Module) ID() string { return "orders" }
 func (Module) Register(a *app.App) error {
     var cleaner attachment.ResourceLinkCleaner = a.PlatformResources.AttachmentLinks
-    _, _ = cleaner.UnbindResources(context.Background(), (*gorm.DB)(nil), []attachment.ResourceLinkRequest{{AttachmentID:"a", ResourceType:"orders.order", ResourceID:"o"}})
+    _, _ = cleaner.UnbindByResourceScopes(context.Background(), (*gorm.DB)(nil), []attachment.ResourceLinkCleanupScope{{ResourceType:"orders.order", ResourceID:"o"}})
     _, _ = a.Jobs.Enqueuer.Enqueue(context.Background(), job.EnqueueInput{Type: system.TypeGenerateThumb, Payload: system.GenerateThumbPayload{AttachmentID:"a", ContentType:"image/png"}})
     return nil
 }
