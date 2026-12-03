@@ -21,6 +21,7 @@ PR_REFERENCE = re.compile(r"(?i)(?:#|PR\s*#?|Issue\s*#?)(\d+)\b")
 FORBIDDEN_MODEL_METADATA = re.compile(r"(?i)https?://|ghcr\.io/|sha256:|\bv\d+\.\d+\.\d+\b")
 MAX_COMMITS = 100
 MAX_FACT_CHARS = 60_000
+RELEASE_NOTES_STYLES = ("commit-record", "sections")
 
 
 def run(*args: str) -> str:
@@ -145,9 +146,17 @@ def fallback_notes(facts: dict[str, Any]) -> dict[str, Any]:
     return {"summary": "本版本发布说明由确定性提交事实生成。", "features": [], "improvements": items, "fixes": [], "breaking_changes": [], "upgrade_notes": []}
 
 
-def render(notes: dict[str, Any], tag: str, commit: str, build_time: str, repository: str, previous: str, digests: list[str]) -> str:
+def render(notes: dict[str, Any], tag: str, commit: str, build_time: str, repository: str, previous: str, digests: list[str], *, style: str = "sections", commits: list[dict[str, Any]] | None = None) -> str:
     server = os.getenv("AINP_FORGE_SERVER", "https://github.com").rstrip("/")
     compare = f"{server}/{repository}/compare/{previous}...{tag}" if previous else f"{server}/{repository}/commit/{commit}"
+    if style == "commit-record":
+        items = [f"- {item['title']} ({item['sha'][:12]})" for item in commits or []]
+        lines = [f"# {tag}", "", "## 提交记录", ""] + (items or ["- 无提交记录。"])
+        lines.extend(["", "## 发布产物", ""] + [f"- `{item}`" for item in digests])
+        lines.extend(["", "## 构建信息", "", f"- Commit: `{commit}`", f"- Build time: `{build_time}`", f"- Compare: {compare}", ""])
+        return "\n".join(lines)
+    if style != "sections":
+        raise ValueError(f"unsupported release notes style: {style}")
     sections = [("功能", "features"), ("改进", "improvements"), ("修复", "fixes"), ("破坏性变化", "breaking_changes"), ("升级说明", "upgrade_notes")]
     lines = [f"# {tag}", "", "## 版本概览", "", notes["summary"] or "无额外摘要。"]
     for title, field in sections:
@@ -164,6 +173,7 @@ def main() -> int:
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--build-time", required=True)
+    parser.add_argument("--style", choices=RELEASE_NOTES_STYLES, default=os.getenv("RELEASE_NOTES_STYLE") or "commit-record")
     sources = parser.add_mutually_exclusive_group(required=True)
     sources.add_argument("--digests-dir", type=Path, help="legacy image metadata")
     sources.add_argument("--artifact-reference", type=Path)
@@ -171,13 +181,15 @@ def main() -> int:
     parser.add_argument("--summary-output", type=Path, required=True)
     args = parser.parse_args()
     facts, previous = collect_facts(args.repository, args.tag)
-    prompt = Path(".github/prompts/release-notes.zh-CN.md").read_text()
-    schema = json.loads(Path(".github/prompts/release-notes.schema.json").read_text())
-    mode, reason = "ai", ""
-    try:
-        notes = model_notes(facts, prompt, schema)
-    except ValueError as error:
-        mode, reason, notes = "fallback", str(error), fallback_notes(facts)
+    mode, reason, notes = "commit-record", "", None
+    if args.style == "sections":
+        prompt = Path(".github/prompts/release-notes.zh-CN.md").read_text()
+        schema = json.loads(Path(".github/prompts/release-notes.schema.json").read_text())
+        mode = "ai"
+        try:
+            notes = model_notes(facts, prompt, schema)
+        except ValueError as error:
+            mode, reason, notes = "fallback", str(error), fallback_notes(facts)
     if args.artifact_reference:
         ref = json.loads(args.artifact_reference.read_text())
         if ref["version"] != args.tag or ref["commit"] != args.commit:
@@ -185,8 +197,8 @@ def main() -> int:
         digests = [f"{ref['project']} / {ref['platform']}", f"SHA256: {ref['sha256']}", "Private OSS; reference.json is the immutable deployment input. Production is not auto-deployed."]
     else:
         digests = [path.read_text().strip().split(" ", 1)[-1] for path in sorted(args.digests_dir.glob("*.digest"))]
-    args.output.write_text(render(notes, args.tag, args.commit, args.build_time, args.repository, previous, digests))
-    args.summary_output.write_text(f"release_notes_mode={mode}\nreason={reason[:500]}\ncommits={len(facts['commits'])}\nprs={len(facts['pull_requests'])}\n")
+    args.output.write_text(render(notes or {}, args.tag, args.commit, args.build_time, args.repository, previous, digests, style=args.style, commits=facts["commits"]))
+    args.summary_output.write_text(f"release_notes_style={args.style}\nrelease_notes_mode={mode}\nreason={reason[:500]}\ncommits={len(facts['commits'])}\nprs={len(facts['pull_requests'])}\n")
     return 0
 
 
