@@ -28,7 +28,7 @@ Go 构建通过 `-ldflags -X` 注入 `framework/buildinfo` 的私有变量；`ai
 
 发布顺序：同提交 CI 验证 → 原生构建（同一 commit 时间生成 build_time）→ 私有 OSS 包及 SHA256 核验上传 → reference.json 完成标记 → GitHub Draft → Published。已 Published 的版本重跑不修改，部分上传重试只允许相同字节，不能移动 Tag、覆盖正式对象或用 latest 部署。
 
-GitHub Release 只附元数据，不公开应用包或环境秘密。中文发布说明基于受限 commit/PR 事实，模型不可编辑发布元数据；异常降级不阻塞发布。
+GitHub Release 只附元数据，不公开应用包或环境秘密。中文发布说明默认使用 `commit-record` 版式，按 first-parent 顺序列出上一个正式 SemVer Tag 至本次 Tag 的最多 100 条主干提交，并保留发布产物、构建信息和 Compare 链接，不调用模型。需要原六段分类版式的下游可将 release Environment Variable `RELEASE_NOTES_STYLE` 显式设为 `sections`；该版式继续使用受限 commit/PR 事实和可选模型，模型不可编辑发布元数据，异常时降级且不阻塞发布。
 
 `scripts/release.py` 仍从干净、同步 main 推送配对 Tag，但会先将 `main` 合并提交追溯到唯一的已合并 PR；`required_checks` 非空时检查该 PR head 的必需 CI，显式为空时不查询 commit status。两种模式都同时检查 OSS 发布配置而非 DEMO_URL。生产更新/回滚是管理员单独显式动作，与创建 Release 解耦。
 

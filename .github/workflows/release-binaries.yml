@@ -226,6 +226,7 @@ jobs:
           RELEASE_NOTES_API_KEY: ${{ secrets.RELEASE_NOTES_API_KEY }}
           RELEASE_NOTES_BASE_URL: ${{ vars.RELEASE_NOTES_BASE_URL }}
           RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL }}
+          RELEASE_NOTES_STYLE: ${{ vars.RELEASE_NOTES_STYLE }}
         run: |
           build_time="$(python3 -c 'import json; print(json.load(open("dist-release/reference.json"))["build_time"])')"
           python3 scripts/generate_release_notes.py --repository "$GITHUB_REPOSITORY" \
