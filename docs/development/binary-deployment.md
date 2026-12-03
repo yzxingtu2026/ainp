@@ -16,7 +16,7 @@ PR CI → Linux/CJK 门禁（不在合入 main 后重复运行）
 
 - 三个可执行文件：`api`、`worker`、`migrate`。通用 Worker 与 AI Worker 共用同一个 `worker`，队列/并发不同。Web 是静态文件，没有 Node 常驻进程。
 - 初始支持 Ubuntu **22.04 / amd64**、PostgreSQL **17 + pgvector**、兼容 Asynq 的 Redis（需认证与 Lua）。不是任意 Linux 通用包。
-- MuPDF 1.28.2 必须保留完整 CJK 字库，复用已校验源码构建脚本；使用 `extlib,static`，不等于所有 glibc 依赖都静态链接。原生包仍可能较大，不能用格式转换承诺体积降到某个数值。
+- MuPDF 1.28.2 必须保留完整 CJK 字库，复用已校验源码构建脚本；使用 `extlib,static`，不等于所有 glibc 依赖都静态链接。原生包仍可能较大，不能用格式转换承诺体积降到某个数值。源码下载默认先访问 mupdf.com，传输失败后改用 ArtifexSoftware 官方 GitHub Release；`MUPDF_URL` 和 `MUPDF_FALLBACK_URL` 可分别覆盖主、备用源，显式设置 `MUPDF_FALLBACK_URL=` 可禁用降级。两条路径均使用同一固定 SHA256 校验，校验失败不得继续构建；连接和总超时可通过 `MUPDF_CONNECT_TIMEOUT`、`MUPDF_MAX_TIME` 调整。
 - 发布只传包，不自动更新生产。管理员显式执行 `--apply` 才会创建付费资源或改生产；默认仅打印计划；`--version` 会只读查询 GitHub，不调用阿里云 API，`--release` 计划完全离线。
 - 基础设施容器可以保留：**不构建应用镜像不代表必须去掉 PostgreSQL/Redis 容器**。
 - 本版不创建数据库、Redis、VPC、安全组、RAM/OIDC、OSS、域名记录或签发证书。这些是可复用的公司基础设施/启动模板前置条件，不在每次应用发布中重新创建。

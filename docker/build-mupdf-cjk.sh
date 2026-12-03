@@ -8,6 +8,9 @@ PREFIX="${1:-/usr/local}"
 MUPDF_VERSION="${MUPDF_VERSION:-1.28.2}"
 MUPDF_SHA256="${MUPDF_SHA256:-44075a84e329db55b9bef5f342a70fd26d69e48ad1d33cb89d9664581c641156}"
 MUPDF_URL="${MUPDF_URL:-https://mupdf.com/downloads/archive/mupdf-${MUPDF_VERSION}-source.tar.gz}"
+MUPDF_FALLBACK_URL="${MUPDF_FALLBACK_URL-https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/${MUPDF_VERSION}/mupdf-${MUPDF_VERSION}-source.tar.gz}"
+MUPDF_CONNECT_TIMEOUT="${MUPDF_CONNECT_TIMEOUT:-15}"
+MUPDF_MAX_TIME="${MUPDF_MAX_TIME:-300}"
 JOBS="${MUPDF_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
 
 workdir="${TMPDIR:-/tmp}/ainp-mupdf-$$"
@@ -15,8 +18,28 @@ mkdir -p "$workdir"
 trap 'rm -rf "$workdir"' EXIT
 
 archive="$workdir/mupdf-source.tar.gz"
-echo "downloading MuPDF ${MUPDF_VERSION}"
-curl -fsSL "$MUPDF_URL" -o "$archive"
+download() {
+	url="$1"
+	curl -fsSL \
+		--connect-timeout "$MUPDF_CONNECT_TIMEOUT" \
+		--max-time "$MUPDF_MAX_TIME" \
+		"$url" -o "$archive"
+}
+
+echo "downloading MuPDF ${MUPDF_VERSION} from primary source"
+if ! download "$MUPDF_URL"; then
+	rm -f "$archive"
+	if [ -z "$MUPDF_FALLBACK_URL" ]; then
+		echo "MuPDF primary download failed and fallback is disabled" >&2
+		exit 1
+	fi
+	echo "MuPDF primary download failed; trying fallback source" >&2
+	if ! download "$MUPDF_FALLBACK_URL"; then
+		rm -f "$archive"
+		echo "MuPDF download failed from both primary and fallback sources" >&2
+		exit 1
+	fi
+fi
 actual="$(sha256sum "$archive" | awk '{print $1}')"
 if [ "$actual" != "$MUPDF_SHA256" ]; then
 	echo "MuPDF checksum mismatch: got $actual want $MUPDF_SHA256" >&2

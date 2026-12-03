@@ -2,8 +2,10 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -15,6 +17,114 @@ import baseline as b
 from common import DeployError
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class MuPDFDownloadTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.log = self.root / "curl.log"
+        self.prefix = self.root / "prefix"
+        self._command("curl", r'''#!/bin/sh
+url=""
+output=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -o) output="$2"; shift 2 ;;
+        http*) url="$1"; shift ;;
+        *) shift ;;
+    esac
+done
+printf '%s\n' "$url" >>"$CURL_LOG"
+case "$url" in
+    *primary.invalid*) [ "${FAIL_PRIMARY:-0}" = 1 ] && exit 22 ;;
+    *fallback.invalid*) [ "${FAIL_FALLBACK:-0}" = 1 ] && exit 22 ;;
+esac
+printf archive >"$output"
+''')
+        self._command("sha256sum", '''#!/bin/sh
+printf '%s  %s\n' "${TEST_SHA256}" "$1"
+''')
+        self._command("tar", '''#!/bin/sh
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = -C ]; then mkdir -p "$2/mupdf-${MUPDF_VERSION}-source"; exit 0; fi
+    shift
+done
+exit 2
+''')
+        self._command("make", '''#!/bin/sh
+prefix=""
+install=0
+for arg in "$@"; do
+    case "$arg" in prefix=*) prefix="${arg#prefix=}" ;; install) install=1 ;; esac
+done
+if [ "$install" = 1 ]; then
+    mkdir -p "$prefix/include/mupdf/fitz" "$prefix/lib"
+    printf '#define FZ_VERSION "%s"\n' "$MUPDF_VERSION" >"$prefix/include/mupdf/fitz/version.h"
+    : >"$prefix/lib/libmupdf.a"
+    : >"$prefix/lib/libmupdf-third.a"
+fi
+''')
+
+    def _command(self, name, body):
+        path = self.bin / name
+        path.write_text(body)
+        path.chmod(0o755)
+
+    def run_script(self, **values):
+        env = os.environ.copy()
+        env.update({
+            "PATH": str(self.bin) + os.pathsep + env["PATH"],
+            "TMPDIR": str(self.root),
+            "CURL_LOG": str(self.log),
+            "TEST_SHA256": "test-digest",
+            "MUPDF_SHA256": "test-digest",
+            "MUPDF_VERSION": "1.28.2",
+            "MUPDF_URL": "https://primary.invalid/mupdf.tar.gz",
+            "MUPDF_FALLBACK_URL": "https://fallback.invalid/mupdf.tar.gz",
+        })
+        env.update(values)
+        return subprocess.run(
+            ["sh", str(ROOT / "docker/build-mupdf-cjk.sh"), str(self.prefix)],
+            env=env, text=True, capture_output=True,
+        )
+
+    def urls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def test_primary_source_success_does_not_use_fallback(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.urls(), ["https://primary.invalid/mupdf.tar.gz"])
+
+    def test_primary_failure_uses_fallback(self):
+        result = self.run_script(FAIL_PRIMARY="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.urls(), [
+            "https://primary.invalid/mupdf.tar.gz",
+            "https://fallback.invalid/mupdf.tar.gz",
+        ])
+        self.assertIn("trying fallback source", result.stderr)
+
+    def test_both_sources_failure_is_clear_and_nonzero(self):
+        result = self.run_script(FAIL_PRIMARY="1", FAIL_FALLBACK="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("failed from both primary and fallback", result.stderr)
+
+    def test_empty_fallback_disables_retry(self):
+        result = self.run_script(FAIL_PRIMARY="1", MUPDF_FALLBACK_URL="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.urls(), ["https://primary.invalid/mupdf.tar.gz"])
+        self.assertIn("fallback is disabled", result.stderr)
+
+    def test_checksum_failure_does_not_bypass_integrity_with_fallback(self):
+        result = self.run_script(TEST_SHA256="wrong-digest")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.urls(), ["https://primary.invalid/mupdf.tar.gz"])
+        self.assertIn("checksum mismatch", result.stderr)
 
 
 class BaselineTest(unittest.TestCase):
