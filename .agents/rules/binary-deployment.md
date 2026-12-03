@@ -1,6 +1,7 @@
 # 原生二进制部署
 
 - 正式 Linux 应用产物是同版本 API/Worker/migrate 二进制 + 静态 Web，不新增 ACR/GHCR 构建或自建运维面板；Docker/Compose 仅保留存量兼容。
+- MuPDF 源码下载保留 mupdf.com 主源与官方 GitHub Release 备用源；允许分别覆盖或置空备用源，但所有来源必须通过同一固定 SHA256，禁止校验失败后降级放行。
 - 部署公共实现统一在 scripts/deployment，下游差异用 build/target/private 配置；不得各业务另抄发布脚本。
 - 云操作默认 plan，显式 apply；仅固定数字版本启动模板、RAM/STS/IMDSv2；新购仅按量，已有包年包月实例须 target 显式 opt-in 并通过到期/锁定检查；创建/下发前落盘幂等账本，超时未知不得盲重试。
 - 首次云发布前运行手动 OSS 预检（专用 `_checks/` 对象）；上传成功不等于覆盖保护成立，版本控制不能替代禁止覆盖。
