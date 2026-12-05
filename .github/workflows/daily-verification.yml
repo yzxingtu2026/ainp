@@ -1,0 +1,39 @@
+name: Daily Verification
+
+on:
+  schedule:
+    # 每日 07:00（服务器时区）低峰兜底：PR 门禁只留 backend/frontend，其余在此发现回归。
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  repository-gates:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Check patch whitespace
+        run: git diff --check
+      - name: Test release entrypoint and Web Nginx routes
+        run: python3 -m unittest scripts/test_release.py scripts/test_generate_release_notes.py scripts/test_web_nginx_routes.py scripts/test_deployment.py scripts/test_release_reference.py scripts/test_project.py scripts/test_runtime_assets.py scripts/test_deployment_baseline.py scripts/test_gitea.py
+
+  linux-build:
+    uses: ./.github/workflows/native-build.yml
+    secrets:
+      private-module-token: ${{ secrets.PRIVATE_MODULE_TOKEN }}
+    with:
+      version: v0.0.0-ci
+
+  downstream-linux-build:
+    uses: ./.github/workflows/downstream-native-fixture.yml
