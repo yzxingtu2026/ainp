@@ -169,6 +169,7 @@ func Register(a *app.App) error {
 		}
 	}
 	invocations := NewInvocationService(a.DB, svc, adapters, writer)
+	svc.SetEinoInvocationRecorder(invocations)
 	invocations.SetEmbeddingAdapters(embeddingAdapters)
 	invocations.SetAssetResolver(a.AIAssetResolver)
 	a.AIModelRuntime = invocations
