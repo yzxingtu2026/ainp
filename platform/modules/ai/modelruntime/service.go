@@ -12,6 +12,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	einomodel "github.com/yzxingtu2026/ainp/platform/framework/einoadapter/model"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -42,6 +44,12 @@ func NewService(db *gorm.DB, types *aimodel.ProviderTypeRegistry, credentials ai
 		panic(err)
 	}
 	return &Service{db: tenantdata.GuardedDB(db), types: types, credentials: credentials, adapters: map[string]aimodel.ModelDiscoveryProvider{aimodel.ProtocolOpenAI: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI), aimodel.ProtocolAnthropic: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolAnthropic), aimodel.ProtocolOpenAICompatible: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAICompatible)}}
+}
+
+// NewChatModel routes a tenant alias through the same provider, deployment,
+// capability and credential checks used by the existing model runtime.
+func (s *Service) NewChatModel(ctx context.Context, alias string, features ...aimodel.Feature) (einoadapter.ChatModel, error) {
+	return (einomodel.Factory{}).Resolve(ctx, s, alias, features...)
 }
 func tenant(ctx context.Context) (string, error) {
 	ac := auth.MustFromContext(ctx)
