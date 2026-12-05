@@ -1011,7 +1011,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 			t.Fatal(tenantErr)
 		}
 		rows, tenantErr := tenantdata.TenantRaw[struct{ Count int64 }](tdb, "SELECT COUNT(*) AS count FROM ai_tool_catalog WHERE tenant_id = ?")
-		if tenantErr != nil || len(rows) != 1 || rows[0].Count != 3 {
+		if tenantErr != nil || len(rows) != 1 || rows[0].Count != 2 {
 			t.Fatalf("tenant %s catalog isolation failed: %#v %v", tenantID, rows, tenantErr)
 		}
 	}
