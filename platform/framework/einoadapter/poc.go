@@ -87,7 +87,7 @@ type PoCTrace struct {
 type PoCMessage struct{ Role, Content string }
 
 // RunPoC executes one ADK turn with streaming, optional middleware and checkpointing.
-func RunPoC(ctx context.Context, m model.BaseChatModel, actionTool *PoCActionTool, store CheckPointStore, checkpointID string, messages []PoCMessage, useMiddleware bool) (PoCTrace, error) {
+func RunPoC(ctx context.Context, m model.BaseChatModel, actionTool tool.BaseTool, store CheckPointStore, checkpointID string, messages []PoCMessage, useMiddleware bool) (PoCTrace, error) {
 	var trace PoCTrace
 	if m == nil {
 		return trace, fmt.Errorf("model is required")
@@ -158,6 +158,53 @@ func RunPoC(ctx context.Context, m model.BaseChatModel, actionTool *PoCActionToo
 				trace.Chunks++
 			}
 			out.MessageStream.Close()
+		}
+	}
+	return trace, nil
+}
+
+// ResumePoC exercises an interrupted tool with the same agent configuration.
+// Production resume remains the responsibility of the Run lifecycle (#11).
+func ResumePoC(ctx context.Context, m model.BaseChatModel, actionTool tool.BaseTool, store CheckPointStore, checkpointID string) (PoCTrace, error) {
+	var trace PoCTrace
+	if m == nil || actionTool == nil || store == nil || checkpointID == "" {
+		return trace, fmt.Errorf("PoC resume configuration is incomplete")
+	}
+	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{Name: "issue6_poc", Instruction: "Answer briefly.", Model: m, ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: []tool.BaseTool{actionTool}}}, MaxIterations: 4})
+	if err != nil {
+		return trace, err
+	}
+	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: agent, EnableStreaming: true, CheckPointStore: store})
+	iter, err := runner.Resume(ctx, checkpointID)
+	if err != nil {
+		return trace, err
+	}
+	for event, ok := iter.Next(); ok; event, ok = iter.Next() {
+		if event.Err != nil {
+			return trace, event.Err
+		}
+		if event.Action != nil && event.Action.Interrupted != nil {
+			trace.Interrupted = true
+		}
+		if event.Output != nil && event.Output.MessageOutput != nil {
+			switch event.Output.MessageOutput.Role {
+			case schema.Tool:
+				trace.ToolEvents++
+			case schema.Assistant:
+				trace.AssistantEvents++
+			}
+			if stream := event.Output.MessageOutput.MessageStream; stream != nil {
+				for {
+					_, recvErr := stream.Recv()
+					if recvErr == io.EOF {
+						break
+					}
+					if recvErr != nil {
+						return trace, recvErr
+					}
+				}
+				stream.Close()
+			}
 		}
 	}
 	return trace, nil

@@ -1068,8 +1068,15 @@ func (s *ToolService) finishConfirmedInvocation(ctx context.Context, inv *ToolIn
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		expectedInvocationStatus := ToolInvocationRunning
-		if confirmationStatus == ToolConfirmationRejected {
+		if confirmationStatus == ToolConfirmationRejected || confirmationStatus == ToolConfirmationExpired {
 			expectedInvocationStatus = ToolInvocationWaitingConfirmation
+		}
+		resolved := tx.Model(&ToolConfirmation{}).Where("id=? AND status=?", confirmation.ID, confirmation.Status).Updates(confirmationUpdates)
+		if resolved.Error != nil {
+			return resolved.Error
+		}
+		if resolved.RowsAffected != 1 {
+			return confirmationDecisionConflict("")
 		}
 		finished := tx.Model(&ToolInvocation{}).Where("id=? AND status=?", inv.ID, expectedInvocationStatus).Updates(invocationUpdates)
 		if finished.Error != nil {
@@ -1082,13 +1089,6 @@ func (s *ToolService) finishConfirmedInvocation(ctx context.Context, inv *ToolIn
 			if err := recordWorkingSetUse(tx, inv, now); err != nil {
 				return err
 			}
-		}
-		resolved := tx.Model(&ToolConfirmation{}).Where("id=? AND status=?", confirmation.ID, confirmation.Status).Updates(confirmationUpdates)
-		if resolved.Error != nil {
-			return resolved.Error
-		}
-		if resolved.RowsAffected != 1 {
-			return confirmationDecisionConflict("")
 		}
 		if s.writer != nil {
 			_, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: toolInvocationFinishedEvent, AggregateType: "ai_tool_invocation", AggregateID: inv.ID, AggregateVersion: 1, Payload: payload})
