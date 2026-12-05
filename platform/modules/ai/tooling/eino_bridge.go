@@ -58,11 +58,10 @@ type einoActionGateway struct {
 }
 
 // EinoProgressiveProjection is refreshed from the persisted ToolScope after
-// tool.load and before the next model turn. Unloaded Actions never enter this
+// model-facing tool.search and before the next model turn. Unloaded Actions never enter this
 // projection, even when the catalog contains them.
 type EinoProgressiveProjection struct {
 	Search  *einoadapter.MetaTool
-	Load    *einoadapter.MetaTool
 	Actions []*einoadapter.ActionTool
 	Other   []aimodelruntime.ToolDefinition
 }
@@ -90,15 +89,11 @@ func NewEinoProgressiveProjection(ctx context.Context, service *ToolService, sco
 			return nil, fmt.Errorf("projected tool is missing from registry")
 		}
 		switch definition.ID {
-		case "meta:tool.search", "meta:tool.load":
+		case "meta:tool.search":
 			meta := &einoadapter.MetaTool{ID: definition.ID, ModelName: modelDefinition.Name,
 				Description: modelDefinition.Description, InputSchema: modelDefinition.Parameters,
 				Gateway: &einoMetaGateway{service: service, scopeID: scopeID}}
-			if definition.ID == "meta:tool.search" {
-				result.Search = meta
-			} else {
-				result.Load = meta
-			}
+			result.Search = meta
 		default:
 			if definition.Source != aitool.SourceAction {
 				result.Other = append(result.Other, modelDefinition) // Assembled by the #11 Agent runtime.
@@ -120,17 +115,8 @@ type einoMetaGateway struct {
 }
 
 func (g *einoMetaGateway) Search(ctx context.Context, input aitool.MetaSearchInput) (any, error) {
-	return g.service.Search(ctx, ToolSearchRequest{ScopeID: g.scopeID, Query: input.Query,
+	return g.service.ModelSearch(ctx, ToolSearchRequest{ScopeID: g.scopeID, Query: input.Query,
 		Capability: input.Capability, Source: input.Source, Limit: input.Limit})
-}
-
-func (g *einoMetaGateway) Load(ctx context.Context, input aitool.MetaLoadInput) (any, error) {
-	value, err := g.service.Load(ctx, ToolLoadRequest{ScopeID: g.scopeID, ToolIDs: input.ToolIDs})
-	if err != nil {
-		return nil, err
-	}
-	loaded := value.(ToolLoadResponse)
-	return ModelVisibleLoadResult(loaded), nil
 }
 
 func (g *einoActionGateway) Invoke(ctx context.Context, toolID, callID string, arguments json.RawMessage) (*aitool.Result, error) {

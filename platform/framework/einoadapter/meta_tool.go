@@ -12,11 +12,9 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 )
 
-// MetaToolGateway keeps discovery and activation inside the governed ToolScope.
-// A search result is only a candidate; Load is the sole activation path.
+// MetaToolGateway keeps model-facing discovery and activation in ToolScope.
 type MetaToolGateway interface {
 	Search(context.Context, aitool.MetaSearchInput) (any, error)
-	Load(context.Context, aitool.MetaLoadInput) (any, error)
 }
 
 // MetaTool exposes the existing discovery contract to Eino without copying its
@@ -32,7 +30,7 @@ type MetaTool struct {
 var _ tool.InvokableTool = (*MetaTool)(nil)
 
 func (t *MetaTool) Info(context.Context) (*schema.ToolInfo, error) {
-	if t == nil || t.Gateway == nil || (t.ID != "meta:tool.search" && t.ID != "meta:tool.load") || t.ModelName == "" {
+	if t == nil || t.Gateway == nil || t.ID != "meta:tool.search" || t.ModelName == "" {
 		return nil, fmt.Errorf("governed meta tool is not configured")
 	}
 	var parameters jsonschema.Schema
@@ -49,26 +47,14 @@ func (t *MetaTool) InvokableRun(ctx context.Context, arguments string, _ ...tool
 	if len(arguments) == 0 || arguments[0] != '{' || !json.Valid([]byte(arguments)) {
 		return "", fmt.Errorf("meta tool arguments must be a JSON object")
 	}
-	var value any
-	var err error
-	switch t.ID {
-	case "meta:tool.search":
-		var input aitool.MetaSearchInput
-		if err = json.Unmarshal([]byte(arguments), &input); err == nil {
-			if strings.TrimSpace(input.Query) == "" {
-				return "", fmt.Errorf("search query is required")
-			}
-			value, err = t.Gateway.Search(ctx, input)
-		}
-	case "meta:tool.load":
-		var input aitool.MetaLoadInput
-		if err = json.Unmarshal([]byte(arguments), &input); err == nil {
-			if len(input.ToolIDs) == 0 || len(input.ToolIDs) > 3 {
-				return "", fmt.Errorf("tool load requires 1 to 3 IDs")
-			}
-			value, err = t.Gateway.Load(ctx, input)
-		}
+	var input aitool.MetaSearchInput
+	if err := json.Unmarshal([]byte(arguments), &input); err != nil {
+		return "", err
 	}
+	if strings.TrimSpace(input.Query) == "" {
+		return "", fmt.Errorf("search query is required")
+	}
+	value, err := t.Gateway.Search(ctx, input)
 	if err != nil {
 		return "", err
 	}

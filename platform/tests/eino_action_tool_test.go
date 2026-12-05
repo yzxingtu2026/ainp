@@ -31,19 +31,14 @@ type fakeEinoActionGateway struct {
 
 type fakeEinoMetaGateway struct {
 	searchInput aitool.MetaSearchInput
-	loadInput   aitool.MetaLoadInput
 }
 
 func (f *fakeEinoMetaGateway) Search(_ context.Context, input aitool.MetaSearchInput) (any, error) {
 	f.searchInput = input
 	return map[string]any{"scope_id": "scope-1", "items": []string{"action:demo.hello"}}, nil
 }
-func (f *fakeEinoMetaGateway) Load(_ context.Context, input aitool.MetaLoadInput) (any, error) {
-	f.loadInput = input
-	return map[string]any{"scope_id": "scope-1", "newly_loaded_tool_ids": input.ToolIDs}, nil
-}
 
-func TestEinoMetaToolsKeepSearchAndLoadContracts(t *testing.T) {
+func TestEinoMetaToolSearchContract(t *testing.T) {
 	gw := &fakeEinoMetaGateway{}
 	search := &einoadapter.MetaTool{ID: "meta:tool.search", ModelName: "meta__tool_search", Gateway: gw,
 		InputSchema: action.SchemaFor[aitool.MetaSearchInput]()}
@@ -58,14 +53,9 @@ func TestEinoMetaToolsKeepSearchAndLoadContracts(t *testing.T) {
 	if _, err := search.InvokableRun(context.Background(), `{"query":" "}`); err == nil {
 		t.Fatal("empty query reached the gateway")
 	}
-	load := &einoadapter.MetaTool{ID: "meta:tool.load", ModelName: "meta__tool_load", Gateway: gw,
-		InputSchema: action.SchemaFor[aitool.MetaLoadInput]()}
-	result, err = load.InvokableRun(context.Background(), `{"tool_ids":["action:demo.hello"]}`)
-	if err != nil || !strings.Contains(result, `"action:demo.hello"`) || len(gw.loadInput.ToolIDs) != 1 {
-		t.Fatalf("load bridge: %q %v %#v", result, err, gw.loadInput)
-	}
-	if _, err := load.InvokableRun(context.Background(), `{"tool_ids":[]}`); err == nil {
-		t.Fatal("empty load reached the gateway")
+	load := &einoadapter.MetaTool{ID: "meta:tool.load", ModelName: "meta__tool_load", Gateway: gw, InputSchema: action.SchemaFor[aitool.MetaLoadInput]()}
+	if _, err := load.Info(context.Background()); err == nil {
+		t.Fatal("retired load meta tool must be rejected")
 	}
 }
 
