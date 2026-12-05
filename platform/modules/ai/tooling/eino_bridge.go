@@ -3,12 +3,14 @@ package tooling
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 )
 
 // NewEinoActionTool projects one Action already authorized in the caller's
@@ -107,7 +109,29 @@ func (g *einoActionGateway) ResolveConfirmation(ctx context.Context, confirmatio
 		return nil, false, fmt.Errorf("Action authorization or schema changed")
 	}
 	if time.Now().UTC().After(confirmation.ExpiresAt) && confirmation.Status == ToolConfirmationPending {
-		return nil, false, fmt.Errorf("Action confirmation expired")
+		var invocation ToolInvocation
+		if err := g.service.db.WithContext(ctx).Where("id=? AND principal_id=? AND scope_id=? AND tool_id=?", confirmation.InvocationID, actor.PrincipalID, g.scopeID, g.toolID).First(&invocation).Error; err != nil {
+			return nil, false, err
+		}
+		result := &aitool.Result{CallID: confirmation.ToolCallID, Status: aitool.ResultStatusFailed,
+			Summary: "tool call was not executed because confirmation expired", ErrorCategory: "confirmation_expired"}
+		expiredAt := time.Now().UTC()
+		err := g.service.finishConfirmedInvocation(ctx, &invocation, &confirmation, result, ToolInvocationFailed, result.ErrorCategory, ToolConfirmationExpired, expiredAt)
+		if err != nil {
+			var conflict *errs.AppError
+			if !errors.As(err, &conflict) || conflict.Code != errs.CodeConflict {
+				return nil, false, err
+			}
+		} else if g.service.onConfirmationDecided != nil {
+			confirmation.Status = ToolConfirmationExpired
+			confirmation.DecidedAt = &expiredAt
+			if err := g.service.onConfirmationDecided(ctx, &confirmation); err != nil {
+				return nil, false, err
+			}
+		}
+		if err := g.service.db.WithContext(ctx).Where("id=? AND principal_id=? AND scope_id=? AND tool_id=?", confirmationID, actor.PrincipalID, g.scopeID, g.toolID).First(&confirmation).Error; err != nil {
+			return nil, false, err
+		}
 	}
 	if confirmation.Status == ToolConfirmationPending || confirmation.Status == ToolConfirmationApproved {
 		return nil, false, nil

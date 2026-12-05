@@ -10,6 +10,6 @@ Eino v0.9.23 的 ADK 提供 `CheckPointStore`，但没有公开的持久化 Sess
 
 `tooling.NewEinoActionTool` 只能从已投影的 ToolScope 构造 Action 工具。适配器将稳定 InputSchema 投影为 Eino ToolInfo；每次调用由 `ToolService.Load` 刷新 Handle，再经 `ToolService.Execute` 执行，因此 Scope、权限、动态引用、参数验证、脱敏和 Invocation 仍由统一 Tool Runtime 处理。不可从 Eino Tool 直接调用 Action Registry。
 
-当 ToolService 返回 `confirmation_required`，Eino 工具使用 `StatefulInterrupt` 保存确认 ID 和到期时间；前端继续消费既有 ToolConfirmation 与等待事件。确认决策仍由 ToolService 的 Approve/Reject 处理，Resume 从受租户、主体、Scope、Tool 限制的 Invocation 安全结果恢复，不重放 Action。等待中重复 Resume 会再次 Interrupt；超时与 critical 保留 ToolService 的拒绝语义。新 Eino 主循环将由 #11 接入本包装层。
+当 ToolService 返回 `confirmation_required`，Eino 工具使用 `StatefulInterrupt` 保存确认 ID 和到期时间；前端继续消费既有 ToolConfirmation 与等待事件。确认决策仍由 ToolService 的 Approve/Reject 处理，Resume 从受租户、主体、Scope、Tool 限制的 Invocation 安全结果恢复，不重放 Action。等待中重复 Resume 会再次 Interrupt；过期的 pending 确认须与 Invocation 在同一事务收口为 expired/failed，保存配对的 `confirmation_expired` 安全结果后再 Resume，禁止执行 Action 或留下 pending；critical 保留 ToolService 的拒绝语义。新 Eino 主循环将由 #11 接入本包装层。
 
 `PostgresCheckpointStore` 按 tenant、Run、checkpoint ID 隔离；持久化内容使用应用提供的 32 字节密钥做 AES-GCM 加密，并绑定上述三个 ID 与 schema version。构造时必须提供正 TTL（确认场景不超过 10 分钟）；Run 终态调用 Delete，过期行按 `idx_ai_eino_checkpoints_expires_at` 清理。生产表由 `0073_eino_checkpoints.sql` 创建；密钥由运行环境提供，禁止写入仓库或日志。

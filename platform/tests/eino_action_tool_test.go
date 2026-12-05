@@ -3,13 +3,21 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	"github.com/yzxingtu2026/ainp/platform/framework/permission"
+	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 )
 
 type fakeEinoActionGateway struct {
@@ -81,6 +89,108 @@ func TestEinoActionToolInterruptsForGovernedConfirmation(t *testing.T) {
 	resumed, err := einoadapter.ResumePoC(context.Background(), einoadapter.NewScriptedPoCModel(), testEinoActionTool(gw), store, "issue9")
 	if err != nil || resumed.Interrupted || resumed.ToolEvents == 0 || resumed.AssistantEvents == 0 || gw.called != 1 {
 		t.Fatalf("Eino confirmation resume: trace=%+v err=%v calls=%d", resumed, err, gw.called)
+	}
+}
+
+func TestEinoActionToolExpiredConfirmationPostgres(t *testing.T) {
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("AINP_TEST_DATABASE_DSN is not set")
+	}
+	admin, err := database.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := fmt.Sprintf("ainp_eino_expiry_%d", time.Now().UnixNano())
+	if err := admin.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
+	db, err := database.Open(dsn + " search_path=" + schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE tenants(id varchar(64) PRIMARY KEY)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO tenants(id) VALUES ('t1')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ai.AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+
+	var executions int
+	actions := action.NewRegistry(permission.NewChecker(), nil)
+	type input struct {
+		Name string `json:"name" validate:"required"`
+	}
+	if err := actions.Register(action.Action{ID: "demo.hello", Handler: func(context.Context, json.RawMessage) (any, error) {
+		executions++
+		return map[string]any{"message": "unexpected"}, nil
+	}, Meta: action.Metadata{Capability: "demo", Access: action.AccessAuthenticated, Name: "测试操作", AI: &action.AIMeta{
+		ExposeTool: true, ToolTitle: "执行测试操作", Risk: "high", SideEffect: "write", RequiresConfirmation: true, Summary: "执行测试操作",
+		HumanDescription: "验证过期确认", ResultSummary: "操作完成", InputSchema: action.InputSchemaFor[input](),
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	registry := aitool.NewRegistry()
+	if err := registry.RegisterProvider(&aitool.ActionProvider{Actions: actions}, &aitool.ActionExecutor{Actions: actions}); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := aitool.NewHandleSigner(strings.Repeat("e", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := ai.NewToolService(db, registry, signer, nil)
+	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t1", PrincipalID: "u1", SessionID: "s1", AuthVersion: 1, Realm: auth.RealmTenant})
+	scope := ai.ToolScope{ID: "scope-eino-expiry", TenantID: "t1", PrincipalID: "u1", Realm: string(auth.RealmTenant), SessionID: "s1", AuthVersion: 1,
+		AllowedSourcesJSON: json.RawMessage(`["action"]`), AllowedCapabilitiesJSON: json.RawMessage(`["demo"]`),
+		AllowedToolsJSON: json.RawMessage(`[]`), LoadedToolsJSON: json.RawMessage(`[]`), ExpiresAt: time.Now().Add(time.Hour)}
+	if err := tenantdata.GuardedDB(db).WithContext(ctx).Create(&scope).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{"action:demo.hello"}}); err != nil {
+		t.Fatal(err)
+	}
+	actionTool, err := tooling.NewEinoActionTool(ctx, service, scope.ID, "action:demo.hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The scripted PoC model emits the fixed tool name demo_hello.
+	actionTool.ModelName = "demo_hello"
+	store := &fakeEinoCheckpoint{values: map[string][]byte{}}
+	trace, err := einoadapter.RunPoC(ctx, einoadapter.NewScriptedPoCModel(), actionTool, store, "eino-expiry", []einoadapter.PoCMessage{{Role: "user", Content: "Call demo_hello"}}, false)
+	if err != nil || !trace.Interrupted || executions != 0 {
+		t.Fatalf("initial interrupt: trace=%+v err=%v executions=%d", trace, err, executions)
+	}
+	var confirmation ai.ToolConfirmation
+	if err := tenantdata.GuardedDB(db).WithContext(ctx).Where("tool_call_id=?", "poc-call-1").First(&confirmation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tenantdata.GuardedDB(db).WithContext(ctx).Model(&confirmation).Update("expires_at", time.Now().Add(-time.Minute)).Error; err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := einoadapter.ResumePoC(ctx, einoadapter.NewScriptedPoCModel(), actionTool, store, "eino-expiry")
+	if err != nil || resumed.Interrupted || resumed.ToolEvents == 0 || executions != 0 {
+		t.Fatalf("expired resume: trace=%+v err=%v executions=%d", resumed, err, executions)
+	}
+	var invocation ai.ToolInvocation
+	if err := tenantdata.GuardedDB(db).WithContext(ctx).Where("id=?", confirmation.InvocationID).First(&invocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := tenantdata.GuardedDB(db).WithContext(ctx).Where("id=?", confirmation.ID).First(&confirmation).Error; err != nil {
+		t.Fatal(err)
+	}
+	var result aitool.Result
+	if err := json.Unmarshal(invocation.ResultJSON, &result); err != nil {
+		t.Fatal(err)
+	}
+	if confirmation.Status != ai.ToolConfirmationExpired || invocation.Status != ai.ToolInvocationFailed || result.CallID != "poc-call-1" || result.ErrorCategory != "confirmation_expired" || result.Status != aitool.ResultStatusFailed {
+		t.Fatalf("expired state: confirmation=%s invocation=%s result=%+v", confirmation.Status, invocation.Status, result)
 	}
 }
 
