@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "project": "ainp",
-  "repository": "yzxingtu2026/ainp",
-  "forge": {"type": "github"},
+  "repository": "yzxingtu/ainp",
+  "forge": {"type": "gitea", "server": "https://gitea.yzxingtu.cn"},
   "default_branch": "main",
   "required_checks": [
     "backend",
