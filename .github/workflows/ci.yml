@@ -32,8 +32,6 @@ jobs:
     services:
       redis:
         image: redis:7-alpine
-        ports:
-          - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -41,12 +39,11 @@ jobs:
           --health-retries 5
       postgres:
         image: pgvector/pgvector:pg17
+        cmd: ["postgres", "-c", "max_connections=500"]
         env:
           POSTGRES_USER: ainp
           POSTGRES_PASSWORD: ainp
           POSTGRES_DB: ainp_test
-        ports:
-          - 5432:5432
         options: >-
           --health-cmd "pg_isready -U ainp -d ainp_test"
           --health-interval 10s
@@ -56,20 +53,22 @@ jobs:
       run:
         working-directory: platform
     env:
-      AINP_TEST_DATABASE_DSN: host=127.0.0.1 user=ainp password=ainp dbname=ainp_test port=5432 sslmode=disable
-      AINP_TEST_REDIS_ADDR: 127.0.0.1:6379
+      AINP_TEST_DATABASE_DSN: host=postgres user=ainp password=ainp dbname=ainp_test port=5432 sslmode=disable
+      AINP_TEST_REDIS_ADDR: redis:6379
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: platform/go.mod
           cache-dependency-path: platform/go.sum
-      - name: Configure integration database
+      - name: Wait for integration services
         working-directory: ${{ github.workspace }}
         run: |
-          docker exec "${{ job.services.postgres.id }}" psql -U ainp -d ainp_test -c "ALTER SYSTEM SET max_connections = 500"
-          docker restart "${{ job.services.postgres.id }}"
-          until docker exec "${{ job.services.postgres.id }}" pg_isready -U ainp -d ainp_test; do sleep 1; done
+          for endpoint in postgres/5432 redis/6379; do
+            host="${endpoint%/*}"
+            port="${endpoint#*/}"
+            until (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; do sleep 1; done
+          done
       - name: Check formatting
         run: test -z "$(gofmt -l .)"
       - name: Vet
