@@ -1,6 +1,6 @@
 # AI Agent Run Runtime
 
-Agent Run 构造模型请求时必须携带触发消息身份，由 ContextAssembler 先选择有界原生图片工作集，并从 canonical Message 投影每轮 Attachment Reference Manifest。未选历史图片与历史文档不得无条件读取；Manifest 在 ContextSnapshot 装配后重新注入并计入 Context 预算。前置媒体校验失败保留 `invalid_request` 等 Model Runtime 分类，不得统一退化为 `model_failed`。
+Agent Run 构造模型请求时必须携带触发消息身份，由 SessionService 投影先选择有界原生图片工作集，并从 canonical Message 投影每轮 Attachment Reference Manifest。未选历史图片与历史文档不得无条件读取；Manifest 从 canonical 会话事实重新注入并计入 Context 预算。前置媒体校验失败保留 `invalid_request` 等 Model Runtime 分类，不得统一退化为 `model_failed`。
 
 Agent Runtime 把不可变 Agent Version 执行为可暂停、可恢复、可审计的 Run/Step。HTTP 只创建或变更 Run 事实；实际循环由版本化 Outbox 触发 Job，禁止在请求中维持无界模型循环。
 
@@ -32,7 +32,7 @@ Run 的执行入口保持 Start → Outbox → `ai.agent_run.execute` Job。Exec
 
 不再使用 Run 累计 Step、Model Call、Tool Call、压缩次数、Token 或时长预算，也不再进入 `completion_only`。`ai.agent_runtime_budget` 租户设置已废弃，新 Run 的历史 `budget_json` 列写空对象以兼容数据库结构；客户端不得提交预算。`current_step`、调用次数和 Usage 继续作为观测事实，而非停止条件。用户取消与单次 Provider 连接超时仍生效；Job 的 24 小时超时是基础设施故障保护。
 
-单次模型输入仍受 Deployment `context_window - max_output_tokens - floor(context_window/10)` 限制，缺失或非法 Limits 使用 `model.context_budget_invalid`。ContextCompactor 保留 canonical Message 并发布不可变 Snapshot；连续摘要不再因固定深度计数停机。Eino 管线按可用输入窗口的 85% 触发 Summarization：TokenCounter 先使用真实模型 Usage，再估算新增消息；摘要重试两次、同模型降级重试一次，仍失败则继续使用已压缩且可容纳的上下文。Reduction 缩减大体积工具结果；扩展中间件由 `framework/einoadapter` 注册，业务模块不直接导入 Eino。
+单次模型输入仍受 Deployment `context_window - max_output_tokens - floor(context_window/10)` 限制，缺失或非法 Limits 使用 `model.context_budget_invalid`。Eino 管线按可用输入窗口的 85% 触发 Summarization：TokenCounter 先使用真实模型 Usage，再估算新增消息；摘要重试两次、同模型降级重试一次，仍失败则使用原始可容纳上下文。Summarization 完成 Callback 写审计 Snapshot，失败不得伪装成成功。Reduction 缩减大体积工具结果；扩展中间件由 `framework/einoadapter` 注册，业务模块不直接导入 Eino。
 
 Builder 预览约束：
 
@@ -50,7 +50,7 @@ Builder 预览约束：
 - Run Start 对可选 Page Context 同步执行服务端 Resolver；只保存安全投影并在触发 user message 附近临时注入。恢复/重试复用原投影，禁止重读当前页面或写入 canonical Message。
 - 每次 Job 从 AuthorizationProvider 重新加载 actor 当前权限和 auth version，不使用平台管理员身份或长期 service token。
 - 授权恢复后必须沿用 Run 固定的 origin request/trace，并设置 `client=agent`、可信 `agent_run_id`；Job/Outbox 的关联 ID 与 client 只用于投递，不得覆盖最终 Action 执行主体。
-- 模型调用只经统一 Model Runtime 的 Eino ChatModel；Runner 消费真实 Stream delta 并立即追加 `run.delta`。每次连接超时为 300 秒；调用前由 ContextCompactor 按目标模型窗口固定 Snapshot。
+- 模型调用只经统一 Model Runtime 的 Eino ChatModel；Runner 消费真实 Stream delta 并立即追加 `run.delta`。每次连接超时为 300 秒；调用前由 Session Store 按序恢复 canonical 历史，再由 Eino 中间件按窗口处理。
 - Agent consumer 同时消费结构化事件与独立 terminal result，并直接使用 stream 携带的 Invocation ID。Invocation 已经确定的 `timeout`、`cancelled`、Provider 分类或 `stream_protocol_error` 必须原样写入 model Step、Run 和终态 Event；不得在 channel close 后重新猜测分类。`cancelled` 将 Run/活动 Step 收口为 cancelled，其余模型错误收口为 failed。
 - 已发送的文本 delta 保持追加式，不因 Run 失败删除；Tool Arguments 只有在完整 tool call terminal 到达且整个模型 stream 成功时才可进入执行循环。超时或取消发生在 arguments 中途时，禁止解析、补全、执行或伪造 Tool Result。
 - ToolScope 只允许 Agent bindings 与 meta search/load。Handle 只在服务端内存使用，不写 Message/Event。

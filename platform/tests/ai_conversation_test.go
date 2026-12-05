@@ -154,6 +154,36 @@ func createConversationDocumentFixture(t *testing.T, db *gorm.DB, content []aimo
 	}
 }
 
+func TestPostgresSessionStoreRestoresValuesAndSequenceAcrossInstances(t *testing.T) {
+	db := openConversationDocumentTestDB(t)
+	createConversationDocumentFixture(t, db, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "first"}})
+	migrationDB, err := tenantdata.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []ai.ConversationMessage{
+		{ID: "message-pending", TenantID: "tenant-a", ConversationID: "conversation-document", Role: "assistant", Status: "pending", Sequence: 2, Content: json.RawMessage(`[]`), IdempotencyKey: "pending"},
+		{ID: "message-third", TenantID: "tenant-a", ConversationID: "conversation-document", Role: "assistant", Status: "committed", Sequence: 3, Content: json.RawMessage(`[]`), IdempotencyKey: "third"},
+	} {
+		if err := migrationDB.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := conversationDocumentContext("")
+	first, err := ai.NewSessionService(ai.NewConversationService(db, nil)).Load(ctx, "conversation-document")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Values.TenantID != "tenant-a" || first.Values.AgentVersionID != "version-a" || first.Values.Revision != 1 || len(first.Messages) != 2 || first.Messages[1].Sequence != 3 {
+		t.Fatalf("unexpected session state: %#v", first)
+	}
+	reopened := ai.NewSessionService(ai.NewConversationService(db, nil))
+	rows, err := reopened.MessagesAfter(ctx, "conversation-document", 1, 10)
+	if err != nil || len(rows) != 1 || rows[0].ID != "message-third" {
+		t.Fatalf("sequence cursor did not restore: rows=%#v err=%v", rows, err)
+	}
+}
+
 func resolvedConversationDocument(text string) *aimodelruntime.ResolvedDocument {
 	return &aimodelruntime.ResolvedDocument{
 		OriginalName:  "report.pdf",

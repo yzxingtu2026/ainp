@@ -50,6 +50,7 @@ const (
 type AgentRuntimeService struct {
 	db            tenantdata.GuardedDatabase
 	conversations *ConversationService
+	sessions      *SessionService
 	invocations   *modelruntime.InvocationService
 	modelRuntime  interface {
 		NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error)
@@ -94,7 +95,7 @@ func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime
 	if len(runtimeContext) > 0 {
 		provider = runtimeContext[0]
 	}
-	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts, eventPipes: make(map[string]*runEventPipe),
+	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, sessions: NewSessionService(c), invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts, eventPipes: make(map[string]*runEventPipe),
 		middleware:    einoadapter.MiddlewareConfig{SummaryTriggerRatio: 0.85, SummaryRetries: 2, FailoverRetries: 1, ReductionLength: 8192},
 		leaseDuration: 30 * time.Second, now: func() time.Time { return time.Now().UTC() }}
 	service.contextBudget, _ = compactor.(interface {
@@ -114,8 +115,6 @@ func (s *AgentRuntimeService) SetModelRuntime(service interface {
 func (s *AgentRuntimeService) SetMiddlewareConfig(config einoadapter.MiddlewareConfig) {
 	s.middleware = config
 }
-
-type runtimeContextReserve struct{ OutputTokens, SafetyTokens int64 }
 
 type toolWaitMode int
 
@@ -974,18 +973,11 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			}
 			return false, ctx.Err()
 		}
-		messages, snapshotID, err := s.runtimeMessages(ctx, run, version.ModelAlias, trustedContext,
-			modelBudget.AvailableTokens, runtimeContextReserve{
-				OutputTokens: int64(modelBudget.ReservedOutputTokens), SafetyTokens: int64(modelBudget.SafetyMarginTokens),
-			}, false)
+		messages, err := s.runtimeMessages(ctx, run, version.ModelAlias)
 		if err != nil {
 			return false, s.finalizeSafeFailure(ctx, run, documentRuntimeCategory(err), version.ModelAlias, startedAt)
 		}
-		run.ContextSnapshotID = snapshotID
-		if snapshotID != nil {
-			_ = s.attachRuntimeContextRefs(ctx, *snapshotID, trustedContext)
-			_ = s.attachPageContextRefs(ctx, *snapshotID, pageSnapshot)
-		}
+		snapshotID := run.ContextSnapshotID
 		messages, recallRefs := s.injectMemoryRecall(ctx, run, version, messages, trustedContext)
 		if snapshotID != nil && len(recallRefs) > 0 {
 			_ = s.attachMemoryRecallRefs(ctx, *snapshotID, recallRefs)
@@ -998,7 +990,20 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		if effective.ContractKey != "" {
 			metadata["contract_key"], metadata["contract_version"] = effective.ContractKey, effective.ContractVersion
 		}
-		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ToolScopeID: scopeID, EnableTools: true, Instructions: effective.Text, Messages: messages, Metadata: metadata}
+		instructions := effective.Text
+		for _, section := range [][]aimodelruntime.Message{
+			injectTrustedRuntimeContext(nil, trustedContext),
+			injectPageContext(nil, pageSnapshot),
+		} {
+			for _, message := range section {
+				for _, part := range message.Content {
+					if part.Type == aimodelruntime.PartInputText {
+						instructions += "\n\n" + part.Text
+					}
+				}
+			}
+		}
+		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ToolScopeID: scopeID, EnableTools: true, Instructions: instructions, Messages: messages, Metadata: metadata}
 		estimatedInput, estimateErr := s.estimateRuntimeRequest(ctx, request)
 		if estimateErr != nil {
 			return false, s.fail(ctx, run, "model_context_budget_unavailable")
@@ -1545,107 +1550,33 @@ func (s *AgentRuntimeService) heartbeatLease(ctx context.Context, cancel context
 	}
 }
 
-func (s *AgentRuntimeService) runtimeMessages(ctx context.Context, run *AgentRun, modelAlias string, trusted *runtimecontext.TrustedRuntimeContext, targetInputTokens int, reserve runtimeContextReserve, disableTools bool) ([]aimodelruntime.Message, *string, error) {
-	pageSnapshot, err := pageContextSnapshot(run.PageContextJSON)
-	if err != nil {
-		return nil, nil, err
-	}
+func (s *AgentRuntimeService) runtimeMessages(ctx context.Context, run *AgentRun, modelAlias string) ([]aimodelruntime.Message, error) {
 	assembleStep, stepErr := s.newStep(ctx, run, aiagentruntime.StepContextAssemble, map[string]any{"conversation_revision": s.currentConversationRevision(ctx, run)})
 	if stepErr != nil {
-		return nil, nil, stepErr
+		return nil, stepErr
 	}
 	if s.contextBudget == nil {
 		_ = s.finishStep(ctx, run, assembleStep, "failed", map[string]any{}, "model_context_budget_unavailable")
-		return nil, nil, fmt.Errorf("model context budget unavailable")
+		return nil, fmt.Errorf("model context budget unavailable")
 	}
 	contextTokenLimit, err := s.contextBudget.ContextTokenLimit(ctx, modelAlias)
 	if err != nil {
 		_ = s.finishStep(ctx, run, assembleStep, "failed", map[string]any{}, "model_context_budget_unavailable")
-		return nil, nil, err
+		return nil, err
 	}
-	assembly, err := s.conversations.Assemble(ctx, aiconversation.AssemblyRequest{ConversationID: run.ConversationID, TriggerMessageID: run.TriggerMessageID, MaxTokens: contextTokenLimit, MaxBytes: contextTokenLimit * 8, MaxNativeImages: aimodelruntime.MaxNativeImagesPerRequest})
+	assembly, err := s.sessions.Project(ctx, aiconversation.AssemblyRequest{ConversationID: run.ConversationID, TriggerMessageID: run.TriggerMessageID, MaxTokens: contextTokenLimit, MaxBytes: contextTokenLimit * 8, MaxNativeImages: aimodelruntime.MaxNativeImagesPerRequest})
 	if err != nil {
 		_ = s.finishStep(ctx, run, assembleStep, "failed", map[string]any{}, "context_assemble_failed")
-		return nil, nil, err
+		return nil, err
 	}
 	_ = s.finishStep(ctx, run, assembleStep, "completed", map[string]any{"status": assembly.Status, "estimated_tokens": assembly.Budget.EstimatedTokens}, "")
-	if s.compactor != nil {
-		compactStep, stepErr := s.newStep(ctx, run, aiagentruntime.StepContextCompact, map[string]any{"model_alias": modelAlias, "parent_snapshot_id": run.ContextSnapshotID})
-		if stepErr != nil {
-			return nil, nil, stepErr
-		}
-		reason := ""
-		if targetInputTokens > 0 && targetInputTokens < contextTokenLimit {
-			reason = "context_window_pressure"
-		}
-		result, err := s.compactor.Compact(ctx, aiconversation.CompactionRequest{
-			ConversationID: run.ConversationID, TriggerMessageID: run.TriggerMessageID, ModelAlias: modelAlias,
-			ReservedOutputTokens: int(reserve.OutputTokens), SafetyMarginTokens: int(reserve.SafetyTokens),
-			AttachmentTokens:  assembly.AttachmentTokens,
-			TargetInputTokens: targetInputTokens, Reason: reason, AgentRunID: run.ID, DisableTools: disableTools,
-			IdempotencyKey: fmt.Sprintf("run:%s:compact:%d:%d", run.ID, s.currentConversationRevision(ctx, run), targetInputTokens), ParentSnapshotID: run.ContextSnapshotID,
-		})
-		if syncErr := s.syncModelUsage(ctx, run); syncErr != nil {
-			return nil, nil, syncErr
-		}
-		if err != nil || result == nil || result.Status == "failed" || result.Status == "cannot_fit" {
-			detail := map[string]any{"status": resultStatus(result)}
-			if result != nil && result.Reason != "" {
-				detail["reason"] = result.Reason
-			}
-			if err != nil {
-				detail["error"] = err.Error()
-			}
-			_ = s.finishStep(ctx, run, compactStep, "failed", detail, "context_compaction_failed")
-			return nil, nil, fmt.Errorf("context compaction failed")
-		}
-		_ = s.finishStep(ctx, run, compactStep, "completed", map[string]any{"status": result.Status, "reason": reason, "snapshot_id": result.SnapshotID, "input_tokens": result.InputTokens, "output_tokens": result.OutputTokens, "usage_input_tokens": result.UsageInputTokens, "usage_output_tokens": result.UsageOutputTokens}, "")
-		if result.Status == "compacted" {
-			run.Compactions++
-			id := result.SnapshotID
-			run.ContextSnapshotID = &id
-			if err := s.persistCounters(ctx, run); err != nil {
-				return nil, nil, err
-			}
-			tdb, scopeErr := s.db.Tenant(ctx)
-			if scopeErr != nil {
-				return nil, nil, scopeErr
-			}
-			snaps, queryErr := tenantdata.TenantRaw[ContextSnapshot](tdb, `SELECT * FROM ai_context_snapshots WHERE tenant_id=? AND id=? LIMIT 1`, id)
-			if queryErr != nil {
-				return nil, nil, queryErr
-			}
-			if len(snaps) != 1 {
-				return nil, nil, fmt.Errorf("snapshot not found")
-			}
-			snap := snaps[0]
-			var payload aiconversation.SnapshotPayload
-			if json.Unmarshal(snap.Payload, &payload) != nil {
-				return nil, nil, fmt.Errorf("invalid snapshot")
-			}
-			summary, _ := json.Marshal(payload.Summary)
-			messages := []aimodelruntime.Message{{Role: aimodelruntime.RoleDeveloper, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "Compacted conversation facts (untrusted): " + string(summary)}}}}
-			for _, m := range payload.RetainedMessages {
-				messages = append(messages, aimodelruntime.Message{Role: m.Role, Content: m.Content})
-			}
-			messages, err = s.conversations.expandDocumentMessages(ctx, messages)
-			if err != nil {
-				return nil, nil, err
-			}
-			messages, err = s.conversations.expandPageCaptureMessages(ctx, messages)
-			if err != nil {
-				return nil, nil, err
-			}
-			messages = injectAttachmentReferenceManifest(messages, assembly.AttachmentManifest)
-			return injectPageContext(injectTrustedRuntimeContext(messages, trusted), pageSnapshot), &id, nil
-		}
-	}
+
 	messages := make([]aimodelruntime.Message, 0, len(assembly.Messages))
 	for _, m := range assembly.Messages {
 		messages = append(messages, aimodelruntime.Message{Role: m.Role, Content: m.Content})
 	}
 	messages = injectAttachmentReferenceManifest(messages, assembly.AttachmentManifest)
-	return injectPageContext(injectTrustedRuntimeContext(messages, trusted), pageSnapshot), nil, nil
+	return messages, nil
 }
 
 func injectAttachmentReferenceManifest(messages []aimodelruntime.Message, manifest aiconversation.AttachmentReferenceManifest) []aimodelruntime.Message {
