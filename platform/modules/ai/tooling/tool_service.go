@@ -138,6 +138,22 @@ type ToolSearchResponse struct {
 	Degraded      bool               `json:"degraded"`
 	DegradeReason string             `json:"degrade_reason,omitempty"`
 }
+
+// ModelToolSearchResponse adds activation facts only for the model-facing meta tool.
+// Internal Search callers continue to receive candidates without changing Scope.
+type ModelToolSearchResponse struct {
+	ToolSearchResponse
+	Tools                []aitool.Definition     `json:"tools,omitempty"`
+	NewlyLoadedToolIDs   []string                `json:"newly_loaded_tool_ids,omitempty"`
+	AlreadyLoadedToolIDs []string                `json:"already_loaded_tool_ids,omitempty"`
+	ActivationFailures   []ToolActivationFailure `json:"activation_failures,omitempty"`
+	Hint                 string                  `json:"hint,omitempty"`
+}
+
+type ToolActivationFailure struct {
+	ToolID string `json:"tool_id"`
+	Reason string `json:"reason"`
+}
 type ToolLoadRequest struct {
 	ScopeID string   `json:"scope_id" validate:"required"`
 	ToolIDs []string `json:"tool_ids" validate:"required,min=1,max=3"`
@@ -271,6 +287,90 @@ func (s *ToolService) Search(ctx context.Context, r ToolSearchRequest) (any, err
 		items = items[:requestedLimit]
 	}
 	return ToolSearchResponse{ScopeID: scope.ID, Items: items, Degraded: degraded, DegradeReason: degradeReason}, nil
+}
+
+// ModelSearch is the sole model-facing discovery path used by the legacy loop,
+// the meta executor and Eino. Search and Load retain their internal contracts.
+func (s *ToolService) ModelSearch(ctx context.Context, r ToolSearchRequest) (ModelToolSearchResponse, error) {
+	if err := r.Validate(ctx); err != nil {
+		return ModelToolSearchResponse{}, err
+	}
+	if strings.HasPrefix(r.Query, "select:") {
+		return s.selectModelTools(ctx, r)
+	}
+	value, err := s.Search(ctx, r)
+	if err != nil {
+		return ModelToolSearchResponse{}, err
+	}
+	search := value.(ToolSearchResponse)
+	result := ModelToolSearchResponse{ToolSearchResponse: search}
+	for _, candidate := range search.Items[:min(3, len(search.Items))] {
+		if err := result.activate(ctx, s, candidate.ID); err != nil {
+			return ModelToolSearchResponse{}, err
+		}
+	}
+	if len(search.Items) > 3 || len(result.ActivationFailures) > 0 {
+		result.Hint = "Use tool.search with query select:<name1>,<name2> to activate remaining candidates (maximum 3)."
+	}
+	return result, nil
+}
+
+func (s *ToolService) selectModelTools(ctx context.Context, r ToolSearchRequest) (ModelToolSearchResponse, error) {
+	if err := s.registry.Refresh(ctx); err != nil {
+		return ModelToolSearchResponse{}, err
+	}
+	parts := strings.Split(strings.TrimPrefix(r.Query, "select:"), ",")
+	if len(parts) == 0 || len(parts) > 3 {
+		return ModelToolSearchResponse{}, errs.Validation("select requires 1 to 3 tool names")
+	}
+	definitions := s.registry.List()
+	ids := make([]string, 0, len(parts))
+	seen := map[string]bool{}
+	for _, part := range parts {
+		name := strings.TrimSpace(part)
+		id := ""
+		for _, definition := range definitions {
+			if name == definition.ID || name == modelToolName(definition.ID) {
+				if id != "" && id != definition.ID {
+					return ModelToolSearchResponse{}, errs.Validation("ambiguous tool name")
+				}
+				id = definition.ID
+			}
+		}
+		if id == "" || seen[id] {
+			return ModelToolSearchResponse{}, errs.Validation("unknown or duplicate tool name")
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	result := ModelToolSearchResponse{ToolSearchResponse: ToolSearchResponse{ScopeID: r.ScopeID, Items: []aitool.Candidate{}}}
+	for _, id := range ids {
+		if err := result.activate(ctx, s, id); err != nil {
+			return ModelToolSearchResponse{}, err
+		}
+	}
+	return result, nil
+}
+
+func (r *ModelToolSearchResponse) activate(ctx context.Context, s *ToolService, id string) error {
+	value, err := s.Load(ctx, ToolLoadRequest{ScopeID: r.ScopeID, ToolIDs: []string{id}})
+	if err != nil {
+		var appErr *errs.AppError
+		if !errors.As(err, &appErr) || (appErr.Code != errs.CodeValidation && appErr.Code != errs.CodeForbidden) {
+			return err
+		}
+		reason := "tool is no longer available"
+		if appErr.Code == errs.CodeValidation {
+			reason = "scope or schema budget exceeded"
+		}
+		r.ActivationFailures = append(r.ActivationFailures, ToolActivationFailure{ToolID: id, Reason: reason})
+		return nil
+	}
+	loaded := ModelVisibleLoadResult(value.(ToolLoadResponse))
+	r.Tools = append(r.Tools, loaded.Tools...)
+	r.NewlyLoadedToolIDs = append(r.NewlyLoadedToolIDs, loaded.NewlyLoadedToolIDs...)
+	r.AlreadyLoadedToolIDs = append(r.AlreadyLoadedToolIDs, loaded.AlreadyLoadedToolIDs...)
+	return nil
 }
 
 func (s *ToolService) boostPageContextCandidates(ctx context.Context, items []aitool.Candidate) []aitool.Candidate {

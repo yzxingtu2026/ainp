@@ -18,6 +18,6 @@ Eino v0.9.23 的 ADK 提供 `CheckPointStore`，但没有公开的持久化 Sess
 
 ## 渐进工具发现（Issue #10）
 
-Eino v0.9.23 的官方 `toolsearch` 中间件在构造时接收完整 `DynamicTools`，用进程内名称/描述关键词检索，再从历史工具结果恢复可见列表。它不能复用现有按租户/主体/ToolScope 过滤的 Registry、PostgreSQL FTS 与可选向量融合，也不写入 `ai_tool_scopes` 或 Conversation 工具工作集。因此本仓库继续使用 `meta:tool.search` / `meta:tool.load`，通过 `einoadapter.MetaTool` 投影为 Eino InvokableTool；检索与加载仍分别调用 `ToolService.Search` / `ToolService.Load`，不另建检索目录。
+Eino v0.9.23 的官方 `toolsearch` 中间件在构造时接收完整 `DynamicTools`，用进程内关键词检索并从消息历史恢复可见列表。它无法复用按租户/主体/ToolScope 过滤的 Registry、PostgreSQL FTS 与可选向量召回，也不持久化 Scope 和 Conversation 工作集。本仓库只向模型暴露 `meta:tool.search`，由 `ToolService.ModelSearch` 统一处理旧循环、Meta Executor 和 Eino 包装；内部 `Search` / `Load` 仍保持原有语义。普通搜索沿用原召回和 degraded 标记，前三个候选自动激活；其余候选及预算或权限变化导致的激活失败会留在结果中，并给出 `select:<name1>,<name2>` 指引。直选最多三个名称，可用模型投影名或 Registry ID，仍经过 Scope、实时权限和预算校验。结果返回新激活 Definition 和状态，不含 Handle。
 
-`tooling.NewEinoProgressiveProjection` 读取当前 Scope 的直接工具和已加载 Action，产出 Eino search/load 包装及 Action 包装。初始投影没有未加载的 Action Schema；`tool.load` 写入 ToolScope 和工作集后，Agent 在下一次模型调用前必须重新取投影，把新 Action 注册进该次 Eino 工具集。`tool.load` 只把新加载的 Definition 返回模型，绝不返回签名 Handle；Action 每次执行仍由 `ToolService.Load` 刷新 Handle 后经 `ToolService.Execute` 重验。非 Action 的直接工具由后续 Agent 主循环装配，不应借此投影绕过 RuntimeSlot 治理。
+`tooling.NewEinoProgressiveProjection` 每轮从持久化 Scope 重新读取直接工具和已激活 Action。初始投影没有未激活 Action Schema；搜索激活写入 Scope 和工作集后，下一轮模型调用前重新取投影。Action 执行时仍由内部 `ToolService.Load` 刷新 Handle，再经 `ToolService.Execute` 重验。非 Action 的直接工具由后续 Agent 主循环装配，不借此投影绕过 RuntimeSlot 治理。

@@ -472,7 +472,7 @@ func Register(a *app.App) error {
 	if err := tooling.RegisterBuiltins(toolRegistry, knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias)); err != nil {
 		return err
 	}
-	meta := []aitool.Definition{{ID: "meta:tool.search", Source: aitool.SourceMeta, Name: "tool.search", TitleForHuman: "工具搜索", DescriptionForLLM: "Search visible tools by intent and return compact candidates", DescriptionForHuman: "按意图搜索当前智能体可用的工具", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaSearchInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.search", SchemaVersion: 1, Status: "enabled"}, {ID: "meta:tool.load", Source: aitool.SourceMeta, Name: "tool.load", TitleForHuman: "工具加载", DescriptionForLLM: "Load a small number of candidate tools into the current scope", DescriptionForHuman: "将少量候选工具加载到当前运行范围", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaLoadInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.load", SchemaVersion: 1, Status: "enabled"}}
+	meta := []aitool.Definition{{ID: "meta:tool.search", Source: aitool.SourceMeta, Name: "tool.search", TitleForHuman: "工具搜索", DescriptionForLLM: "Search visible tools and activate the top 3 immediately. Use query select:<name1>,<name2> to activate other candidates by projected name or registry ID. Search results include activated definitions without handles.", DescriptionForHuman: "按意图搜索并激活当前智能体可用的工具", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaSearchInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.search", SchemaVersion: 1, Status: "enabled"}}
 	metaExec := aitool.ExecuteFunc(func(ctx context.Context, t aitool.LoadedTool, args json.RawMessage) (*aitool.Result, error) {
 		switch t.Definition.ID {
 		case "meta:tool.search":
@@ -484,19 +484,8 @@ func Register(a *app.App) error {
 			if r.ScopeID == "" {
 				return nil, fmt.Errorf("trusted tool scope is required")
 			}
-			v, err := tools.Search(ctx, r)
+			v, err := tools.ModelSearch(ctx, r)
 			return &aitool.Result{Status: "completed", Summary: "tool search completed", Data: v}, err
-		case "meta:tool.load":
-			var input aitool.MetaLoadInput
-			if err := json.Unmarshal(args, &input); err != nil {
-				return nil, err
-			}
-			r := ToolLoadRequest{ScopeID: aitool.ScopeIDFromContext(ctx), ToolIDs: input.ToolIDs}
-			if r.ScopeID == "" {
-				return nil, fmt.Errorf("trusted tool scope is required")
-			}
-			v, err := tools.Load(ctx, r)
-			return &aitool.Result{Status: "completed", Summary: "tool load completed", Data: v}, err
 		default:
 			return nil, fmt.Errorf("unknown meta tool")
 		}
@@ -534,11 +523,11 @@ func Register(a *app.App) error {
 func NewBuiltinAgentContractRegistry() (*aiagent.Registry, error) {
 	const promptKey = "agent/system-operations"
 	metadata, ok := prompt.MetadataFor(promptKey)
-	if !ok || metadata.Version != "2.2.0" {
-		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.2.0", promptKey)
+	if !ok || metadata.Version != "2.3.0" {
+		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.3.0", promptKey)
 	}
 	contracts := aiagent.NewRegistry()
-	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:tool.load", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
+	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
 	if err := contracts.Register(contract); err != nil {
 		return nil, err
 	}

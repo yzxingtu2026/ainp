@@ -1975,9 +1975,6 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 	if toolID == "meta:tool.search" {
 		stepType = aiagentruntime.StepToolSearch
 	}
-	if toolID == "meta:tool.load" {
-		stepType = aiagentruntime.StepToolLoad
-	}
 	if metadata, ok := s.tools.Registry().SlotMetadata(toolID); ok {
 		stepType = aiagentruntime.StepType(metadata.StepType)
 	}
@@ -1995,27 +1992,12 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 			_, err := s.appendToolResult(ctx, run, step, call, nil, errs.Validation("invalid tool arguments"))
 			return toolWaitNone, err
 		}
-		value, err := s.tools.Search(ctx, tooling.ToolSearchRequest{ScopeID: scopeID, Query: input.Query, Capability: input.Capability, Source: input.Source, Limit: input.Limit})
+		value, err := s.tools.ModelSearch(ctx, tooling.ToolSearchRequest{ScopeID: scopeID, Query: input.Query, Capability: input.Capability, Source: input.Source, Limit: input.Limit})
 		_, appendErr := s.appendToolResult(ctx, run, step, call, value, err)
 		return toolWaitNone, appendErr
 	}
-	if toolID == "meta:tool.load" {
-		var input aitool.MetaLoadInput
-		if json.Unmarshal(call.Arguments, &input) != nil {
-			_, err := s.appendToolResult(ctx, run, step, call, nil, errs.Validation("invalid tool arguments"))
-			return toolWaitNone, err
-		}
-		value, err := s.tools.Load(ctx, tooling.ToolLoadRequest{ScopeID: scopeID, ToolIDs: input.ToolIDs})
-		if err != nil {
-			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, err)
-			return toolWaitNone, appendErr
-		}
-		loaded := value.(tooling.ToolLoadResponse)
-		_, appendErr := s.appendToolResult(ctx, run, step, call, tooling.ModelVisibleLoadResult(loaded), nil)
-		return toolWaitNone, appendErr
-	}
 	if toolID == "" {
-		_, err := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_unavailable", summary: "tool is unavailable; call meta__tool_search and meta__tool_load before retrying", recoverable: true})
+		_, err := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_unavailable", summary: "tool is unavailable; call meta__tool_search with a search query or select:<name> before retrying", recoverable: true})
 		return toolWaitNone, err
 	}
 	projectedInScope, err := s.tools.IsProjected(ctx, scopeID, toolID)
@@ -2026,7 +2008,7 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 	if !projectedInScope {
 		workingSet, workingSetErr := s.tools.WorkingSetEntry(ctx, run.ConversationID, toolID)
 		if errors.Is(workingSetErr, gorm.ErrRecordNotFound) {
-			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_not_loaded", summary: "tool is not loaded; call meta__tool_load first", recoverable: true})
+			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_not_loaded", summary: "tool is not loaded; call meta__tool_search with query select:<name> first", recoverable: true})
 			return toolWaitNone, appendErr
 		}
 		if workingSetErr != nil {
@@ -2039,7 +2021,7 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 			return toolWaitNone, appendErr
 		}
 		if !allowed {
-			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_rehydrate_limit", summary: "tool restore limit reached; use tool.search and tool.load before retrying", recoverable: false})
+			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_rehydrate_limit", summary: "tool restore limit reached; use tool.search with query select:<name> before retrying", recoverable: false})
 			return toolWaitNone, appendErr
 		}
 		activation, activateErr := s.tools.ActivateIntoScope(ctx, scopeID, toolID)

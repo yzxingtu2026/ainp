@@ -4,9 +4,9 @@
 
 ## 渐进式披露
 
-`ToolRegistry` 是完整工具定义的服务端事实源，不等于模型 Prompt。模型只获得 Agent 的 Contract 必选项与用户可选绑定；没有有效绑定的翻译、摘要等 Agent 不注入任何工具。绑定 `tool.search`、`tool.load` 后才启用渐进发现；`tool.search` 返回最多 10 个不含完整 Schema 的安全候选，`tool.load` 受单次数量、Scope 总量和 32 KiB Schema 预算限制。`knowledge.search` / `memory.search` 等条件工具只有已绑定且实时资源条件满足时才投影。
+`ToolRegistry` 是完整工具定义的服务端事实源，不等于模型 Prompt。模型只获得 Agent 的 Contract 必选项与用户可选绑定；没有有效绑定的 Agent 不注入工具。模型面只绑定 `tool.search` 发现工具：普通查询返回最多 10 个安全候选并自动激活前三个；`select:<name1>,<name2>` 通过模型投影名或 Registry ID 直选激活，单次最多三个。激活受 Scope 总量、32 KiB Schema 预算及实时鉴权限制；失败项保留为候选并说明原因。`knowledge.search` / `memory.search` 等条件工具只有已绑定且实时资源条件满足时才投影。
 
-同一 Agent Run 的 `loaded_tools` 是单调递增集合，每轮模型调用都投影 `allowed_tools + loaded_tools`；不同 Run 不继承 Scope。Progressive 工具未进入当前投影时不得通过普通执行路径隐式 load，必须先调用 `tool.load`。重复 load 已在 Scope 内的工具只返回紧凑 `already_loaded_tool_ids`，不得再次把完整 Definition 写入模型消息；首次 load 才返回完整 Schema。Search/Load 使用稳定 Registry ID（如 `action:system.account_update`），执行必须使用投影后的模型工具名（如 `action__system_account_update`）；模型混用两者时返回可恢复错误并允许同批后续 Search/Load 继续，禁止直接终止 Run。
+同一 Agent Run 的 `loaded_tools` 单调递增，每轮模型调用从持久化 Scope 投影 `allowed_tools + loaded_tools`；不同 Run 不继承 Scope。Progressive 工具未进入当前投影时不得通过普通执行路径隐式激活，须经模型面 `tool.search` 搜索或 `select:` 直选。重复激活只返回紧凑 `already_loaded_tool_ids`，首次激活才返回完整 Definition；模型结果不含 Handle。搜索和直选可以使用稳定 Registry ID（如 `action:system.account_update`），执行必须使用投影后的模型工具名（如 `action__system_account_update`）；混用时返回可恢复错误。内部 `ToolService.Search` / `Load` 仍分别只搜索和加载，供页面上下文、附件、恢复和 Eino 桥接使用。
 
 调用方使用 `enable_tools=true` 创建新 Scope，后续携带返回的 `tool_scope_id`。禁止直接提交 `tools` 绕过 Registry。结构化输出的 response-only function 是 Model Adapter 私有输出约束，不进入 Registry、Scope、Handle、Confirmation、Step 或执行事实，也不得由业务调用方通过 `Tools/ToolChoice` 构造。`tool.execute` 是服务端内部协议，不是常驻模型工具。
 
@@ -38,11 +38,11 @@ Reconcile 按 Tool ID 比较完整安全定义：新增和变更写入 Catalog�
 
 ## Search、Scope 与 Handle
 
-Dynamic Reference 随 `tool.search` 候选 prerequisite 和 `tool.load` Definition 投影，但候选集合永不进入稳定 Input Schema。Discovery Action 成功后，Scope 仅记录 Resolver ID、Discovery Tool ID、候选版本摘要、读取时间和 Invocation ID；证据天然绑定 Scope 的 tenant、actor、session、auth version 与 Agent Run，禁止跨 Scope 复用或复制完整目录。
+Dynamic Reference 随 `tool.search` 候选 prerequisite 和激活后的 Definition 投影，但候选集合永不进入稳定 Input Schema。Discovery Action 成功后，Scope 仅记录 Resolver ID、Discovery Tool ID、候选版本摘要、读取时间和 Invocation ID；证据天然绑定 Scope 的 tenant、actor、session、auth version 与 Agent Run，禁止跨 Scope 复用或复制完整目录。
 
 `require_evidence=true` 的写调用在 confirmation 前执行通用批量预检：缺证据返回 `reference_required`，目录外值返回 `invalid_reference`，均不创建 confirmation。批准后、Executor 前重新解析当前 Resolver；版本变化返回 `reference_stale`，值失效返回 `invalid_reference`，并按统一 confirmation=`consumed`、invocation=`failed`、配对失败 Result 收口。纠正只能重新读取目录并创建新 Tool Call/confirmation。
 
-搜索顺序为安全过滤、精确 ID/名称、关键词/FTS、可选 Embedding 融合。Embedding 不可用时必须退化；向量和搜索文档不是权限事实源。`ProjectModelTools`、`tool.search`、`tool.load`、Handle 执行和确认后执行统一调用 Registry 的动态投影协议，并重新应用 tenant、realm、PrincipalKind、ClientSurface、user permission、Scope 白名单、启用状态和实时资源条件。`authenticated` 且无 permission refs 的 Action 仍必须通过与 `ActionRegistry.Invoke` 相同的访问面门禁；不可达工具不得出现在 search/load 候选中，禁止「先搜到再 Invoke 失败」。Catalog 仍可索引全部 `ExposeTool` 定义，可见性在请求路径按当前 actor 过滤。动态投影只能收紧静态结果，不能把 Scope 外工具扩权加入候选。
+搜索顺序为安全过滤、精确 ID/名称、关键词/FTS、可选 Embedding 融合。Embedding 不可用时必须退化；向量和搜索文档不是权限事实源。`ProjectModelTools`、`ToolService.Search`、模型面 `tool.search`、内部 `ToolService.Load`、Handle 执行和确认后执行统一调用 Registry 的动态投影协议，并重新应用 tenant、realm、PrincipalKind、ClientSurface、user permission、Scope 白名单、启用状态和实时资源条件。`authenticated` 且无 permission refs 的 Action 仍必须通过与 `ActionRegistry.Invoke` 相同的访问面门禁；不可达工具不得出现在搜索候选中，禁止「先搜到再 Invoke 失败」。Catalog 仍可索引全部 `ExposeTool` 定义，可见性在请求路径按当前 actor 过滤。动态投影只能收紧静态结果，不能把 Scope 外工具扩权加入候选。
 
 模型侧 `tool.search` 的 `source` / `capability` 是可选的稳定代码精确过滤器，不是自然语言检索词；不确定时必须省略并只填写 `query`。Meta Tool Schema 必须暴露 source 枚举和字段说明，`ToolService.Search` 必须在所有入口自行校验，非法过滤不得静默返回空结果。
 

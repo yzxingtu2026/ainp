@@ -547,7 +547,6 @@ func TestToolRuntimePostgresLifecycleAndIsolation(t *testing.T) {
 	}
 	meta := []aitool.Definition{
 		{ID: "meta:tool.search", Source: aitool.SourceMeta, Name: "tool.search", TitleForHuman: "工具搜索", DescriptionForLLM: "Search visible tools by intent and return compact candidates", DescriptionForHuman: "搜索当前用户可用的工具", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaSearchInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.search", SchemaVersion: 1, Status: "enabled"},
-		{ID: "meta:tool.load", Source: aitool.SourceMeta, Name: "tool.load", TitleForHuman: "工具加载", DescriptionForLLM: "Load a small number of candidate tools into the current scope", DescriptionForHuman: "将候选工具加载到当前调用范围", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaLoadInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.load", SchemaVersion: 1, Status: "enabled"},
 	}
 	if err = registry.RegisterProvider(&aitool.StaticProvider{ProviderSource: aitool.SourceMeta, Definitions: meta}, aitool.ExecuteFunc(func(context.Context, aitool.LoadedTool, json.RawMessage) (*aitool.Result, error) {
 		return &aitool.Result{Status: "completed"}, nil
@@ -564,11 +563,11 @@ func TestToolRuntimePostgresLifecycleAndIsolation(t *testing.T) {
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t1", PrincipalID: "u1", SessionID: "s1", AuthVersion: 1, Realm: auth.RealmTenant, Permissions: []string{"purchase.read"}})
 	guarded := tenantdata.GuardedDB(db)
 	reconciled, err := service.ReconcileCatalog(ctx)
-	if err != nil || reconciled.Created != 3 {
+	if err != nil || reconciled.Created != 2 {
 		t.Fatalf("initial catalog reconcile failed: %#v %v", reconciled, err)
 	}
 	indexStatus, err := service.IndexStatus(ctx)
-	if err != nil || indexStatus.State != "disabled" || indexStatus.Total != 3 || indexStatus.Pending != 3 {
+	if err != nil || indexStatus.State != "disabled" || indexStatus.Total != 2 || indexStatus.Pending != 2 {
 		t.Fatalf("unexpected disabled tool index status: %#v %v", indexStatus, err)
 	}
 	var actionCatalog ai.ToolCatalog
@@ -586,7 +585,7 @@ func TestToolRuntimePostgresLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("search document was not projected: %#v %v", actionDocument, err)
 	}
 	reconciled, err = service.ReconcileCatalog(ctx)
-	if err != nil || reconciled.Unchanged != 3 || reconciled.Created != 0 || reconciled.Updated != 0 {
+	if err != nil || reconciled.Unchanged != 2 || reconciled.Created != 0 || reconciled.Updated != 0 {
 		t.Fatalf("idempotent reconcile changed catalog: %#v %v", reconciled, err)
 	}
 	provider.tools[0].DescriptionForLLM = "查询采购订单详情"
@@ -618,16 +617,16 @@ func TestToolRuntimePostgresLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("removed search document is not stale: %#v %v", actionDocument, err)
 	}
 	service.SetSettingProvider(toolSettingProvider(t, "tool-embed"))
-	for _, toolID := range []string{"meta:tool.search", "meta:tool.load"} {
+	for _, toolID := range []string{"meta:tool.search"} {
 		if err = service.IndexCatalogDocument(ctx, toolID, 1, "tool-embed"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	indexStatus, err = service.IndexStatus(ctx)
-	if err != nil || indexStatus.State != "ready" || indexStatus.Total != 2 || indexStatus.Ready != 2 || indexStatus.Stale != 1 {
+	if err != nil || indexStatus.State != "ready" || indexStatus.Total != 1 || indexStatus.Ready != 1 || indexStatus.Stale != 1 {
 		t.Fatalf("retired tool degraded active index status: %#v %v", indexStatus, err)
 	}
-	if err = guarded.WithContext(ctx).Model(&ai.ToolSearchDocument{}).Where("tool_id IN ?", []string{"meta:tool.search", "meta:tool.load"}).Updates(map[string]any{
+	if err = guarded.WithContext(ctx).Model(&ai.ToolSearchDocument{}).Where("tool_id IN ?", []string{"meta:tool.search"}).Updates(map[string]any{
 		"index_status": "pending", "embedding_alias": "", "embedding_model": "", "embedding_deployment_id": "", "embedding_dimensions": 0,
 		"embedding_preprocessing": "", "embedding_schema_version": 0, "embedding_vector": nil, "vector_updated_at": nil,
 	}).Error; err != nil {
@@ -642,7 +641,7 @@ func TestToolRuntimePostgresLifecycleAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	indexStatus, err = service.IndexStatus(ctx)
-	if err != nil || indexStatus.State != "pending" || indexStatus.ModelAlias != "tool-embed" || indexStatus.Total != 3 || indexStatus.Ready != 1 || indexStatus.Pending != 2 || indexStatus.Stale != 0 {
+	if err != nil || indexStatus.State != "pending" || indexStatus.ModelAlias != "tool-embed" || indexStatus.Total != 2 || indexStatus.Ready != 1 || indexStatus.Pending != 1 || indexStatus.Stale != 0 {
 		t.Fatalf("unexpected active tool index status: %#v %v", indexStatus, err)
 	}
 	if err = guarded.WithContext(ctx).Where("tool_id=?", actionTool.ID).First(&actionDocument).Error; err != nil || actionDocument.IndexStatus != "ready" || actionDocument.EmbeddingAlias != "tool-embed" || actionDocument.EmbeddingDeploymentID != "embed-deployment" || actionDocument.EmbeddingDimensions != 2 || actionDocument.EmbeddingVector == nil || len(*actionDocument.EmbeddingVector) != 2 {
@@ -659,7 +658,7 @@ func TestToolRuntimePostgresLifecycleAndIsolation(t *testing.T) {
 		ConversationID:          &conversationID,
 		AllowedSourcesJSON:      json.RawMessage(`["action"]`),
 		AllowedCapabilitiesJSON: json.RawMessage(`["demo"]`),
-		AllowedToolsJSON:        json.RawMessage(`["meta:tool.search","meta:tool.load"]`),
+		AllowedToolsJSON:        json.RawMessage(`["meta:tool.search"]`),
 		LoadedToolsJSON:         json.RawMessage(`[]`),
 		ExpiresAt:               time.Now().Add(time.Hour),
 	}
@@ -716,38 +715,58 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 		t.Fatalf("tool search mutated catalog events: before=%d after=%d err=%v", catalogEventsBefore, catalogEventsAfter, err)
 	}
 	_, projected, err := service.ProjectModelTools(ctx, scopeID)
-	if err != nil || len(projected) != 2 || projected[0].Name != "meta__tool_search" || projected[1].Name != "meta__tool_load" {
-		t.Fatalf("initial projection must contain only search/load: %#v %v", projected, err)
+	if err != nil || len(projected) != 1 || projected[0].Name != "meta__tool_search" {
+		t.Fatalf("initial projection must contain only search: %#v %v", projected, err)
+	}
+	if _, exists := registry.Get("meta:tool.load"); exists {
+		t.Fatal("retired load meta tool is still registered")
 	}
 	einoProjection, err := tooling.NewEinoProgressiveProjection(ctx, service, scopeID)
-	if err != nil || einoProjection.Search == nil || einoProjection.Load == nil || len(einoProjection.Actions) != 0 {
+	if err != nil || einoProjection.Search == nil || len(einoProjection.Actions) != 0 {
 		t.Fatalf("Eino initial projection exposed unloaded Actions: %#v %v", einoProjection, err)
 	}
-	einoSearchJSON, err := einoProjection.Search.InvokableRun(ctx, `{"query":"采购订单"}`)
-	var einoSearch ai.ToolSearchResponse
-	if err != nil || json.Unmarshal([]byte(einoSearchJSON), &einoSearch) != nil || len(einoSearch.Items) != 1 || einoSearch.Items[0].ID != actionTool.ID {
-		t.Fatalf("Eino search diverged from ToolService: %s %v", einoSearchJSON, err)
-	}
-	if isLoaded, loadErr := service.IsLoaded(ctx, scopeID, "action:purchase.order_read"); loadErr != nil || isLoaded {
+	if isLoaded, loadErr := service.IsLoaded(ctx, scopeID, actionTool.ID); loadErr != nil || isLoaded {
 		t.Fatalf("progressive tool must start unloaded: loaded=%v err=%v", isLoaded, loadErr)
 	}
-	if projectedNow, projectionErr := service.IsProjected(ctx, scopeID, "meta:tool.load"); projectionErr != nil || !projectedNow {
-		t.Fatalf("direct allowed tool must be executable without progressive load: projected=%v err=%v", projectedNow, projectionErr)
+	selectScope := restrictedScope
+	selectScope.ID = "scope-select"
+	selectScope.ConversationID = nil
+	if err := guarded.WithContext(ctx).Create(&selectScope).Error; err != nil {
+		t.Fatal(err)
 	}
-	if projectedNow, projectionErr := service.IsProjected(ctx, scopeID, "action:purchase.order_read"); projectionErr != nil || projectedNow {
-		t.Fatalf("progressive tool must not be executable before load: projected=%v err=%v", projectedNow, projectionErr)
+	selectedFresh, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: selectScope.ID, Query: "select:action:purchase.order_read"})
+	if err != nil || !slices.Equal(selectedFresh.NewlyLoadedToolIDs, []string{actionTool.ID}) || len(selectedFresh.Tools) != 1 || len(selectedFresh.Items) != 0 {
+		t.Fatalf("registry ID select must activate without recall: %#v %v", selectedFresh, err)
 	}
-	einoLoadJSON, err := einoProjection.Load.InvokableRun(ctx, `{"tool_ids":["action:purchase.order_read"]}`)
-	if err != nil || strings.Contains(einoLoadJSON, `"handle"`) || !strings.Contains(einoLoadJSON, `"newly_loaded_tool_ids"`) {
-		t.Fatalf("Eino load leaked Handle or failed: %s %v", einoLoadJSON, err)
+	if err := guarded.WithContext(ctx).Model(&ai.ToolScope{}).Where("id=?", scopeID).Update("schema_bytes", 32<<10).Error; err != nil {
+		t.Fatal(err)
+	}
+	budgetSearch, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "采购订单"})
+	if err != nil || len(budgetSearch.Items) != 1 || len(budgetSearch.Tools) != 0 || len(budgetSearch.ActivationFailures) != 1 {
+		t.Fatalf("budget failure must preserve candidate: %#v %v", budgetSearch, err)
+	}
+	if err := guarded.WithContext(ctx).Model(&ai.ToolScope{}).Where("id=?", scopeID).Update("schema_bytes", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	einoSearchJSON, err := einoProjection.Search.InvokableRun(ctx, `{"query":"采购订单"}`)
+	var einoSearch tooling.ModelToolSearchResponse
+	if err != nil || json.Unmarshal([]byte(einoSearchJSON), &einoSearch) != nil || len(einoSearch.Items) != 1 || einoSearch.Items[0].ID != actionTool.ID || len(einoSearch.Tools) != 1 || einoSearch.Tools[0].ID != actionTool.ID || strings.Contains(einoSearchJSON, `"handle"`) {
+		t.Fatalf("Eino search did not safely activate result: %s %v", einoSearchJSON, err)
+	}
+	if _, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "select:missing"}); err == nil {
+		t.Fatal("unknown select name must be rejected")
+	}
+	selected, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "select:action__purchase_order_read"})
+	if err != nil || !slices.Equal(selected.AlreadyLoadedToolIDs, []string{actionTool.ID}) || len(selected.Tools) != 0 {
+		t.Fatalf("projected name select must reuse activated tool: %#v %v", selected, err)
 	}
 	einoProjection, err = tooling.NewEinoProgressiveProjection(ctx, service, scopeID)
 	if err != nil || len(einoProjection.Actions) != 1 {
-		t.Fatalf("Eino projection did not activate loaded Action: %#v %v", einoProjection, err)
+		t.Fatalf("Eino projection did not activate searched Action: %#v %v", einoProjection, err)
 	}
 	einoActionInfo, err := einoProjection.Actions[0].Info(ctx)
 	if err != nil || einoActionInfo.Name != "action__purchase_order_read" {
-		t.Fatalf("Eino loaded Action schema: %#v %v", einoActionInfo, err)
+		t.Fatalf("Eino activated Action schema: %#v %v", einoActionInfo, err)
 	}
 	loaded, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: scopeID, ToolIDs: []string{"action:purchase.order_read"}})
 	if err != nil {
@@ -777,7 +796,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 		t.Fatalf("load must upsert activation without counting use: %#v %v", workingSet, err)
 	}
 	_, projected, err = service.ProjectModelTools(ctx, scopeID)
-	if err != nil || len(projected) != 3 {
+	if err != nil || len(projected) != 2 {
 		t.Fatalf("loaded tool was not projected: %#v %v", projected, err)
 	}
 	if _, err = service.Execute(ctx, ai.ToolExecuteRequest{Handle: handle, ToolCallID: "call-1", Arguments: json.RawMessage(`{"supplier_id":"s1"}`)}); err != nil {
@@ -983,7 +1002,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 		t.Fatal("cross-user scope access must fail")
 	}
 	ctxT2 := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t2", PrincipalID: "u2", SessionID: "s2", AuthVersion: 1, Realm: auth.RealmTenant, Permissions: []string{"purchase.read"}})
-	if reconciled, err = service.ReconcileCatalog(ctxT2); err != nil || reconciled.Created != 3 {
+	if reconciled, err = service.ReconcileCatalog(ctxT2); err != nil || reconciled.Created != 2 {
 		t.Fatalf("second tenant catalog reconcile failed: %#v %v", reconciled, err)
 	}
 	for tenantID, tenantCtx := range map[string]context.Context{"t1": ctx, "t2": ctxT2} {
@@ -992,7 +1011,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 			t.Fatal(tenantErr)
 		}
 		rows, tenantErr := tenantdata.TenantRaw[struct{ Count int64 }](tdb, "SELECT COUNT(*) AS count FROM ai_tool_catalog WHERE tenant_id = ?")
-		if tenantErr != nil || len(rows) != 1 || rows[0].Count != 3 {
+		if tenantErr != nil || len(rows) != 1 || rows[0].Count != 2 {
 			t.Fatalf("tenant %s catalog isolation failed: %#v %v", tenantID, rows, tenantErr)
 		}
 	}
