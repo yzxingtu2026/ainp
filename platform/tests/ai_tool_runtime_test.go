@@ -27,6 +27,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 )
 
 type fakeToolProvider struct {
@@ -718,6 +719,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if err != nil || len(projected) != 2 || projected[0].Name != "meta__tool_search" || projected[1].Name != "meta__tool_load" {
 		t.Fatalf("initial projection must contain only search/load: %#v %v", projected, err)
 	}
+	einoProjection, err := tooling.NewEinoProgressiveProjection(ctx, service, scopeID)
+	if err != nil || einoProjection.Search == nil || einoProjection.Load == nil || len(einoProjection.Actions) != 0 {
+		t.Fatalf("Eino initial projection exposed unloaded Actions: %#v %v", einoProjection, err)
+	}
+	einoSearchJSON, err := einoProjection.Search.InvokableRun(ctx, `{"query":"采购订单"}`)
+	var einoSearch ai.ToolSearchResponse
+	if err != nil || json.Unmarshal([]byte(einoSearchJSON), &einoSearch) != nil || len(einoSearch.Items) != 1 || einoSearch.Items[0].ID != actionTool.ID {
+		t.Fatalf("Eino search diverged from ToolService: %s %v", einoSearchJSON, err)
+	}
 	if isLoaded, loadErr := service.IsLoaded(ctx, scopeID, "action:purchase.order_read"); loadErr != nil || isLoaded {
 		t.Fatalf("progressive tool must start unloaded: loaded=%v err=%v", isLoaded, loadErr)
 	}
@@ -727,13 +737,25 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if projectedNow, projectionErr := service.IsProjected(ctx, scopeID, "action:purchase.order_read"); projectionErr != nil || projectedNow {
 		t.Fatalf("progressive tool must not be executable before load: projected=%v err=%v", projectedNow, projectionErr)
 	}
+	einoLoadJSON, err := einoProjection.Load.InvokableRun(ctx, `{"tool_ids":["action:purchase.order_read"]}`)
+	if err != nil || strings.Contains(einoLoadJSON, `"handle"`) || !strings.Contains(einoLoadJSON, `"newly_loaded_tool_ids"`) {
+		t.Fatalf("Eino load leaked Handle or failed: %s %v", einoLoadJSON, err)
+	}
+	einoProjection, err = tooling.NewEinoProgressiveProjection(ctx, service, scopeID)
+	if err != nil || len(einoProjection.Actions) != 1 {
+		t.Fatalf("Eino projection did not activate loaded Action: %#v %v", einoProjection, err)
+	}
+	einoActionInfo, err := einoProjection.Actions[0].Info(ctx)
+	if err != nil || einoActionInfo.Name != "action__purchase_order_read" {
+		t.Fatalf("Eino loaded Action schema: %#v %v", einoActionInfo, err)
+	}
 	loaded, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: scopeID, ToolIDs: []string{"action:purchase.order_read"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	loadedResponse := loaded.(ai.ToolLoadResponse)
-	if !slices.Equal(loadedResponse.NewlyLoadedToolIDs, []string{"action:purchase.order_read"}) || len(loadedResponse.AlreadyLoadedToolIDs) != 0 {
-		t.Fatalf("unexpected first load classification: %#v", loadedResponse)
+	if len(loadedResponse.NewlyLoadedToolIDs) != 0 || !slices.Equal(loadedResponse.AlreadyLoadedToolIDs, []string{"action:purchase.order_read"}) {
+		t.Fatalf("Eino load did not persist the scope: %#v", loadedResponse)
 	}
 	handle := loadedResponse.Tools[0].Handle
 	if isLoaded, loadErr := service.IsLoaded(ctx, scopeID, "action:purchase.order_read"); loadErr != nil || !isLoaded {

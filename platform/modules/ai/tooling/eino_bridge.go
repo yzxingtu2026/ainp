@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -19,23 +20,29 @@ func NewEinoActionTool(ctx context.Context, service *ToolService, scopeID, toolI
 	if service == nil || scopeID == "" {
 		return nil, fmt.Errorf("tool service and scope are required")
 	}
-	projected, err := service.IsProjected(ctx, scopeID, toolID)
+	if err := service.registry.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	actor, err := toolActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := service.scope(ctx, actor, scopeID)
 	if err != nil {
 		return nil, err
 	}
 	definition, exists := service.Registry().Get(toolID)
-	if !projected || !exists || definition.Source != aitool.SourceAction || definition.Status != "enabled" {
+	if !exists || definition.Source != aitool.SourceAction || definition.Status != "enabled" ||
+		!contains(decodeStrings(scope.LoadedToolsJSON), toolID) || !scopeAllows(scope, definition) || !toolVisible(actor, definition) {
 		return nil, fmt.Errorf("Action tool is not available in this scope")
 	}
-	loadedValue, err := service.Load(ctx, ToolLoadRequest{ScopeID: scopeID, ToolIDs: []string{toolID}})
+	definition, projected, err := service.project(ctx, scope, definition)
 	if err != nil {
 		return nil, err
 	}
-	loaded := loadedValue.(ToolLoadResponse)
-	if len(loaded.Tools) != 1 {
+	if !projected {
 		return nil, fmt.Errorf("Action tool is unavailable")
 	}
-	definition = loaded.Tools[0].Definition
 	return &einoadapter.ActionTool{
 		Definition: definition,
 		ModelName:  modelToolName(toolID),
@@ -48,6 +55,82 @@ type einoActionGateway struct {
 	scopeID    string
 	toolID     string
 	schemaHash string
+}
+
+// EinoProgressiveProjection is refreshed from the persisted ToolScope after
+// tool.load and before the next model turn. Unloaded Actions never enter this
+// projection, even when the catalog contains them.
+type EinoProgressiveProjection struct {
+	Search  *einoadapter.MetaTool
+	Load    *einoadapter.MetaTool
+	Actions []*einoadapter.ActionTool
+	Other   []aimodelruntime.ToolDefinition
+}
+
+func NewEinoProgressiveProjection(ctx context.Context, service *ToolService, scopeID string) (*EinoProgressiveProjection, error) {
+	if service == nil || scopeID == "" {
+		return nil, fmt.Errorf("tool service and scope are required")
+	}
+	_, projected, err := service.ProjectModelTools(ctx, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]aitool.Definition)
+	for _, definition := range service.Registry().List() {
+		name := modelToolName(definition.ID)
+		if _, exists := byName[name]; exists {
+			return nil, fmt.Errorf("projected tool name collision: %s", name)
+		}
+		byName[name] = definition
+	}
+	result := &EinoProgressiveProjection{}
+	for _, modelDefinition := range projected {
+		definition, exists := byName[modelDefinition.Name]
+		if !exists {
+			return nil, fmt.Errorf("projected tool is missing from registry")
+		}
+		switch definition.ID {
+		case "meta:tool.search", "meta:tool.load":
+			meta := &einoadapter.MetaTool{ID: definition.ID, ModelName: modelDefinition.Name,
+				Description: modelDefinition.Description, InputSchema: modelDefinition.Parameters,
+				Gateway: &einoMetaGateway{service: service, scopeID: scopeID}}
+			if definition.ID == "meta:tool.search" {
+				result.Search = meta
+			} else {
+				result.Load = meta
+			}
+		default:
+			if definition.Source != aitool.SourceAction {
+				result.Other = append(result.Other, modelDefinition) // Assembled by the #11 Agent runtime.
+				continue
+			}
+			action, err := NewEinoActionTool(ctx, service, scopeID, definition.ID)
+			if err != nil {
+				return nil, err
+			}
+			result.Actions = append(result.Actions, action)
+		}
+	}
+	return result, nil
+}
+
+type einoMetaGateway struct {
+	service *ToolService
+	scopeID string
+}
+
+func (g *einoMetaGateway) Search(ctx context.Context, input aitool.MetaSearchInput) (any, error) {
+	return g.service.Search(ctx, ToolSearchRequest{ScopeID: g.scopeID, Query: input.Query,
+		Capability: input.Capability, Source: input.Source, Limit: input.Limit})
+}
+
+func (g *einoMetaGateway) Load(ctx context.Context, input aitool.MetaLoadInput) (any, error) {
+	value, err := g.service.Load(ctx, ToolLoadRequest{ScopeID: g.scopeID, ToolIDs: input.ToolIDs})
+	if err != nil {
+		return nil, err
+	}
+	loaded := value.(ToolLoadResponse)
+	return ModelVisibleLoadResult(loaded), nil
 }
 
 func (g *einoActionGateway) Invoke(ctx context.Context, toolID, callID string, arguments json.RawMessage) (*aitool.Result, error) {

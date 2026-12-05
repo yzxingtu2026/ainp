@@ -2011,7 +2011,7 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 			return toolWaitNone, appendErr
 		}
 		loaded := value.(tooling.ToolLoadResponse)
-		_, appendErr := s.appendToolResult(ctx, run, step, call, agentToolLoadResult(loaded), nil)
+		_, appendErr := s.appendToolResult(ctx, run, step, call, tooling.ModelVisibleLoadResult(loaded), nil)
 		return toolWaitNone, appendErr
 	}
 	if toolID == "" {
@@ -2174,32 +2174,6 @@ func (s *AgentRuntimeService) appendRehydratedToolResult(ctx context.Context, ru
 	_, messageErr := s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "tool", fmt.Sprintf("run:%s:tool-result:%s", run.ID, call.ToolCallID), []aimodelruntime.ContentPart{{Type: aimodelruntime.PartToolResult, ToolCallID: call.ToolCallID, Result: encoded}})
 	stepErr := s.finishStep(ctx, run, step, "completed", map[string]any{"tool_call_id": call.ToolCallID, "tool_id": toolID, "status": "rehydrated"}, "rehydrated")
 	return false, errors.Join(messageErr, stepErr)
-}
-
-type modelToolLoadResult struct {
-	ScopeID              string              `json:"scope_id"`
-	Tools                []aitool.Definition `json:"tools"`
-	NewlyLoadedToolIDs   []string            `json:"newly_loaded_tool_ids"`
-	AlreadyLoadedToolIDs []string            `json:"already_loaded_tool_ids"`
-}
-
-func agentToolLoadResult(loaded tooling.ToolLoadResponse) modelToolLoadResult {
-	newlyLoaded := make(map[string]bool, len(loaded.NewlyLoadedToolIDs))
-	for _, id := range loaded.NewlyLoadedToolIDs {
-		newlyLoaded[id] = true
-	}
-	definitions := make([]aitool.Definition, 0, len(loaded.NewlyLoadedToolIDs))
-	for _, tool := range loaded.Tools {
-		if newlyLoaded[tool.Definition.ID] {
-			definitions = append(definitions, tool.Definition)
-		}
-	}
-	return modelToolLoadResult{
-		ScopeID:              loaded.ScopeID,
-		Tools:                definitions,
-		NewlyLoadedToolIDs:   loaded.NewlyLoadedToolIDs,
-		AlreadyLoadedToolIDs: loaded.AlreadyLoadedToolIDs,
-	}
 }
 
 func (s *AgentRuntimeService) appendAssistantToolCalls(ctx context.Context, run *AgentRun, step *AgentStep, text string, toolCalls []aimodelruntime.OutputItem) error {

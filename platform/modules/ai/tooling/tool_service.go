@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -147,6 +148,31 @@ type ToolLoadResponse struct {
 	NewlyLoadedToolIDs   []string            `json:"newly_loaded_tool_ids"`
 	AlreadyLoadedToolIDs []string            `json:"already_loaded_tool_ids"`
 }
+
+// ModelToolLoadResult is the model-visible activation response. Handles are
+// intentionally omitted; only newly activated definitions need repeating.
+type ModelToolLoadResult struct {
+	ScopeID              string              `json:"scope_id"`
+	Tools                []aitool.Definition `json:"tools"`
+	NewlyLoadedToolIDs   []string            `json:"newly_loaded_tool_ids"`
+	AlreadyLoadedToolIDs []string            `json:"already_loaded_tool_ids"`
+}
+
+func ModelVisibleLoadResult(loaded ToolLoadResponse) ModelToolLoadResult {
+	newlyLoaded := make(map[string]bool, len(loaded.NewlyLoadedToolIDs))
+	for _, id := range loaded.NewlyLoadedToolIDs {
+		newlyLoaded[id] = true
+	}
+	definitions := make([]aitool.Definition, 0, len(loaded.NewlyLoadedToolIDs))
+	for _, item := range loaded.Tools {
+		if newlyLoaded[item.Definition.ID] {
+			definitions = append(definitions, item.Definition)
+		}
+	}
+	return ModelToolLoadResult{ScopeID: loaded.ScopeID, Tools: definitions,
+		NewlyLoadedToolIDs: loaded.NewlyLoadedToolIDs, AlreadyLoadedToolIDs: loaded.AlreadyLoadedToolIDs}
+}
+
 type ToolExecuteRequest struct {
 	Handle         string          `json:"handle" validate:"required"`
 	ToolCallID     string          `json:"tool_call_id" validate:"required,max=128"`
@@ -161,6 +187,9 @@ type ToolConfirmationListRequest struct {
 }
 
 func (r ToolSearchRequest) Validate(context.Context) error {
+	if strings.TrimSpace(r.Query) == "" || utf8.RuneCountInString(r.Query) > 512 {
+		return fmt.Errorf("query must contain 1 to 512 characters")
+	}
 	if r.Source != "" {
 		switch r.Source {
 		case aitool.SourceMeta, aitool.SourceAction, aitool.SourceBuiltin, aitool.SourcePlugin, aitool.SourceHTTP, aitool.SourceMCP:
@@ -177,8 +206,14 @@ func (r ToolSearchRequest) Validate(context.Context) error {
 	return nil
 }
 func (r ToolLoadRequest) Validate(context.Context) error {
+	if len(r.ToolIDs) == 0 || len(r.ToolIDs) > 3 {
+		return fmt.Errorf("tool load requires 1 to 3 IDs")
+	}
 	seen := map[string]bool{}
 	for _, id := range r.ToolIDs {
+		if id == "" {
+			return fmt.Errorf("tool id is required")
+		}
 		if seen[id] {
 			return fmt.Errorf("duplicate tool id")
 		}
@@ -284,6 +319,9 @@ func (s *ToolService) boostPageContextCandidates(ctx context.Context, items []ai
 	return items
 }
 func (s *ToolService) Load(ctx context.Context, r ToolLoadRequest) (any, error) {
+	if err := r.Validate(ctx); err != nil {
+		return nil, err
+	}
 	if err := s.registry.Refresh(ctx); err != nil {
 		return nil, err
 	}
