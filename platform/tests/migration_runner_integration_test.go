@@ -40,6 +40,25 @@ func TestMigrationRunnerAppliesCurrentSchemaOnce(t *testing.T) {
 	if err := ai.AutoMigrate(db); err != nil {
 		t.Fatal(err)
 	}
+	if db.Migrator().HasIndex("ai_messages", "ux_ai_message_stream") {
+		t.Fatal("fresh schema retained the retired message stream index")
+	}
+	if err := db.Exec(`INSERT INTO tenants (id,name,status) VALUES ('tenant-a','A','enabled')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO ai_conversations (id,tenant_id,owner_user_id,title,agent_id,agent_version_id,purpose,visibility,status,revision)
+		VALUES ('conversation-a','tenant-a','user-a','C','agent-a','version-a','workspace','private','active',1)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	insertMessages := func() {
+		t.Helper()
+		if err := db.Exec(`INSERT INTO ai_messages (id,tenant_id,conversation_id,role,status,sequence,content,idempotency_key)
+			VALUES ('m1','tenant-a','conversation-a','user','committed',1,'[]','m1'),
+			       ('m2','tenant-a','conversation-a','assistant','committed',2,'[]','m2')`).Error; err != nil {
+			t.Fatalf("same tenant must accept two messages: %v", err)
+		}
+	}
+	insertMessages()
 
 	first, err := migrations.Baseline(db)
 	if err != nil {
@@ -93,6 +112,28 @@ func TestMigrationRunnerAppliesCurrentSchemaOnce(t *testing.T) {
 	if retiredSettings != 0 {
 		t.Fatal("reset left the retired runtime budget setting")
 	}
+	if err := db.Exec(`CREATE UNIQUE INDEX ux_ai_message_stream ON ai_messages (tenant_id)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	indexRepair, err := migrations.Find(75)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := db.Exec(indexRepair.SQL).Error; err != nil {
+			t.Fatalf("message index repair attempt %d: %v", attempt+1, err)
+		}
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX ux_ai_message_stream ON ai_messages (tenant_id)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ai.AutoMigrate(db); err != nil {
+		t.Fatalf("AutoMigrate must repair a baselined schema: %v", err)
+	}
+	if db.Migrator().HasIndex("ai_messages", "ux_ai_message_stream") {
+		t.Fatal("retired message stream index survived repair")
+	}
+	insertMessages()
 	if err := db.Exec("UPDATE schema_migrations SET checksum = 'tampered' WHERE version = (SELECT MIN(version) FROM schema_migrations)").Error; err != nil {
 		t.Fatal(err)
 	}

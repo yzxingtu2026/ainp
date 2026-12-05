@@ -30,7 +30,7 @@ func (Conversation) TableName() string { return "ai_conversations" }
 
 type ConversationMessage struct {
 	ID               string          `gorm:"primaryKey;size:64" json:"id"`
-	TenantID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:1;uniqueIndex:ux_ai_message_idem,priority:1;uniqueIndex:ux_ai_message_stream,priority:1" json:"-"`
+	TenantID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:1;uniqueIndex:ux_ai_message_idem,priority:1" json:"-"`
 	ConversationID   string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:2;uniqueIndex:ux_ai_message_idem,priority:2;index" json:"conversation_id"`
 	Role             string          `gorm:"size:16;not null;check:ck_ai_messages_role,role IN ('user','assistant','system','tool')" json:"role"`
 	Status           string          `gorm:"size:16;not null;index;check:ck_ai_messages_status,status IN ('pending','committed','failed','cancelled')" json:"status"`

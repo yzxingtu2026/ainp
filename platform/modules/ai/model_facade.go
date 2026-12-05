@@ -80,6 +80,15 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(&Provider{}, &Deployment{}, &Alias{}, &ModelInvocation{}, &ToolCatalog{}, &ToolSearchDocument{}, &NavigationSearchDocument{}, &ToolScope{}, &ConversationToolWorkingSet{}, &ToolConfirmation{}, &ToolInvocation{}, &Agent{}, &AgentVersion{}, &AgentToolBinding{}, &AgentSlotBinding{}, &AgentSlotPreference{}, &Conversation{}, &ConversationMessage{}, &ContextSnapshot{}, &AgentRun{}, &AgentStep{}, &AgentRunEvent{}, &PageCaptureRequest{}, &MemoryItem{}, &MemoryItemVersion{}, &MemoryEvidence{}, &MemoryProjection{}, &MemoryDaySummary{}, &MemoryCurrentProfile{}, &MemoryEvaluation{}, &MemoryGovernanceDecision{}, &MemoryRelation{}, &MemoryConsolidationBatch{}, &AssistantPersonalizationSnapshot{}); err != nil {
 		return err
 	}
+	// A previous model briefly created a tenant-only unique index after
+	// stream_id was removed. Baseline skips SQL migrations, so converge it here.
+	messageIndexMigration, err := migrations.Find(75)
+	if err != nil {
+		return err
+	}
+	if err := db.Exec(messageIndexMigration.SQL).Error; err != nil {
+		return err
+	}
 	checkpointMigration, err := migrations.Find(73)
 	if err != nil {
 		return err

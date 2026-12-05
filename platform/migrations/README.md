@@ -31,6 +31,7 @@
 - `0072_auth_session_cookie_csrf.sql` 为 Cookie refresh transport 会话增加绑定当前 refresh 轮换状态的 CSRF Token 摘要；body transport 会话保持空值。
 - `0073_eino_checkpoints.sql` 创建按租户和 Run 隔离的 Eino 加密 checkpoint 表、版本约束和到期清理索引；密钥由运行环境提供。
 - `0074_reset_ai_conversation_memory.sql` 在 Eino 会话与记忆切换后清空开发期会话、Run、压缩快照与长期记忆数据，删除旧流表及废弃预算设置；已执行历史迁移保持不可变。全新安装由当前模型建表后 baseline，不会创建旧流表。范围与操作步骤见 `docs/development/ai-data-reset.md`。
+- `0075_drop_retired_ai_message_stream_index.sql` 删除移除 `stream_id` 后误建的租户单列唯一索引；新安装的当前模型不再创建该索引，同租户可写入多条消息。
 - 如需再次重置，使用标准库脚本 `python scripts/reset_ai_dev_data.py --execute`；脚本调用跨平台 PostgreSQL `psql`，连接由 `PGHOST`、`PGPORT`、`PGDATABASE`、`PGUSER` 等环境变量提供，且要求明确设置 `PGDATABASE` 与 `PGUSER`。默认不传 `--execute` 时只显示复用的迁移 SQL 路径；重复执行安全。
 - `0066_account_identity_binding.sql` 为公开 Account Identity Binding 契约增加租户、账号、Provider 唯一约束；历史重复绑定会 fail-closed，需先审查数据再重试迁移。
 - `0068_fix_websocket_handshake_grant_unique_index.sql` 将 `0067` 的自动命名 `secret_hash` UNIQUE 约束收敛为与 GORM 模型一致的显式唯一索引，保证版本化迁移后启动 AutoMigrate 幂等。
