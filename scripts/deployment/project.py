@@ -73,9 +73,13 @@ def validate_repository(cfg, remote=None, workflow_repository=None):
     forge = cfg.get("forge", {"type": "github"})
     forge_url = urlsplit(forge.get("server", "https://github.com"))
     host = "github.com" if forge["type"] == "github" else forge_url.netloc
-    scheme = "https" if forge["type"] == "github" else forge_url.scheme
+    schemes = ("https",) if forge["type"] == "github" else ("https", "http")
+    # 内网 Gitea 的 runner/代理可能以 http 注入 origin，scheme 属传输细节而非仓库身份。
+    allowed = {f"git@{host}:{repo}.git", f"ssh://git@{host}:{repo}.git"}
+    for scheme in schemes:
+        allowed |= {f"{scheme}://{host}/{repo}", f"{scheme}://{host}/{repo}.git"}
     if remote is not None:
-        require(remote in {f"{scheme}://{host}/{repo}", f"{scheme}://{host}/{repo}.git", f"git@{host}:{repo}.git", f"ssh://git@{host}/{repo}.git"}, "origin does not match project repository")
+        require(remote in allowed, "origin does not match project repository")
     if workflow_repository is not None:
         require(workflow_repository == repo, "workflow repository does not match project repository")
 

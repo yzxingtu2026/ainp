@@ -34,6 +34,10 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-22.04
+    env:
+      GOPROXY: https://goproxy.cn,direct
+      npm_config_registry: https://registry.npmmirror.com
+      PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
     steps:
       - uses: actions/checkout@v4
         with:

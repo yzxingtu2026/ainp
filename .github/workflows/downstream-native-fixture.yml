@@ -6,6 +6,9 @@ permissions:
 jobs:
   downstream-native:
     runs-on: ubuntu-22.04
+    env:
+      GOPROXY: https://goproxy.cn,direct
+      npm_config_registry: https://registry.npmmirror.com
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

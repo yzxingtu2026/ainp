@@ -2,8 +2,8 @@ import json
 import os
 import re
 import shutil
-import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -14,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / "deployment"))
+import dockerfixture
 NGINX_CONF = ROOT / "docker" / "nginx.conf"
 PROXY_PARAMS = ROOT / "docker" / "proxy_params"
 NGINX_IMAGE = "nginx:1.27.5-alpine"
@@ -156,21 +158,17 @@ class MockOAuthAPI(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
-def unused_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
-
-
 @unittest.skipUnless(shutil.which("docker"), "docker is required for Nginx routing contract tests")
 class TestWebNginxRoutingContract(unittest.TestCase):
     work = None
+    work_tmp = None
     mock = None
     container = None
 
     @classmethod
     def setUpClass(cls):
-        cls.work = Path(tempfile.mkdtemp(prefix="ainp-nginx-routes-"))
+        cls.work_tmp = dockerfixture.fixture_dir(ROOT)
+        cls.work = Path(cls.work_tmp.name)
         cls.html = cls.work / "html"
         cls.html.mkdir()
         (cls.html / "index.html").write_text(
@@ -188,8 +186,8 @@ class TestWebNginxRoutingContract(unittest.TestCase):
             read_nginx_conf().replace("http://api:8080", f"http://api:{mock_port}"),
             encoding="utf-8",
         )
-        cls.web_port = unused_port()
-        cls.container = f"ainp-nginx-routes-{os.getpid()}-{cls.web_port}"
+        cls.container = f"ainp-nginx-routes-{os.getpid()}"
+        net_args, cls.web_host, cls.web_port = dockerfixture.run_network(cls.container, 8080)
         try:
             check = subprocess.run(
                 [
@@ -209,8 +207,8 @@ class TestWebNginxRoutingContract(unittest.TestCase):
                 [
                     "docker", "run", "-d", "--rm",
                     "--name", cls.container,
-                    "-p", f"127.0.0.1:{cls.web_port}:8080",
-                    "--add-host", "api:host-gateway",
+                    *net_args,
+                    *dockerfixture.host_alias("api"),
                     "-v", f"{cls.work / 'nginx.runtime.conf'}:/etc/nginx/conf.d/default.conf:ro",
                     "-v", f"{cls.work / 'proxy_params'}:/etc/nginx/proxy_params:ro",
                     "-v", f"{cls.html}:/usr/share/nginx/html:ro",
@@ -235,8 +233,9 @@ class TestWebNginxRoutingContract(unittest.TestCase):
             cls.mock.shutdown()
             cls.mock.server_close()
             cls.mock = None
-        if cls.work is not None:
-            shutil.rmtree(cls.work, ignore_errors=True)
+        if cls.work_tmp is not None:
+            cls.work_tmp.cleanup()
+            cls.work_tmp = None
             cls.work = None
 
     @classmethod
@@ -255,7 +254,7 @@ class TestWebNginxRoutingContract(unittest.TestCase):
 
     @classmethod
     def _url(cls, path: str) -> str:
-        return f"http://127.0.0.1:{cls.web_port}{path}"
+        return f"http://{cls.web_host}:{cls.web_port}{path}"
 
     def _request(self, method, path, data=None, headers=None):
         request = urllib.request.Request(self._url(path), data=data, method=method, headers=headers or {})

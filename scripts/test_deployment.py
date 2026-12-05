@@ -19,6 +19,7 @@ DEPLOY = Path(__file__).parent / "deployment"
 sys.path.insert(0, str(DEPLOY))
 import common
 import cloud
+import dockerfixture
 import host
 import launcher
 import storage
@@ -509,7 +510,7 @@ class CloudTest(unittest.TestCase):
             target, release = Path(d) / "target.json", Path(d) / "release.json"
             common.atomic_json(target, self.target())
             common.atomic_json(release, self.reference())
-            with mock.patch.object(sys, "argv", ["cloud", "init", "--target", str(target), "--release", str(release)]), mock.patch.object(cloud, "execute") as execute, contextlib.redirect_stdout(io.StringIO()) as output:
+            with mock.patch.object(sys, "argv", ["cloud", "init", "--target", str(target), "--release", str(release), "--state-dir", str(Path(d) / "state")]), mock.patch.object(cloud, "execute") as execute, contextlib.redirect_stdout(io.StringIO()) as output:
                 cloud.main()
             execute.assert_not_called()
             self.assertIn("PLAN ONLY", output.getvalue())
@@ -530,7 +531,7 @@ class CloudTest(unittest.TestCase):
             with mock.patch.object(
                 sys,
                 "argv",
-                ["cloud", "init", "--target", str(target), "--release", str(release)],
+                ["cloud", "init", "--target", str(target), "--release", str(release), "--state-dir", str(Path(d) / "state")],
             ), mock.patch.object(cloud, "execute") as execute, contextlib.redirect_stdout(io.StringIO()) as output:
                 cloud.main()
             execute.assert_not_called()
@@ -1117,7 +1118,6 @@ class NativeNginxSyntaxTest(unittest.TestCase):
 
     def test_https_versioned_multi_web_assets_survive_switch_and_rollback(self):
         import shutil
-        import socket
         import ssl
         import subprocess
         import time
@@ -1127,7 +1127,7 @@ class NativeNginxSyntaxTest(unittest.TestCase):
             self.skipTest("Docker/OpenSSL unavailable for versioned Web test")
         if subprocess.run(["docker", "info"], capture_output=True).returncode:
             self.skipTest("Docker daemon unavailable for versioned Web test")
-        with tempfile.TemporaryDirectory() as d:
+        with dockerfixture.fixture_dir(DEPLOY.parent) as d:
             base = Path(d)
             root = base / "ainp"
             root.mkdir(mode=0o755)
@@ -1149,12 +1149,10 @@ class NativeNginxSyntaxTest(unittest.TestCase):
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=admin.example.com", "-keyout", str(base / "privkey.pem"), "-out", str(base / "fullchain.pem")], check=True, capture_output=True)
             apps = [{"name": "admin", "mount": "/"}, {"name": "screen", "mount": "/bigscreen/"}]
             (base / "default.conf").write_text(host.nginx(ContractTest().config(), Path("/opt/ainp"), manifest_apps=apps))
-            with socket.socket() as probe:
-                probe.bind(("127.0.0.1", 0))
-                port = probe.getsockname()[1]
             container = "ainp-web-version-" + uuid.uuid4().hex[:12]
+            net_args, nginx_host, port = dockerfixture.run_network(container, 443)
             result = subprocess.run(["docker", "run", "-d", "--rm", "--name", container,
-                "-p", f"127.0.0.1:{port}:443",
+                *net_args,
                 "-v", f"{base / 'default.conf'}:/etc/nginx/conf.d/default.conf:ro",
                 "-v", f"{base}:/etc/ainp/tls:ro", "nginx:1.27.5-alpine"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -1163,7 +1161,7 @@ class NativeNginxSyntaxTest(unittest.TestCase):
             def fetch(path):
                 # This test exercises routing and immutable assets with a local test certificate.
                 import http.client
-                conn = http.client.HTTPSConnection("127.0.0.1", port, context=ssl._create_unverified_context(), timeout=3)
+                conn = http.client.HTTPSConnection(nginx_host, port, context=ssl._create_unverified_context(), timeout=3)
                 try:
                     conn.request("GET", path, headers={"Host": "admin.example.com"})
                     response = conn.getresponse()
@@ -1260,25 +1258,23 @@ class NativeNginxSyntaxTest(unittest.TestCase):
         thread.start()
         container = "ainp-ws-test-" + uuid.uuid4().hex[:12]
         try:
-            with tempfile.TemporaryDirectory() as d:
+            with dockerfixture.fixture_dir(DEPLOY.parent) as d:
                 d = Path(d)
                 subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=admin.example.com", "-keyout", str(d / "privkey.pem"), "-out", str(d / "fullchain.pem")], check=True, capture_output=True)
                 config = ContractTest().config()
                 upstream = f"http://127.0.0.1:{config['api_port']}"
                 conf = host.nginx(config, Path("/opt/ainp")).replace(upstream, f"http://host.docker.internal:{server.server_port}")
                 (d / "default.conf").write_text(conf)
-                with socket.socket() as probe:
-                    probe.bind(("127.0.0.1", 0))
-                    port = probe.getsockname()[1]
+                net_args, nginx_host, port = dockerfixture.run_network(container, 443)
                 result = subprocess.run(["docker", "run", "-d", "--rm", "--name", container,
-                    "--add-host", "host.docker.internal:host-gateway", "-p", f"127.0.0.1:{port}:443",
+                    *dockerfixture.host_alias("host.docker.internal"), *net_args,
                     "-v", f"{d / 'default.conf'}:/etc/nginx/conf.d/default.conf:ro",
                     "-v", f"{d}:/etc/ainp/tls:ro", "nginx:1.27.5-alpine"], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 ctx = ssl.create_default_context(cafile=str(d / "fullchain.pem"))
 
                 def connect():
-                    raw = socket.create_connection(("127.0.0.1", port), timeout=3)
+                    raw = socket.create_connection((nginx_host, port), timeout=3)
                     try:
                         return ctx.wrap_socket(raw, server_hostname="admin.example.com")
                     except BaseException:
@@ -1333,7 +1329,7 @@ class NativeNginxSyntaxTest(unittest.TestCase):
         check = subprocess.run(["docker", "info"], capture_output=True)
         if check.returncode:
             self.skipTest("Docker daemon unavailable for Nginx integration")
-        with tempfile.TemporaryDirectory() as d:
+        with dockerfixture.fixture_dir(DEPLOY.parent) as d:
             d = Path(d)
             subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "10", "-subj", "/CN=admin.example.com", "-keyout", str(d / "privkey.pem"), "-out", str(d / "fullchain.pem")], check=True, capture_output=True)
             for maintenance in (False, True):
