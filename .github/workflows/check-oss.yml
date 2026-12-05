@@ -29,8 +29,8 @@ jobs:
           OSS_PREFIX: ${{ vars.OSS_PREFIX }}
           ROLE: ${{ vars.ALIBABA_CLOUD_RELEASE_ROLE_ARN }}
           PROVIDER: ${{ vars.ALIBABA_CLOUD_OIDC_PROVIDER_ARN }}
-          RELEASE_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID }}
-          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET }}
+          RELEASE_ACCESS_KEY_ID: ${{ secrets.XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID }}
+          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET }}
         run: |
           for variable in OSS_BUCKET OSS_ENDPOINT OSS_PREFIX; do
             if [ -z "${!variable}" ]; then
@@ -58,8 +58,8 @@ jobs:
         id: oidc-credentials
         if: env.RELEASE_ACCESS_KEY_ID == '' && env.RELEASE_ACCESS_KEY_SECRET == ''
         env:
-          RELEASE_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID }}
-          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET }}
+          RELEASE_ACCESS_KEY_ID: ${{ secrets.XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID }}
+          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET }}
         with:
           oidc-provider-arn: ${{ vars.ALIBABA_CLOUD_OIDC_PROVIDER_ARN }}
           role-to-assume: ${{ vars.ALIBABA_CLOUD_RELEASE_ROLE_ARN }}
@@ -67,8 +67,8 @@ jobs:
       - name: Select release credentials
         id: credentials
         env:
-          RELEASE_ACCESS_KEY_ID: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID }}
-          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET }}
+          RELEASE_ACCESS_KEY_ID: ${{ secrets.XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID }}
+          RELEASE_ACCESS_KEY_SECRET: ${{ secrets.XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET }}
           OIDC_ACCESS_KEY_ID: ${{ steps.oidc-credentials.outputs.aliyun-access-key-id }}
           OIDC_ACCESS_KEY_SECRET: ${{ steps.oidc-credentials.outputs.aliyun-access-key-secret }}
           OIDC_SECURITY_TOKEN: ${{ steps.oidc-credentials.outputs.aliyun-security-token }}
