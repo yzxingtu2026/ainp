@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
@@ -87,5 +88,30 @@ func TestEinoTurnLoopContinuesAfterFiftyToolCalls(t *testing.T) {
 	}
 	if called != 51 || requests.Load() != 52 {
 		t.Fatalf("calls=%d requests=%d, want 51 and 52", called, requests.Load())
+	}
+}
+
+func TestEinoTurnLoopStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	started := make(chan struct{})
+	finished := make(chan error, 1)
+	go func() {
+		finished <- einoadapter.RunTurnLoop(ctx, func(turnCtx context.Context) (bool, error) {
+			close(started)
+			<-turnCtx.Done()
+			return false, turnCtx.Err()
+		})
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("turn did not start")
+	}
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("TurnLoop did not stop after cancellation")
 	}
 }

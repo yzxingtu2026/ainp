@@ -74,6 +74,8 @@ type AgentRuntimeService struct {
 	now           func() time.Time
 	eventPipesMu  sync.Mutex
 	eventPipes    map[string]*runEventPipe
+	runCancelsMu  sync.Mutex
+	runCancels    map[string]context.CancelFunc
 }
 
 func (s *AgentRuntimeService) SetMemoryRetriever(retriever MemoryRecallFunc) {
@@ -202,6 +204,18 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 		return nil, errs.New(errs.CodeNotFound, "trigger message not found")
 	}
 	trigger := triggers[0]
+	// A new user turn supersedes unfinished turns in the same conversation.
+	// Cancel persists their terminal facts before the new Run can be queued.
+	var previous []AgentRun
+	if err := s.db.WithContext(ctx).Where("conversation_id=? AND user_id=? AND status IN ?", conversation.ID, ac.PrincipalID,
+		[]string{"queued", "running", "waiting_confirmation", "paused"}).Find(&previous).Error; err != nil {
+		return nil, err
+	}
+	for _, old := range previous {
+		if _, err := s.Cancel(ctx, AgentRunIDRequest{ID: old.ID, Revision: old.Revision}); err != nil {
+			return nil, err
+		}
+	}
 	// Retain the historical JSON column for existing rows; new Runs have no
 	// cumulative model, tool, step, or token budget.
 	budgetJSON := json.RawMessage(`{}`)
@@ -498,7 +512,32 @@ func (s *AgentRuntimeService) Cancel(ctx context.Context, r AgentRunIDRequest) (
 	if err != nil {
 		return nil, err
 	}
+	s.stopActiveRun(run.ID)
 	return s.Get(ctx, AgentRunIDRequest{ID: run.ID})
+}
+
+func (s *AgentRuntimeService) registerActiveRun(id string, cancel context.CancelFunc) {
+	s.runCancelsMu.Lock()
+	defer s.runCancelsMu.Unlock()
+	if s.runCancels == nil {
+		s.runCancels = make(map[string]context.CancelFunc)
+	}
+	s.runCancels[id] = cancel
+}
+
+func (s *AgentRuntimeService) unregisterActiveRun(id string) {
+	s.runCancelsMu.Lock()
+	delete(s.runCancels, id)
+	s.runCancelsMu.Unlock()
+}
+
+func (s *AgentRuntimeService) stopActiveRun(id string) {
+	s.runCancelsMu.Lock()
+	cancel := s.runCancels[id]
+	s.runCancelsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (s *AgentRuntimeService) Resume(ctx context.Context, r AgentRunIDRequest) (any, error) {
@@ -659,15 +698,16 @@ func (s *AgentRuntimeService) appendEvent(ctx context.Context, tx *gorm.DB, run 
 	return nil
 }
 
-func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (*AgentRun, error) {
+func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (*AgentRun, bool, error) {
 	var run AgentRun
 	trustedTenant := auth.MustFromContext(ctx).TenantID
 	if trustedTenant == "" {
-		return nil, errs.New(errs.CodeUnauthorized, "tenant context required")
+		return nil, false, errs.New(errs.CodeUnauthorized, "tenant context required")
 	}
 	now := s.now()
 	expires := now.Add(s.leaseDuration)
 	noop := false
+	reclaimed := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", runID).First(&run).Error; e != nil {
 			return e
@@ -676,6 +716,7 @@ func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (
 			noop = true
 			return nil
 		}
+		reclaimed = run.Status == "running"
 		res := tx.Model(&AgentRun{}).Where("id=? AND revision=?", run.ID, run.Revision).Updates(map[string]any{"status": "running", "lease_owner": worker, "lease_expires_at": expires, "started_at": gorm.Expr("COALESCE(started_at, ?)", now), "revision": gorm.Expr("revision+1")})
 		if res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "agent run lease conflict")
@@ -691,9 +732,9 @@ func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (
 		return s.appendEvent(ctx, tx, &run, "run.started", nil, map[string]any{"worker": worker})
 	})
 	if noop {
-		return nil, nil
+		return nil, false, nil
 	}
-	return &run, err
+	return &run, reclaimed, err
 }
 
 func (s *AgentRuntimeService) newStep(ctx context.Context, run *AgentRun, t aiagentruntime.StepType, input any) (*AgentStep, error) {
@@ -747,16 +788,28 @@ func (s *AgentRuntimeService) finishStep(ctx context.Context, run *AgentRun, ste
 
 func safeSummary(values map[string]any) map[string]any { return values }
 
-func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string) error {
-	run, err := s.claim(ctx, runID, worker)
+func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string) (resultErr error) {
+	run, reclaimed, err := s.claim(ctx, runID, worker)
 	if err != nil {
 		return err
 	}
 	if run == nil {
 		return nil
 	}
+	defer func() {
+		if resultErr != nil {
+			if cancelled, checkErr := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); checkErr == nil && cancelled {
+				resultErr = nil
+			}
+		}
+	}()
 	execCtx, cancelExecution := context.WithCancel(ctx)
 	defer cancelExecution()
+	s.registerActiveRun(run.ID, cancelExecution)
+	defer s.unregisterActiveRun(run.ID)
+	if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
+		return err
+	}
 	go s.heartbeatLease(execCtx, cancelExecution, run.ID, worker)
 	ctx = execCtx
 	if s.authorization == nil {
@@ -796,6 +849,22 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		return err
 	} else if recovered {
 		return s.completeWithReason(ctx, run, "")
+	}
+	if reclaimed {
+		// An uncommitted model/tool turn cannot be replayed safely after a crash.
+		// Durable final messages were recovered above; close any remaining work.
+		var unfinished []AgentStep
+		if err := s.db.WithContext(ctx).Where("run_id=? AND status IN ?", run.ID, []string{"running", "waiting"}).Find(&unfinished).Error; err != nil {
+			return err
+		}
+		if len(unfinished) > 0 {
+			for i := range unfinished {
+				if err := s.finishStep(ctx, run, &unfinished[i], "failed", map[string]any{"recovered": true}, "execution_interrupted"); err != nil {
+					return err
+				}
+			}
+			return s.fail(ctx, run, "execution_interrupted")
+		}
 	}
 	startedAt := s.now()
 	if run.StartedAt != nil {
@@ -873,9 +942,15 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	_ = resumedConfirmation
 	_ = resumedPageCapture
 	_ = queuedToolResultsPending
-	return einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
+	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
+		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
+			return false, err
+		}
 		if ctx.Err() != nil {
-			return false, s.terminateModelError(ctx, run, modelFailureCategory(ctx.Err()))
+			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
+				return false, err
+			}
+			return false, ctx.Err()
 		}
 		messages, snapshotID, err := s.runtimeMessages(ctx, run, version.ModelAlias, trustedContext,
 			modelBudget.AvailableTokens, runtimeContextReserve{
@@ -916,6 +991,11 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		// or cumulative duration budget; cancellation remains authoritative.
 		request.TimeoutMS = 300000
 		response, waitMode, callErr := s.runEinoTurn(ctx, run, step, request, modelBudget.AvailableTokens)
+		if ctx.Err() != nil {
+			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
+				return false, err
+			}
+		}
 		run.ModelCalls++
 		terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if e := s.attachModelInvocation(terminalCtx, run, step, response.InvocationID); e != nil {
@@ -989,6 +1069,9 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			return false, s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
 		}
 		if len(toolCalls) == 0 {
+			if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
+				return false, err
+			}
 			if strings.TrimSpace(text) == "" {
 				_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason}, "model_empty_output")
 				return false, s.fail(ctx, run, "model_empty_output")
@@ -999,6 +1082,20 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output)}, "")
 		return true, nil
 	})
+	if err != nil {
+		if cancelled, checkErr := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); checkErr == nil && cancelled {
+			return nil
+		}
+	}
+	return err
+}
+
+func (s *AgentRuntimeService) runAlreadyCancelled(ctx context.Context, runID string) (bool, error) {
+	var run AgentRun
+	if err := s.db.WithContext(ctx).Select("status").Where("id=?", runID).First(&run).Error; err != nil {
+		return false, err
+	}
+	return run.Status == string(aiagentruntime.RunCancelled), nil
 }
 
 func (s *AgentRuntimeService) estimateRuntimeRequest(ctx context.Context, request aimodelruntime.GenerateRequest) (int, error) {
