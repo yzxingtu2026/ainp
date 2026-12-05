@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -267,4 +268,238 @@ func TestEinoCompatibleProviderAdvertisesStreaming(t *testing.T) {
 		}
 	}
 	t.Fatal("compatible provider does not advertise streaming")
+}
+
+func TestEinoModelStructuredOutputThreeProtocols(t *testing.T) {
+	contract := &aimodelruntime.StructuredOutput{Name: "result", Schema: json.RawMessage(`{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}},"additionalProperties":false}`), Strict: true}
+	for _, tc := range []struct {
+		name, protocol, path string
+		strategy             aimodel.StructuredOutputStrategy
+	}{
+		{"responses", aimodel.ProtocolOpenAI, "/v1/responses", aimodel.StructuredOutputOpenAIJSONSchema},
+		{"anthropic", aimodel.ProtocolAnthropic, "/v1/messages", aimodel.StructuredOutputAnthropicOutputConfig},
+		{"compatible", aimodel.ProtocolOpenAICompatible, "/v1/chat/completions", aimodel.StructuredOutputOpenAIJSONSchema},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if r.URL.Path != tc.path {
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				var format any
+				switch tc.protocol {
+				case aimodel.ProtocolOpenAI:
+					format = nestedEinoField(body, "text", "format", "schema")
+				case aimodel.ProtocolAnthropic:
+					format = nestedEinoField(body, "output_config", "format", "schema")
+				default:
+					format = nestedEinoField(body, "response_format", "json_schema", "schema")
+				}
+				if nestedEinoField(format, "properties", "ok", "type") != "boolean" {
+					t.Errorf("structured schema missing from request: %v", body)
+				}
+				streaming := body["stream"] == true
+				switch tc.protocol {
+				case aimodel.ProtocolOpenAI:
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"ok\\\":true}\"}\n\n")
+					fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				case aimodel.ProtocolAnthropic:
+					if !streaming {
+						w.Header().Set("Content-Type", "application/json")
+						fmt.Fprint(w, `{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"text","text":"{\"ok\":true}"}],"model":"fixture","stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":1}}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"fixture\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n")
+					fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+					fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"ok\\\":true}\"}}\n\n")
+					fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+					fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+				default:
+					if !streaming {
+						w.Header().Set("Content-Type", "application/json")
+						fmt.Fprint(w, `{"id":"chat-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"{\"ok\":true}"},"finish_reason":"stop"}]}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "data: {\"id\":\"chat-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"{\\\"ok\\\":true}\"},\"finish_reason\":\"stop\"}]}\n\n")
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				}
+			}))
+			defer server.Close()
+			resolved := &aimodel.ResolvedModel{Protocol: tc.protocol, BaseURL: server.URL, RemoteModelID: "fixture", Credential: "fixture-key", ModelType: aimodel.ModelTypeChat, Capabilities: aimodel.Capabilities{Features: []aimodel.Feature{aimodel.FeatureStructuredOutput}, StructuredOutputStrategies: []aimodel.StructuredOutputStrategy{aimodel.StructuredOutputTextJSON, tc.strategy}}}
+			m, err := (einomodel.Factory{}).New(context.Background(), einoadapter.ChatModelConfig{Model: resolved})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := einoTestRequest()
+			request.StructuredOutput = contract
+			response, err := m.Generate(context.Background(), request)
+			if err != nil || len(response.Output) != 1 || response.Output[0].Text != `{"ok":true}` {
+				t.Fatalf("Generate structured response: %+v, %v", response, err)
+			}
+			stream, err := m.Stream(context.Background(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := collectEinoEvents(t, stream)
+			if events[len(events)-1].Type != aimodelruntime.EventResponseCompleted || calls != 2 {
+				t.Fatalf("Stream structured response: %+v, calls=%d", events, calls)
+			}
+		})
+	}
+}
+
+func nestedEinoField(value any, keys ...string) any {
+	for _, key := range keys {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil
+		}
+		value = object[key]
+	}
+	return value
+}
+
+func TestEinoModelResponseOnlyFunctionThreeProtocols(t *testing.T) {
+	for _, protocol := range []string{aimodel.ProtocolOpenAI, aimodel.ProtocolAnthropic, aimodel.ProtocolOpenAICompatible} {
+		t.Run(protocol, func(t *testing.T) {
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				tools, ok := body["tools"].([]any)
+				if !ok || len(tools) != 1 {
+					t.Errorf("private response tool missing: %v", body)
+				}
+				streaming := body["stream"] == true
+				switch protocol {
+				case aimodel.ProtocolOpenAI:
+					if body["tool_choice"] != "required" || body["enable_thinking"] != false {
+						t.Errorf("response function controls missing: %v", body)
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"call_id\":\"call-1\",\"name\":\"result\",\"arguments\":\"{\\\"ok\\\":true}\"}}\n\n")
+					fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				case aimodel.ProtocolAnthropic:
+					if nestedEinoField(body, "tool_choice", "type") != "tool" || nestedEinoField(body, "tool_choice", "name") != "result" {
+						t.Errorf("Anthropic response tool not forced: %v", body)
+					}
+					if !streaming {
+						w.Header().Set("Content-Type", "application/json")
+						fmt.Fprint(w, `{"id":"msg-1","type":"message","role":"assistant","content":[{"type":"tool_use","id":"call-1","name":"result","input":{"ok":true}}],"model":"fixture","stop_reason":"tool_use","usage":{"input_tokens":2,"output_tokens":1}}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"fixture\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n")
+					fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call-1\",\"name\":\"result\",\"input\":{}}}\n\n")
+					fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"ok\\\":true}\"}}\n\n")
+					fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+					fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":1}}\n\n")
+					fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+				default:
+					if body["enable_thinking"] != false || nestedEinoField(body, "tool_choice", "function", "name") != "result" {
+						t.Errorf("compatible response tool not forced: %v", body)
+					}
+					if !streaming {
+						w.Header().Set("Content-Type", "application/json")
+						fmt.Fprint(w, `{"id":"chat-1","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","tool_calls":[{"id":"call-1","type":"function","function":{"name":"result","arguments":"{\"ok\":true}"}}]},"finish_reason":"tool_calls"}]}`)
+						return
+					}
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "data: {\"id\":\"chat-1\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"result\",\"arguments\":\"{\\\"ok\\\":true}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n")
+					fmt.Fprint(w, "data: [DONE]\n\n")
+				}
+			}))
+			defer server.Close()
+			resolved := &aimodel.ResolvedModel{Protocol: protocol, BaseURL: server.URL, RemoteModelID: "fixture", Credential: "fixture-key", ModelType: aimodel.ModelTypeChat, Capabilities: aimodel.Capabilities{Features: []aimodel.Feature{aimodel.FeatureStructuredOutput}, StructuredOutputStrategies: []aimodel.StructuredOutputStrategy{aimodel.StructuredOutputResponseOnlyFunction}}}
+			m, err := (einomodel.Factory{}).New(context.Background(), einoadapter.ChatModelConfig{Model: resolved})
+			if err != nil {
+				t.Fatal(err)
+			}
+			request := einoTestRequest()
+			request.StructuredOutput = &aimodelruntime.StructuredOutput{Name: "result", Schema: json.RawMessage(`{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}`), Strict: true}
+			response, err := m.Generate(context.Background(), request)
+			if err != nil || len(response.Output) != 1 || response.Output[0].Text != `{"ok":true}` || response.FinishReason != aimodelruntime.FinishCompleted {
+				t.Fatalf("Generate response function: %+v, %v", response, err)
+			}
+			stream, err := m.Stream(context.Background(), request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := collectEinoEvents(t, stream)
+			var output string
+			for _, event := range events {
+				if event.Type == aimodelruntime.EventToolCallStarted || event.Type == aimodelruntime.EventToolArgumentsDelta || event.Type == aimodelruntime.EventToolCallCompleted {
+					t.Fatalf("private response function leaked as a tool event: %+v", events)
+				}
+				if event.Type == aimodelruntime.EventOutputTextDelta {
+					output += event.Delta
+				}
+			}
+			if output != `{"ok":true}` || events[len(events)-1].Type != aimodelruntime.EventResponseCompleted || calls != 2 {
+				t.Fatalf("Stream response function: %+v, calls=%d", events, calls)
+			}
+		})
+	}
+}
+
+func TestEinoModelStructuredOutputRejectsUnsupportedAndInvalidResponse(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"wrong\\\":true}\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	resolved := &aimodel.ResolvedModel{Protocol: aimodel.ProtocolOpenAI, BaseURL: server.URL, RemoteModelID: "fixture", Credential: "fixture-key", ModelType: aimodel.ModelTypeChat, Capabilities: aimodel.Capabilities{Features: []aimodel.Feature{aimodel.FeatureStructuredOutput}, StructuredOutputStrategies: []aimodel.StructuredOutputStrategy{aimodel.StructuredOutputAnthropicOutputConfig}}}
+	m, err := (einomodel.Factory{}).New(context.Background(), einoadapter.ChatModelConfig{Model: resolved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := einoTestRequest()
+	request.StructuredOutput = &aimodelruntime.StructuredOutput{Name: "result", Schema: json.RawMessage(`{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}`), Strict: true}
+	_, err = m.Generate(context.Background(), request)
+	var runtimeError *aimodelruntime.RuntimeError
+	if !errors.As(err, &runtimeError) || runtimeError.Category != aimodelruntime.ErrorCapabilityNotSupported || calls != 0 {
+		t.Fatalf("unsupported strategy reached provider: %v, calls=%d", err, calls)
+	}
+	resolved.Capabilities.StructuredOutputStrategies = []aimodel.StructuredOutputStrategy{aimodel.StructuredOutputOpenAIJSONSchema}
+	m, err = (einomodel.Factory{}).New(context.Background(), einoadapter.ChatModelConfig{Model: resolved})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = m.Generate(context.Background(), request)
+	if !errors.As(err, &runtimeError) || runtimeError.Category != aimodelruntime.ErrorResponseMismatch || calls != 1 {
+		t.Fatalf("invalid response accepted: %v, calls=%d", err, calls)
+	}
+	stream, err := m.Stream(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	for {
+		_, err = stream.Recv(context.Background())
+		if err != nil {
+			break
+		}
+	}
+	if !errors.As(err, &runtimeError) || runtimeError.Category != aimodelruntime.ErrorResponseMismatch || calls != 2 {
+		t.Fatalf("invalid stream accepted: %v, calls=%d", err, calls)
+	}
 }

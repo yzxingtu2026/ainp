@@ -28,6 +28,14 @@ func NewResponsesModel(baseURL, modelName, apiKey string) *ResponsesPoCModel {
 	return NewResponsesPoCModel(baseURL, modelName, apiKey)
 }
 
+type responsesOptions struct{ ExtraFields map[string]any }
+
+// WithResponsesExtraFields carries protocol-specific request fields without
+// exposing provider configuration to callers of the tenant model facade.
+func WithResponsesExtraFields(fields map[string]any) model.Option {
+	return model.WrapImplSpecificOptFn(func(o *responsesOptions) { o.ExtraFields = fields })
+}
+
 func (m *ResponsesPoCModel) Generate(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	sr, err := m.Stream(ctx, in, opts...)
 	if err != nil {
@@ -67,6 +75,9 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 		functions = append(functions, map[string]any{"type": "function", "name": t.Name, "description": t.Desc, "parameters": parameters})
 	}
 	payload := map[string]any{"model": m.Model, "input": items, "stream": true}
+	for key, value := range model.GetImplSpecificOptions[responsesOptions](nil, opts...).ExtraFields {
+		payload[key] = value
+	}
 	if len(functions) > 0 {
 		payload["tools"] = functions
 	}

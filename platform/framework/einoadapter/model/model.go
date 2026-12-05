@@ -83,7 +83,7 @@ type ChatModel struct {
 func (m *ChatModel) EinoModel() modelapi.BaseChatModel { return m.native }
 
 func (m *ChatModel) Generate(ctx context.Context, request aimodelruntime.GenerateRequest) (*aimodelruntime.GenerateResponse, error) {
-	input, opts, err := prepare(request)
+	input, opts, strategy, err := m.prepare(request)
 	if err != nil {
 		return nil, err
 	}
@@ -93,11 +93,26 @@ func (m *ChatModel) Generate(ctx context.Context, request aimodelruntime.Generat
 	if err != nil {
 		return nil, safeProviderError(err)
 	}
-	return m.response(request, answer), nil
+	response := m.response(request, answer)
+	if request.StructuredOutput != nil {
+		if strategy == aimodel.StructuredOutputResponseOnlyFunction {
+			if len(response.Output) != 1 || response.Output[0].Type != aimodelruntime.PartToolCall || response.Output[0].ToolName != request.StructuredOutput.Name {
+				return nil, structuredMismatch("provider did not call the response function")
+			}
+			response.Output = []aimodelruntime.OutputItem{{ID: "text-0", Type: aimodelruntime.PartOutputText, Text: string(response.Output[0].Arguments)}}
+			if response.FinishReason != aimodelruntime.FinishLength && response.FinishReason != aimodelruntime.FinishContentFilter {
+				response.FinishReason = aimodelruntime.FinishCompleted
+			}
+		}
+		if err := aimodelruntime.ValidateStructuredResponse(response, request.StructuredOutput); err != nil {
+			return nil, err
+		}
+	}
+	return response, nil
 }
 
 func (m *ChatModel) Stream(ctx context.Context, request aimodelruntime.GenerateRequest) (aimodelruntime.EventStream, error) {
-	input, opts, err := prepare(request)
+	input, opts, strategy, err := m.prepare(request)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +122,96 @@ func (m *ChatModel) Stream(ctx context.Context, request aimodelruntime.GenerateR
 		cancel()
 		return nil, safeProviderError(err)
 	}
-	return aimodelruntime.ValidateStream(&eventStream{source: source, cancel: cancel, responseID: "eino-stream", pending: []aimodelruntime.StreamEvent{{Type: aimodelruntime.EventResponseStarted}}, tools: map[int]*streamTool{}}), nil
+	return aimodelruntime.ValidateStream(&eventStream{source: source, cancel: cancel, responseID: "eino-stream", pending: []aimodelruntime.StreamEvent{{Type: aimodelruntime.EventResponseStarted}}, tools: map[int]*streamTool{}, structured: request.StructuredOutput, responseFunction: strategy == aimodel.StructuredOutputResponseOnlyFunction}), nil
+}
+
+func structuredMismatch(message string) error {
+	return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorResponseMismatch, Message: message}
+}
+
+func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []modelapi.Option, aimodel.StructuredOutputStrategy, error) {
+	input, opts, err := prepare(request)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	contract := request.StructuredOutput
+	if contract == nil {
+		return input, opts, "", nil
+	}
+	if contract.Name == "" || !json.Valid(contract.Schema) {
+		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output name or schema is invalid"}
+	}
+	hasFeature := false
+	for _, feature := range m.resolved.Capabilities.Features {
+		if feature == aimodel.FeatureStructuredOutput {
+			hasFeature = true
+			break
+		}
+	}
+	if !hasFeature {
+		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment does not support structured output"}
+	}
+	supported := map[aimodel.StructuredOutputStrategy]bool{}
+	switch m.resolved.Protocol {
+	case aimodel.ProtocolOpenAI:
+		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+	case aimodel.ProtocolAnthropic:
+		supported[aimodel.StructuredOutputAnthropicOutputConfig], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+	case aimodel.ProtocolOpenAICompatible:
+		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+		supported[aimodel.StructuredOutputJSONMode], supported[aimodel.StructuredOutputTextJSON] = true, true
+	}
+	var strategy aimodel.StructuredOutputStrategy
+	for _, candidate := range m.resolved.Capabilities.StructuredOutputStrategies {
+		if supported[candidate] && (!contract.Strict || candidate != aimodel.StructuredOutputTextJSON) {
+			strategy = candidate
+			break
+		}
+	}
+	if strategy == "" {
+		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment and adapter have no compatible structured output strategy"}
+	}
+	var schemaValue any
+	if err := json.Unmarshal(contract.Schema, &schemaValue); err != nil {
+		return nil, nil, "", err
+	}
+	if strategy == aimodel.StructuredOutputResponseOnlyFunction {
+		if len(request.Tools) > 0 || request.ToolChoice != nil {
+			return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "response function cannot be combined with executable tools"}
+		}
+		var parameters jsonschema.Schema
+		if err := json.Unmarshal(contract.Schema, &parameters); err != nil {
+			return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output schema is invalid"}
+		}
+		opts = append(opts, modelapi.WithTools([]*schema.ToolInfo{{Name: contract.Name, Desc: contract.Description, ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&parameters)}}), modelapi.WithToolChoice(schema.ToolChoiceForced, contract.Name))
+		if m.resolved.Protocol == aimodel.ProtocolOpenAICompatible {
+			opts = append(opts, openai.WithExtraFields(map[string]any{"enable_thinking": false}))
+		} else if m.resolved.Protocol == aimodel.ProtocolOpenAI {
+			opts = append(opts, einoadapter.WithResponsesExtraFields(map[string]any{"enable_thinking": false}))
+		}
+	} else {
+		switch strategy {
+		case aimodel.StructuredOutputOpenAIJSONSchema:
+			format := map[string]any{"type": "json_schema", "json_schema": map[string]any{"name": contract.Name, "description": contract.Description, "schema": schemaValue, "strict": contract.Strict}}
+			if m.resolved.Protocol == aimodel.ProtocolOpenAI {
+				opts = append(opts, einoadapter.WithResponsesExtraFields(map[string]any{"text": map[string]any{"format": map[string]any{"type": "json_schema", "name": contract.Name, "description": contract.Description, "schema": schemaValue, "strict": contract.Strict}}}))
+			} else {
+				opts = append(opts, openai.WithExtraFields(map[string]any{"response_format": format}))
+			}
+		case aimodel.StructuredOutputAnthropicOutputConfig:
+			var schemaValue jsonschema.Schema
+			if err := json.Unmarshal(contract.Schema, &schemaValue); err != nil {
+				return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output schema is invalid"}
+			}
+			opts = append(opts, claude.WithResponseFormat(&claude.ResponseFormat{Schema: &schemaValue}))
+		case aimodel.StructuredOutputJSONMode, aimodel.StructuredOutputTextJSON:
+			input = append([]*schema.Message{schema.SystemMessage("Return only JSON matching this schema: " + string(contract.Schema))}, input...)
+			if strategy == aimodel.StructuredOutputJSONMode {
+				opts = append(opts, openai.WithExtraFields(map[string]any{"response_format": map[string]any{"type": "json_object"}}))
+			}
+		}
+	}
+	return input, opts, strategy, nil
 }
 
 func requestContext(ctx context.Context, timeoutMS int64) (context.Context, context.CancelFunc) {
@@ -118,9 +222,6 @@ func requestContext(ctx context.Context, timeoutMS int64) (context.Context, cont
 }
 
 func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []modelapi.Option, error) {
-	if request.StructuredOutput != nil {
-		return nil, nil, fmt.Errorf("structured output requires a selected adapter strategy")
-	}
 	input := make([]*schema.Message, 0, len(request.Messages)+1)
 	if request.Instructions != "" {
 		input = append(input, schema.SystemMessage(request.Instructions))
@@ -240,16 +341,19 @@ func safeProviderError(err error) error {
 }
 
 type eventStream struct {
-	source      *schema.StreamReader[*schema.Message]
-	cancel      context.CancelFunc
-	responseID  string
-	pending     []aimodelruntime.StreamEvent
-	sequence    int64
-	textStarted bool
-	finished    bool
-	closed      bool
-	tools       map[int]*streamTool
-	finish      aimodelruntime.FinishReason
+	source           *schema.StreamReader[*schema.Message]
+	cancel           context.CancelFunc
+	responseID       string
+	pending          []aimodelruntime.StreamEvent
+	sequence         int64
+	textStarted      bool
+	finished         bool
+	closed           bool
+	tools            map[int]*streamTool
+	finish           aimodelruntime.FinishReason
+	structured       *aimodelruntime.StructuredOutput
+	responseFunction bool
+	text             strings.Builder
 }
 
 type streamTool struct {
@@ -268,10 +372,39 @@ func (s *eventStream) Recv(ctx context.Context) (aimodelruntime.StreamEvent, err
 		chunk, err := s.source.Recv()
 		if err == io.EOF {
 			s.finished = true
+			if s.structured != nil {
+				if !s.responseFunction && len(s.tools) > 0 {
+					return aimodelruntime.StreamEvent{}, structuredMismatch("structured response contained a tool call")
+				}
+				if s.responseFunction {
+					if len(s.tools) != 1 {
+						return aimodelruntime.StreamEvent{}, structuredMismatch("provider did not call the response function")
+					}
+					for _, tool := range s.tools {
+						if tool.name != s.structured.Name || !json.Valid([]byte(tool.arguments)) {
+							return aimodelruntime.StreamEvent{}, structuredMismatch("provider returned an invalid response function")
+						}
+						s.text.WriteString(tool.arguments)
+						s.pending = append(s.pending, aimodelruntime.StreamEvent{Type: aimodelruntime.EventOutputItemStarted, ItemID: "text-0", Item: &aimodelruntime.OutputItem{ID: "text-0", Type: aimodelruntime.PartOutputText}}, aimodelruntime.StreamEvent{Type: aimodelruntime.EventOutputTextDelta, ItemID: "text-0", Delta: tool.arguments})
+						s.textStarted = true
+					}
+				}
+				response := &aimodelruntime.GenerateResponse{FinishReason: s.finish, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: s.text.String()}}}
+				if response.FinishReason == "" || s.responseFunction && response.FinishReason == aimodelruntime.FinishToolCall {
+					response.FinishReason = aimodelruntime.FinishCompleted
+				}
+				if err := aimodelruntime.ValidateStructuredResponse(response, s.structured); err != nil {
+					return aimodelruntime.StreamEvent{}, err
+				}
+				s.finish = response.FinishReason
+			}
 			if s.textStarted {
 				s.pending = append(s.pending, aimodelruntime.StreamEvent{Type: aimodelruntime.EventOutputItemCompleted, ItemID: "text-0"})
 			}
 			for _, tool := range s.tools {
+				if s.responseFunction {
+					continue
+				}
 				if !tool.started || !json.Valid([]byte(tool.arguments)) {
 					return aimodelruntime.StreamEvent{}, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorStreamProtocol, Message: "incomplete model tool call"}
 				}
@@ -290,6 +423,7 @@ func (s *eventStream) Recv(ctx context.Context) (aimodelruntime.StreamEvent, err
 			continue
 		}
 		if chunk.Content != "" {
+			s.text.WriteString(chunk.Content)
 			if !s.textStarted {
 				s.textStarted = true
 				s.pending = append(s.pending, aimodelruntime.StreamEvent{Type: aimodelruntime.EventOutputItemStarted, ItemID: "text-0", Item: &aimodelruntime.OutputItem{ID: "text-0", Type: aimodelruntime.PartOutputText}})
@@ -309,6 +443,9 @@ func (s *eventStream) Recv(ctx context.Context) (aimodelruntime.StreamEvent, err
 			tool.id += call.ID
 			tool.name += call.Function.Name
 			tool.arguments += call.Function.Arguments
+			if s.responseFunction {
+				continue
+			}
 			if !tool.started && tool.id != "" {
 				tool.started = true
 				s.pending = append(s.pending, aimodelruntime.StreamEvent{Type: aimodelruntime.EventToolCallStarted, ItemID: tool.id, Item: &aimodelruntime.OutputItem{ID: tool.id, Type: aimodelruntime.PartToolCall, ToolCallID: tool.id, ToolName: tool.name}})
