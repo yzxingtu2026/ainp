@@ -129,7 +129,7 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 发布凭证支持两种互斥路径：
 
 - **OIDC（GitHub 推荐）**：不配置下述静态 Secrets，同时完整配置 `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` 与 `ALIBABA_CLOUD_RELEASE_ROLE_ARN`。工作流保持现有 OIDC 换取临时凭证的行为。
-- **静态 AK/SK（纯内网 forge）**：配置仓库 Secrets `ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID` 与 `ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET`。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。
+- **静态 AK/SK（Gitea）**：复用 yzxingtu 组织级 Secrets `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID` 与 `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET`，组织内仓库自动继承，无需仓库级配置。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。ainp 经所有者决定复用组织部署凭证；下游新建发布身份仍按下述发布专用原则收窄。
 
 静态身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用。aguo 发布身份同时承担原生包和商户 APK 发布：原生包写入 `yzxingtu` bucket 的 `releases/aguo-ai-dining/*`，商户 APK 写入 `aguo` bucket 的 `androidapk/*`。以下 policy 按两个前缀分别授权；原生包不允许删除，商户 APK 因发布回滚需要额外允许设置对象 ACL 和删除。其他项目应替换 bucket/前缀并按实际发布操作收窄，禁止跨项目前缀权限：
 
@@ -178,7 +178,7 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 
 静态凭证属于长期凭证：在 forge Secrets 中保存，不写入变量、配置文件或日志；建立固定轮换周期并记录责任人。轮换时先创建新 AK/SK、更新两个 Secrets，再运行 `Check OSS Release Access` 和 `Test Native Release` 验证读写与不可变重试，确认通过后立即禁用并删除旧 AK/SK。若验证失败，恢复旧 Secrets 并保持旧凭证有效直至问题定位完成。
 
-既有 `RELEASE_NOTES_*` 可选变量/Secret 保留。`RELEASE_NOTES_STYLE` 未设置时默认使用不调用模型的 `commit-record` 提交记录版式；显式设为 `sections` 可回退到原六段分类版式，并在模型失败时降级为确定性发布说明。
+发布说明固定使用不调用模型的 `commit-record` 提交记录版式，完全由 Git 提交事实生成；AI 分类摘要路径与 `RELEASE_NOTES_*` 变量/Secret 已整体移除。OIDC 联合身份仅 GitHub 可用，自建 Gitea 上的发布凭证复用组织级静态 AK/SK Secrets（`XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID` / `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET`）。
 
 - `.github/workflows/native-build.yml`：可复用构建（不持有云权限）。Go/Node/pnpm、固定 MuPDF，CJK 测试、CLI 启动 smoke、动态库检查、前端构建、SHA256 清单。
 - `.github/workflows/ci.yml`：只监听 Pull Request，仅保留 backend/frontend 两个运行时门禁（并发优先留给自动编码/审查），纯文档/规则变更秒级空转成功保留检查名。repository-gates、原生构建与下游原生夹具见 `daily-verification.yml`（每日 07:00 + 手动）；发布工作流构建前跑契约单测兜底。独立 windows-timezone job 已移除：嵌入时区行为测试随 backend `go test` 在 Linux 执行（探针移除外部 zoneinfo），Windows 二进制嵌入由交叉编译符号检查验证。合入 `main` 不再重复运行完整构建；分支保护与 `required_checks` 须要求现行 PR checks 全名，不能仅删除旧 job 而不更新规则。

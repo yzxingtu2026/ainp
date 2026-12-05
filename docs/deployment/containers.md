@@ -21,7 +21,7 @@ docker build -f docker/web.Dockerfile --build-arg VERSION=dev --build-arg COMMIT
 
 ## 手动发布 GHCR 镜像
 
-镜像发布已退出正式主路径（正式产物为 OSS 二进制包），但保留手动补发入口：在 Actions 中手动触发 `Publish GHCR Images`（`.github/workflows/publish-ghcr-images.yml`），输入已存在的正式版本 Tag（如 `v0.6.0`）。工作流检出该 Tag 对应 Commit，用工作流内置 `GITHUB_TOKEN`（`packages: write`）构建并推送 `ainp-backend` / `ainp-web` 两个镜像，Tag 为版本号与 `sha-<12位>`，BuildInfo 从 Tag Commit 注入。该入口不做 CI 门禁与不可变发布校验，仅用于存量容器部署兼容；重复触发会覆盖同名镜像 Tag，正式环境仍应以 OSS 发布为准。
+镜像发布已退出正式主路径（正式产物为 OSS 二进制包），但保留手动补发入口：在 Actions 中手动触发 `Publish GHCR Images`（`.github/workflows/publish-ghcr-images.yml`），输入已存在的正式版本 Tag（如 `v0.6.0`）。工作流检出该 Tag 对应 Commit，使用仓库 Secret `GHCR_PUBLISH_TOKEN`（GitHub PAT，`write:packages`；Gitea 内置 Token 无法认证 ghcr.io）构建并推送 `ghcr.io/yzxingtu2026/ainp-backend` / `ainp-web` 两个镜像，Tag 为版本号与 `sha-<12位>`，BuildInfo 从 Tag Commit 注入。该入口不做 CI 门禁与不可变发布校验，仅用于存量容器部署兼容；重复触发会覆盖同名镜像 Tag，正式环境仍应以 OSS 发布为准。
 
 ## 演示 Compose
 
@@ -120,14 +120,14 @@ Tag workflow 在镜像与 digest 完成后创建 Draft Release，再通过 `demo
 
 GitHub `demo` Environment 需要配置 Secret `DEMO_SSH_PRIVATE_KEY`，以及 Variables `DEMO_HOST`、`DEMO_PORT`、`DEMO_USER`、`DEMO_PATH`、`DEMO_URL`、`DEMO_SSH_HOST_KEY`。建议 Environment 启用人工审批；部署用户不得拥有交互式 root 权限。
 
-GitHub `release` Environment 可配置 Secret `RELEASE_NOTES_API_KEY`，以及 Variables `RELEASE_NOTES_BASE_URL`、`RELEASE_NOTES_MODEL`、`RELEASE_NOTES_STYLE`。发布说明默认使用不调用模型的 `commit-record` 提交记录版式；将 style 显式设为 `sections` 才启用原六段分类版式及可选模型。Base URL 应指向 OpenAI-compatible API 根路径（例如以 `/v1` 结尾），workflow 调用其 `/chat/completions`。`sections` 下模型未配置、超时、重试后失败、Schema 非法或包含未知引用时，自动使用确定性提交列表，发布继续。
+发布说明固定使用不调用模型的 `commit-record` 提交记录版式，由上一个正式 SemVer Tag 至本次 Tag 的 first-parent 提交事实生成。AI 分类摘要（`sections`）路径已整体移除，不再需要 `RELEASE_NOTES_*` 变量或 Secret，也不再读取 `.github/prompts/` 提示词。
 
-模型只接收最多 100 条 first-parent commit 及由这些合并提交识别出的受控 PR 字段，输入总量有硬上限。Prompt 与 Schema 位于 `.github/prompts/`；模型 Job 只有 `contents: read`、`pull-requests: read`，不能创建 Tag、镜像或 Release。最终 Markdown 模板固定写入 Tag、Commit、构建时间、Compare URL 和两个 digest，模型输出禁止提供这些字段。
+模板固定写入 Tag、Commit、构建时间、Compare URL 和发布产物摘要，提交标题只作为列表事实原样呈现。
 
 ## GHCR 发布
 
 推送格式为 `vMAJOR.MINOR.PATCH` 的 Tag 后，`release-images.yml` 先确认该提交的 `backend`、`frontend`、`repository-gates`、`containers` 四项 CI 成功，再构建镜像。每个镜像发布 `<tag>` 和 `sha-<short-sha>` 两个标签，Actions Summary 记录不可变 digest。
 
-workflow 的构建 Job 仅使用仓库内置 `GITHUB_TOKEN` 和 `packages: write`。公开发布前，需要在 GitHub Package 设置中确认两个 Package 的可见性为 Public；部署服务器不应保存具有写权限的 GHCR Token。
+workflow 的构建 Job 使用仓库 Secret `GHCR_PUBLISH_TOKEN`（GitHub PAT，`write:packages`）推送 ghcr.io，镜像命名空间固定为 `yzxingtu2026`。公开发布前，需要在 GitHub Package 设置中确认两个 Package 的可见性为 Public；部署服务器不应保存具有写权限的 GHCR Token。
 
 仓库或 Package 仍为 Private 时，首次演示部署前需由 deploy 用户执行 `docker login ghcr.io`，使用仅有 `read:packages` 的凭据；不得把该凭据写入 Compose、`.env`、部署日志或 GitHub Release。两个 Package 改为 Public 并验证匿名拉取后，应移除服务器上的临时私有拉取凭据。
