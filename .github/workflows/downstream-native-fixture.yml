@@ -6,20 +6,19 @@ permissions:
 jobs:
   downstream-native:
     runs-on: ubuntu-22.04
+    container:
+      image: catthehacker/ubuntu:act-22.04
+      options: --volume /mnt/data/docker/agent-workspaces:/workspaces
     env:
       GOPROXY: https://goproxy.cn,direct
       npm_config_registry: https://registry.npmmirror.com
+      GOCACHE: /workspaces/ci-go-build
+      GOMODCACHE: /workspaces/ci-go-mod
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: platform/go.mod
-          cache-dependency-path: platform/go.sum
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/go-build
-          key: downstream-go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}
-          restore-keys: downstream-go-build-${{ runner.os }}-
       - uses: pnpm/action-setup@v4
         with:
           version: 10.5.0

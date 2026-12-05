@@ -22,7 +22,7 @@ Go 构建通过 `-ldflags -X` 注入 `framework/buildinfo` 的私有变量；`ai
 
 ## CI 与发布阶段
 
-`.github/workflows/ci.yml` 是 Pull Request 运行时测试事实源，只保留 backend、frontend 两个门禁（运行器并发优先留给自动编码/审查）；纯文档/规则类变更两门禁检测 diff 后秒级空转成功，保留检查名供发布回溯。repository-gates（发布/部署契约与 Nginx 路由）、原生 Ubuntu/CJK/打包构建、下游原生夹具移入 `daily-verification.yml` 每日 07:00（服务器时区）与手动触发兜底；发布工作流在构建前另跑同一套契约单测，防止契约回归漏到发布后。正式 Tag 工作流从对应的已合并 PR head 读取 `required_checks` 的成功检查；Gitea commit status context 为全名（如 `CI / backend (pull_request)`），配置须用全名。Windows 时区覆盖由 backend 的 Windows 交叉编译 `time/tzdata` 符号检查与 Linux 下移除外部 zoneinfo 的嵌入时区行为测试承担，不设独立 Windows job。发布任务 `cancel-in-progress: false`，不能中途取消已开始的上传。
+`.github/workflows/ci.yml` 是 Pull Request 运行时测试事实源，只保留 backend、frontend 两个门禁（运行器并发优先留给自动编码/审查）；纯文档/规则类变更两门禁检测 diff 后秒级空转成功，保留检查名供发布回溯。repository-gates（发布/部署契约与 Nginx 路由）、原生 Ubuntu/CJK/打包构建、下游原生夹具移入 `daily-verification.yml` 每日 07:00（服务器时区）与手动触发兜底；发布工作流在构建前另跑同一套契约单测，防止契约回归漏到发布后。正式 Tag 工作流从对应的已合并 PR head 读取 `required_checks` 的成功检查；Gitea commit status context 为全名（如 `CI / backend (pull_request)`），配置须用全名。Windows 时区覆盖由 backend 的 Windows 交叉编译 `time/tzdata` 符号检查与 Linux 下移除外部 zoneinfo 的嵌入时区行为测试承担，不设独立 Windows job。Go/pnpm 缓存挂宿主持久卷（`/mnt/data/docker/agent-workspaces`，与审查工作流同一白名单挂载），跨轮沉淀、取消不丢，每日构建顺带为 PR 暖缓存。发布任务 `cancel-in-progress: false`，不能中途取消已开始的上传。
 
 正式 Linux 产物为同一包内的 API/Worker/migrate 二进制 + 静态 Web，私有 OSS 保存不可变版本对象。通用/AI Worker 共用同一可执行文件。`release-binaries.yml` 替换旧镜像发布工作流；不依赖 ACR/GHCR，不再自动 SSH 部署演示/生产。ainp 平台仓库的项目身份已迁移到自建 Gitea（`deploy/linux/project.json` `forge=gitea`，repository `yzxingtu/ainp`）；CI 漂移门禁与发布校验读取同一配置，GitHub 仅为镜像远端。
 

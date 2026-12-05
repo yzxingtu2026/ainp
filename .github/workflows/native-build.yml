@@ -34,10 +34,15 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-22.04
+    container:
+      image: catthehacker/ubuntu:act-22.04
+      options: --volume /mnt/data/docker/agent-workspaces:/workspaces
     env:
       GOPROXY: https://goproxy.cn,direct
       npm_config_registry: https://registry.npmmirror.com
       PIP_INDEX_URL: https://pypi.tuna.tsinghua.edu.cn/simple
+      GOCACHE: /workspaces/ci-go-build
+      GOMODCACHE: /workspaces/ci-go-mod
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,7 +78,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: ${{ steps.project.outputs.go-version-file }}
-          cache-dependency-path: ${{ steps.project.outputs.go-sum-file }}
       - uses: actions/cache@v4
         with:
           path: ~/.cache/go-build
