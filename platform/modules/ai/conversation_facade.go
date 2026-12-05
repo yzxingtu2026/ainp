@@ -21,8 +21,6 @@ import (
 type (
 	Conversation                     = conversation.Conversation
 	ConversationMessage              = conversation.ConversationMessage
-	AssistantStream                  = conversation.AssistantStream
-	AssistantStreamDelta             = conversation.AssistantStreamDelta
 	ContextSnapshot                  = conversation.ContextSnapshot
 	AgentRun                         = conversation.AgentRun
 	AgentStep                        = conversation.AgentStep

@@ -109,6 +109,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	restorePre0054AccountSchema(t, db)
+	restorePre0074AssistantStreamSchema(t, db)
 	for _, name := range []string{"0028_tenant_composite_constraints.sql", "0029_ai_memory_foundation.sql", "0030_agent_memory_policy.sql", "0031_memory_candidate_extraction.sql", "0032_memory_governance_projections.sql"} {
 		applyTestMigration(t, db, name)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/system"
+	"gorm.io/gorm"
 )
 
 func TestTenantCompositeConstraintMigrationContract(t *testing.T) {
@@ -76,17 +77,18 @@ func TestTenantCompositeConstraintMigrationPostgres(t *testing.T) {
 	// Historical migrations must run against the schema names that existed at
 	// their version, then 0054 advances the fixture to the current schema.
 	restorePre0054AccountSchema(t, db)
+	restorePre0074AssistantStreamSchema(t, db)
 	applyTestMigration(t, db, "0028_tenant_composite_constraints.sql")
 	applyTestMigration(t, db, "0054_tenant_accounts.sql")
 
 	var count int64
 	if err = db.Raw(`SELECT COUNT(*) FROM pg_constraint
 WHERE connamespace = current_schema()::regnamespace
-  AND conname IN ('fk_ai_agent_versions_agent_tenant','fk_ai_conversations_version_tenant','fk_ai_runs_trigger_tenant','fk_tenant_account_roles_account_tenant')`).Scan(&count).Error; err != nil {
+  AND conname IN ('fk_ai_agent_versions_agent_tenant','fk_ai_conversations_version_tenant','fk_ai_streams_conversation_tenant','fk_ai_stream_deltas_stream_tenant','fk_ai_runs_trigger_tenant','fk_tenant_account_roles_account_tenant')`).Scan(&count).Error; err != nil {
 		t.Fatal(err)
 	}
-	if count != 4 {
-		t.Fatalf("tenant composite constraints installed = %d, want 4", count)
+	if count != 6 {
+		t.Fatalf("tenant composite constraints installed = %d, want 6", count)
 	}
 
 	if err = db.Exec(`INSERT INTO tenants (id,name,status) VALUES ('tenant-a','A','enabled'),('tenant-b','B','enabled')`).Error; err != nil {
@@ -105,5 +107,31 @@ VALUES ('version-cross','tenant-a','agent-b',1,'release','','default','','{}','{
 	}
 	if !strings.Contains(err.Error(), "fk_ai_agent_versions_agent_tenant") {
 		t.Fatalf("cross-tenant version failed for the wrong reason: %v", err)
+	}
+}
+
+// Current AutoMigrate omits the retired stream tables. The 0028 regression
+// fixture needs their pre-0074 shape so it can exercise the historical FKs.
+func restorePre0074AssistantStreamSchema(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	for _, statement := range []string{
+		`CREATE TABLE ai_assistant_streams (
+			id varchar(64) PRIMARY KEY, tenant_id varchar(64) NOT NULL, conversation_id varchar(64) NOT NULL,
+			idempotency_key varchar(191) NOT NULL, status varchar(16) NOT NULL, message_id varchar(64),
+			created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), completed_at timestamptz,
+			UNIQUE (tenant_id, conversation_id, idempotency_key),
+			CONSTRAINT ck_ai_stream_status CHECK (status IN ('streaming','committed','failed','cancelled')),
+			FOREIGN KEY (conversation_id) REFERENCES ai_conversations(id) ON DELETE RESTRICT
+		)`,
+		`CREATE TABLE ai_assistant_stream_deltas (
+			id varchar(64) PRIMARY KEY, tenant_id varchar(64) NOT NULL, stream_id varchar(64) NOT NULL,
+			cursor bigint NOT NULL, type varchar(64) NOT NULL, data bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+			UNIQUE (tenant_id, stream_id, cursor),
+			FOREIGN KEY (stream_id) REFERENCES ai_assistant_streams(id) ON DELETE RESTRICT
+		)`,
+	} {
+		if err := db.Exec(statement).Error; err != nil {
+			t.Fatalf("restore pre-0074 assistant stream schema: %v", err)
+		}
 	}
 }

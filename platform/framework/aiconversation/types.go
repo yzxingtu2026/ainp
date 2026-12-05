@@ -189,18 +189,3 @@ type CompactionResult struct {
 	UsageInputTokens  int64  `json:"usage_input_tokens,omitempty"`
 	UsageOutputTokens int64  `json:"usage_output_tokens,omitempty"`
 }
-
-type StreamDelta struct {
-	Cursor uint64 `json:"cursor"`
-	Type   string `json:"type"`
-	Data   []byte `json:"data"`
-}
-
-// AssistantStreamStore is the internal replay contract. Commit must publish one
-// canonical assistant message for a stream, even after reconnect or retry.
-type AssistantStreamStore interface {
-	Begin(context.Context, string, string) (streamID string, err error)
-	Append(context.Context, string, StreamDelta) error
-	Replay(context.Context, string, uint64) ([]StreamDelta, error)
-	Commit(context.Context, string, []aimodelruntime.ContentPart) (messageID string, err error)
-}

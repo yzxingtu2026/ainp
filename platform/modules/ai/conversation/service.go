@@ -909,122 +909,6 @@ func (s *ConversationService) GetSnapshot(ctx context.Context, id string) (*Cont
 	return &snap, nil
 }
 
-func (s *ConversationService) Begin(ctx context.Context, conversationID, idempotencyKey, runID string) (string, error) {
-	row, _, err := s.get(ctx, conversationID, true)
-	if err != nil {
-		return "", err
-	}
-	if row.Status != "active" || strings.TrimSpace(idempotencyKey) == "" {
-		return "", errs.New(errs.CodeValidation, "invalid assistant stream")
-	}
-	stream := AssistantStream{ID: uuid.NewString(), TenantID: row.TenantID, ConversationID: row.ID, IdempotencyKey: idempotencyKey, Status: "streaming"}
-	if strings.TrimSpace(runID) != "" {
-		stream.RunID = &runID
-	}
-	if err = s.db.WithContext(ctx).Create(&stream).Error; err != nil {
-		if e := s.db.WithContext(ctx).Where("conversation_id=? AND idempotency_key=?", row.ID, idempotencyKey).First(&stream).Error; e == nil {
-			return stream.ID, nil
-		}
-		return "", err
-	}
-	return stream.ID, nil
-}
-
-func (s *ConversationService) stream(ctx context.Context, id string) (*AssistantStream, error) {
-	_, err := conversationActor(ctx)
-	if err != nil {
-		return nil, err
-	}
-	var stream AssistantStream
-	if err = s.db.WithContext(ctx).Where("id=?", id).First(&stream).Error; err != nil {
-		return nil, errs.New(errs.CodeNotFound, "assistant stream not found")
-	}
-	if _, _, err = s.get(ctx, stream.ConversationID, false); err != nil {
-		return nil, err
-	}
-	return &stream, nil
-}
-
-func (s *ConversationService) Append(ctx context.Context, streamID string, delta aiconversation.StreamDelta) error {
-	stream, err := s.stream(ctx, streamID)
-	if err != nil {
-		return err
-	}
-	if stream.Status != "streaming" || delta.Cursor == 0 || delta.Type == "" || len(delta.Data) == 0 || len(delta.Data) > 256*1024 {
-		return errs.New(errs.CodeValidation, "invalid stream delta")
-	}
-	record := AssistantStreamDelta{ID: uuid.NewString(), TenantID: stream.TenantID, StreamID: stream.ID, Cursor: delta.Cursor, Type: delta.Type, Data: delta.Data}
-	if err = s.db.WithContext(ctx).Create(&record).Error; err != nil {
-		var existing AssistantStreamDelta
-		if e := s.db.WithContext(ctx).Where("stream_id=? AND cursor=?", stream.ID, delta.Cursor).First(&existing).Error; e == nil && existing.Type == delta.Type && string(existing.Data) == string(delta.Data) {
-			return nil
-		}
-		return errs.New(errs.CodeConflict, "stream cursor conflict")
-	}
-	return nil
-}
-
-func (s *ConversationService) Replay(ctx context.Context, streamID string, after uint64) ([]aiconversation.StreamDelta, error) {
-	stream, err := s.stream(ctx, streamID)
-	if err != nil {
-		return nil, err
-	}
-	var rows []AssistantStreamDelta
-	if err = s.db.WithContext(ctx).Where("stream_id=? AND cursor>?", stream.ID, after).Order("cursor ASC").Limit(1000).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]aiconversation.StreamDelta, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, aiconversation.StreamDelta{Cursor: row.Cursor, Type: row.Type, Data: row.Data})
-	}
-	return out, nil
-}
-
-func (s *ConversationService) Commit(ctx context.Context, streamID string, content []aimodelruntime.ContentPart) (string, error) {
-	stream, err := s.stream(ctx, streamID)
-	if err != nil {
-		return "", err
-	}
-	if err = aimodelruntime.ValidateMessage(aimodelruntime.Message{Role: aimodelruntime.RoleAssistant, Content: content}); err != nil {
-		return "", errs.New(errs.CodeValidation, err.Error())
-	}
-	var messageID string
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var locked AssistantStream
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", stream.ID).First(&locked).Error; e != nil {
-			return e
-		}
-		if locked.Status == "committed" && locked.MessageID != nil {
-			messageID = *locked.MessageID
-			return nil
-		}
-		if locked.Status != "streaming" {
-			return errs.New(errs.CodeConflict, "assistant stream is not active")
-		}
-		var conversation Conversation
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND status=?", stream.ConversationID, "active").First(&conversation).Error; e != nil {
-			return errs.New(errs.CodeConflict, "conversation is not active")
-		}
-		var last uint64
-		if e := tx.Model(&ConversationMessage{}).Where("conversation_id=?", stream.ConversationID).Select("COALESCE(MAX(sequence),0)").Scan(&last).Error; e != nil {
-			return e
-		}
-		payload, _ := json.Marshal(content)
-		now := time.Now().UTC()
-		sid := stream.ID
-		message := ConversationMessage{ID: uuid.NewString(), TenantID: stream.TenantID, ConversationID: stream.ConversationID, Role: "assistant", Status: "committed", Sequence: last + 1, RunID: locked.RunID, StreamID: &sid, Content: payload, IdempotencyKey: "assistant-stream:" + stream.ID, CommittedAt: &now}
-		if e := tx.Create(&message).Error; e != nil {
-			return e
-		}
-		messageID = message.ID
-		if e := tx.Model(&AssistantStream{}).Where("id=? AND status=?", stream.ID, "streaming").Updates(map[string]any{"status": "committed", "message_id": message.ID, "completed_at": now}).Error; e != nil {
-			return e
-		}
-		return tx.Model(&Conversation{}).Where("id=?", stream.ConversationID).Updates(map[string]any{"last_message_at": now, "revision": gorm.Expr("revision + 1")}).Error
-	})
-	return messageID, err
-}
-
 // DeleteArchived permanently removes an archived conversation in dependency order.
 // It is intentionally internal until retention policy and an administrator Action are defined.
 func (s *ConversationService) DeleteArchived(ctx context.Context, id string) error {
@@ -1039,19 +923,7 @@ func (s *ConversationService) DeleteArchived(ctx context.Context, id string) err
 		if err := tx.Where("conversation_id=?", row.ID).Delete(&ContextSnapshot{}).Error; err != nil {
 			return err
 		}
-		var streamIDs []string
-		if err := tx.Model(&AssistantStream{}).Where("conversation_id=?", row.ID).Pluck("id", &streamIDs).Error; err != nil {
-			return err
-		}
-		if len(streamIDs) > 0 {
-			if err := tx.Where("stream_id IN ?", streamIDs).Delete(&AssistantStreamDelta{}).Error; err != nil {
-				return err
-			}
-		}
 		if err := tx.Where("conversation_id=?", row.ID).Delete(&ConversationMessage{}).Error; err != nil {
-			return err
-		}
-		if err := tx.Where("conversation_id=?", row.ID).Delete(&AssistantStream{}).Error; err != nil {
 			return err
 		}
 		return tx.Where("id=? AND status=?", row.ID, "archived").Delete(&Conversation{}).Error
