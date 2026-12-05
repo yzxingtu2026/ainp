@@ -57,6 +57,7 @@ func TestMemoryMigrationPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	restorePre0054AccountSchema(t, db)
+	restorePre0074AssistantStreamSchema(t, db)
 	applyTestMigration(t, db, "0028_tenant_composite_constraints.sql")
 	applyTestMigration(t, db, "0029_ai_memory_foundation.sql")
 	applyTestMigration(t, db, "0054_tenant_accounts.sql")
