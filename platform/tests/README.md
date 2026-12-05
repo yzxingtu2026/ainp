@@ -19,13 +19,20 @@ AINP_TEST_DATABASE_DSN='host=127.0.0.1 user=ainp password=ainp dbname=ainp port=
 
 ## 真实大模型测试
 
-涉及内置模型供应商与 AI 智能体的端到端测试需要真实 OpenAI 兼容供应商，通过以下环境变量显式启用；任一未设置时相关测试必须 `t.Skip`，不得失败，也不得回退到硬编码地址或密钥：
+涉及内置模型供应商与 AI 智能体的端到端测试使用两组独立供应商配置。每组任一变量缺失时，仅跳过对应协议的真实模型子用例，不影响常规 CI；不得回退到硬编码地址或密钥。
 
 | 环境变量 | 内容 | 来源 |
 | --- | --- | --- |
 | `AINP_TEST_LLM_BASE_URL` | OpenAI 兼容 API 根地址（HTTPS，不含凭据，**不带 `/v1`**，框架 Adapter 自动拼接 `/v1/chat/completions` 等路径） | Gitea Actions Variables |
 | `AINP_TEST_LLM_MODEL` | 测试用模型名称 | Gitea Actions Variables |
 | `AINP_TEST_LLM_API_KEY` | 供应商密钥 | Gitea Actions Secrets |
+| `AINP_TEST_LLM_RESPONSES_BASE_URL` | **Anthropic 协议** `/v1/messages` 的 API 根地址（`RESPONSES` 是历史命名） | Gitea Actions Variables |
+| `AINP_TEST_LLM_RESPONSES_MODEL` | Anthropic 协议测试模型名称 | Gitea Actions Variables |
+| `AINP_TEST_LLM_RESPONSES_API_KEY` | Anthropic 协议供应商密钥 | Gitea Actions Secrets |
+
+`AINP_TEST_LLM_RESPONSES_*` 不代表 OpenAI Responses API。当前没有专用的真实 Responses 供应商；该协议由 `eino_model_test.go` 和 `eino_runtime_loop_test.go` 的 fake/SSE 用例覆盖。
+
+`eino_live_regression_test.go` 在两种真实供应商上验证多次 Summarization 后保留关键事实，以及连续完成 50 次工具调用。运行 `go test ./tests -run 'TestEinoLive|TestLiveLLMIncompleteConfig' -v -timeout 30m`；变量缺失时真实模型子用例显示 `SKIP`。离线的 51 次工具调用基线见 `TestEinoTurnLoopContinuesAfterFiftyToolCalls`。
 
 - 变量在 Gitea 组织或仓库级 Actions Variables/Secrets 配置（建议组织级便于多仓库复用），由工作流 job `env` 以 `${{ vars.* }}` / `${{ secrets.* }}` 注入；容器内智能体只能经此途径感知，本地开发自行 export。
 - 这个契约与编码代理（Codex）自身的 `OPENAI_API_BASE` / `OPENAI_API_KEY` / `OPENAI_MODEL` 严格区分：前者驱动本仓库被测应用，后者驱动编码代理，不得混用。
