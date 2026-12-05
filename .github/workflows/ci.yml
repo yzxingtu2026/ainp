@@ -62,6 +62,11 @@ jobs:
         with:
           go-version-file: platform/go.mod
           cache-dependency-path: platform/go.sum
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}
+          restore-keys: go-build-${{ runner.os }}-
       - name: Wait for integration services
         working-directory: ${{ github.workspace }}
         run: |

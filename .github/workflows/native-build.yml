@@ -74,6 +74,11 @@ jobs:
         with:
           go-version-file: ${{ steps.project.outputs.go-version-file }}
           cache-dependency-path: ${{ steps.project.outputs.go-sum-file }}
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/go-build
+          key: native-go-build-${{ runner.os }}-${{ hashFiles(steps.project.outputs.go-sum-file) }}
+          restore-keys: native-go-build-${{ runner.os }}-
       - uses: pnpm/action-setup@v4
         with:
           version: ${{ steps.project.outputs.pnpm-version }}
