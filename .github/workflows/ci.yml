@@ -59,12 +59,14 @@ jobs:
         with:
           go-version-file: platform/go.mod
           cache-dependency-path: platform/go.sum
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         if: steps.scope.outputs.runtime == 'true'
         with:
           path: ~/.cache/go-build
-          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}
-          restore-keys: go-build-${{ runner.os }}-
+          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-
+            go-build-${{ runner.os }}-
       - name: Wait for integration services
         if: steps.scope.outputs.runtime == 'true'
         working-directory: ${{ github.workspace }}
@@ -80,6 +82,16 @@ jobs:
       - name: Vet
         if: steps.scope.outputs.runtime == 'true'
         run: go vet ./...
+      - name: Build all packages
+        if: steps.scope.outputs.runtime == 'true'
+        run: go build ./...
+      # 编译缓存提前落盘：后续测试即使被 cancel-in-progress 取消，下轮仍命中编译缓存
+      - name: Save compile cache early
+        if: always() && steps.scope.outputs.runtime == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-build
       - name: Test
         if: steps.scope.outputs.runtime == 'true'
         run: go test ./...
@@ -120,6 +132,12 @@ jobs:
             fi
             stat --format='%n %s bytes' "${executable}"
           done
+      - name: Save full build cache
+        if: always() && steps.scope.outputs.runtime == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-${{ github.run_id }}
 
   frontend:
     runs-on: ubuntu-latest
