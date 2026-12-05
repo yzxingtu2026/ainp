@@ -159,8 +159,10 @@ func (s *RevisionDocService) List(ctx context.Context, _ json.RawMessage) (any, 
 
 // RegisterRevisionDocActions registers the demo revision doc CRUD actions.
 func RegisterRevisionDocActions(a *app.App, svc *RevisionDocService) error {
-	if err := svc.AutoMigrate(); err != nil {
-		return err
+	if a.DB != nil {
+		if err := svc.AutoMigrate(); err != nil {
+			return err
+		}
 	}
 
 	auditOn := true
