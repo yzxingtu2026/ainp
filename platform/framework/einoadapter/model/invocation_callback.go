@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/cloudwego/eino/callbacks"
@@ -25,6 +26,8 @@ type meteredChatModel struct {
 }
 
 type invocationCallback struct {
+	mu        sync.Mutex
+	finished  bool
 	recorder  einoadapter.InvocationRecorder
 	start     einoadapter.InvocationStart
 	record    einoadapter.InvocationRecord
@@ -34,6 +37,12 @@ type invocationCallback struct {
 }
 
 type responseValidatorKey struct{}
+type streamCompletionKey struct{}
+
+type streamCompletion struct {
+	ctx context.Context
+	cb  *invocationCallback
+}
 
 func (m *meteredChatModel) callback(ctx context.Context, mode string) (context.Context, *invocationCallback) {
 	alias, metadata := einoadapter.InvocationMetadata(ctx)
@@ -53,13 +62,11 @@ func (m *meteredChatModel) callback(ctx context.Context, mode string) (context.C
 			if v := modelapi.ConvCallbackOutput(output); v != nil {
 				cb.observe(v.Message)
 			}
-			cb.finishErr = cb.record.Finish(ctx, cb.result)
+			cb.complete(ctx, nil, "")
 			return ctx
 		}).
 		OnErrorFn(func(ctx context.Context, _ *callbacks.RunInfo, err error) context.Context {
-			cb.result.FinishReason = aimodelruntime.FinishError
-			cb.result.ErrorCategory = callbackErrorCategory(err)
-			cb.finishErr = cb.record.Finish(ctx, cb.result)
+			cb.complete(ctx, err, "")
 			return ctx
 		}).Build()
 	callbackCtx := callbacks.InitCallbacks(ctx, &callbacks.RunInfo{Name: "ainp.model.invocation", Component: components.ComponentOfChatModel}, handler)
@@ -67,7 +74,31 @@ func (m *meteredChatModel) callback(ctx context.Context, mode string) (context.C
 	return callbackCtx, cb
 }
 
+func (cb *invocationCallback) complete(ctx context.Context, err error, reason aimodelruntime.FinishReason) error {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	if cb.finished {
+		return cb.finishErr
+	}
+	cb.finished = true
+	if err != nil {
+		cb.result.FinishReason = aimodelruntime.FinishError
+		cb.result.ErrorCategory = callbackErrorCategory(err)
+	} else if reason != "" {
+		cb.result.FinishReason = reason
+	} else if cb.result.FinishReason == "" {
+		cb.result.FinishReason = aimodelruntime.FinishCompleted
+	}
+	cb.finishErr = cb.record.Finish(ctx, cb.result)
+	return cb.finishErr
+}
+
 func (cb *invocationCallback) observe(message *schema.Message) {
+	cb.mu.Lock()
+	defer cb.mu.Unlock()
+	if cb.finished {
+		return
+	}
 	if message == nil {
 		return
 	}
@@ -156,6 +187,10 @@ func (m *meteredChatModel) Stream(ctx context.Context, input []*schema.Message, 
 	if cb.startErr != nil {
 		return nil, cb.startErr
 	}
+	completion, deferred := ctx.Value(streamCompletionKey{}).(*streamCompletion)
+	if deferred {
+		completion.ctx, completion.cb = callbackCtx, cb
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	source, err := m.native.Stream(runCtx, input, opts...)
 	if err != nil {
@@ -173,16 +208,17 @@ func (m *meteredChatModel) Stream(ctx context.Context, input []*schema.Message, 
 			chunk, readErr := source.Recv()
 			if readErr == io.EOF {
 				if runCtx.Err() != nil {
-					callbacks.OnError(callbackCtx, runCtx.Err())
+					if !deferred {
+						callbacks.OnError(callbackCtx, runCtx.Err())
+					}
 					writer.Send(nil, runCtx.Err())
 					return
 				}
-				if cb.result.FinishReason == "" {
-					cb.result.FinishReason = aimodelruntime.FinishCompleted
-				}
-				callbacks.OnEnd(callbackCtx, &modelapi.CallbackOutput{})
-				if cb.finishErr != nil {
-					writer.Send(nil, cb.finishErr)
+				if !deferred {
+					callbacks.OnEnd(callbackCtx, &modelapi.CallbackOutput{})
+					if cb.finishErr != nil {
+						writer.Send(nil, cb.finishErr)
+					}
 				}
 				return
 			}
@@ -191,13 +227,18 @@ func (m *meteredChatModel) Stream(ctx context.Context, input []*schema.Message, 
 					readErr = runCtx.Err()
 				}
 				readErr = safeProviderError(readErr)
-				callbacks.OnError(callbackCtx, readErr)
-				writer.Send(nil, errors.Join(readErr, cb.finishErr))
+				if !deferred {
+					callbacks.OnError(callbackCtx, readErr)
+					readErr = errors.Join(readErr, cb.finishErr)
+				}
+				writer.Send(nil, readErr)
 				return
 			}
 			cb.observe(chunk)
 			if writer.Send(chunk, nil) {
-				callbacks.OnError(callbackCtx, context.Canceled)
+				if !deferred {
+					callbacks.OnError(callbackCtx, context.Canceled)
+				}
 				return
 			}
 		}

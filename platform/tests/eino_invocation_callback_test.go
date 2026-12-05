@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -119,6 +120,60 @@ func TestEinoInvocationCallbackUsageAndFailure(t *testing.T) {
 	}
 }
 
+func TestEinoInvocationStreamOutcomeMatchesConsumer(t *testing.T) {
+	response := `{"wrong":true}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":%q}\n\n", response)
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":11,\"output_tokens\":3,\"total_tokens\":14}}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	recorder := &invocationRecorderFake{}
+	resolved := &aimodel.ResolvedModel{ProviderID: "provider-1", DeploymentID: "deployment-1", Protocol: aimodel.ProtocolOpenAI, BaseURL: server.URL, RemoteModelID: "fixture", Credential: "fixture-key", ModelType: aimodel.ModelTypeChat, Capabilities: aimodel.Capabilities{Features: []aimodel.Feature{aimodel.FeatureStructuredOutput}, StructuredOutputStrategies: []aimodel.StructuredOutputStrategy{aimodel.StructuredOutputOpenAIJSONSchema}}}
+	model, err := (einomodel.Factory{Recorder: recorder}).New(context.Background(), einoadapter.ChatModelConfig{Model: resolved, ModelAlias: "tenant-chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := einoTestRequest()
+	request.StructuredOutput = &aimodelruntime.StructuredOutput{Name: "result", Schema: json.RawMessage(`{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}`), Strict: true}
+	for i, want := range []struct {
+		response string
+		category aimodelruntime.ErrorCategory
+		reason   aimodelruntime.FinishReason
+	}{
+		{`{"wrong":true}`, aimodelruntime.ErrorResponseMismatch, aimodelruntime.FinishError},
+		{`{"ok":true}`, "", aimodelruntime.FinishCompleted},
+	} {
+		response = want.response
+		stream, err := model.Stream(context.Background(), request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var consumerErr error
+		for {
+			_, consumerErr = stream.Recv(context.Background())
+			if consumerErr != nil {
+				break
+			}
+		}
+		stream.Close()
+		var runtimeErr *aimodelruntime.RuntimeError
+		if want.category == "" {
+			if consumerErr != io.EOF {
+				t.Fatalf("case %d: expected clean stream, got %v", i, consumerErr)
+			}
+		} else if !errors.As(consumerErr, &runtimeErr) || runtimeErr.Category != want.category {
+			t.Fatalf("case %d: consumer category = %v, want %s", i, consumerErr, want.category)
+		}
+		recorder.mu.Lock()
+		if len(recorder.results) != i+1 || recorder.results[i].ErrorCategory != want.category || recorder.results[i].FinishReason != want.reason || recorder.results[i].Usage == nil || *recorder.results[i].Usage.TotalTokens != 14 {
+			t.Fatalf("case %d: invocation outcome disagrees with consumer: %+v", i, recorder.results)
+		}
+		recorder.mu.Unlock()
+	}
+}
+
 func TestEinoInvocationRecorderPersistsTenantTraceAndUsage(t *testing.T) {
 	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
 	if dsn == "" {
@@ -137,7 +192,7 @@ func TestEinoInvocationRecorderPersistsTenantTraceAndUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ai.AutoMigrate(db); err != nil {
+	if err := db.AutoMigrate(&ai.ModelInvocation{}); err != nil {
 		t.Fatal(err)
 	}
 	service := modelruntime.NewInvocationService(db, nil, nil, nil)

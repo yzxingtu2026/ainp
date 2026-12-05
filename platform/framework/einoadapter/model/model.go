@@ -142,12 +142,57 @@ func (m *ChatModel) Stream(ctx context.Context, request aimodelruntime.GenerateR
 	}
 	ctx, cancel := requestContext(ctx, request.TimeoutMS)
 	ctx = einoadapter.WithInvocationMetadata(ctx, request.ModelAlias, request.Metadata)
+	completion := &streamCompletion{}
+	ctx = context.WithValue(ctx, streamCompletionKey{}, completion)
 	source, err := m.EinoModel().Stream(ctx, input, opts...)
 	if err != nil {
 		cancel()
 		return nil, safeProviderError(err)
 	}
-	return aimodelruntime.ValidateStream(&eventStream{source: source, cancel: cancel, responseID: "eino-stream", pending: []aimodelruntime.StreamEvent{{Type: aimodelruntime.EventResponseStarted}}, tools: map[int]*streamTool{}, structured: request.StructuredOutput, responseFunction: strategy == aimodel.StructuredOutputResponseOnlyFunction}), nil
+	validated := aimodelruntime.ValidateStream(&eventStream{source: source, cancel: cancel, responseID: "eino-stream", pending: []aimodelruntime.StreamEvent{{Type: aimodelruntime.EventResponseStarted}}, tools: map[int]*streamTool{}, structured: request.StructuredOutput, responseFunction: strategy == aimodel.StructuredOutputResponseOnlyFunction})
+	if completion.cb != nil {
+		return &meteredEventStream{source: validated, completion: completion}, nil
+	}
+	return validated, nil
+}
+
+// The adapter validates the delivered event stream after the native model has
+// ended. Persist the invocation only when that final outcome is known.
+type meteredEventStream struct {
+	source     aimodelruntime.EventStream
+	completion *streamCompletion
+	finished   bool
+}
+
+func (s *meteredEventStream) Recv(ctx context.Context) (aimodelruntime.StreamEvent, error) {
+	event, err := s.source.Recv(ctx)
+	if err != nil && !errors.Is(err, io.EOF) {
+		s.finished = true
+		finishErr := s.completion.cb.complete(s.completion.ctx, err, "")
+		return event, errors.Join(err, finishErr)
+	}
+	if err == nil && (event.Type == aimodelruntime.EventResponseCompleted || event.Type == aimodelruntime.EventResponseFailed) {
+		s.finished = true
+		var terminalErr error
+		if event.Type == aimodelruntime.EventResponseFailed {
+			terminalErr = event.Error
+			if terminalErr == nil {
+				terminalErr = &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorProviderUnavailable, Message: "model stream failed"}
+			}
+		}
+		if finishErr := s.completion.cb.complete(s.completion.ctx, terminalErr, event.FinishReason); finishErr != nil {
+			return aimodelruntime.StreamEvent{}, finishErr
+		}
+	}
+	return event, err
+}
+
+func (s *meteredEventStream) Close() error {
+	if !s.finished {
+		s.finished = true
+		_ = s.completion.cb.complete(s.completion.ctx, context.Canceled, "")
+	}
+	return s.source.Close()
 }
 
 func structuredMismatch(message string) error {
