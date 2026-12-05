@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagecontext"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
+	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
 )
 
@@ -19,7 +20,7 @@ var errEinoToolWait = errors.New("agent tool is waiting for user input")
 // runEinoTurn keeps the database as the source of truth for every Tool Call and
 // Result. ADK drives model and tool execution, then returns directly so the
 // next turn can use a freshly projected Scope.
-func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, request aimodelruntime.GenerateRequest, contextWindow int) (response aimodelruntime.GenerateResponse, waitMode toolWaitMode, err error) {
+func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, version agentpkg.AgentVersion, request aimodelruntime.GenerateRequest, contextWindow int) (response aimodelruntime.GenerateResponse, waitMode toolWaitMode, err error) {
 	if s.modelRuntime == nil || s.tools == nil {
 		return aimodelruntime.GenerateResponse{}, toolWaitNone, fmt.Errorf("Eino runtime is unavailable")
 	}
@@ -56,11 +57,34 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	middleware := s.middleware
 	middleware.ContextWindowTokens = contextWindow
 	middleware.UsageBaselineTokens = baseline
+	middleware.MemoryRecall = func(ctx context.Context, query string) (string, error) {
+		trusted, ok := runtimecontext.FromContext(ctx)
+		if !ok {
+			return "", nil
+		}
+		messages, refs := s.injectMemoryRecall(ctx, run, version, []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: query}}}}, trusted)
+		if len(refs) == 0 {
+			return "", nil
+		}
+		if run.ContextSnapshotID != nil {
+			if err := s.attachMemoryRecallRefs(ctx, *run.ContextSnapshotID, refs); err != nil {
+				return "", err
+			}
+		}
+		return messages[0].Content[0].Text, nil
+	}
 	middleware.OnSummaryFallback = func(ctx context.Context) {
 		logging.Warn(ctx, "agent summary degraded to compacted context", "run_id", run.ID)
 	}
 	summaryIndex := 0
 	middleware.OnSummary = func(ctx context.Context, event einoadapter.SummaryEvent) error {
+		if flusher, ok := s.compactor.(interface {
+			FlushBeforeSummarization(context.Context, string) error
+		}); ok {
+			if err := flusher.FlushBeforeSummarization(ctx, run.ConversationID); err != nil {
+				return err
+			}
+		}
 		recorder, ok := s.compactor.(interface {
 			RecordSummary(context.Context, *AgentRun, string, string, int, einoadapter.SummaryEvent) (*ContextSnapshot, error)
 		})

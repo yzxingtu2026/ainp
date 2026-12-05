@@ -978,10 +978,6 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			return false, s.finalizeSafeFailure(ctx, run, documentRuntimeCategory(err), version.ModelAlias, startedAt)
 		}
 		snapshotID := run.ContextSnapshotID
-		messages, recallRefs := s.injectMemoryRecall(ctx, run, version, messages, trustedContext)
-		if snapshotID != nil && len(recallRefs) > 0 {
-			_ = s.attachMemoryRecallRefs(ctx, *snapshotID, recallRefs)
-		}
 		effective, err := aiagent.ResolveInstructions(s.contracts, agentRow.ContractKey, agentRow.ContractVersion, version.TenantInstructions)
 		if err != nil {
 			return false, s.fail(ctx, run, "agent_contract_unavailable")
@@ -1017,7 +1013,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		// Each provider connection has its own timeout. The Run has no turn count
 		// or cumulative duration budget; cancellation remains authoritative.
 		request.TimeoutMS = 300000
-		response, waitMode, callErr := s.runEinoTurn(ctx, run, step, request, modelBudget.AvailableTokens)
+		response, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens)
 		if ctx.Err() != nil {
 			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
 				return false, err
