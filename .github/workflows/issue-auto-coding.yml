@@ -26,6 +26,9 @@ jobs:
       OPENAI_API_BASE: ${{ vars.OPENAI_API_BASE }}
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+      AINP_TEST_LLM_BASE_URL: ${{ vars.AINP_TEST_LLM_BASE_URL }}
+      AINP_TEST_LLM_MODEL: ${{ vars.AINP_TEST_LLM_MODEL }}
+      AINP_TEST_LLM_API_KEY: ${{ secrets.AINP_TEST_LLM_API_KEY }}
     steps:
       - name: Recheck eligibility and existing PR
         id: eligibility

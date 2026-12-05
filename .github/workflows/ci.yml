@@ -43,6 +43,9 @@ jobs:
     env:
       AINP_TEST_DATABASE_DSN: host=postgres user=ainp password=ainp dbname=ainp_test port=5432 sslmode=disable
       AINP_TEST_REDIS_ADDR: redis:6379
+      AINP_TEST_LLM_BASE_URL: ${{ vars.AINP_TEST_LLM_BASE_URL }}
+      AINP_TEST_LLM_MODEL: ${{ vars.AINP_TEST_LLM_MODEL }}
+      AINP_TEST_LLM_API_KEY: ${{ secrets.AINP_TEST_LLM_API_KEY }}
       GOPROXY: https://goproxy.cn,direct
     steps:
       - uses: actions/checkout@v4

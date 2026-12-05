@@ -42,6 +42,7 @@
 - `background-jobs`：经 Outbox 入队；禁止业务直连 Asynq → `docs/development/background-jobs.md`
 - `idempotency-concurrency`：Mutation Action 必须评估幂等；并发更新资源必须用 revision；行锁必须经 dblock → `docs/development/idempotency-concurrency.md`
 - `notifications`：业务禁止直连渠道 SDK；必须注册 Definition/变量 Schema/渠道模板；可靠通知走 Outbox → Orchestrator → Job；模板安全限制；站内通知与 toast 分离 → `docs/development/notifications.md`
+- `ai-live-testing`：真实大模型测试经 `AINP_TEST_LLM_BASE_URL/API_KEY/MODEL` 环境变量显式启用，未设置必须 skip；地址/模型放 Gitea Actions Variables、密钥放 Secrets 并经工作流 env 注入，禁止写入仓库/日志，与编码代理自身的 `OPENAI_*` 变量严格区分 → `platform/tests/README.md`
 - `ai-model-providers`：业务只引用 Alias；Provider Type/能力交集/Secret/Discovery 均 fail-closed → `docs/development/ai-model-providers.md`
 - `ai-model-runtime`：统一 Generate/Stream、Adapter Registry、Invocation 与敏感信息边界 → `docs/development/ai-model-runtime.md`
 - `ai-embedding-runtime`：统一 Embed、批量向量协议、Invocation 与禁止旁路供应商 → `docs/development/ai-embedding-runtime.md`
