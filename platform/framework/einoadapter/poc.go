@@ -33,10 +33,12 @@ func NewPoCModel(ctx context.Context, c PoCModelConfig) (model.BaseChatModel, er
 		// The test contract supplies an origin without /v1. The eino-ext
 		// OpenAI client appends /chat/completions to the configured BaseURL.
 		base := strings.TrimRight(c.BaseURL, "/")
-		if !strings.HasSuffix(base, "/v1") { base += "/v1" }
+		if !strings.HasSuffix(base, "/v1") {
+			base += "/v1"
+		}
 		return openai.NewChatModel(ctx, &openai.ChatModelConfig{BaseURL: base, Model: c.Model, APIKey: c.APIKey})
 	case "anthropic":
-		return claude.NewChatModel(ctx, &claude.Config{BaseURL: &c.BaseURL, Model: c.Model, APIKey: c.APIKey})
+		return claude.NewChatModel(ctx, &claude.Config{BaseURL: &c.BaseURL, Model: c.Model, APIKey: c.APIKey, MaxTokens: 1024})
 	default:
 		return nil, fmt.Errorf("unsupported PoC protocol %q", c.Protocol)
 	}

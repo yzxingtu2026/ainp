@@ -10,9 +10,11 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
+	"github.com/yzxingtu2026/ainp/platform/modules/demo/showcase"
 )
 
 type pocCheckpoints struct {
@@ -35,16 +37,40 @@ func (s *pocCheckpoints) Set(_ context.Context, id string, v []byte) error {
 
 func pocAction(t *testing.T) *einoadapter.PoCActionTool {
 	t.Helper()
-	r := action.NewRegistry(nil, nil)
-	if err := r.Register(action.Action{ID: "demo.hello", Handler: func(_ context.Context, input json.RawMessage) (any, error) {
-		return map[string]any{"message": "Hello PoC"}, nil
-	}, Meta: action.Metadata{Capability: "demo", Access: action.AccessAuthenticated, Name: "Hello"}}); err != nil {
+	a := app.New(nil, nil, nil, nil)
+	if err := showcase.Register(a); err != nil {
 		t.Fatal(err)
 	}
-	return &einoadapter.PoCActionTool{Registry: r, ID: "demo.hello", Name: "demo_hello", Description: "Read a greeting for a name"}
+	return &einoadapter.PoCActionTool{Registry: a.Actions, ID: "demo.hello", Name: "demo_hello", Description: "Read a greeting for a name"}
 }
 func pocActor() context.Context {
 	return auth.WithContext(context.Background(), &auth.Context{TenantID: "poc", PrincipalID: "poc-user", Authenticated: true, Permissions: []string{"demo.hello"}})
+}
+
+func TestEinoPoCRealShowcaseAction(t *testing.T) {
+	if err := i18n.LoadDir("../../i18n"); err != nil {
+		t.Fatal(err)
+	}
+	tool := pocAction(t)
+	result, err := tool.InvokableRun(pocActor(), `{"name":"PoC"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Message  string `json:"message"`
+		TenantID string `json:"tenant_id"`
+		UserID   string `json:"user_id"`
+	}
+	if err := json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Message != "你好 PoC" || got.TenantID != "poc" || got.UserID != "poc-user" {
+		t.Fatalf("unexpected showcase Action result: %+v", got)
+	}
+	unauthenticated := auth.WithContext(context.Background(), &auth.Context{TenantID: "poc", PrincipalID: "poc-user"})
+	if _, err := tool.InvokableRun(unauthenticated, `{"name":"PoC"}`); err == nil {
+		t.Fatal("showcase Action accepted an unauthenticated actor")
+	}
 }
 
 func TestEinoPoCStreamingToolLoopAndSecondTurn(t *testing.T) {
@@ -99,6 +125,29 @@ func TestEinoPoCProviderConfigRejectsUnknownProtocol(t *testing.T) {
 	_, err := einoadapter.NewPoCModel(context.Background(), einoadapter.PoCModelConfig{Protocol: "responses", BaseURL: "https://example.test", Model: "m", APIKey: "x"})
 	if err == nil || !strings.Contains(err.Error(), "unsupported") {
 		t.Fatalf("unexpected config result: %v", err)
+	}
+}
+
+func TestEinoPoCAnthropicSendsPositiveMaxTokens(t *testing.T) {
+	var maxTokens int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode Anthropic request: %v", err)
+		}
+		maxTokens = request.MaxTokens
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+	m, err := einoadapter.NewPoCModel(context.Background(), einoadapter.PoCModelConfig{Protocol: "anthropic", BaseURL: server.URL, Model: "fake", APIKey: "fake-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = einoadapter.RunPoC(context.Background(), m, nil, nil, "", []einoadapter.PoCMessage{{Role: "user", Content: "hello"}}, false)
+	if maxTokens != 1024 {
+		t.Fatalf("Anthropic request max_tokens = %d, want 1024", maxTokens)
 	}
 }
 
