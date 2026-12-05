@@ -181,7 +181,7 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 既有 `RELEASE_NOTES_*` 可选变量/Secret 保留。`RELEASE_NOTES_STYLE` 未设置时默认使用不调用模型的 `commit-record` 提交记录版式；显式设为 `sections` 可回退到原六段分类版式，并在模型失败时降级为确定性发布说明。
 
 - `.github/workflows/native-build.yml`：可复用构建（不持有云权限）。Go/Node/pnpm、固定 MuPDF，CJK 测试、CLI 启动 smoke、动态库检查、前端构建、SHA256 清单。
-- `.github/workflows/ci.yml`：只监听 Pull Request，保留 backend/frontend/windows/repository gates，替换 `containers` 为 **`linux-release`** 聚合门禁。合入 `main` 不再重复运行完整构建；分支保护仍须要求这些 PR checks，不能仅删除旧 job 而不更新规则。
+- `.github/workflows/ci.yml`：只监听 Pull Request，保留 backend/frontend/repository gates 与并行原生构建，替换 `containers` 为 **`linux-release`** 聚合门禁（聚合全部 PR 门禁）。独立 windows-timezone job 已移除：嵌入时区行为测试随 backend `go test` 在 Linux 执行（探针移除外部 zoneinfo），Windows 二进制嵌入由交叉编译符号检查验证。合入 `main` 不再重复运行完整构建；分支保护仍须要求这些 PR checks，不能仅删除旧 job 而不更新规则。
 - `.github/workflows/release-binaries.yml`：根 Tag 与 `platform/` Tag 同提交，并通过 GitHub API 找到产生该 `main` 提交的已合并 PR，再校验该 PR head 的完整 CI 成功；私有 OSS 发布成功后发布 GitHub Release。已发布 Release 重跑跳过，不重新生成或覆盖包。支持 `workflow_dispatch` 手动输入已存在的版本号重跑（构建/发布始终检出 Tag 对应提交，不移动 Tag）。
 - `.github/workflows/test-native-release.yml`：仅允许项目默认分支手动运行固定 `v0.0.0-ci`，验证完整包上传和 OSS 读回；不创建 Release/ECS。该包只能用于 `environment=test` 的真实 ECS 验收，不能用于生产部署。
 - 不再有 GHCR 推送/SSH 自动演示部署。旧 Docker/Compose 文件仅为存量兼容，不属于新发布主路径。
