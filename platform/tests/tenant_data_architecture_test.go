@@ -261,12 +261,12 @@ func TestTenantDataAccessDocumentationContract(t *testing.T) {
 			t.Fatalf("%s does not describe TenantDB/SystemDB", relative)
 		}
 	}
-	mainRule, err := os.ReadFile(filepath.Join(workspaceRoot, ".agents/rules/main.md"))
+	projectRule, err := os.ReadFile(filepath.Join(workspaceRoot, ".agents/rules/project.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(mainRule), "`tenant-data-access`") {
-		t.Fatal("main Agent rule does not index tenant-data-access")
+	if !strings.Contains(string(projectRule), "`tenant-data-access`") {
+		t.Fatal("project Agent rule does not index tenant-data-access")
 	}
 
 	for _, root := range []string{"docs/development", ".agents/rules"} {
