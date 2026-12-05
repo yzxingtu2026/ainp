@@ -219,16 +219,9 @@ jobs:
         run: |
           python3 -m pip install oss2==2.19.1
           python3 scripts/deployment/publish.py
-      - name: Generate factual Chinese release notes
+      - name: Generate commit-record release notes
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-          AINP_FORGE_TYPE: ${{ steps.forge.outputs.type }}
           AINP_FORGE_SERVER: ${{ steps.forge.outputs.server }}
-          RELEASE_NOTES_API_KEY: ${{ secrets.RELEASE_NOTES_API_KEY }}
-          RELEASE_NOTES_BASE_URL: ${{ vars.RELEASE_NOTES_BASE_URL }}
-          RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL }}
-          RELEASE_NOTES_STYLE: ${{ vars.RELEASE_NOTES_STYLE }}
         run: |
           build_time="$(python3 -c 'import json; print(json.load(open("dist-release/reference.json"))["build_time"])')"
           python3 scripts/generate_release_notes.py --repository "$GITHUB_REPOSITORY" \

@@ -42,7 +42,6 @@ REQUIRED = {
     "scripts/test_deployment_baseline.py", "scripts/test_project.py", "scripts/test_runtime_assets.py", "docker/build-mupdf-cjk.sh",
     ".github/workflows/native-build.yml", ".github/workflows/release-binaries.yml",
     ".github/workflows/test-native-release.yml", ".github/workflows/check-oss.yml",
-    ".github/prompts/release-notes.zh-CN.md", ".github/prompts/release-notes.schema.json",
     "deploy/linux/project.json", "deploy/linux/build.json", "deploy/linux/target.example.json",
     "deploy/linux/private.example.json", POLICY, "deploy/baseline/manifest.schema.json",
     "docs/development/deployment-baseline.md", "docs/development/binary-deployment.md",

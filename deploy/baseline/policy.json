@@ -14,8 +14,6 @@
     "scripts/test_gitea.py",
     "scripts/test_runtime_assets.py",
     "docker/build-mupdf-cjk.sh",
-    ".github/prompts/release-notes.zh-CN.md",
-    ".github/prompts/release-notes.schema.json",
     "deploy/linux/target.example.json",
     "deploy/linux/private.example.json",
     "deploy/baseline/policy.json",

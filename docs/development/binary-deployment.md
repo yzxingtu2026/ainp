@@ -178,7 +178,7 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 
 静态凭证属于长期凭证：在 forge Secrets 中保存，不写入变量、配置文件或日志；建立固定轮换周期并记录责任人。轮换时先创建新 AK/SK、更新两个 Secrets，再运行 `Check OSS Release Access` 和 `Test Native Release` 验证读写与不可变重试，确认通过后立即禁用并删除旧 AK/SK。若验证失败，恢复旧 Secrets 并保持旧凭证有效直至问题定位完成。
 
-既有 `RELEASE_NOTES_*` 可选变量/Secret 保留。`RELEASE_NOTES_STYLE` 未设置时默认使用不调用模型的 `commit-record` 提交记录版式；显式设为 `sections` 可回退到原六段分类版式，并在模型失败时降级为确定性发布说明。
+发布说明固定使用不调用模型的 `commit-record` 提交记录版式，完全由 Git 提交事实生成；AI 分类摘要路径与 `RELEASE_NOTES_*` 变量/Secret 已整体移除。OIDC 联合身份仅 GitHub 可用，自建 Gitea 上的发布凭证必须配置静态 AK/SK 两个 Secret（`ALIBABA_CLOUD_RELEASE_ACCESS_KEY_ID` / `ALIBABA_CLOUD_RELEASE_ACCESS_KEY_SECRET`）。
 
 - `.github/workflows/native-build.yml`：可复用构建（不持有云权限）。Go/Node/pnpm、固定 MuPDF，CJK 测试、CLI 启动 smoke、动态库检查、前端构建、SHA256 清单。
 - `.github/workflows/ci.yml`：只监听 Pull Request，仅保留 backend/frontend 两个运行时门禁（并发优先留给自动编码/审查），纯文档/规则变更秒级空转成功保留检查名。repository-gates、原生构建与下游原生夹具见 `daily-verification.yml`（每日 07:00 + 手动）；发布工作流构建前跑契约单测兜底。独立 windows-timezone job 已移除：嵌入时区行为测试随 backend `go test` 在 Linux 执行（探针移除外部 zoneinfo），Windows 二进制嵌入由交叉编译符号检查验证。合入 `main` 不再重复运行完整构建；分支保护与 `required_checks` 须要求现行 PR checks 全名，不能仅删除旧 job 而不更新规则。
