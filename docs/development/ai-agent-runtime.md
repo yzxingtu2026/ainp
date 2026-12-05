@@ -63,6 +63,8 @@ Builder 预览约束：
 
 Run 事件使用单调 sequence，查询和 SSE 均按 tenant/user + run 过滤，支持 `after_sequence` 续传。事件仅包含状态、游标、Step 类型、安全错误分类和可展示文本 delta；不包含 Secret、工具 Handle、完整敏感参数、压缩摘要或供应商原始响应。
 
+Eino 模型文本 delta 先按 Run 的内存订阅表直推 SSE，再由后台每 100ms 批量写入 `ai_agent_run_events`；模型轮次结束必须刷完待写事件，状态事件须排在此前的 delta 后面。订阅先注册实时通道，再按 `after_sequence` 从数据库与尚未落库的内存批次回放，游标去重后继续接收实时事件；慢订阅者断开后凭游标重连。已终止的历史 Run 若缺少终态事件，订阅用 canonical Message 引用补发一次终态包。内存 fan-out 作用于同一服务进程，部署时 Agent Worker 与 SSE 入口须在同一进程；跨进程部署需要另接共享事件总线。最终 assistant Message 直接经 ConversationService 幂等写入 `ai_messages`，旧 Stream 表仅供历史运行恢复读取，新 Run 不写入。
+
 前端先展示 `terminal_message_id` 指向的持久化 assistant Message；无 Message 时按 `user_message_key` 展示本地化 terminal notice，最后才使用内置通用服务错误。重试按钮必须与 `retryable` 一致，普通用户界面不得展示 `model_failed` 等机器分类。只有持久化事实中存在 `type=tool_execute`、`status=completed` 且关联真实 `tool_invocation_id` 的 Step，才可提示“已完成工具操作不会回滚”；不能仅依据 Run 错误分类推断发生过副作用。
 
 Run/Step 终态与 `ai.agent_run.terminal.v1` 在同一事务提交。requested/resume 事件经 Outbox → Job，Job 使用稳定 idempotency key，崩溃后从 canonical Message、Snapshot、ToolInvocation 和 Confirmation 重建。
