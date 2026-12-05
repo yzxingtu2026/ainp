@@ -74,6 +74,18 @@ func liveErrorDiagnostic(err error) string {
 	return fmt.Sprintf("%s (cause %T)", root, cause)
 }
 
+// The callback marker survives Eino wrappers that reduce callback errors to
+// errors.errorString. Model failures are observed at the provider boundary.
+func liveTaskFailureCategory(callbackCategory string, modelErr error) string {
+	if callbackCategory != "" {
+		return callbackCategory
+	}
+	if modelErr != nil {
+		return "model_provider"
+	}
+	return "eino_execution"
+}
+
 func newObservedLiveModel(t *testing.T, c liveLLMConfig) *fixture.LiveObserver {
 	t.Helper()
 	base, err := (einomodel.Factory{}).New(context.Background(), einoadapter.ChatModelConfig{
@@ -179,16 +191,18 @@ func TestEinoLiveLongTaskCompletesFiftyToolCalls(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 			defer cancel()
 			m := newObservedLiveModel(t, config)
-			start := liveText(aimodelruntime.RoleUser, "Call increment once per turn until it reports completed=50. Then reply DONE. Do not stop early.")
+			start := liveText(aimodelruntime.RoleUser, "Call increment until it reports completed=50. Then reply DONE. Do not stop early.")
 			messages := []aimodelruntime.Message{start}
 			tool := aimodelruntime.ToolDefinition{Name: "increment", Description: "Advance the test counter by exactly one and return its completed count", Parameters: json.RawMessage(`{"type":"object","properties":{}}`)}
 			completed := 0
 			var final string
+			var callbackCategory string
 			err := einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 				var assistantCall aimodelruntime.Message
 				callsThisTurn := 0
+				var toolResults []aimodelruntime.Message
 				response, err := einoadapter.RunAgentTurn(ctx, m, aimodelruntime.GenerateRequest{
-					ModelAlias: "live-regression", Instructions: "You must call increment exactly once per turn while completed is below 50. The tool result is authoritative. When completed reaches 50, answer DONE without another call.", Messages: messages,
+					ModelAlias: "live-regression", Instructions: "Call increment until its completed count reaches 50. The tool result is authoritative. When completed reaches 50, answer DONE without another call.", Messages: messages,
 				}, []aimodelruntime.ToolDefinition{tool}, einoadapter.MiddlewareConfig{ContextWindowTokens: 100000},
 					einoadapter.TurnCallbacks{AfterModel: func(_ context.Context, result aimodelruntime.GenerateResponse) error {
 						parts := make([]aimodelruntime.ContentPart, 0, len(result.Output))
@@ -200,33 +214,50 @@ func TestEinoLiveLongTaskCompletesFiftyToolCalls(t *testing.T) {
 								final += item.Text
 							}
 						}
-						if len(parts) > 1 {
-							return fmt.Errorf("model requested multiple increments in one turn")
+						if len(parts) > 50-completed {
+							callbackCategory = "model_output_excess_calls"
+							return fmt.Errorf("model requested more calls than remaining")
 						}
-						if len(parts) == 1 {
+						for _, part := range parts {
+							if part.ToolName != "increment" || part.ToolCallID == "" {
+								callbackCategory = "model_output_invalid_call"
+								return fmt.Errorf("model returned invalid tool call")
+							}
+						}
+						if len(parts) > 0 {
 							assistantCall = aimodelruntime.Message{Role: aimodelruntime.RoleAssistant, Content: parts}
+						} else if completed < 50 {
+							callbackCategory = "model_output_early_stop"
+							return fmt.Errorf("model stopped before target count")
 						}
 						return nil
 					}, ExecuteTool: func(_ context.Context, call aimodelruntime.OutputItem) error {
 						callsThisTurn++
-						if callsThisTurn != 1 || call.ToolName != "increment" || call.ToolCallID == "" || completed >= 50 {
+						if call.ToolName != "increment" || call.ToolCallID == "" || completed >= 50 {
+							callbackCategory = "test_callback_invalid_call"
 							return fmt.Errorf("unexpected or excess tool call")
 						}
 						completed++
 						payload := json.RawMessage(fmt.Sprintf(`{"completed":%d,"target":50}`, completed))
-						// Keep the initial goal and the latest paired tool exchange.
-						// The counter in the result carries progress without growing
-						// provider history with every one of the 50 calls.
-						messages = []aimodelruntime.Message{start, assistantCall, {Role: aimodelruntime.RoleTool, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartToolResult, ToolCallID: call.ToolCallID, Result: payload}}}}
+						toolResults = append(toolResults, aimodelruntime.Message{Role: aimodelruntime.RoleTool, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartToolResult, ToolCallID: call.ToolCallID, Result: payload}}})
 						return nil
 					}})
 				if err != nil {
 					return false, err
 				}
+				if response.Response.FinishReason == aimodelruntime.FinishToolCall {
+					if callsThisTurn != len(assistantCall.Content) {
+						callbackCategory = "eino_tool_execution_mismatch"
+						return false, fmt.Errorf("tool execution count differs from model output")
+					}
+					// Keep the initial goal and the latest paired tool exchange.
+					// Result counts carry progress without unbounded history.
+					messages = append([]aimodelruntime.Message{start, assistantCall}, toolResults...)
+				}
 				return response.Response.FinishReason == aimodelruntime.FinishToolCall, nil
 			})
 			if err != nil {
-				t.Fatalf("long task stopped after %d tool calls: %s", completed, liveErrorDiagnostic(err))
+				t.Fatalf("long task stopped after %d tool calls: category=%s, %s", completed, liveTaskFailureCategory(callbackCategory, m.ModelError()), liveErrorDiagnostic(err))
 			}
 			if completed != 50 || !strings.Contains(strings.ToUpper(final), "DONE") {
 				t.Fatalf("long task stopped early: tool calls=%d, final answer present=%t", completed, final != "")

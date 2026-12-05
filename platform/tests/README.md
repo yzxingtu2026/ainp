@@ -34,7 +34,7 @@ AINP_TEST_DATABASE_DSN='host=127.0.0.1 user=ainp password=ainp dbname=ainp port=
 
 `eino_live_regression_test.go` 在两种真实供应商上验证多次 Summarization 后保留关键事实，以及连续完成 50 次工具调用。运行 `go test ./tests -run 'TestEinoLive|TestLiveLLMIncompleteConfig' -v -timeout 30m`；变量缺失时真实模型子用例显示 `SKIP`。离线的 51 次工具调用基线见 `TestEinoTurnLoopContinuesAfterFiftyToolCalls`。
 
-长对话用例逐轮传入上次 Summarization 实际改写后的消息，并检查每轮摘要保留关键事实；长任务用例只保留目标和最近一次配对工具结果，结果中的计数承接进度，避免供应商上下文随 50 次调用无限增长。失败输出仅含错误类型与可读取的 HTTP 状态，不打印供应商响应正文。
+长对话用例逐轮传入上次 Summarization 实际改写后的消息，并检查每轮摘要保留关键事实；长任务用例只保留目标和最近一轮配对工具结果，结果中的计数承接进度，避免供应商上下文随 50 次调用无限增长。同一轮可执行多个有效工具调用，以实际完成的调用次数验收。失败输出区分测试回调拒绝、模型输出、供应商和 Eino 执行类别，仅含脱敏类别、错误类型与可读取的 HTTP 状态，不打印供应商响应正文。
 
 - 变量在 Gitea 组织或仓库级 Actions Variables/Secrets 配置（建议组织级便于多仓库复用），由工作流 job `env` 以 `${{ vars.* }}` / `${{ secrets.* }}` 注入；容器内智能体只能经此途径感知，本地开发自行 export。
 - 这个契约与编码代理（Codex）自身的 `OPENAI_API_BASE` / `OPENAI_API_KEY` / `OPENAI_MODEL` 严格区分：前者驱动本仓库被测应用，后者驱动编码代理，不得混用。

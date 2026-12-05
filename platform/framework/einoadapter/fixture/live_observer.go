@@ -3,6 +3,7 @@ package fixture
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/cloudwego/eino/adk"
@@ -16,9 +17,10 @@ import (
 // model. It is used by live regression tests, never by the runtime.
 type LiveObserver struct {
 	einoadapter.RuntimeModel
-	mu      sync.Mutex
-	count   int
-	summary string
+	mu       sync.Mutex
+	count    int
+	summary  string
+	modelErr error
 }
 
 func NewLiveObserver(model einoadapter.RuntimeModel) *LiveObserver {
@@ -35,6 +37,23 @@ func (o *LiveObserver) LatestSummary() (int, string) {
 	return o.count, o.summary
 }
 
+// ModelError records provider failures separately from ADK and test callbacks.
+// Callers must not print the error text: provider errors may contain secrets.
+func (o *LiveObserver) ModelError() error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.modelErr
+}
+
+func (o *LiveObserver) recordModelError(err error) {
+	if err == nil || err == io.EOF {
+		return
+	}
+	o.mu.Lock()
+	o.modelErr = err
+	o.mu.Unlock()
+}
+
 type observedModel struct {
 	model.BaseChatModel
 	observer *LiveObserver
@@ -42,6 +61,7 @@ type observedModel struct {
 
 func (m *observedModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
 	answer, err := m.BaseChatModel.Generate(ctx, input, opts...)
+	m.observer.recordModelError(err)
 	if err == nil && answer != nil && answer.Content != "" {
 		m.observer.mu.Lock()
 		m.observer.summary = answer.Content
@@ -49,6 +69,34 @@ func (m *observedModel) Generate(ctx context.Context, input []*schema.Message, o
 		m.observer.mu.Unlock()
 	}
 	return answer, err
+}
+
+func (m *observedModel) Stream(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	source, err := m.BaseChatModel.Stream(ctx, input, opts...)
+	if err != nil {
+		m.observer.recordModelError(err)
+		return nil, err
+	}
+	reader, writer := schema.Pipe[*schema.Message](16)
+	go func() {
+		defer source.Close()
+		defer writer.Close()
+		for {
+			chunk, readErr := source.Recv()
+			if readErr == io.EOF {
+				return
+			}
+			if readErr != nil {
+				m.observer.recordModelError(readErr)
+				writer.Send(nil, readErr)
+				return
+			}
+			if writer.Send(chunk, nil) {
+				return
+			}
+		}
+	}()
+	return reader, nil
 }
 
 // SummaryState captures the actual text state after production summarization.
