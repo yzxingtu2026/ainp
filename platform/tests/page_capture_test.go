@@ -365,7 +365,7 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 	invocations.SetAssetResolver(attSvc)
 
 	conversations := ai.NewConversationService(db, attSvc)
-	compactions := ai.NewContextCompactionService(db, conversations, resolver, invocations, toolRegistry)
+	compactions := ai.NewContextCompactionService(db, conversations, resolver)
 	runtimeSvc := ai.NewAgentRuntimeService(db, conversations, invocations, tools, compactions, nil, staticAuthProvider{}, nil, stubRuntimeContextProvider{})
 	runtimeSvc.SetModelRuntime(migratedRuntimeModelFactory{source: invocations})
 	runtimeSvc.SetAgentContracts(contracts)

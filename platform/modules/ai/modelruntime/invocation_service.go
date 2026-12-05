@@ -14,6 +14,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	einomodel "github.com/yzxingtu2026/ainp/platform/framework/einoadapter/model"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -28,7 +29,6 @@ type InvocationService struct {
 	db                tenantdata.GuardedDatabase
 	trustedRecoveryDB *gorm.DB
 	resolver          aimodel.Resolver
-	adapters          *aimodelruntime.AdapterRegistry
 	embeddingAdapters *aimodelruntime.EmbeddingAdapterRegistry
 	writer            outbox.Writer
 	tools             ToolProjector
@@ -65,16 +65,15 @@ type invocationFinishedPayload struct {
 	EmbeddingSubBatches *int   `json:"embedding_sub_batches,omitempty"`
 }
 
-func NewInvocationService(db *gorm.DB, resolver aimodel.Resolver, adapters *aimodelruntime.AdapterRegistry, writer outbox.Writer) *InvocationService {
+func NewInvocationService(db *gorm.DB, resolver aimodel.Resolver, writer outbox.Writer) *InvocationService {
 	if err := registerModelInvocationTenantModel(); err != nil {
 		panic(err)
 	}
-	return &InvocationService{db: tenantdata.GuardedDB(db), trustedRecoveryDB: db, resolver: resolver, adapters: adapters, writer: writer}
+	return &InvocationService{db: tenantdata.GuardedDB(db), trustedRecoveryDB: db, resolver: resolver, writer: writer}
 }
 
 // StartEinoInvocation is the persistence entry used by the Eino model callback.
-// It deliberately reuses finish so status, usage and the outbox event retain
-// the same semantics as the legacy model runtime.
+// It reuses finish so status, usage and the outbox event share one contract.
 func (s *InvocationService) StartEinoInvocation(ctx context.Context, start einoadapter.InvocationStart) (einoadapter.InvocationRecord, error) {
 	if start.Mode != "generate" && start.Mode != "stream" {
 		return nil, fmt.Errorf("invalid model invocation mode")
@@ -280,8 +279,8 @@ func (s *InvocationService) prepareEmbedding(ctx context.Context, req aimodelrun
 type preparedInvocation struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
-	adapter   aimodelruntime.ModelAdapter
-	request   aimodelruntime.AdapterRequest
+	adapter   einoadapter.ChatModel
+	request   aimodelruntime.GenerateRequest
 	row       *ModelInvocation
 	imageData [][]byte
 }
@@ -312,11 +311,11 @@ func (s *InvocationService) prepare(ctx context.Context, req aimodelruntime.Gene
 	if err != nil {
 		return nil, err
 	}
-	adapter, ok := s.adapters.Get(resolved.Protocol)
-	if !ok {
-		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "model provider protocol is not supported"}
+	strategy, err := einomodel.SelectStructuredOutputStrategy(resolved, req.StructuredOutput)
+	if err != nil {
+		return nil, err
 	}
-	strategy, err := aimodelruntime.SelectStructuredOutputStrategy(resolved, adapter, req.StructuredOutput)
+	adapter, err := (einomodel.Factory{}).New(ctx, einoadapter.ChatModelConfig{Model: resolved, ModelAlias: req.ModelAlias})
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +341,7 @@ func (s *InvocationService) prepare(ctx context.Context, req aimodelruntime.Gene
 		return nil, err
 	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond)
-	return &preparedInvocation{ctx: runCtx, cancel: cancel, adapter: adapter, request: aimodelruntime.AdapterRequest{Request: req, Model: resolved, StructuredOutputStrategy: strategy, DisableReasoning: strategy == aimodelruntime.StructuredOutputResponseFunction}, row: row, imageData: imageData}, nil
+	return &preparedInvocation{ctx: runCtx, cancel: cancel, adapter: adapter, request: req, row: row, imageData: imageData}, nil
 }
 
 func derivedDocumentStats(messages []aimodelruntime.Message) (int, int64) {

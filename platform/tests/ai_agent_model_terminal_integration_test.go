@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
-	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -195,10 +194,6 @@ func (c *deadlineSignalContext) expire() {
 }
 
 type agentTerminalCompactor struct{}
-
-func (agentTerminalCompactor) Compact(context.Context, aiconversation.CompactionRequest) (*aiconversation.CompactionResult, error) {
-	return &aiconversation.CompactionResult{Status: "unchanged"}, nil
-}
 
 func (agentTerminalCompactor) ContextTokenLimit(context.Context, string) (int, error) {
 	return 7000, nil

@@ -1,5 +1,4 @@
-// Package model constructs the new Eino chat models after the tenant resolver
-// has selected a deployment. The legacy aimodelruntime adapters stay separate.
+// Package model constructs Eino chat models after the tenant resolver selects a deployment.
 package model
 
 import (
@@ -208,6 +207,46 @@ func structuredMismatch(message string) error {
 	return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorResponseMismatch, Message: message}
 }
 
+func SelectStructuredOutputStrategy(resolved *aimodel.ResolvedModel, contract *aimodelruntime.StructuredOutput) (aimodel.StructuredOutputStrategy, error) {
+	if contract == nil {
+		return "", nil
+	}
+	if resolved == nil || contract.Name == "" || !json.Valid(contract.Schema) {
+		return "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output name or schema is invalid"}
+	}
+	hasFeature := false
+	for _, feature := range resolved.Capabilities.Features {
+		if feature == aimodel.FeatureStructuredOutput {
+			hasFeature = true
+			break
+		}
+	}
+	if !hasFeature {
+		return "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment does not support structured output"}
+	}
+	supported := map[aimodel.StructuredOutputStrategy]bool{}
+	switch resolved.Protocol {
+	case aimodel.ProtocolOpenAI:
+		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+	case aimodel.ProtocolAnthropic:
+		supported[aimodel.StructuredOutputAnthropicOutputConfig], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+	case aimodel.ProtocolOpenAICompatible:
+		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+		supported[aimodel.StructuredOutputJSONMode], supported[aimodel.StructuredOutputTextJSON] = true, true
+	}
+	var strategy aimodel.StructuredOutputStrategy
+	for _, candidate := range resolved.Capabilities.StructuredOutputStrategies {
+		if supported[candidate] && (!contract.Strict || candidate != aimodel.StructuredOutputTextJSON) {
+			strategy = candidate
+			break
+		}
+	}
+	if strategy == "" {
+		return "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment and adapter have no compatible structured output strategy"}
+	}
+	return strategy, nil
+}
+
 func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []modelapi.Option, aimodel.StructuredOutputStrategy, error) {
 	input, opts, err := prepare(request)
 	if err != nil {
@@ -220,35 +259,9 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	if contract.Name == "" || !json.Valid(contract.Schema) {
 		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output name or schema is invalid"}
 	}
-	hasFeature := false
-	for _, feature := range m.resolved.Capabilities.Features {
-		if feature == aimodel.FeatureStructuredOutput {
-			hasFeature = true
-			break
-		}
-	}
-	if !hasFeature {
-		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment does not support structured output"}
-	}
-	supported := map[aimodel.StructuredOutputStrategy]bool{}
-	switch m.resolved.Protocol {
-	case aimodel.ProtocolOpenAI:
-		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
-	case aimodel.ProtocolAnthropic:
-		supported[aimodel.StructuredOutputAnthropicOutputConfig], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
-	case aimodel.ProtocolOpenAICompatible:
-		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
-		supported[aimodel.StructuredOutputJSONMode], supported[aimodel.StructuredOutputTextJSON] = true, true
-	}
-	var strategy aimodel.StructuredOutputStrategy
-	for _, candidate := range m.resolved.Capabilities.StructuredOutputStrategies {
-		if supported[candidate] && (!contract.Strict || candidate != aimodel.StructuredOutputTextJSON) {
-			strategy = candidate
-			break
-		}
-	}
-	if strategy == "" {
-		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment and adapter have no compatible structured output strategy"}
+	strategy, err := SelectStructuredOutputStrategy(&m.resolved, contract)
+	if err != nil {
+		return nil, nil, "", err
 	}
 	var schemaValue any
 	if err := json.Unmarshal(contract.Schema, &schemaValue); err != nil {
