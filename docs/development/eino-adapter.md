@@ -15,3 +15,9 @@ Eino v0.9.23 的 ADK 提供 `CheckPointStore`，但没有公开的持久化 Sess
 当 ToolService 返回 `confirmation_required`，Eino 工具使用 `StatefulInterrupt` 保存确认 ID 和到期时间；前端继续消费既有 ToolConfirmation 与等待事件。确认决策仍由 ToolService 的 Approve/Reject 处理，Resume 从受租户、主体、Scope、Tool 限制的 Invocation 安全结果恢复，不重放 Action。等待中重复 Resume 会再次 Interrupt；过期的 pending 确认须与 Invocation 在同一事务收口为 expired/failed，保存配对的 `confirmation_expired` 安全结果后再 Resume，禁止执行 Action 或留下 pending；critical 保留 ToolService 的拒绝语义。新 Eino 主循环将由 #11 接入本包装层。
 
 `PostgresCheckpointStore` 按 tenant、Run、checkpoint ID 隔离；持久化内容使用应用提供的 32 字节密钥做 AES-GCM 加密，并绑定上述三个 ID 与 schema version。构造时必须提供正 TTL（确认场景不超过 10 分钟）；Run 终态调用 Delete，过期行按 `idx_ai_eino_checkpoints_expires_at` 清理。生产表由 `0073_eino_checkpoints.sql` 创建；密钥由运行环境提供，禁止写入仓库或日志。
+
+## 渐进工具发现（Issue #10）
+
+Eino v0.9.23 的官方 `toolsearch` 中间件在构造时接收完整 `DynamicTools`，用进程内名称/描述关键词检索，再从历史工具结果恢复可见列表。它不能复用现有按租户/主体/ToolScope 过滤的 Registry、PostgreSQL FTS 与可选向量融合，也不写入 `ai_tool_scopes` 或 Conversation 工具工作集。因此本仓库继续使用 `meta:tool.search` / `meta:tool.load`，通过 `einoadapter.MetaTool` 投影为 Eino InvokableTool；检索与加载仍分别调用 `ToolService.Search` / `ToolService.Load`，不另建检索目录。
+
+`tooling.NewEinoProgressiveProjection` 读取当前 Scope 的直接工具和已加载 Action，产出 Eino search/load 包装及 Action 包装。初始投影没有未加载的 Action Schema；`tool.load` 写入 ToolScope 和工作集后，Agent 在下一次模型调用前必须重新取投影，把新 Action 注册进该次 Eino 工具集。`tool.load` 只把新加载的 Definition 返回模型，绝不返回签名 Handle；Action 每次执行仍由 `ToolService.Load` 刷新 Handle 后经 `ToolService.Execute` 重验。非 Action 的直接工具由后续 Agent 主循环装配，不应借此投影绕过 RuntimeSlot 治理。
