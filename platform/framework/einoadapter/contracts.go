@@ -5,6 +5,7 @@ package einoadapter
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
@@ -21,6 +22,53 @@ type ChatModelConfig struct {
 	// Model is resolved by the existing runtime before construction. Its Protocol
 	// must be one of the three registered chat protocols in aimodel.
 	Model *aimodel.ResolvedModel
+	// ModelAlias is the tenant alias selected by the resolver.
+	ModelAlias string
+}
+
+// InvocationRecorder persists the same model invocation fact used by the
+// legacy runtime. The Eino adapter owns callback timing, not database access.
+type InvocationRecorder interface {
+	StartEinoInvocation(context.Context, InvocationStart) (InvocationRecord, error)
+}
+
+type InvocationStart struct {
+	ProviderID    string
+	DeploymentID  string
+	RemoteModelID string
+	ModelAlias    string
+	Mode          string
+	Metadata      map[string]string
+}
+
+type InvocationRecord interface {
+	Finish(context.Context, InvocationResult) error
+}
+
+type InvocationResult struct {
+	Usage             *aimodelruntime.Usage
+	FinishReason      aimodelruntime.FinishReason
+	ErrorCategory     aimodelruntime.ErrorCategory
+	ProviderRequestID string
+	FirstTokenAt      *time.Time
+}
+
+type invocationMetadataKey struct{}
+
+type invocationMetadata struct {
+	alias    string
+	metadata map[string]string
+}
+
+// WithInvocationMetadata supplies the trusted run association to an Eino ADK
+// call. The model alias still comes from the resolved factory configuration.
+func WithInvocationMetadata(ctx context.Context, alias string, metadata map[string]string) context.Context {
+	return context.WithValue(ctx, invocationMetadataKey{}, invocationMetadata{alias: alias, metadata: metadata})
+}
+
+func InvocationMetadata(ctx context.Context) (string, map[string]string) {
+	v, _ := ctx.Value(invocationMetadataKey{}).(invocationMetadata)
+	return v.alias, v.metadata
 }
 
 // ChatModel uses the platform's canonical request and response types. The Eino

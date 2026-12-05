@@ -33,10 +33,11 @@ func configureProviderView(provider *Provider) {
 }
 
 type Service struct {
-	db          tenantdata.GuardedDatabase
-	types       *aimodel.ProviderTypeRegistry
-	credentials aimodel.CredentialCipher
-	adapters    map[string]aimodel.ModelDiscoveryProvider
+	db           tenantdata.GuardedDatabase
+	types        *aimodel.ProviderTypeRegistry
+	credentials  aimodel.CredentialCipher
+	adapters     map[string]aimodel.ModelDiscoveryProvider
+	einoRecorder einoadapter.InvocationRecorder
 }
 
 func NewService(db *gorm.DB, types *aimodel.ProviderTypeRegistry, credentials aimodel.CredentialCipher) *Service {
@@ -46,10 +47,16 @@ func NewService(db *gorm.DB, types *aimodel.ProviderTypeRegistry, credentials ai
 	return &Service{db: tenantdata.GuardedDB(db), types: types, credentials: credentials, adapters: map[string]aimodel.ModelDiscoveryProvider{aimodel.ProtocolOpenAI: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI), aimodel.ProtocolAnthropic: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolAnthropic), aimodel.ProtocolOpenAICompatible: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAICompatible)}}
 }
 
+// SetEinoInvocationRecorder connects the new ChatModel path to the existing
+// invocation ledger during module registration.
+func (s *Service) SetEinoInvocationRecorder(recorder einoadapter.InvocationRecorder) {
+	s.einoRecorder = recorder
+}
+
 // NewChatModel routes a tenant alias through the same provider, deployment,
 // capability and credential checks used by the existing model runtime.
 func (s *Service) NewChatModel(ctx context.Context, alias string, features ...aimodel.Feature) (einoadapter.ChatModel, error) {
-	return (einomodel.Factory{}).Resolve(ctx, s, alias, features...)
+	return (einomodel.Factory{Recorder: s.einoRecorder}).Resolve(ctx, s, alias, features...)
 }
 func tenant(ctx context.Context) (string, error) {
 	ac := auth.MustFromContext(ctx)

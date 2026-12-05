@@ -22,11 +22,13 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 )
 
-type Factory struct{}
+type Factory struct {
+	Recorder einoadapter.InvocationRecorder
+}
 
 // Resolve selects a model using the existing tenant-scoped alias and capability
 // checks. A caller cannot supply a provider URL or credential through a request.
-func (Factory) Resolve(ctx context.Context, resolver aimodel.Resolver, alias string, features ...aimodel.Feature) (einoadapter.ChatModel, error) {
+func (f Factory) Resolve(ctx context.Context, resolver aimodel.Resolver, alias string, features ...aimodel.Feature) (einoadapter.ChatModel, error) {
 	if resolver == nil || strings.TrimSpace(alias) == "" {
 		return nil, fmt.Errorf("model resolver and alias are required")
 	}
@@ -34,10 +36,10 @@ func (Factory) Resolve(ctx context.Context, resolver aimodel.Resolver, alias str
 	if err != nil {
 		return nil, err
 	}
-	return (Factory{}).New(ctx, einoadapter.ChatModelConfig{Model: resolved})
+	return f.New(ctx, einoadapter.ChatModelConfig{Model: resolved, ModelAlias: alias})
 }
 
-func (Factory) New(ctx context.Context, config einoadapter.ChatModelConfig) (einoadapter.ChatModel, error) {
+func (f Factory) New(ctx context.Context, config einoadapter.ChatModelConfig) (einoadapter.ChatModel, error) {
 	m := config.Model
 	if m == nil || m.ModelType != aimodel.ModelTypeChat || m.RemoteModelID == "" || m.Credential == "" {
 		return nil, fmt.Errorf("resolved chat model is incomplete")
@@ -70,7 +72,7 @@ func (Factory) New(ctx context.Context, config einoadapter.ChatModelConfig) (ein
 	default:
 		return nil, fmt.Errorf("unsupported chat protocol %q", m.Protocol)
 	}
-	return &ChatModel{native: native, resolved: *m}, nil
+	return &ChatModel{native: native, resolved: *m, alias: config.ModelAlias, recorder: f.Recorder}, nil
 }
 
 // ChatModel keeps Eino types inside the adapter boundary. It is also usable by
@@ -78,21 +80,40 @@ func (Factory) New(ctx context.Context, config einoadapter.ChatModelConfig) (ein
 type ChatModel struct {
 	native   modelapi.BaseChatModel
 	resolved aimodel.ResolvedModel
+	alias    string
+	recorder einoadapter.InvocationRecorder
 }
 
-func (m *ChatModel) EinoModel() modelapi.BaseChatModel { return m.native }
+func (m *ChatModel) EinoModel() modelapi.BaseChatModel {
+	if m.recorder == nil {
+		return m.native
+	}
+	return &meteredChatModel{native: m.native, resolved: m.resolved, alias: m.alias, recorder: m.recorder}
+}
 
 func (m *ChatModel) Generate(ctx context.Context, request aimodelruntime.GenerateRequest) (*aimodelruntime.GenerateResponse, error) {
+	if m.alias != "" && request.ModelAlias != m.alias {
+		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "model alias does not match resolved deployment"}
+	}
 	input, opts, strategy, err := m.prepare(request)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := requestContext(ctx, request.TimeoutMS)
 	defer cancel()
-	answer, err := m.native.Generate(ctx, input, opts...)
+	ctx = einoadapter.WithInvocationMetadata(ctx, request.ModelAlias, request.Metadata)
+	ctx = context.WithValue(ctx, responseValidatorKey{}, func(answer *schema.Message) error {
+		_, err := m.validatedResponse(request, strategy, answer)
+		return err
+	})
+	answer, err := m.EinoModel().Generate(ctx, input, opts...)
 	if err != nil {
 		return nil, safeProviderError(err)
 	}
+	return m.validatedResponse(request, strategy, answer)
+}
+
+func (m *ChatModel) validatedResponse(request aimodelruntime.GenerateRequest, strategy aimodel.StructuredOutputStrategy, answer *schema.Message) (*aimodelruntime.GenerateResponse, error) {
 	response := m.response(request, answer)
 	if request.StructuredOutput != nil {
 		if strategy == aimodel.StructuredOutputResponseOnlyFunction {
@@ -112,12 +133,16 @@ func (m *ChatModel) Generate(ctx context.Context, request aimodelruntime.Generat
 }
 
 func (m *ChatModel) Stream(ctx context.Context, request aimodelruntime.GenerateRequest) (aimodelruntime.EventStream, error) {
+	if m.alias != "" && request.ModelAlias != m.alias {
+		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "model alias does not match resolved deployment"}
+	}
 	input, opts, strategy, err := m.prepare(request)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := requestContext(ctx, request.TimeoutMS)
-	source, err := m.native.Stream(ctx, input, opts...)
+	ctx = einoadapter.WithInvocationMetadata(ctx, request.ModelAlias, request.Metadata)
+	source, err := m.EinoModel().Stream(ctx, input, opts...)
 	if err != nil {
 		cancel()
 		return nil, safeProviderError(err)
@@ -324,12 +349,19 @@ func (m *ChatModel) response(request aimodelruntime.GenerateRequest, answer *sch
 			out.Usage = aimodelruntime.Usage{InputTokens: &in, OutputTokens: &outTokens, TotalTokens: &total, Reported: true}
 		}
 	}
+	if id, ok := answer.Extra["openai-request-id"].(string); ok {
+		out.ProviderRequestID = id
+	}
 	return out
 }
 
 func safeProviderError(err error) error {
 	if err == nil {
 		return nil
+	}
+	var runtimeErr *aimodelruntime.RuntimeError
+	if errors.As(err, &runtimeErr) {
+		return err
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorTimeout, Message: "model provider request timed out", Retryable: true}

@@ -13,6 +13,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -69,6 +70,69 @@ func NewInvocationService(db *gorm.DB, resolver aimodel.Resolver, adapters *aimo
 		panic(err)
 	}
 	return &InvocationService{db: tenantdata.GuardedDB(db), trustedRecoveryDB: db, resolver: resolver, adapters: adapters, writer: writer}
+}
+
+// StartEinoInvocation is the persistence entry used by the Eino model callback.
+// It deliberately reuses finish so status, usage and the outbox event retain
+// the same semantics as the legacy model runtime.
+func (s *InvocationService) StartEinoInvocation(ctx context.Context, start einoadapter.InvocationStart) (einoadapter.InvocationRecord, error) {
+	if start.Mode != "generate" && start.Mode != "stream" {
+		return nil, fmt.Errorf("invalid model invocation mode")
+	}
+	if start.ModelAlias == "" || start.ProviderID == "" || start.DeploymentID == "" || start.RemoteModelID == "" {
+		return nil, fmt.Errorf("resolved model invocation is incomplete")
+	}
+	ac := auth.MustFromContext(ctx)
+	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" {
+		return nil, fmt.Errorf("authenticated tenant context is required")
+	}
+	row := &ModelInvocation{
+		ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID,
+		SessionID: ac.SessionID, ModelAlias: start.ModelAlias,
+		ProviderID: start.ProviderID, DeploymentID: start.DeploymentID,
+		RemoteModelID: start.RemoteModelID, Mode: start.Mode,
+		Status: "running", StartedAt: time.Now().UTC(),
+		RequestID: ac.RequestID, TraceID: ac.TraceID,
+		InputModalitiesJSON: json.RawMessage(`[]`),
+	}
+	if v := strings.TrimSpace(start.Metadata["agent_id"]); v != "" {
+		row.AgentID = &v
+	}
+	if v := strings.TrimSpace(ac.AgentRunID); v != "" {
+		row.AgentRunID = &v
+	} else if v := strings.TrimSpace(start.Metadata["agent_run_id"]); v != "" {
+		row.AgentRunID = &v
+	}
+	if err := s.db.WithContext(ctx).Create(row).Error; err != nil {
+		return nil, err
+	}
+	return &einoInvocationRecord{service: s, row: row}, nil
+}
+
+type einoInvocationRecord struct {
+	service *InvocationService
+	row     *ModelInvocation
+}
+
+func (r *einoInvocationRecord) Finish(ctx context.Context, result einoadapter.InvocationResult) error {
+	if result.FirstTokenAt != nil {
+		r.row.FirstTokenAt = result.FirstTokenAt
+		latency := result.FirstTokenAt.Sub(r.row.StartedAt).Milliseconds()
+		if latency < 0 {
+			latency = 0
+		}
+		r.row.FirstTokenLatencyMS = &latency
+	}
+	status := "completed"
+	if result.ErrorCategory != "" {
+		status = "failed"
+		if result.ErrorCategory == aimodelruntime.ErrorCancelled {
+			status = "cancelled"
+		}
+	}
+	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return r.service.finish(finishCtx, r.row, result.Usage, result.FinishReason, result.ErrorCategory, result.ProviderRequestID, status)
 }
 
 func (s *InvocationService) Generate(ctx context.Context, req aimodelruntime.GenerateRequest) (any, error) {
