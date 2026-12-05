@@ -1,14 +1,12 @@
 {
   "schema": 1,
   "project": "ainp",
-  "repository": "yzxingtu2026/ainp",
-  "forge": {"type": "github"},
+  "repository": "yzxingtu/ainp",
+  "forge": {"type": "gitea", "server": "https://gitea.yzxingtu.cn"},
   "default_branch": "main",
   "required_checks": [
-    "backend",
-    "linux-release",
-    "frontend",
-    "repository-gates"
+    "CI / backend (pull_request)",
+    "CI / frontend (pull_request)"
   ],
   "tag_strategy": "platform-pair",
   "build_config": "deploy/linux/build.json",

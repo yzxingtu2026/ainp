@@ -101,6 +101,8 @@ jobs:
             )"
           elif state="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" && [ "$state" = false ]; then published=true; fi
           echo "published=$published" >> "$GITHUB_OUTPUT"
+      - name: Release contract tests
+        run: python3 -m unittest scripts/test_release.py scripts/test_generate_release_notes.py scripts/test_web_nginx_routes.py scripts/test_deployment.py scripts/test_release_reference.py scripts/test_project.py scripts/test_runtime_assets.py scripts/test_deployment_baseline.py scripts/test_gitea.py
   build:
     needs: validate
     if: needs.validate.outputs.published != 'true'

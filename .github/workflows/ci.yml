@@ -1,8 +1,8 @@
 name: CI
 
 on:
-  # Pull requests are the single full-CI gate. The release workflow validates
-  # the merged PR checks instead of rebuilding the same commit on main.
+  # PR 仅保留 backend/frontend 两个运行时门禁，把运行器并发留给自动编码/审查。
+  # 发布/部署契约、原生构建与下游夹具见 daily-verification.yml（每日 07:00）与发布工作流。
   pull_request:
 
 permissions:
@@ -13,27 +13,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  repository-gates:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.10"
-      - name: Check patch whitespace
-        run: git diff --check
-      - name: Test release entrypoint and Web Nginx routes
-        run: python3 -m unittest scripts/test_release.py scripts/test_generate_release_notes.py scripts/test_web_nginx_routes.py scripts/test_deployment.py scripts/test_release_reference.py scripts/test_project.py scripts/test_runtime_assets.py scripts/test_deployment_baseline.py scripts/test_gitea.py
-
   backend:
     runs-on: ubuntu-latest
     services:
       redis:
         image: redis:7-alpine
-        ports:
-          - 6379:6379
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 5s
@@ -41,44 +25,82 @@ jobs:
           --health-retries 5
       postgres:
         image: pgvector/pgvector:pg17
+        cmd: ["postgres", "-c", "max_connections=500"]
         env:
           POSTGRES_USER: ainp
           POSTGRES_PASSWORD: ainp
           POSTGRES_DB: ainp_test
-        ports:
-          - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U ainp -d ainp_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd "pg_isready -h 127.0.0.1 -U ainp -d ainp_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+          --health-start-period 90s
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
     defaults:
       run:
         working-directory: platform
     env:
-      AINP_TEST_DATABASE_DSN: host=127.0.0.1 user=ainp password=ainp dbname=ainp_test port=5432 sslmode=disable
-      AINP_TEST_REDIS_ADDR: 127.0.0.1:6379
+      AINP_TEST_DATABASE_DSN: host=postgres user=ainp password=ainp dbname=ainp_test port=5432 sslmode=disable
+      AINP_TEST_REDIS_ADDR: redis:6379
+      GOPROXY: https://goproxy.cn,direct
     steps:
       - uses: actions/checkout@v4
+      - name: Detect runtime changes
+        id: scope
+        run: |
+          git fetch --depth=1 origin main
+          if git diff --name-only origin/main HEAD | grep -qvE '^(\.agents/|\.github/instructions/|docs/|\.gitignore|\.npmrc|skills-lock\.json|[^/]+\.md)'; then
+            echo "runtime=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-go@v5
+        if: steps.scope.outputs.runtime == 'true'
         with:
           go-version-file: platform/go.mod
           cache-dependency-path: platform/go.sum
-      - name: Configure integration database
+      - uses: actions/cache/restore@v4
+        if: steps.scope.outputs.runtime == 'true'
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-${{ github.run_id }}
+          restore-keys: |
+            go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-
+            go-build-${{ runner.os }}-
+      - name: Wait for integration services
+        if: steps.scope.outputs.runtime == 'true'
         working-directory: ${{ github.workspace }}
         run: |
-          docker exec "${{ job.services.postgres.id }}" psql -U ainp -d ainp_test -c "ALTER SYSTEM SET max_connections = 500"
-          docker restart "${{ job.services.postgres.id }}"
-          until docker exec "${{ job.services.postgres.id }}" pg_isready -U ainp -d ainp_test; do sleep 1; done
+          for endpoint in postgres/5432 redis/6379; do
+            host="${endpoint%/*}"
+            port="${endpoint#*/}"
+            until (exec 3<>"/dev/tcp/${host}/${port}") 2>/dev/null; do sleep 1; done
+          done
       - name: Check formatting
+        if: steps.scope.outputs.runtime == 'true'
         run: test -z "$(gofmt -l .)"
       - name: Vet
+        if: steps.scope.outputs.runtime == 'true'
         run: go vet ./...
+      - name: Build all packages
+        if: steps.scope.outputs.runtime == 'true'
+        run: go build ./...
+      # 编译缓存提前落盘：后续测试即使被 cancel-in-progress 取消，下轮仍命中编译缓存
+      - name: Save compile cache early
+        if: always() && steps.scope.outputs.runtime == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-build
       - name: Test
-        run: go test ./...
+        if: steps.scope.outputs.runtime == 'true'
+        run: go test -timeout 15m ./...
       - name: Attachment transfer race tests
+        if: steps.scope.outputs.runtime == 'true'
         run: go test -race ./modules/system/attachments ./tests -run 'Test(Attachment.*|Multipart.*)' -count=1
       - name: Verify external downstream module
+        if: steps.scope.outputs.runtime == 'true'
         working-directory: platform/examples/downstream
         run: |
           go run github.com/yzxingtu2026/ainp/platform/cmd/ainp-archcheck \
@@ -92,12 +114,14 @@ jobs:
             exit 1
           fi
       - name: Verify official commands use public Host
+        if: steps.scope.outputs.runtime == 'true'
         run: |
           if grep -R "platform/internal/boot" --include='*.go' cmd; then
             echo "official commands must use platform/host" >&2
             exit 1
           fi
       - name: Verify Windows executables embed IANA timezone data
+        if: steps.scope.outputs.runtime == 'true'
         run: |
           for command in ainp ainp-worker ainp-migrate; do
             executable="${RUNNER_TEMP}/${command}.exe"
@@ -109,85 +133,77 @@ jobs:
             fi
             stat --format='%n %s bytes' "${executable}"
           done
-      - name: Verify release linker flags
-        run: |
-          flags="-X github.com/yzxingtu2026/ainp/platform/framework/buildinfo.version=v0.0.0-ci -X github.com/yzxingtu2026/ainp/platform/framework/buildinfo.commit=${GITHUB_SHA} -X github.com/yzxingtu2026/ainp/platform/framework/buildinfo.buildTime=1970-01-01T00:00:00Z"
-          go build -ldflags "$flags" ./cmd/ainp
-          go build -ldflags "$flags" ./cmd/ainp-worker
-
-  windows-timezone:
-    runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: platform
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Save full build cache
+        if: always() && steps.scope.outputs.runtime == 'true'
+        uses: actions/cache/save@v4
         with:
-          go-version-file: platform/go.mod
-          cache-dependency-path: platform/go.sum
-      - name: Verify standalone IANA timezone behavior
-        run: go test ./tests -run '^Test(PublicHostEmbedsIANATimezoneData|EmbeddedIANATimezoneBehavior)$' -count=1
+          path: ~/.cache/go-build
+          key: go-build-${{ runner.os }}-${{ hashFiles('platform/go.sum') }}-${{ github.run_id }}
 
   frontend:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
+    env:
+      npm_config_registry: https://registry.npmmirror.com
     steps:
       - uses: actions/checkout@v4
+      - name: Detect runtime changes
+        id: scope
+        run: |
+          git fetch --depth=1 origin main
+          if git diff --name-only origin/main HEAD | grep -qvE '^(\.agents/|\.github/instructions/|docs/|\.gitignore|\.npmrc|skills-lock\.json|[^/]+\.md)'; then
+            echo "runtime=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "runtime=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: pnpm/action-setup@v4
+        if: steps.scope.outputs.runtime == 'true'
         with:
           version: 10.5.0
           run_install: false
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.runtime == 'true'
         with:
           node-version: 20.19.0
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - name: Install dependencies
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm install --frozen-lockfile
       - name: Typecheck
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm typecheck
       - name: Unit tests
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm test:attachment-picker && pnpm test:attachment-preview && pnpm test:composer && pnpm test:composition && pnpm test:menu && pnpm test:select
       - name: Verify frontend baseline
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm baseline:verify
       - name: AppSelect architecture check
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm test:app-select-architecture
       - name: Request error boundary check
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm test:request-error-boundary
       - name: List page overflow check
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm test:list-page-overflow
       - name: Lint
+        if: steps.scope.outputs.runtime == 'true'
         run: pnpm exec oxlint . && pnpm exec eslint .
       - name: Production build
+        if: steps.scope.outputs.runtime == 'true'
         env:
           VITE_BUILD_VERSION: v0.0.0-ci
           VITE_BUILD_COMMIT: ${{ github.sha }}
           VITE_BUILD_TIME: "1970-01-01T00:00:00Z"
         run: pnpm build
       - name: Downstream example production build
+        if: steps.scope.outputs.runtime == 'true'
         env:
           VITE_BUILD_VERSION: v0.0.0-ci
           VITE_BUILD_COMMIT: ${{ github.sha }}
           VITE_BUILD_TIME: "1970-01-01T00:00:00Z"
         run: pnpm test:downstream-build
-
-  linux-build:
-    needs: [repository-gates, backend, frontend, windows-timezone]
-    uses: ./.github/workflows/native-build.yml
-    secrets:
-      private-module-token: ${{ secrets.PRIVATE_MODULE_TOKEN }}
-    with:
-      version: v0.0.0-ci
-
-  downstream-linux-build:
-    needs: repository-gates
-    uses: ./.github/workflows/downstream-native-fixture.yml
-
-  linux-release:
-    needs: [linux-build, downstream-linux-build]
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "Native Linux/CJK/package checks passed"
