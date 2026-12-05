@@ -8,21 +8,24 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
-// ResponsesPoCModel is a small, temporary Responses API bridge. The eino-ext
-// openai ChatModel uses chat/completions; this model exercises /v1/responses.
+// ResponsesPoCModel bridges the Responses API, which eino-ext's OpenAI
+// ChatModel does not support. The historical name is kept for PoC callers.
 type ResponsesPoCModel struct {
 	BaseURL, Model, APIKey string
 	Client                 *http.Client
 }
 
 func NewResponsesPoCModel(baseURL, modelName, apiKey string) *ResponsesPoCModel {
-	return &ResponsesPoCModel{BaseURL: baseURL, Model: modelName, APIKey: apiKey, Client: &http.Client{Timeout: 60 * time.Second}}
+	return &ResponsesPoCModel{BaseURL: baseURL, Model: modelName, APIKey: apiKey, Client: &http.Client{Timeout: 0}}
+}
+
+func NewResponsesModel(baseURL, modelName, apiKey string) *ResponsesPoCModel {
+	return NewResponsesPoCModel(baseURL, modelName, apiKey)
 }
 
 func (m *ResponsesPoCModel) Generate(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.Message, error) {
@@ -33,8 +36,8 @@ func (m *ResponsesPoCModel) Generate(ctx context.Context, in []*schema.Message, 
 	return schema.ConcatMessageStream(sr)
 }
 func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, opts ...model.Option) (*schema.StreamReader[*schema.Message], error) {
-	if m.BaseURL == "" || m.Model == "" || m.APIKey == "" {
-		return nil, fmt.Errorf("Responses PoC configuration is incomplete")
+	if m.Model == "" || m.APIKey == "" {
+		return nil, fmt.Errorf("Responses model configuration is incomplete")
 	}
 	items := make([]map[string]any, 0, len(in))
 	for _, msg := range in {
@@ -57,11 +60,25 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 	common := model.GetCommonOptions(nil, opts...)
 	functions := make([]map[string]any, 0, len(common.Tools))
 	for _, t := range common.Tools {
-		functions = append(functions, map[string]any{"type": "function", "name": t.Name, "description": t.Desc, "parameters": map[string]any{"type": "object", "additionalProperties": true}})
+		parameters, err := t.ToJSONSchema()
+		if err != nil {
+			return nil, fmt.Errorf("invalid Responses tool schema")
+		}
+		functions = append(functions, map[string]any{"type": "function", "name": t.Name, "description": t.Desc, "parameters": parameters})
 	}
 	payload := map[string]any{"model": m.Model, "input": items, "stream": true}
 	if len(functions) > 0 {
 		payload["tools"] = functions
+	}
+	if common.ToolChoice != nil {
+		switch *common.ToolChoice {
+		case schema.ToolChoiceForbidden:
+			payload["tool_choice"] = "none"
+		case schema.ToolChoiceForced:
+			payload["tool_choice"] = "required"
+		case schema.ToolChoiceAllowed:
+			payload["tool_choice"] = "auto"
+		}
 	}
 	if common.MaxTokens != nil {
 		payload["max_output_tokens"] = *common.MaxTokens
@@ -70,7 +87,12 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(m.BaseURL, "/")+"/v1/responses", bytes.NewReader(body))
+	base := strings.TrimRight(m.BaseURL, "/")
+	if base == "" {
+		base = "https://api.openai.com"
+	}
+	base = strings.TrimSuffix(base, "/v1")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/responses", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -109,9 +131,17 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 				return
 			}
 			var event struct {
-				Type  string `json:"type"`
-				Delta string `json:"delta"`
-				Item  struct {
+				Type     string `json:"type"`
+				Delta    string `json:"delta"`
+				Response struct {
+					Status string `json:"status"`
+					Usage  struct {
+						InputTokens  int `json:"input_tokens"`
+						OutputTokens int `json:"output_tokens"`
+						TotalTokens  int `json:"total_tokens"`
+					} `json:"usage"`
+				} `json:"response"`
+				Item struct {
 					Type      string `json:"type"`
 					CallID    string `json:"call_id"`
 					Name      string `json:"name"`
@@ -136,6 +166,8 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 				return
 			case "response.completed":
 				completed = true
+				usage := event.Response.Usage
+				writer.Send(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "stop", Usage: &schema.TokenUsage{PromptTokens: usage.InputTokens, CompletionTokens: usage.OutputTokens, TotalTokens: usage.TotalTokens}}}, nil)
 			}
 		}
 		if err := scan.Err(); err != nil {
