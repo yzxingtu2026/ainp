@@ -44,6 +44,8 @@ Builder 预览约束：
 ## 执行与恢复
 
 - Worker 使用行锁和短 lease 抢占。同一 Run 的重复 Job、有主 lease 或终态均幂等 no-op；过期 lease 才允许接管。
+- 同会话新消息创建 Run 时，先完成页面上下文等可失败校验，再锁定 Conversation，在同一事务中按持久化 revision 取消该用户仍处于 queued/running/waiting_confirmation/paused 的旧 Run，并创建新 Run。事务同时写旧 Run、活动 Step、待处理页面捕获、终态 Event/Outbox，以及新 Run 的 queued Event/Outbox；任一步失败均回滚，失败请求不能取消旧 Run。事务提交后立即停止本进程中的旧执行上下文，跨进程 Worker 由 lease 心跳停止。已提交的旧 Run 最终消息不因抢占回滚。
+- 过期 lease 接管时先恢复已提交的最终 assistant Message 或终态收尾；若仍有未完成 Step，标记 `execution_interrupted` 并写失败终态，避免重放可能产生副作用的模型或工具轮次。确认和页面捕获等待仍通过持久化状态与超时 Job 唤醒；页面捕获提交按 Run→capture 锁序与取消串行化。
 - 第一次执行经统一 RuntimeContextProvider 生成不可变时间快照；同一 Run 的模型调用、恢复和 retry 复用原快照。动态可信身份/时间区块靠近本轮 user message，固定 Agent instructions 不变。
 - Run Start 对可选 Page Context 同步执行服务端 Resolver；只保存安全投影并在触发 user message 附近临时注入。恢复/重试复用原投影，禁止重读当前页面或写入 canonical Message。
 - 每次 Job 从 AuthorizationProvider 重新加载 actor 当前权限和 auth version，不使用平台管理员身份或长期 service token。

@@ -76,6 +76,14 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 				return s.appendAssistantToolCalls(ctx, run, step, text, calls)
 			},
 			ExecuteTool: func(ctx context.Context, call aimodelruntime.OutputItem) error {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil {
+					return err
+				} else if cancelled {
+					return context.Canceled
+				}
 				if called[call.ToolCallID] {
 					return fmt.Errorf("duplicate tool call ID")
 				}

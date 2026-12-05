@@ -74,6 +74,8 @@ type AgentRuntimeService struct {
 	now           func() time.Time
 	eventPipesMu  sync.Mutex
 	eventPipes    map[string]*runEventPipe
+	runCancelsMu  sync.Mutex
+	runCancels    map[string]context.CancelFunc
 }
 
 func (s *AgentRuntimeService) SetMemoryRetriever(retriever MemoryRecallFunc) {
@@ -228,11 +230,34 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 		principal = auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: ac.PrincipalID}
 	}
 	run := AgentRun{ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID, PrincipalKind: string(principal.Kind), ClientSurface: ac.ClientSurface, Audience: ac.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: trigger.ID, AgentVersionID: conversation.AgentVersionID, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, OriginRequestID: ac.RequestID, TraceID: traceID, PageContextJSON: pageContextJSON, PageContextType: pageContextType, PageContextStatus: pageContextStatus, PageContextBytes: pageContextBytes, Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: budgetJSON, IdempotencyKey: key, Revision: 1}
+	var cancelledIDs []string
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if e := tx.Where("user_id=? AND idempotency_key=?", ac.PrincipalID, key).First(&run).Error; e == nil {
+		// Serialize starts for this conversation, including the decision about which
+		// unfinished Runs to supersede.
+		var locked Conversation
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", conversation.ID).First(&locked).Error; e != nil {
+			return e
+		}
+		if locked.Status != "active" || locked.Revision != conversation.Revision {
+			return errs.New(errs.CodeRevisionConflict, "conversation changed while starting run")
+		}
+		var duplicate AgentRun
+		if e := tx.Where("user_id=? AND idempotency_key=?", ac.PrincipalID, key).First(&duplicate).Error; e == nil {
+			run = duplicate
 			return nil
 		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
 			return e
+		}
+		var previous []AgentRun
+		if e := tx.Where("conversation_id=? AND user_id=? AND status IN ?", conversation.ID, ac.PrincipalID,
+			[]string{"queued", "running", "waiting_confirmation", "paused"}).Order("id").Find(&previous).Error; e != nil {
+			return e
+		}
+		for i := range previous {
+			if e := s.cancelRunInTx(ctx, tx, &previous[i], previous[i].Revision, s.now()); e != nil {
+				return e
+			}
+			cancelledIDs = append(cancelledIDs, previous[i].ID)
 		}
 		if e := tx.Create(&run).Error; e != nil {
 			return e
@@ -246,7 +271,13 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 		}
 		return nil
 	})
-	return run, err
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range cancelledIDs {
+		s.stopActiveRun(id)
+	}
+	return run, nil
 }
 
 func (s *AgentRuntimeService) Get(ctx context.Context, r AgentRunIDRequest) (any, error) {
@@ -394,111 +425,141 @@ func (s *AgentRuntimeService) Cancel(ctx context.Context, r AgentRunIDRequest) (
 	if err != nil {
 		return nil, err
 	}
-	to := aiagentruntime.RunCancelled
-	if err = aiagentruntime.ValidateRunTransition(aiagentruntime.RunStatus(run.Status), to); err != nil {
-		return nil, errs.New(errs.CodeConflict, err.Error())
-	}
-	now := s.now()
-	category := string(aimodelruntime.ErrorCancelled)
-	decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{Status: to, ErrorCategory: category})
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		res := tx.Model(&AgentRun{}).Where("id=? AND revision=? AND status=?", run.ID, r.Revision, run.Status).Updates(map[string]any{
-			"status": string(to), "error_category": category, "finished_at": now,
-			"terminal_protocol_version": decision.ProtocolVersion, "terminal_reason": decision.TerminalReason,
-			"finalization_mode": decision.Mode, "retryable": decision.Retryable,
-			"user_message_key": decision.UserMessageKey, "safe_summary": decision.SafeSummary,
-			"lease_owner": "", "lease_expires_at": nil, "revision": gorm.Expr("revision+1"),
-		})
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			return errs.New(errs.CodeConflict, "agent run revision conflict")
-		}
-		var activeSteps []AgentStep
-		if e := tx.Where("run_id=? AND status IN ?", run.ID, []string{"running", "waiting"}).Order("step_index ASC").Find(&activeSteps).Error; e != nil {
-			return e
-		}
-		for index := range activeSteps {
-			step := &activeSteps[index]
-			updated := tx.Model(&AgentStep{}).Where("id=? AND status IN ?", step.ID, []string{"running", "waiting"}).Updates(map[string]any{"status": "cancelled", "error_category": category, "finished_at": now})
-			if updated.Error != nil {
-				return updated.Error
-			}
-			if updated.RowsAffected == 1 {
-				if e := s.appendEvent(ctx, tx, run, "step.cancelled", &step.ID, map[string]any{"type": step.Type, "status": "cancelled", "error_category": category}); e != nil {
-					return e
-				}
-			}
-		}
-		var pendingCaptures []PageCaptureRequest
-		if e := tx.Where("run_id=? AND status=?", run.ID, PageCapturePending).Find(&pendingCaptures).Error; e != nil {
-			return e
-		}
-		for index := range pendingCaptures {
-			capture := &pendingCaptures[index]
-			cancelledResult := &aitool.Result{
-				CallID:        capture.ToolCallID,
-				Status:        aitool.ResultStatusFailed,
-				Summary:       "page capture was cancelled",
-				ErrorCategory: "capture_cancelled",
-			}
-			resCapture := tx.Model(&PageCaptureRequest{}).Where("id=? AND status=?", capture.ID, PageCapturePending).Updates(map[string]any{
-				"status":         PageCaptureCancelled,
-				"error_category": "capture_cancelled",
-				"updated_at":     now,
-			})
-			if resCapture.Error != nil {
-				return resCapture.Error
-			}
-			if resCapture.RowsAffected == 1 {
-				if e := s.tools.CompleteClientFulfillment(ctx, tx, capture.InvocationID, cancelledResult); e != nil {
-					return e
-				}
-				if e := s.appendEvent(ctx, tx, run, aiagentruntime.RunEventCaptureSettled, &capture.StepID, map[string]any{
-					"capture_request_id": capture.ID,
-					"status":             PageCaptureCancelled,
-					"error_category":     "capture_cancelled",
-				}); e != nil {
-					return e
-				}
-			}
-		}
-		operations, e := loadTerminalOperationSummary(tx, run.ID)
-		if e != nil {
-			return e
-		}
-		safeArgs := terminalSafeArgs(decision, operations)
-		if e = tx.Model(&AgentRun{}).Where("id=?", run.ID).Updates(map[string]any{
-			"completed_operation_count":  operations.Completed,
-			"failed_operation_count":     operations.Failed,
-			"unfinished_operation_count": operations.Unfinished,
-			"safe_args":                  safeArgs,
-		}).Error; e != nil {
-			return e
-		}
-		payload := map[string]any{
-			"error_category": category, "terminal_protocol_version": decision.ProtocolVersion,
-			"terminal_reason": decision.TerminalReason, "finalization_mode": decision.Mode,
-			"finalization_attempted": false, "retryable": decision.Retryable,
-			"user_message_key": decision.UserMessageKey, "safe_args": safeArgs, "safe_summary": decision.SafeSummary,
-			"completed_operation_count": operations.Completed, "failed_operation_count": operations.Failed,
-			"unfinished_operation_count": operations.Unfinished,
-		}
-		if e := s.appendEvent(ctx, tx, run, "run.cancelled", nil, payload); e != nil {
-			return e
-		}
-		if s.writer != nil {
-			payload["run_id"], payload["status"] = run.ID, "cancelled"
-			_, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunTerminalEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: payload})
-			return e
-		}
-		return nil
+		return s.cancelRunInTx(ctx, tx, run, r.Revision, s.now())
 	})
 	if err != nil {
 		return nil, err
 	}
+	s.stopActiveRun(run.ID)
 	return s.Get(ctx, AgentRunIDRequest{ID: run.ID})
+}
+
+// cancelRunInTx writes the terminal state and related facts in the caller's
+// transaction. The caller stops the local execution only after commit.
+func (s *AgentRuntimeService) cancelRunInTx(ctx context.Context, tx *gorm.DB, run *AgentRun, revision uint64, now time.Time) error {
+	to := aiagentruntime.RunCancelled
+	if err := aiagentruntime.ValidateRunTransition(aiagentruntime.RunStatus(run.Status), to); err != nil {
+		return errs.New(errs.CodeConflict, err.Error())
+	}
+	category := string(aimodelruntime.ErrorCancelled)
+	decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{Status: to, ErrorCategory: category})
+	res := tx.Model(&AgentRun{}).Where("id=? AND revision=? AND status=?", run.ID, revision, run.Status).Updates(map[string]any{
+		"status": string(to), "error_category": category, "finished_at": now,
+		"terminal_protocol_version": decision.ProtocolVersion, "terminal_reason": decision.TerminalReason,
+		"finalization_mode": decision.Mode, "retryable": decision.Retryable,
+		"user_message_key": decision.UserMessageKey, "safe_summary": decision.SafeSummary,
+		"lease_owner": "", "lease_expires_at": nil, "revision": gorm.Expr("revision+1"),
+	})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return errs.New(errs.CodeConflict, "agent run revision conflict")
+	}
+	var activeSteps []AgentStep
+	if e := tx.Where("run_id=? AND status IN ?", run.ID, []string{"running", "waiting"}).Order("step_index ASC").Find(&activeSteps).Error; e != nil {
+		return e
+	}
+	for index := range activeSteps {
+		step := &activeSteps[index]
+		updated := tx.Model(&AgentStep{}).Where("id=? AND status IN ?", step.ID, []string{"running", "waiting"}).Updates(map[string]any{"status": "cancelled", "error_category": category, "finished_at": now})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		if updated.RowsAffected == 1 {
+			if e := s.appendEvent(ctx, tx, run, "step.cancelled", &step.ID, map[string]any{"type": step.Type, "status": "cancelled", "error_category": category}); e != nil {
+				return e
+			}
+		}
+	}
+	var pendingCaptures []PageCaptureRequest
+	if e := tx.Where("run_id=? AND status=?", run.ID, PageCapturePending).Find(&pendingCaptures).Error; e != nil {
+		return e
+	}
+	for index := range pendingCaptures {
+		capture := &pendingCaptures[index]
+		cancelledResult := &aitool.Result{
+			CallID:        capture.ToolCallID,
+			Status:        aitool.ResultStatusFailed,
+			Summary:       "page capture was cancelled",
+			ErrorCategory: "capture_cancelled",
+		}
+		resCapture := tx.Model(&PageCaptureRequest{}).Where("id=? AND status=?", capture.ID, PageCapturePending).Updates(map[string]any{
+			"status":         PageCaptureCancelled,
+			"error_category": "capture_cancelled",
+			"updated_at":     now,
+		})
+		if resCapture.Error != nil {
+			return resCapture.Error
+		}
+		if resCapture.RowsAffected == 1 {
+			if e := s.tools.CompleteClientFulfillment(ctx, tx, capture.InvocationID, cancelledResult); e != nil {
+				return e
+			}
+			if e := s.appendEvent(ctx, tx, run, aiagentruntime.RunEventCaptureSettled, &capture.StepID, map[string]any{
+				"capture_request_id": capture.ID,
+				"status":             PageCaptureCancelled,
+				"error_category":     "capture_cancelled",
+			}); e != nil {
+				return e
+			}
+		}
+	}
+	operations, e := loadTerminalOperationSummary(tx, run.ID)
+	if e != nil {
+		return e
+	}
+	safeArgs := terminalSafeArgs(decision, operations)
+	if e = tx.Model(&AgentRun{}).Where("id=?", run.ID).Updates(map[string]any{
+		"completed_operation_count":  operations.Completed,
+		"failed_operation_count":     operations.Failed,
+		"unfinished_operation_count": operations.Unfinished,
+		"safe_args":                  safeArgs,
+	}).Error; e != nil {
+		return e
+	}
+	payload := map[string]any{
+		"error_category": category, "terminal_protocol_version": decision.ProtocolVersion,
+		"terminal_reason": decision.TerminalReason, "finalization_mode": decision.Mode,
+		"finalization_attempted": false, "retryable": decision.Retryable,
+		"user_message_key": decision.UserMessageKey, "safe_args": safeArgs, "safe_summary": decision.SafeSummary,
+		"completed_operation_count": operations.Completed, "failed_operation_count": operations.Failed,
+		"unfinished_operation_count": operations.Unfinished,
+	}
+	if e := s.appendEvent(ctx, tx, run, "run.cancelled", nil, payload); e != nil {
+		return e
+	}
+	if s.writer != nil {
+		payload["run_id"], payload["status"] = run.ID, "cancelled"
+		_, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunTerminalEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: payload})
+		return e
+	}
+	return nil
+}
+
+func (s *AgentRuntimeService) registerActiveRun(id string, cancel context.CancelFunc) {
+	s.runCancelsMu.Lock()
+	defer s.runCancelsMu.Unlock()
+	if s.runCancels == nil {
+		s.runCancels = make(map[string]context.CancelFunc)
+	}
+	s.runCancels[id] = cancel
+}
+
+func (s *AgentRuntimeService) unregisterActiveRun(id string) {
+	s.runCancelsMu.Lock()
+	delete(s.runCancels, id)
+	s.runCancelsMu.Unlock()
+}
+
+func (s *AgentRuntimeService) stopActiveRun(id string) {
+	s.runCancelsMu.Lock()
+	cancel := s.runCancels[id]
+	s.runCancelsMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (s *AgentRuntimeService) Resume(ctx context.Context, r AgentRunIDRequest) (any, error) {
@@ -659,15 +720,16 @@ func (s *AgentRuntimeService) appendEvent(ctx context.Context, tx *gorm.DB, run 
 	return nil
 }
 
-func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (*AgentRun, error) {
+func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (*AgentRun, bool, error) {
 	var run AgentRun
 	trustedTenant := auth.MustFromContext(ctx).TenantID
 	if trustedTenant == "" {
-		return nil, errs.New(errs.CodeUnauthorized, "tenant context required")
+		return nil, false, errs.New(errs.CodeUnauthorized, "tenant context required")
 	}
 	now := s.now()
 	expires := now.Add(s.leaseDuration)
 	noop := false
+	reclaimed := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", runID).First(&run).Error; e != nil {
 			return e
@@ -676,6 +738,7 @@ func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (
 			noop = true
 			return nil
 		}
+		reclaimed = run.Status == "running"
 		res := tx.Model(&AgentRun{}).Where("id=? AND revision=?", run.ID, run.Revision).Updates(map[string]any{"status": "running", "lease_owner": worker, "lease_expires_at": expires, "started_at": gorm.Expr("COALESCE(started_at, ?)", now), "revision": gorm.Expr("revision+1")})
 		if res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "agent run lease conflict")
@@ -691,9 +754,9 @@ func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (
 		return s.appendEvent(ctx, tx, &run, "run.started", nil, map[string]any{"worker": worker})
 	})
 	if noop {
-		return nil, nil
+		return nil, false, nil
 	}
-	return &run, err
+	return &run, reclaimed, err
 }
 
 func (s *AgentRuntimeService) newStep(ctx context.Context, run *AgentRun, t aiagentruntime.StepType, input any) (*AgentStep, error) {
@@ -747,16 +810,28 @@ func (s *AgentRuntimeService) finishStep(ctx context.Context, run *AgentRun, ste
 
 func safeSummary(values map[string]any) map[string]any { return values }
 
-func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string) error {
-	run, err := s.claim(ctx, runID, worker)
+func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string) (resultErr error) {
+	run, reclaimed, err := s.claim(ctx, runID, worker)
 	if err != nil {
 		return err
 	}
 	if run == nil {
 		return nil
 	}
+	defer func() {
+		if resultErr != nil {
+			if cancelled, checkErr := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); checkErr == nil && cancelled {
+				resultErr = nil
+			}
+		}
+	}()
 	execCtx, cancelExecution := context.WithCancel(ctx)
 	defer cancelExecution()
+	s.registerActiveRun(run.ID, cancelExecution)
+	defer s.unregisterActiveRun(run.ID)
+	if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
+		return err
+	}
 	go s.heartbeatLease(execCtx, cancelExecution, run.ID, worker)
 	ctx = execCtx
 	if s.authorization == nil {
@@ -796,6 +871,22 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		return err
 	} else if recovered {
 		return s.completeWithReason(ctx, run, "")
+	}
+	if reclaimed {
+		// An uncommitted model/tool turn cannot be replayed safely after a crash.
+		// Durable final messages were recovered above; close any remaining work.
+		var unfinished []AgentStep
+		if err := s.db.WithContext(ctx).Where("run_id=? AND status IN ?", run.ID, []string{"running", "waiting"}).Find(&unfinished).Error; err != nil {
+			return err
+		}
+		if len(unfinished) > 0 {
+			for i := range unfinished {
+				if err := s.finishStep(ctx, run, &unfinished[i], "failed", map[string]any{"recovered": true}, "execution_interrupted"); err != nil {
+					return err
+				}
+			}
+			return s.fail(ctx, run, "execution_interrupted")
+		}
 	}
 	startedAt := s.now()
 	if run.StartedAt != nil {
@@ -873,9 +964,15 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	_ = resumedConfirmation
 	_ = resumedPageCapture
 	_ = queuedToolResultsPending
-	return einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
+	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
+		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
+			return false, err
+		}
 		if ctx.Err() != nil {
-			return false, s.terminateModelError(ctx, run, modelFailureCategory(ctx.Err()))
+			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
+				return false, err
+			}
+			return false, ctx.Err()
 		}
 		messages, snapshotID, err := s.runtimeMessages(ctx, run, version.ModelAlias, trustedContext,
 			modelBudget.AvailableTokens, runtimeContextReserve{
@@ -916,6 +1013,11 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		// or cumulative duration budget; cancellation remains authoritative.
 		request.TimeoutMS = 300000
 		response, waitMode, callErr := s.runEinoTurn(ctx, run, step, request, modelBudget.AvailableTokens)
+		if ctx.Err() != nil {
+			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
+				return false, err
+			}
+		}
 		run.ModelCalls++
 		terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if e := s.attachModelInvocation(terminalCtx, run, step, response.InvocationID); e != nil {
@@ -989,6 +1091,9 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			return false, s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
 		}
 		if len(toolCalls) == 0 {
+			if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
+				return false, err
+			}
 			if strings.TrimSpace(text) == "" {
 				_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason}, "model_empty_output")
 				return false, s.fail(ctx, run, "model_empty_output")
@@ -999,6 +1104,20 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output)}, "")
 		return true, nil
 	})
+	if err != nil {
+		if cancelled, checkErr := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); checkErr == nil && cancelled {
+			return nil
+		}
+	}
+	return err
+}
+
+func (s *AgentRuntimeService) runAlreadyCancelled(ctx context.Context, runID string) (bool, error) {
+	var run AgentRun
+	if err := s.db.WithContext(ctx).Select("status").Where("id=?", runID).First(&run).Error; err != nil {
+		return false, err
+	}
+	return run.Status == string(aiagentruntime.RunCancelled), nil
 }
 
 func (s *AgentRuntimeService) estimateRuntimeRequest(ctx context.Context, request aimodelruntime.GenerateRequest) (int, error) {

@@ -298,6 +298,15 @@ func (s *AgentRuntimeService) SubmitPageCapture(ctx context.Context, r PageCaptu
 
 	alreadyHandled := false
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Use the same lock order as Cancel: Run before capture. A response
+		// arriving after cancellation must not complete its tool invocation.
+		var lockedRun AgentRun
+		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND user_id=?", capture.RunID, normalized.PrincipalID).First(&lockedRun).Error; e != nil {
+			return e
+		}
+		if lockedRun.Status != string(aiagentruntime.RunPaused) && lockedRun.Status != string(aiagentruntime.RunRunning) && lockedRun.Status != string(aiagentruntime.RunQueued) {
+			return errs.New(errs.CodeConflict, "agent run is no longer active")
+		}
 		var locked PageCaptureRequest
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND principal_id=?", capture.ID, normalized.PrincipalID).First(&locked).Error; e != nil {
 			return e
@@ -380,10 +389,6 @@ func (s *AgentRuntimeService) SubmitPageCapture(ctx context.Context, r PageCaptu
 			return e
 		}
 
-		var lockedRun AgentRun
-		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", locked.RunID).First(&lockedRun).Error; e != nil {
-			return e
-		}
 		if e := s.appendEvent(ctx, tx, &lockedRun, aiagentruntime.RunEventCaptureSettled, &locked.StepID, map[string]any{
 			"capture_request_id": locked.ID,
 			"status":             nextCaptureStatus,
