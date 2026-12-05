@@ -832,10 +832,7 @@ declare namespace App {
         };
         aiRun: {
           progress: string;
-          budgetCompleting: string;
-          budgetLimited: string;
           completionNotice: string;
-          budgetFailed: string;
           cancel: string;
           resume: string;
           retry: string;
@@ -847,7 +844,6 @@ declare namespace App {
             | 'contextUnavailable'
             | 'persistenceUnavailable'
             | 'cancelled'
-            | 'budgetLimit'
             | 'operationFailed'
             | 'unknown',
             string

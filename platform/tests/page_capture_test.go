@@ -367,7 +367,7 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 	conversations := ai.NewConversationService(db, attSvc)
 	compactions := ai.NewContextCompactionService(db, conversations, resolver, invocations, toolRegistry)
 	runtimeSvc := ai.NewAgentRuntimeService(db, conversations, invocations, tools, compactions, nil, staticAuthProvider{}, nil, stubRuntimeContextProvider{})
-	runtimeSvc.SetBudgetProvider(ai.NewRuntimeBudgetProvider(nil))
+	runtimeSvc.SetModelRuntime(migratedRuntimeModelFactory{source: invocations})
 	runtimeSvc.SetAgentContracts(contracts)
 	runtimeSvc.SetPageCaptureDependencies(attSvc, attSvc)
 

@@ -11,15 +11,6 @@ function run(fields: Partial<Api.AI.AgentRun> = {}): Api.AI.AgentRun {
     trigger_message_id: 'message-1',
     agent_version_id: 'version-1',
     status: 'failed',
-    budget: {
-      schema_version: 1,
-      max_steps: 1,
-      max_model_calls: 1,
-      max_tool_calls: 0,
-      max_compactions: 0,
-      max_duration_seconds: 10,
-      run_token_budget: 1000
-    },
     current_step: 1,
     model_calls: 1,
     tool_calls: 0,

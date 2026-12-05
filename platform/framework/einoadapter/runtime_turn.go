@@ -1,0 +1,195 @@
+package einoadapter
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/components/tool"
+	"github.com/cloudwego/eino/compose"
+	"github.com/cloudwego/eino/schema"
+	jsonschema "github.com/eino-contrib/jsonschema"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+)
+
+// RuntimeModel exposes the native Eino model and the canonical message codec.
+// Implementations still resolve tenant aliases through Model Runtime.
+type RuntimeModel interface {
+	ChatModel
+	EinoModel() model.BaseChatModel
+	EinoInput(aimodelruntime.GenerateRequest) ([]*schema.Message, error)
+}
+
+type TurnCallbacks struct {
+	AfterModel  func(context.Context, aimodelruntime.GenerateResponse) error
+	ExecuteTool func(context.Context, aimodelruntime.OutputItem) error
+	OnDelta     func(context.Context, string) error
+}
+
+type TurnResult struct {
+	Response    aimodelruntime.GenerateResponse
+	Interrupted bool
+}
+
+type turnModel struct {
+	model  model.BaseChatModel
+	output *int64
+}
+
+func (m turnModel) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
+	if m.output != nil {
+		options = append(options, model.WithMaxTokens(int(*m.output)))
+	}
+	return m.model.Generate(ctx, messages, options...)
+}
+
+func (m turnModel) Stream(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if m.output != nil {
+		options = append(options, model.WithMaxTokens(int(*m.output)))
+	}
+	return m.model.Stream(ctx, messages, options...)
+}
+
+type governedTool struct {
+	definition aimodelruntime.ToolDefinition
+	execute    func(context.Context, aimodelruntime.OutputItem) error
+}
+
+var _ tool.InvokableTool = (*governedTool)(nil)
+
+func (t *governedTool) Info(context.Context) (*schema.ToolInfo, error) {
+	var parameters jsonschema.Schema
+	if err := json.Unmarshal(t.definition.Parameters, &parameters); err != nil {
+		return nil, fmt.Errorf("invalid projected tool schema: %w", err)
+	}
+	return &schema.ToolInfo{Name: t.definition.Name, Desc: t.definition.Description,
+		ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&parameters)}, nil
+}
+
+func (t *governedTool) InvokableRun(ctx context.Context, arguments string, _ ...tool.Option) (string, error) {
+	call := aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall,
+		ToolCallID: compose.GetToolCallID(ctx), ToolName: t.definition.Name, Arguments: json.RawMessage(arguments)}
+	if err := t.execute(ctx, call); err != nil {
+		return "", err
+	}
+	return `{"status":"completed"}`, nil
+}
+
+// RunAgentTurn uses an ADK ChatModelAgent and Runner for one model/tool turn.
+// All tools return directly so the caller can refresh the governed projection
+// before the next model call (tool.search may have activated new definitions).
+func RunAgentTurn(ctx context.Context, model RuntimeModel, request aimodelruntime.GenerateRequest, tools []aimodelruntime.ToolDefinition, middleware MiddlewareConfig, callbacks TurnCallbacks) (TurnResult, error) {
+	var result TurnResult
+	if model == nil || callbacks.AfterModel == nil || callbacks.ExecuteTool == nil {
+		return result, fmt.Errorf("agent turn configuration is incomplete")
+	}
+	if request.TimeoutMS > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond)
+		defer cancel()
+	}
+	input, err := model.EinoInput(request)
+	if err != nil {
+		return result, err
+	}
+	native := turnModel{model: model.EinoModel(), output: request.MaxOutputTokens}
+	handlers, err := middleware.handlers(ctx, native)
+	if err != nil {
+		return result, err
+	}
+	projected := make([]tool.BaseTool, 0, len(tools))
+	returnDirectly := make(map[string]bool, len(tools))
+	for _, definition := range tools {
+		if definition.Name == "" {
+			return result, fmt.Errorf("projected tool name is empty")
+		}
+		projected = append(projected, &governedTool{definition: definition, execute: callbacks.ExecuteTool})
+		returnDirectly[definition.Name] = true
+	}
+	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
+		Name: "ainp_runtime", Instruction: request.Instructions, Model: native,
+		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: projected, ExecuteSequentially: true}, ReturnDirectly: returnDirectly},
+		Handlers:    handlers,
+		Middlewares: []adk.AgentMiddleware{{AfterChatModel: func(ctx context.Context, state *adk.ChatModelAgentState) error {
+			if len(state.Messages) == 0 {
+				return fmt.Errorf("agent model returned no message")
+			}
+			response := responseFromEino(state.Messages[len(state.Messages)-1], request)
+			result.Response = response
+			return callbacks.AfterModel(ctx, response)
+		}}},
+	})
+	if err != nil {
+		return result, err
+	}
+	runner := adk.NewRunner(ctx, adk.RunnerConfig{Agent: agent, EnableStreaming: true})
+	ctx = WithInvocationMetadata(ctx, request.ModelAlias, request.Metadata)
+	iter := runner.Run(ctx, input)
+	for event, ok := iter.Next(); ok; event, ok = iter.Next() {
+		if event.Err != nil {
+			return result, event.Err
+		}
+		if event.Action != nil && event.Action.Interrupted != nil {
+			result.Interrupted = true
+		}
+		if event.Output == nil || event.Output.MessageOutput == nil {
+			continue
+		}
+		output := event.Output.MessageOutput
+		if output.MessageStream == nil {
+			continue
+		}
+		for {
+			chunk, receiveErr := output.MessageStream.Recv()
+			if receiveErr == io.EOF {
+				break
+			}
+			if receiveErr != nil {
+				output.MessageStream.Close()
+				return result, receiveErr
+			}
+			if output.Role == schema.Assistant && chunk != nil && chunk.Content != "" && callbacks.OnDelta != nil {
+				if err := callbacks.OnDelta(ctx, chunk.Content); err != nil {
+					output.MessageStream.Close()
+					return result, err
+				}
+			}
+		}
+		output.MessageStream.Close()
+	}
+	return result, nil
+}
+
+func responseFromEino(message *schema.Message, request aimodelruntime.GenerateRequest) aimodelruntime.GenerateResponse {
+	response := aimodelruntime.GenerateResponse{Model: aimodelruntime.ModelSummary{Alias: request.ModelAlias, ToolScopeID: request.ToolScopeID}, FinishReason: aimodelruntime.FinishCompleted}
+	if message == nil {
+		return response
+	}
+	if message.Content != "" {
+		response.Output = append(response.Output, aimodelruntime.OutputItem{Type: aimodelruntime.PartOutputText, Text: message.Content})
+	}
+	for _, call := range message.ToolCalls {
+		response.Output = append(response.Output, aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall,
+			ToolCallID: call.ID, ToolName: call.Function.Name, Arguments: json.RawMessage(call.Function.Arguments)})
+	}
+	if len(message.ToolCalls) > 0 {
+		response.FinishReason = aimodelruntime.FinishToolCall
+	}
+	if message.ResponseMeta != nil {
+		switch message.ResponseMeta.FinishReason {
+		case "length", "max_tokens":
+			response.FinishReason = aimodelruntime.FinishLength
+		case "content_filter", "refusal":
+			response.FinishReason = aimodelruntime.FinishContentFilter
+		}
+		if usage := message.ResponseMeta.Usage; usage != nil {
+			input, output, total := int64(usage.PromptTokens), int64(usage.CompletionTokens), int64(usage.TotalTokens)
+			response.Usage = aimodelruntime.Usage{InputTokens: &input, OutputTokens: &output, TotalTokens: &total, Reported: true}
+		}
+	}
+	return response
+}

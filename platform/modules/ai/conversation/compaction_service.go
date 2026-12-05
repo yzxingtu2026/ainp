@@ -232,6 +232,9 @@ func (s *ContextCompactionService) Compact(ctx context.Context, r aiconversation
 		return &aiconversation.CompactionResult{Status: "cannot_fit", Reason: "attachments_exceed_model_window"}, nil
 	}
 	depth := 0
+	fullAssembly := *assembly
+	rolledFromParent := false
+	var parentPayload aiconversation.SnapshotPayload
 	if r.ParentSnapshotID != nil {
 		tdb, scopeErr := tenantdata.TenantDB(ctx, s.db)
 		if scopeErr != nil {
@@ -243,14 +246,28 @@ func (s *ContextCompactionService) Compact(ctx context.Context, r aiconversation
 			return nil, errs.New(errs.CodeNotFound, "parent snapshot not found")
 		}
 		depth = parents[0].CompactionDepth + 1
+		parent := parents[0]
+		if fullAssembly.Budget.EstimatedTokens > available && parent.Kind == "compacted" && parent.Status == "ready" && parent.QualityStatus == "valid" &&
+			parent.AgentVersionID == visible.AgentVersionID && parent.SourceSequenceFrom == assembly.SourceSequenceFrom &&
+			parent.SourceSequenceTo <= assembly.SourceSequenceTo {
+			var prior aiconversation.SnapshotPayload
+			if json.Unmarshal(parent.Payload, &prior) == nil {
+				rolled, ok := aiconversation.RollForwardAssembly(*assembly, prior, parent.ID)
+				if ok {
+					assembly = &rolled
+					rolledFromParent = true
+					parentPayload = prior
+				}
+			}
+		}
 	}
 	provider := &runtimeCompactionProvider{invocations: s.invocations, modelAlias: r.ModelAlias, agentRunID: r.AgentRunID}
-	engine := aiconversation.Engine{Tokenizer: s.tokenizer, Provider: provider, Memory: s.memory, Config: aiconversation.EngineConfig{PolicyVersion: "hybrid-v1", PromptVersion: "summary-v1", MaxDepth: 3, RecentMessages: 6}}
+	engine := aiconversation.Engine{Tokenizer: s.tokenizer, Provider: provider, Memory: s.memory, Config: aiconversation.EngineConfig{PolicyVersion: "hybrid-v1", PromptVersion: "summary-v1", RecentMessages: 6}}
 	payload, status, err := engine.Compact(ctx, r.ConversationID, *assembly, available, depth)
 	if err != nil {
 		return &aiconversation.CompactionResult{Status: "failed", Reason: "compaction_failed", CompactionDepth: depth}, err
 	}
-	result := &aiconversation.CompactionResult{Status: status, InputTokens: assembly.Budget.EstimatedTokens, CompactionDepth: depth, UsageInputTokens: provider.usageInput, UsageOutputTokens: provider.usageOutput}
+	result := &aiconversation.CompactionResult{Status: status, InputTokens: fullAssembly.Budget.EstimatedTokens, CompactionDepth: depth, UsageInputTokens: provider.usageInput, UsageOutputTokens: provider.usageOutput}
 	if payload == nil {
 		if status == "cannot_fit" {
 			result.Reason = "compaction_cannot_reduce_context"
@@ -258,10 +275,21 @@ func (s *ContextCompactionService) Compact(ctx context.Context, r aiconversation
 		return result, nil
 	}
 	if status == "within_budget" {
-		result.OutputTokens = payload.OutputTokenEstimate
-		return result, nil
+		if rolledFromParent {
+			payload.Summary = parentPayload.Summary
+			payload.RetainedMessages = append([]aiconversation.Message(nil), assembly.Messages[1:]...)
+			payload.Reason = "context_budget_exceeded"
+			payload.ProtectedMessageIDs = nil
+			for _, message := range payload.RetainedMessages {
+				payload.ProtectedMessageIDs = append(payload.ProtectedMessageIDs, message.ID)
+			}
+			status, result.Status = "compacted", "compacted"
+		} else {
+			result.OutputTokens = payload.OutputTokenEstimate
+			return result, nil
+		}
 	}
-	if !retainsAllDocumentDerivations(assembly.Messages, payload.RetainedMessages) {
+	if !retainsAllDocumentDerivations(fullAssembly.Messages, payload.RetainedMessages) {
 		return &aiconversation.CompactionResult{Status: "cannot_fit", Reason: "attachments_exceed_model_window", InputTokens: payload.InputTokenEstimate, OutputTokens: payload.OutputTokenEstimate, CompactionDepth: depth}, nil
 	}
 	if r.Reason != "" {
@@ -272,6 +300,12 @@ func (s *ContextCompactionService) Compact(ctx context.Context, r aiconversation
 	if countErr != nil {
 		return nil, countErr
 	}
+	if rolledFromParent {
+		payload.InputTokenEstimate, countErr = s.tokenizer.Count(ctx, fullAssembly.Messages)
+		if countErr != nil {
+			return nil, countErr
+		}
+	}
 	if finalTokens >= payload.InputTokenEstimate || finalTokens > available {
 		return &aiconversation.CompactionResult{Status: "cannot_fit", Reason: "protected_facts_exceed_budget", InputTokens: payload.InputTokenEstimate, OutputTokens: finalTokens, CompactionDepth: depth}, nil
 	}
@@ -279,7 +313,7 @@ func (s *ContextCompactionService) Compact(ctx context.Context, r aiconversation
 	result.OutputTokens = payload.OutputTokenEstimate
 	payload.RetainedMessages = canonicalizeDocumentDerivations(payload.RetainedMessages)
 	encoded, _ := json.Marshal(payload)
-	snap, err := s.conversations.CreateSnapshot(ctx, SnapshotCreateRequest{ConversationID: r.ConversationID, ModelDeploymentID: resolved.DeploymentID, Kind: "compacted", PolicyVersion: payload.PolicyVersion, SchemaVersion: payload.SchemaVersion, PromptVersion: payload.PromptVersion, SummarizerDeploymentID: resolved.DeploymentID, Reason: payload.Reason, QualityStatus: "valid", CompactionDepth: depth, IdempotencyKey: r.IdempotencyKey, ParentSnapshotID: r.ParentSnapshotID, Payload: encoded, TokenEstimate: payload.OutputTokenEstimate, SourceSequenceFrom: assembly.SourceSequenceFrom, SourceSequenceTo: assembly.SourceSequenceTo})
+	snap, err := s.conversations.CreateSnapshot(ctx, SnapshotCreateRequest{ConversationID: r.ConversationID, ModelDeploymentID: resolved.DeploymentID, Kind: "compacted", PolicyVersion: payload.PolicyVersion, SchemaVersion: payload.SchemaVersion, PromptVersion: payload.PromptVersion, SummarizerDeploymentID: resolved.DeploymentID, Reason: payload.Reason, QualityStatus: "valid", CompactionDepth: depth, IdempotencyKey: r.IdempotencyKey, ParentSnapshotID: r.ParentSnapshotID, Payload: encoded, TokenEstimate: payload.OutputTokenEstimate, SourceSequenceFrom: fullAssembly.SourceSequenceFrom, SourceSequenceTo: fullAssembly.SourceSequenceTo})
 	if err != nil {
 		return nil, err
 	}

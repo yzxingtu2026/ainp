@@ -1,7 +1,6 @@
 package aiagentruntime
 
 import (
-	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -59,8 +58,6 @@ func ValidStepType(v StepType) bool {
 }
 func RunTerminal(v RunStatus) bool { return v == RunCompleted || v == RunCancelled }
 
-const BudgetSchemaVersion = 1
-
 const (
 	modelTimeoutMax = 300 * time.Second
 	modelTimeoutMin = time.Second
@@ -75,89 +72,4 @@ func ModelTimeoutMS(now, deadline time.Time) (int64, bool) {
 		remaining = modelTimeoutMax
 	}
 	return remaining.Milliseconds(), true
-}
-
-type Budget struct {
-	SchemaVersion      int   `json:"schema_version"`
-	MaxSteps           int   `json:"max_steps"`
-	MaxModelCalls      int   `json:"max_model_calls"`
-	MaxToolCalls       int   `json:"max_tool_calls"`
-	MaxCompactions     int   `json:"max_compactions"`
-	MaxDurationSeconds int   `json:"max_duration_seconds"`
-	RunTokenBudget     int64 `json:"run_token_budget"`
-}
-
-func SystemDefaultBudget() Budget {
-	return Budget{SchemaVersion: BudgetSchemaVersion, MaxSteps: 24, MaxModelCalls: 8, MaxToolCalls: 12, MaxCompactions: 2, MaxDurationSeconds: 300, RunTokenBudget: 100000}
-}
-
-func (b Budget) Normalize() Budget {
-	d := SystemDefaultBudget()
-	if b.SchemaVersion <= 0 {
-		b.SchemaVersion = d.SchemaVersion
-	}
-	if b.MaxSteps <= 0 {
-		b.MaxSteps = d.MaxSteps
-	}
-	if b.MaxModelCalls <= 0 {
-		b.MaxModelCalls = d.MaxModelCalls
-	}
-	if b.MaxToolCalls <= 0 {
-		b.MaxToolCalls = d.MaxToolCalls
-	}
-	if b.MaxCompactions <= 0 {
-		b.MaxCompactions = d.MaxCompactions
-	}
-	if b.MaxDurationSeconds <= 0 {
-		b.MaxDurationSeconds = d.MaxDurationSeconds
-	}
-	if b.RunTokenBudget <= 0 {
-		b.RunTokenBudget = d.RunTokenBudget
-	}
-	return b
-}
-func (b Budget) Validate() error {
-	if b.SchemaVersion != BudgetSchemaVersion || b.MaxSteps < 1 || b.MaxSteps > 100 || b.MaxModelCalls < 1 || b.MaxModelCalls > 32 || b.MaxToolCalls < 0 || b.MaxToolCalls > 64 || b.MaxCompactions < 0 || b.MaxCompactions > 3 || b.MaxDurationSeconds < 10 || b.MaxDurationSeconds > 1800 || b.RunTokenBudget < 1 || b.RunTokenBudget > 10000000 {
-		return fmt.Errorf("invalid agent run budget")
-	}
-	return nil
-}
-
-func (b *Budget) UnmarshalJSON(data []byte) error {
-	type current Budget
-	var modern current
-	if err := json.Unmarshal(data, &modern); err != nil {
-		return err
-	}
-	var legacy struct {
-		MaxSteps, MaxModelCalls, MaxToolCalls, MaxCompactions int
-		MaxDurationSeconds                                    int
-		MaxTokens                                             int64
-	}
-	if err := json.Unmarshal(data, &legacy); err != nil {
-		return err
-	}
-	*b = Budget(modern)
-	if b.MaxSteps == 0 {
-		b.MaxSteps = legacy.MaxSteps
-	}
-	if b.MaxModelCalls == 0 {
-		b.MaxModelCalls = legacy.MaxModelCalls
-	}
-	if b.MaxToolCalls == 0 {
-		b.MaxToolCalls = legacy.MaxToolCalls
-	}
-	if b.MaxCompactions == 0 {
-		b.MaxCompactions = legacy.MaxCompactions
-	}
-	if b.MaxDurationSeconds == 0 {
-		b.MaxDurationSeconds = legacy.MaxDurationSeconds
-	}
-	if b.RunTokenBudget == 0 {
-		b.RunTokenBudget = legacy.MaxTokens
-	}
-	if b.SchemaVersion == 0 {
-		b.SchemaVersion = BudgetSchemaVersion
-	}
-	return nil
 }

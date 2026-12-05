@@ -697,10 +697,7 @@ const local: App.I18n.Schema = {
     },
     aiRun: {
       progress: 'Step {step} · Models {model} · Tools {tool}',
-      budgetCompleting: 'This run is nearing its budget and is preparing the current result',
-      budgetLimited: 'This run reached its budget; the following is the current deliverable result',
       completionNotice: 'This run completed under a controlled limit',
-      budgetFailed: 'The run budget was insufficient to produce a reliable final response',
       cancel: 'Cancel',
       resume: 'Resume',
       retry: 'Retry',
@@ -715,7 +712,6 @@ const local: App.I18n.Schema = {
         persistenceUnavailable:
           'The system could not reliably save the result. Try again later or contact an administrator.',
         cancelled: 'This run was cancelled.',
-        budgetLimit: 'This run reached its safe budget limit. Reduce the task scope and try again.',
         operationFailed: 'Some operations could not be completed. Review the current result before retrying.',
         unknown: 'This run could not be completed. Try again later or contact an administrator if it continues.'
       },

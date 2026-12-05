@@ -1,0 +1,125 @@
+package conversation
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
+	"gorm.io/gorm"
+)
+
+var errEinoToolWait = errors.New("agent tool is waiting for user input")
+
+// runEinoTurn keeps the database as the source of truth for every Tool Call and
+// Result. ADK drives model and tool execution, then returns directly so the
+// next turn can use a freshly projected Scope.
+func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, request aimodelruntime.GenerateRequest, contextWindow int) (aimodelruntime.GenerateResponse, toolWaitMode, error) {
+	if s.modelRuntime == nil || s.tools == nil {
+		return aimodelruntime.GenerateResponse{}, toolWaitNone, fmt.Errorf("Eino runtime is unavailable")
+	}
+	model, err := s.modelRuntime.NewChatModel(ctx, request.ModelAlias, aimodel.FeatureStreaming, aimodel.FeatureToolCalling)
+	if err != nil {
+		return aimodelruntime.GenerateResponse{}, toolWaitNone, err
+	}
+	native, ok := model.(einoadapter.RuntimeModel)
+	if !ok {
+		return aimodelruntime.GenerateResponse{}, toolWaitNone, fmt.Errorf("resolved model does not support Eino ADK")
+	}
+	_, definitions, err := s.tools.ProjectModelTools(ctx, request.ToolScopeID)
+	if err != nil {
+		return aimodelruntime.GenerateResponse{}, toolWaitNone, err
+	}
+	var previous modelruntime.ModelInvocation
+	baseline := 0
+	if err := s.db.WithContext(ctx).Where("agent_run_id=? AND mode=? AND usage_reported=?", run.ID, "stream", true).
+		Order("started_at DESC").First(&previous).Error; err == nil && previous.InputTokens != nil {
+		baseline = int(*previous.InputTokens)
+		if previous.OutputTokens != nil {
+			baseline += int(*previous.OutputTokens)
+		}
+	}
+	var waitMode toolWaitMode
+	var response aimodelruntime.GenerateResponse
+	called := make(map[string]bool)
+	middleware := s.middleware
+	middleware.ContextWindowTokens = contextWindow
+	middleware.UsageBaselineTokens = baseline
+	middleware.OnSummaryFallback = func(ctx context.Context) {
+		logging.Warn(ctx, "agent summary degraded to compacted context", "run_id", run.ID)
+	}
+	result, err := einoadapter.RunAgentTurn(ctx, native, request, definitions, middleware,
+		einoadapter.TurnCallbacks{
+			AfterModel: func(ctx context.Context, answer aimodelruntime.GenerateResponse) error {
+				response = answer
+				var calls []aimodelruntime.OutputItem
+				text := ""
+				for _, item := range answer.Output {
+					if item.Type == aimodelruntime.PartToolCall {
+						calls = append(calls, item)
+					} else if item.Type == aimodelruntime.PartOutputText {
+						text += item.Text
+					}
+				}
+				if len(calls) == 0 {
+					return nil
+				}
+				return s.appendAssistantToolCalls(ctx, run, step, text, calls)
+			},
+			ExecuteTool: func(ctx context.Context, call aimodelruntime.OutputItem) error {
+				if called[call.ToolCallID] {
+					return fmt.Errorf("duplicate tool call ID")
+				}
+				called[call.ToolCallID] = true
+				mode, err := s.executeToolCall(ctx, run, request.ToolScopeID, call)
+				if err != nil {
+					return err
+				}
+				run.ToolCalls++
+				if err := s.persistCounters(ctx, run); err != nil {
+					return err
+				}
+				if mode != toolWaitNone {
+					waitMode = mode
+					return errEinoToolWait
+				}
+				return nil
+			},
+			OnDelta: func(ctx context.Context, delta string) error {
+				if strings.TrimSpace(delta) == "" {
+					return nil
+				}
+				return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+					return s.appendEvent(ctx, tx, run, "run.delta", nil, map[string]any{"delta": delta})
+				})
+			},
+		})
+	if result.Response.FinishReason != "" {
+		response = result.Response
+	}
+	if waitMode != toolWaitNone {
+		if err != nil && !errors.Is(err, errEinoToolWait) {
+			return response, waitMode, err
+		}
+		for _, call := range response.Output {
+			if call.Type == aimodelruntime.PartToolCall && !called[call.ToolCallID] {
+				if e := s.appendSyntheticToolFailure(ctx, run, call, "deferred_for_confirmation", "tool call was not executed because another call requires confirmation; retry after confirmation if still needed"); e != nil {
+					return response, waitMode, e
+				}
+			}
+		}
+		return response, waitMode, nil
+	}
+	if err != nil {
+		return response, toolWaitNone, err
+	}
+	if response.FinishReason == "" {
+		return response, toolWaitNone, fmt.Errorf("Eino agent returned no model response")
+	}
+	return response, toolWaitNone, nil
+}
