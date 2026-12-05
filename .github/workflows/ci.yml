@@ -45,10 +45,11 @@ jobs:
           POSTGRES_PASSWORD: ainp
           POSTGRES_DB: ainp_test
         options: >-
-          --health-cmd "pg_isready -U ainp -d ainp_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd "pg_isready -h 127.0.0.1 -U ainp -d ainp_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+          --health-start-period 90s
     defaults:
       run:
         working-directory: platform
