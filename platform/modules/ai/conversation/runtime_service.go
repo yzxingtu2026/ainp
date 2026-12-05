@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -71,6 +72,8 @@ type AgentRuntimeService struct {
 	}
 	leaseDuration time.Duration
 	now           func() time.Time
+	eventPipesMu  sync.Mutex
+	eventPipes    map[string]*runEventPipe
 }
 
 func (s *AgentRuntimeService) SetMemoryRetriever(retriever MemoryRecallFunc) {
@@ -89,7 +92,7 @@ func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime
 	if len(runtimeContext) > 0 {
 		provider = runtimeContext[0]
 	}
-	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts,
+	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts, eventPipes: make(map[string]*runEventPipe),
 		middleware:    einoadapter.MiddlewareConfig{SummaryTriggerRatio: 0.85, SummaryRetries: 2, FailoverRetries: 1, ReductionLength: 8192},
 		leaseDuration: 30 * time.Second, now: func() time.Time { return time.Now().UTC() }}
 	service.contextBudget, _ = compactor.(interface {
@@ -317,35 +320,69 @@ func (s *AgentRuntimeService) Subscribe(ctx context.Context, r AgentRunEventsReq
 	}
 	events := make(chan action.StreamEvent, 128)
 	streamCtx, cancel := context.WithCancel(ctx)
+	live, backlog, unsubscribe := s.addRunSubscriber(run.ID)
 	go func() {
 		defer close(events)
+		defer unsubscribe()
 		cursor := r.AfterSequence
-		poll := time.NewTicker(50 * time.Millisecond)
-		defer poll.Stop()
-		for {
-			var rows []AgentRunEvent
-			if e := s.db.WithContext(streamCtx).Where("run_id=? AND sequence>?", run.ID, cursor).Order("sequence ASC").Limit(200).Find(&rows).Error; e != nil {
-				return
+		send := func(event AgentRunEvent) error {
+			if event.Sequence <= cursor {
+				return nil
 			}
-			terminal := false
-			for _, event := range rows {
+			select {
+			case events <- action.StreamEvent{Event: event.Type, Data: event}:
 				cursor = event.Sequence
-				select {
-				case events <- action.StreamEvent{Event: event.Type, Data: event}:
-				case <-streamCtx.Done():
-					return
-				}
-				if event.Type == "run.completed" || event.Type == "run.failed" || event.Type == "run.cancelled" || event.Type == "run.waiting_confirmation" || event.Type == "run.paused" {
-					terminal = true
-				}
+				return nil
+			case <-streamCtx.Done():
+				return errRunStreamClosed
 			}
-			if terminal {
+		}
+		_, terminal, err := s.replayRunEvents(streamCtx, run.ID, cursor, send)
+		if err != nil || terminal {
+			return
+		}
+		for _, event := range backlog {
+			if send(event) != nil {
 				return
 			}
+		}
+		// A historical Run can have a canonical terminal message without a
+		// terminal event. Close an already-ended stream after replay and expose
+		// that message through the existing event envelope.
+		var latest AgentRun
+		if e := s.db.WithContext(streamCtx).Where("id=?", run.ID).First(&latest).Error; e == nil && (latest.Status == "completed" || latest.Status == "failed" || latest.Status == "cancelled") {
+			_, terminal, replayErr := s.replayRunEvents(streamCtx, run.ID, cursor, send)
+			if replayErr != nil || terminal {
+				return
+			}
+			var stored AgentRunEvent
+			if e := s.db.WithContext(streamCtx).Where("run_id=? AND type IN ?", run.ID, []string{"run.completed", "run.failed", "run.cancelled"}).Order("sequence DESC").First(&stored).Error; e == nil {
+				return
+			}
+			payload, _ := json.Marshal(map[string]any{"terminal_message_id": latest.TerminalMessageID, "error_category": latest.ErrorCategory, "completion_reason": latest.CompletionReason, "user_message_key": latest.UserMessageKey, "retryable": latest.Retryable})
+			_ = send(AgentRunEvent{ID: uuid.NewString(), RunID: run.ID, Sequence: cursor + 1, Type: "run." + latest.Status, Payload: payload, CreatedAt: s.now()})
+			return
+		}
+		for {
 			select {
 			case <-streamCtx.Done():
 				return
-			case <-poll.C:
+			case event, ok := <-live:
+				if !ok {
+					return
+				}
+				if event.Type != "run.delta" || event.Sequence > cursor+1 {
+					_, terminal, replayErr := s.replayRunEvents(streamCtx, run.ID, cursor, send)
+					if replayErr != nil || terminal {
+						return
+					}
+				}
+				if send(event) != nil {
+					return
+				}
+				if isRunStreamEnd(event.Type) {
+					return
+				}
 			}
 		}
 	}()
@@ -592,15 +629,33 @@ func (s *AgentRuntimeService) appendEvent(ctx context.Context, tx *gorm.DB, run 
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id=?", run.ID).First(&locked).Error; err != nil {
 		return err
 	}
+	p := s.eventPipe(run.ID)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.pending) > 0 && p.staged == 0 {
+		if err := tx.CreateInBatches(p.pending, 128).Error; err != nil {
+			return err
+		}
+		p.staged = len(p.pending)
+	}
 	var last uint64
 	if err := tx.Model(&AgentRunEvent{}).Where("run_id=?", run.ID).Select("COALESCE(MAX(sequence),0)").Scan(&last).Error; err != nil {
+		p.staged = 0
 		return err
 	}
 	body, _ := json.Marshal(payload)
 	event := AgentRunEvent{ID: uuid.NewString(), TenantID: run.TenantID, RunID: run.ID, Sequence: last + 1, Type: eventType, StepID: stepID, Payload: body}
 	if err := tx.Create(&event).Error; err != nil {
+		p.staged = 0
 		return err
 	}
+	if p.next < event.Sequence {
+		p.next = event.Sequence
+	}
+	if p.barrier == nil {
+		p.barrier = make(chan struct{})
+	}
+	s.publishCommittedEvent(ctx, event)
 	return nil
 }
 
@@ -1153,20 +1208,38 @@ func terminalResponseText(response aimodelruntime.GenerateResponse) (text string
 }
 
 func (s *AgentRuntimeService) commitTerminalMessage(ctx context.Context, run *AgentRun, text, idempotencyKey string, startedAt time.Time) (string, error) {
-	streamID, err := s.conversations.Begin(ctx, run.ConversationID, idempotencyKey, run.ID)
+	message, err := s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", idempotencyKey, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}})
 	if err != nil {
 		return "", err
 	}
-	if err = s.conversations.Append(ctx, streamID, aiconversation.StreamDelta{Cursor: 1, Type: "output_text.delta", Data: []byte(text)}); err != nil {
-		return "", err
-	}
 	logging.Info(ctx, "agent terminal message persisted", "agent_first_delta_latency_ms", s.now().Sub(startedAt).Milliseconds(), "finalization_mode", run.FinalizationMode)
-	return s.conversations.Commit(ctx, streamID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}})
+	return message.ID, nil
+}
+
+func (s *AgentRuntimeService) findRunMessage(ctx context.Context, run *AgentRun, key string) (*ConversationMessage, error) {
+	var message ConversationMessage
+	err := s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=? AND status=?", run.ConversationID, run.ID, key, "committed").First(&message).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &message, nil
 }
 
 func (s *AgentRuntimeService) recoverTerminalFinalization(ctx context.Context, run *AgentRun) (bool, error) {
 	if !run.FinalizationAttempted || run.Status != "running" {
 		return false, nil
+	}
+	message, lookupErr := s.findRunMessage(ctx, run, "run-terminal-final:"+run.ID)
+	if lookupErr != nil {
+		return false, lookupErr
+	}
+	if message != nil {
+		run.TerminalMessageID = &message.ID
+		decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{Status: aiagentruntime.RunFailed, ErrorCategory: run.ErrorCategory, CanUseModel: true})
+		return true, s.terminalWithDecision(ctx, run, "failed", run.ErrorCategory, "", true, decision)
 	}
 	var stream AssistantStream
 	err := s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=?", run.ConversationID, run.ID, "run-terminal-final:"+run.ID).First(&stream).Error
@@ -1209,6 +1282,14 @@ func (s *AgentRuntimeService) recoverRefusalFinalization(ctx context.Context, ru
 	decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{
 		Status: aiagentruntime.RunFailed, ErrorCategory: string(aimodelruntime.ErrorContentFiltered), HasSafeRefusalText: true,
 	})
+	message, lookupErr := s.findRunMessage(ctx, run, "run-refusal:"+run.ID)
+	if lookupErr != nil {
+		return false, lookupErr
+	}
+	if message != nil {
+		run.TerminalMessageID = &message.ID
+		return true, s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
+	}
 	var stream AssistantStream
 	err := s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=?", run.ConversationID, run.ID, "run-refusal:"+run.ID).First(&stream).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1247,26 +1328,33 @@ func (s *AgentRuntimeService) commitFinalAnswer(ctx context.Context, run *AgentR
 	if stepErr != nil {
 		return stepErr
 	}
-	streamID, err := s.conversations.Begin(ctx, run.ConversationID, "run-final:"+run.ID, run.ID)
+	message, err := s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "run-final:"+run.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}})
 	if err != nil {
 		return s.fail(ctx, run, "finalize_failed")
 	}
-	if err = s.conversations.Append(ctx, streamID, aiconversation.StreamDelta{Cursor: 1, Type: "output_text.delta", Data: []byte(text)}); err != nil {
-		return s.fail(ctx, run, "finalize_failed")
-	}
-	logging.Info(ctx, "agent first delta persisted", "agent_first_delta_latency_ms", s.now().Sub(startedAt).Milliseconds())
-	messageID, err := s.conversations.Commit(ctx, streamID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}})
-	if err != nil {
-		return s.fail(ctx, run, "finalize_failed")
-	}
-	run.TerminalMessageID = &messageID
-	_ = s.finishStep(ctx, run, finalStep, "completed", map[string]any{"message_committed": true, "completion_reason": completionReason, "terminal_message_id": messageID}, "")
+	logging.Info(ctx, "agent final message persisted", "agent_first_delta_latency_ms", s.now().Sub(startedAt).Milliseconds())
+	run.TerminalMessageID = &message.ID
+	_ = s.finishStep(ctx, run, finalStep, "completed", map[string]any{"message_committed": true, "completion_reason": completionReason, "terminal_message_id": message.ID}, "")
 	return s.completeWithReason(ctx, run, completionReason)
 }
 
 func (s *AgentRuntimeService) recoverFinalAnswer(ctx context.Context, run *AgentRun) (bool, error) {
+	message, err := s.findRunMessage(ctx, run, "run-final:"+run.ID)
+	if err != nil {
+		return false, err
+	}
+	if message != nil {
+		run.TerminalMessageID = &message.ID
+		var step AgentStep
+		if err := s.db.WithContext(ctx).Where("run_id=? AND type=? AND status=?", run.ID, string(aiagentruntime.StepFinalize), string(aiagentruntime.StepRunning)).Order("step_index DESC").First(&step).Error; err == nil {
+			if err := s.finishStep(ctx, run, &step, "completed", map[string]any{"message_committed": true, "recovered": true, "terminal_message_id": message.ID}, ""); err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	}
 	var stream AssistantStream
-	err := s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=?", run.ConversationID, run.ID, "run-final:"+run.ID).First(&stream).Error
+	err = s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=?", run.ConversationID, run.ID, "run-final:"+run.ID).First(&stream).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -1654,25 +1742,6 @@ func resultStatus(result *aiconversation.CompactionResult) string {
 		return "failed"
 	}
 	return result.Status
-}
-
-func (s *AgentRuntimeService) streamModel(ctx context.Context, run *AgentRun, request aimodelruntime.GenerateRequest) (aimodelruntime.GenerateResponse, error) {
-	value, err := s.invocations.Stream(ctx, request)
-	if err != nil {
-		return aimodelruntime.GenerateResponse{}, err
-	}
-	stream, ok := value.(aimodelruntime.ResultStream)
-	if !ok {
-		return aimodelruntime.GenerateResponse{}, &aimodelruntime.RuntimeError{
-			Category: aimodelruntime.ErrorStreamProtocol,
-			Message:  fmt.Sprintf("invalid model stream result: %T", value),
-		}
-	}
-	return aimodelruntime.CollectStream(stream, func(event aimodelruntime.StreamEvent) error {
-		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			return s.appendEvent(ctx, tx, run, "run.delta", nil, map[string]any{"delta": event.Delta})
-		})
-	})
 }
 
 func (s *AgentRuntimeService) attachModelInvocation(ctx context.Context, run *AgentRun, step *AgentStep, invocationID string) error {

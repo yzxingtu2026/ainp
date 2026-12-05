@@ -4,14 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
-	"gorm.io/gorm"
 )
 
 var errEinoToolWait = errors.New("agent tool is waiting for user input")
@@ -19,7 +17,7 @@ var errEinoToolWait = errors.New("agent tool is waiting for user input")
 // runEinoTurn keeps the database as the source of truth for every Tool Call and
 // Result. ADK drives model and tool execution, then returns directly so the
 // next turn can use a freshly projected Scope.
-func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, request aimodelruntime.GenerateRequest, contextWindow int) (aimodelruntime.GenerateResponse, toolWaitMode, error) {
+func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, request aimodelruntime.GenerateRequest, contextWindow int) (response aimodelruntime.GenerateResponse, waitMode toolWaitMode, err error) {
 	if s.modelRuntime == nil || s.tools == nil {
 		return aimodelruntime.GenerateResponse{}, toolWaitNone, fmt.Errorf("Eino runtime is unavailable")
 	}
@@ -44,8 +42,14 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 			baseline += int(*previous.OutputTokens)
 		}
 	}
-	var waitMode toolWaitMode
-	var response aimodelruntime.GenerateResponse
+	if err := s.startDeltaStream(ctx, run); err != nil {
+		return response, toolWaitNone, err
+	}
+	defer func() {
+		if flushErr := s.endDeltaStream(ctx, run); flushErr != nil {
+			err = errors.Join(err, flushErr)
+		}
+	}()
 	called := make(map[string]bool)
 	middleware := s.middleware
 	middleware.ContextWindowTokens = contextWindow
@@ -91,12 +95,7 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 				return nil
 			},
 			OnDelta: func(ctx context.Context, delta string) error {
-				if strings.TrimSpace(delta) == "" {
-					return nil
-				}
-				return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-					return s.appendEvent(ctx, tx, run, "run.delta", nil, map[string]any{"delta": delta})
-				})
+				return s.emitDelta(ctx, run, delta)
 			},
 		})
 	if result.Response.FinishReason != "" {
