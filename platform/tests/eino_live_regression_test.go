@@ -8,17 +8,13 @@ import (
 	"os"
 	"reflect"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/cloudwego/eino/adk"
-	"github.com/cloudwego/eino/components/model"
-	"github.com/cloudwego/eino/schema"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/fixture"
 	einomodel "github.com/yzxingtu2026/ainp/platform/framework/einoadapter/model"
 )
 
@@ -45,39 +41,6 @@ func TestLiveLLMIncompleteConfig(t *testing.T) {
 	if _, ok := liveLLMFromEnv("AINP_TEST_LLM_RESPONSES_", aimodel.ProtocolAnthropic); ok {
 		t.Fatal("incomplete Anthropic configuration was accepted")
 	}
-}
-
-type observedLiveModel struct {
-	einoadapter.RuntimeModel
-	summaries atomic.Int32
-	mu        sync.Mutex
-	summary   string
-}
-
-func (m *observedLiveModel) EinoModel() model.BaseChatModel {
-	return &countedLiveModel{BaseChatModel: m.RuntimeModel.EinoModel(), observed: m}
-}
-
-func (m *observedLiveModel) latestSummary() (int32, string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.summaries.Load(), m.summary
-}
-
-type countedLiveModel struct {
-	model.BaseChatModel
-	observed *observedLiveModel
-}
-
-func (m *countedLiveModel) Generate(ctx context.Context, input []*schema.Message, opts ...model.Option) (*schema.Message, error) {
-	answer, err := m.BaseChatModel.Generate(ctx, input, opts...)
-	if err == nil && answer != nil && answer.Content != "" {
-		m.observed.mu.Lock()
-		m.observed.summary = answer.Content
-		m.observed.summaries.Add(1)
-		m.observed.mu.Unlock()
-	}
-	return answer, err
 }
 
 // Provider error bodies can contain request data. Report only types and an
@@ -111,7 +74,7 @@ func liveErrorDiagnostic(err error) string {
 	return fmt.Sprintf("%s (cause %T)", root, cause)
 }
 
-func newObservedLiveModel(t *testing.T, c liveLLMConfig) *observedLiveModel {
+func newObservedLiveModel(t *testing.T, c liveLLMConfig) *fixture.LiveObserver {
 	t.Helper()
 	base, err := (einomodel.Factory{}).New(context.Background(), einoadapter.ChatModelConfig{
 		ModelAlias: "live-regression", Model: &aimodel.ResolvedModel{
@@ -126,7 +89,7 @@ func newObservedLiveModel(t *testing.T, c liveLLMConfig) *observedLiveModel {
 	if !ok {
 		t.Fatal("live model adapter has no ADK bridge")
 	}
-	return &observedLiveModel{RuntimeModel: runtimeModel}
+	return fixture.NewLiveObserver(runtimeModel)
 }
 
 func liveText(role aimodelruntime.Role, text string) aimodelruntime.Message {
@@ -135,27 +98,6 @@ func liveText(role aimodelruntime.Role, text string) aimodelruntime.Message {
 		partType = aimodelruntime.PartOutputText
 	}
 	return aimodelruntime.Message{Role: role, Content: []aimodelruntime.ContentPart{{Type: partType, Text: text}}}
-}
-
-// This test hook runs after the production summarization middleware and keeps
-// the exact rewritten text messages sent to the model in the current turn.
-type liveSummaryState struct {
-	*adk.BaseChatModelAgentMiddleware
-	messages []aimodelruntime.Message
-}
-
-func (s *liveSummaryState) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
-	s.messages = nil
-	for _, message := range state.Messages {
-		if message == nil || message.Content == "" || message.Role == schema.System {
-			continue // RunAgentTurn supplies the same system instruction next turn.
-		}
-		if message.Role != schema.User && message.Role != schema.Assistant {
-			return ctx, state, fmt.Errorf("unexpected role in compressed dialogue")
-		}
-		s.messages = append(s.messages, liveText(aimodelruntime.Role(message.Role), message.Content))
-	}
-	return ctx, state, nil
 }
 
 func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
@@ -173,9 +115,9 @@ func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
 			m := newObservedLiveModel(t, config)
 			const fact = "amber-742"
 			messages := []aimodelruntime.Message{liveText(aimodelruntime.RoleUser, "Remember this exact project code: "+fact+". Preserve it when summarizing.")}
-			var previousSummaries int32
+			var previousSummaries int
 			for round := 0; round < 3; round++ {
-				compressed := &liveSummaryState{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}}
+				compressed := &fixture.SummaryState{}
 				for i := 0; i < 8; i++ {
 					filler := fmt.Sprintf("Meeting note %d.%d: ", round, i) + strings.Repeat("The inventory count was reviewed and no action was required. ", 24)
 					messages = append(messages, liveText(aimodelruntime.RoleUser, filler), liveText(aimodelruntime.RoleAssistant, "Acknowledged the inventory note."))
@@ -189,7 +131,7 @@ func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
 				result, err := einoadapter.RunAgentTurn(ctx, m, aimodelruntime.GenerateRequest{
 					ModelAlias: "live-regression", Instructions: "Preserve the project code through summaries. Answer the latest user question concisely.", Messages: messages,
 				}, nil, einoadapter.MiddlewareConfig{ContextWindowTokens: 1200, SummaryRetries: 2, FailoverRetries: 1,
-					Extensions: []einoadapter.MiddlewareExtension{func(context.Context) (adk.ChatModelAgentMiddleware, error) { return compressed, nil }}},
+					Extensions: []einoadapter.MiddlewareExtension{compressed.Extension()}},
 					einoadapter.TurnCallbacks{AfterModel: func(_ context.Context, response aimodelruntime.GenerateResponse) error {
 						for _, item := range response.Output {
 							if item.Type == aimodelruntime.PartOutputText {
@@ -201,14 +143,15 @@ func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
 				if err != nil || result.Interrupted {
 					t.Fatalf("long dialogue turn %d failed: interrupted=%t, %s", round+1, result.Interrupted, liveErrorDiagnostic(err))
 				}
-				count, summary := m.latestSummary()
+				count, summary := m.LatestSummary()
 				if count <= previousSummaries {
 					t.Fatalf("long dialogue turn %d did not produce a new summary", round+1)
 				}
 				if !strings.Contains(summary, fact) {
 					t.Fatalf("summary after turn %d lost the project code", round+1)
 				}
-				if len(compressed.messages) == 0 {
+				stateMessages := compressed.Messages()
+				if len(stateMessages) == 0 {
 					t.Fatalf("long dialogue turn %d has no compressed state", round+1)
 				}
 				previousSummaries = count
@@ -217,7 +160,7 @@ func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
 				}
 				// The next turn gets only the middleware's rewritten state and
 				// this turn's answer, never the original uncompressed messages.
-				messages = append(compressed.messages, liveText(aimodelruntime.RoleAssistant, answer))
+				messages = append(stateMessages, liveText(aimodelruntime.RoleAssistant, answer))
 			}
 		})
 	}
