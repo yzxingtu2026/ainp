@@ -29,6 +29,9 @@ type (
 	AgentRunEvent                    = conversation.AgentRunEvent
 	PageCaptureRequest               = conversation.PageCaptureRequest
 	ConversationService              = conversation.ConversationService
+	SessionService                   = conversation.SessionService
+	Session                          = conversation.Session
+	SessionValues                    = conversation.SessionValues
 	ContextCompactionService         = conversation.ContextCompactionService
 	AgentRuntimeService              = conversation.AgentRuntimeService
 	ConversationListRequest          = conversation.ConversationListRequest
@@ -67,6 +70,10 @@ const agentRunTerminalEvent = conversation.AgentRunTerminalEvent
 
 func NewConversationService(db *gorm.DB, assets aimodelruntime.AssetResolver) *ConversationService {
 	return conversation.NewConversationService(db, assets)
+}
+
+func NewSessionService(service *ConversationService) *SessionService {
+	return conversation.NewSessionService(service)
 }
 
 func NewContextCompactionService(db *gorm.DB, service *ConversationService, models aimodel.Resolver, invocations *InvocationService, tools *aitool.Registry) *ContextCompactionService {

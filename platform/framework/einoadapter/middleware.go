@@ -3,6 +3,7 @@ package einoadapter
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -25,8 +26,22 @@ type MiddlewareConfig struct {
 	ReductionTokens     int
 	Extensions          []MiddlewareExtension
 	OnSummaryFallback   func(context.Context)
+	OnSummary           func(context.Context, SummaryEvent) error
 	UsageBaselineTokens int
 }
+
+// SummaryEvent contains only the summarized projection. Original messages may
+// include document text and must never be copied into an audit snapshot.
+type SummaryEvent struct {
+	Summary        string
+	BeforeMessages int
+	AfterMessages  int
+}
+
+type summaryAuditError struct{ err error }
+
+func (e *summaryAuditError) Error() string { return e.err.Error() }
+func (e *summaryAuditError) Unwrap() error { return e.err }
 
 // MiddlewareExtension is the registration point for adapters implemented in
 // this package; business modules only select registered extension names.
@@ -65,6 +80,19 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 			}
 			return estimate, nil
 		},
+		Callback: func(ctx context.Context, before, after adk.ChatModelAgentState) error {
+			if c.OnSummary == nil {
+				return nil
+			}
+			if len(after.Messages) == 0 || after.Messages[len(after.Messages)-1] == nil {
+				return &summaryAuditError{err: fmt.Errorf("summarization returned no message")}
+			}
+			if err := c.OnSummary(ctx, SummaryEvent{Summary: after.Messages[len(after.Messages)-1].Content,
+				BeforeMessages: len(before.Messages), AfterMessages: len(after.Messages)}); err != nil {
+				return &summaryAuditError{err: err}
+			}
+			return nil
+		},
 		Retry: &summarization.RetryConfig{MaxRetries: &retries,
 			BackoffFunc: func(context.Context, int, *schema.Message, error) time.Duration { return 0 }},
 		Failover: &summarization.FailoverConfig{MaxRetries: &failovers},
@@ -83,7 +111,7 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 	if err != nil {
 		return nil, err
 	}
-	handlers := []adk.ChatModelAgentMiddleware{reduce, &summaryFallback{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, summary: summary, notify: c.OnSummaryFallback}}
+	handlers := []adk.ChatModelAgentMiddleware{reduce, &summaryFallback{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, summary: summary, notify: c.OnSummaryFallback, maxTokens: c.ContextWindowTokens}}
 	for _, extension := range c.Extensions {
 		if extension == nil {
 			return nil, fmt.Errorf("nil middleware extension")
@@ -104,14 +132,23 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 // turn that the context compactor has already brought under the model window.
 type summaryFallback struct {
 	*adk.BaseChatModelAgentMiddleware
-	summary adk.ChatModelAgentMiddleware
-	notify  func(context.Context)
+	summary   adk.ChatModelAgentMiddleware
+	notify    func(context.Context)
+	maxTokens int
 }
 
 func (m *summaryFallback) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, mc *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
 	nextCtx, next, err := m.summary.BeforeModelRewriteState(ctx, state, mc)
 	if err == nil {
 		return nextCtx, next, nil
+	}
+	var auditErr *summaryAuditError
+	if errors.As(err, &auditErr) {
+		return nextCtx, next, err
+	}
+	encoded, marshalErr := json.Marshal(state.Messages)
+	if marshalErr != nil || (len(encoded)+3)/4 > m.maxTokens {
+		return nextCtx, next, err
 	}
 	if m.notify != nil {
 		m.notify(ctx)

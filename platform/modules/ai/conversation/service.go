@@ -641,21 +641,23 @@ func (s *ConversationService) GetMessage(ctx context.Context, r MessageGetReques
 	return row, nil
 }
 
+// Assemble remains the public ContextAssembler compatibility entry point.
 func (s *ConversationService) Assemble(ctx context.Context, r aiconversation.AssemblyRequest) (*aiconversation.AssemblyResult, error) {
+	return NewSessionService(s).Project(ctx, r)
+}
+
+func (s *ConversationService) projectSession(ctx context.Context, r aiconversation.AssemblyRequest) (*aiconversation.AssemblyResult, error) {
 	if _, ok := ctx.Value(documentCacheContextKey{}).(documentResolveCache); !ok {
 		ctx = withDocumentResolveCache(ctx)
-	}
-	row, _, err := s.get(ctx, r.ConversationID, false)
-	if err != nil {
-		return nil, err
 	}
 	if r.MaxBytes <= 0 || r.MaxTokens <= 0 {
 		return nil, errs.New(errs.CodeValidation, "positive budgets required")
 	}
-	var records []ConversationMessage
-	if err = s.db.WithContext(ctx).Where("conversation_id=? AND status=?", row.ID, "committed").Order("sequence ASC").Find(&records).Error; err != nil {
+	session, err := NewSessionService(s).Load(ctx, r.ConversationID)
+	if err != nil {
 		return nil, err
 	}
+	row, records := &session.Conversation, session.Messages
 	nativeImages, err := selectNativeImageWorkingSet(records, r.TriggerMessageID, r.MaxNativeImages)
 	if err != nil {
 		return nil, err

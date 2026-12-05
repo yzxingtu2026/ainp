@@ -9,6 +9,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
+	"github.com/yzxingtu2026/ainp/platform/framework/pagecontext"
+	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
 )
 
@@ -56,6 +58,33 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	middleware.UsageBaselineTokens = baseline
 	middleware.OnSummaryFallback = func(ctx context.Context) {
 		logging.Warn(ctx, "agent summary degraded to compacted context", "run_id", run.ID)
+	}
+	summaryIndex := 0
+	middleware.OnSummary = func(ctx context.Context, event einoadapter.SummaryEvent) error {
+		recorder, ok := s.compactor.(interface {
+			RecordSummary(context.Context, *AgentRun, string, string, int, einoadapter.SummaryEvent) (*ContextSnapshot, error)
+		})
+		if !ok {
+			return fmt.Errorf("session summary recorder unavailable")
+		}
+		summaryIndex++
+		snapshot, err := recorder.RecordSummary(ctx, run, step.ID, request.ModelAlias, summaryIndex, event)
+		if err != nil {
+			return err
+		}
+		if trusted, ok := runtimecontext.FromContext(ctx); ok {
+			if err := s.attachRuntimeContextRefs(ctx, snapshot.ID, trusted); err != nil {
+				return err
+			}
+		}
+		if page, ok := pagecontext.FromContext(ctx); ok {
+			if err := s.attachPageContextRefs(ctx, snapshot.ID, page); err != nil {
+				return err
+			}
+		}
+		run.Compactions++
+		run.ContextSnapshotID = &snapshot.ID
+		return s.persistCounters(ctx, run)
 	}
 	result, err := einoadapter.RunAgentTurn(ctx, native, request, definitions, middleware,
 		einoadapter.TurnCallbacks{

@@ -1,35 +1,17 @@
 # AI 上下文压缩
 
-Token 预算与媒体预算必须独立收敛。即使 Token 估算为 `within_budget`，ContextAssembler 仍先应用原生图片工作集上限；ContextSnapshot 只能保存该次安全投影，不能覆盖 canonical 附件事实，也不能通过扩大模型窗口绕过 Provider 媒体硬限制。
+## Session/Store 与预算
 
-上下文压缩只生成版本化 `ContextSnapshot`，不修改或删除 canonical Conversation/Message。执行顺序固定为模型预算计算、确定性缩减、结构化摘要、质量校验、不可变 Snapshot。
+`ai_conversations` 是 Session 元数据的持久来源；`ai_messages` 按 `sequence` 保存不可变 canonical 历史。每次模型 Turn 从 Postgres 重新加载，跨进程恢复不依赖上一次 ADK 内存状态。公开的 `ContextAssembler` 入口是兼容适配，运行时通过 `SessionService.Project` 建立模型视图。
 
-## 预算
+可用输入预算仍由公共模型预算函数计算：`context_window - max_output_tokens - floor(context_window / 10)`。缺失或非法 Deployment Limits 使用 `model.context_budget_invalid` fail-closed。Token 预算与原生媒体预算独立检查；图片工作集只选择当前触发消息与最近历史，未选历史图片不得读取。每轮从完整 canonical 历史重新生成 Attachment Reference Manifest，历史文档只留引用，当前触发文档完整展开且不得静默截断。
 
-可用输入预算先由公共模型预算函数计算 `context_window - max_output_tokens - floor(context_window / 10)`，再扣除固定 Agent 指令、Tool Schema、Attachment Reference Manifest 和附件展开预算。两项 Deployment Limits 都必须是正整数；缺失、输出不小于窗口或基础可用输入不为正时以 `model.context_budget_invalid` fail-closed，Compactor 不提供默认输出额度。原生图片按受控估算计入；当前触发文档按完整派生文本的 UTF-8 字节/Tokenizer 结果计入，历史文档只计 Manifest 引用且不得在压缩时重复解析。固定内容已经超窗时 fail-closed。`JSONTokenizer` 是确定性默认实现；供应商 Tokenizer 可通过接口替换。
+## Eino Summarization
 
-Agent Run 使用 Deployment 的单次可用输入窗口决定压缩目标；不再使用累计 Run Token 预算或压缩次数上限。Snapshot 只改变模型上下文投影，不改写 canonical Conversation。
+Eino ADK Summarization 中间件在可用输入窗口的 85% 触发；TokenCounter 优先使用上一轮供应商报告的 Usage 下界，再估算当前投影。摘要重试两次、同模型降级重试一次。Reduction 处理大体积工具结果。中间件失败时只在原始上下文仍可容纳的情况下继续，审计写入失败不得被当作摘要失败而静默跳过。
 
-## 压缩策略
+成功摘要的 Callback 将摘要及前后消息数量写入 `ai_context_snapshots` 作审计溯源，固定 conversation revision、Agent Version、模型 Deployment、来源 sequence、策略版本和 Token 估算。Snapshot 不作为下一轮模型输入，也不建立新的 parent compaction 快照链；下一轮仍从 Session Store 读取 canonical 消息。Snapshot 不复制原始消息或即时文档解析正文，租户/用户/授权、工具副作用和确认状态始终从结构化运行时事实读取。
 
-- 消息始终按完整边界处理，不切开 Content Part 或 tool call/result。
-- 近期原文尾部完整保留；旧区间先移除非 canonical 流式 delta，再进入摘要。
-- 多模态只保留 attachment ID/revision 引用，装配阶段继续执行 AccessPolicy。
-- Manifest 不进入摘要或 Snapshot payload；无论是否生成 Snapshot，最终模型请求都从 canonical Message 重新注入同一确定顺序的引用清单。
-- 摘要使用严格 JSON Schema，包含目标、决策、约束、副作用、资源、未决问题、待确认事项、失败状态和来源范围。
-- `source_message_ids` 必须与被摘要区间完全一致；范围漂移、字段缺失、Token 不降或结果仍超窗均拒绝发布。
-- Agent Run 的连续压缩深度只用于审计，不设置固定上限；每次仍须通过 Token 降低、质量和附件完整性校验。
-- 历史已超窗且有有效父 Snapshot 时，下一次压缩以父摘要、其保留原文和新增 canonical 消息继续；原始完整装配仍用于来源范围与附件完整性校验。
-- 相同 conversation + idempotency key 已生成 Snapshot 时直接复用，禁止重复摘要；恢复或重放不得重复增加压缩次数。
-- 文档派生正文不可静默截断。若压缩不能完整保留所有 `document_parse` 派生段，返回 `cannot_fit / attachments_exceed_model_window`，不得摘要替代或丢页/丢行。
-- Snapshot 落库前把 retained 文档派生段还原为 canonical `input_file` 引用；恢复后重新授权解析，正文不得进入 Snapshot payload。
+## 安全与可观测性
 
-## 安全事实
-
-Agent Version、tenant/actor/auth、ToolConfirmation、工具副作用与幂等事实由结构化运行时事实固定，不以摘要文本作为授权或恢复依据。摘要 Provider 通过统一 Model Runtime 和 Structured Output 调用，不绑定供应商私有压缩 API。
-
-由 Agent Run 触发的摘要请求必须携带可信 `agent_run_id`，对应 ModelInvocation 的实际 input/output Usage 纳入同一 Run 累计 Token。Run 通过关联 Invocation 汇总 Usage，而不是对重试结果做非幂等加法；压缩失败但供应商已经报告的 Usage 同样计费。
-
-Snapshot 记录 parent、conversation revision、Agent Version、目标及摘要 Deployment、策略/Prompt/Schema 版本、来源 sequence、压缩深度、Token 估算、原因和质量状态。旧 revision Snapshot 仍可审计，但 `is_current=false`。
-
-日志、审计、Outbox 和诊断只输出 Snapshot ID、范围、版本、Token、原因与状态，不输出消息、摘要、工具敏感结果或附件内容。
+Attachment Reference Manifest 不进入摘要或 Snapshot，每次请求都从 canonical 消息重建。文档派生正文只在 Turn 内存中使用；历史文档按需通过附件工具查看。日志、审计和诊断只输出 Snapshot ID、范围、版本、Token、原因与状态，不输出消息、摘要、工具敏感结果或附件内容。

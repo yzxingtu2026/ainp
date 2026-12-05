@@ -8,7 +8,7 @@ Conversation 是租户内、供应商无关的会话事实边界。它固定一�
 
 会话必须声明 `purpose`：`workspace`（默认）或 `builder_preview`。列表缺省只返回 `workspace`，Builder 调试会话不得混入 Workspace；`purpose=workspace` 禁止钉 `kind=preview` 的 Agent Version。
 
-本层不调用模型、不执行工具、不压缩上下文。`ContextAssembler` 只按授权和顺序读取 canonical Message，计算字节与 Token 估算并返回 `within_budget` 或 `compaction_required`。后续 `ContextCompactor` 和 Agent Runtime 负责压缩及执行。
+本层不调用模型、不执行工具。Postgres `SessionService` 每轮从 `ai_conversations` 重建 `SessionValues`（租户、owner、固定 Agent Version、purpose、可见性、状态与 revision），按 `ai_messages.sequence` 读取已提交的 canonical Message；跨进程恢复不依赖进程内 ADK 状态。`SessionService.Project` 生成模型视图并计算预算；旧 `ContextAssembler` 入口保留为兼容适配。压缩由 Eino Summarization 中间件执行。
 
 ## 权限与可见性
 
@@ -40,7 +40,7 @@ Runtime 为 deferred retry Tool Call 持久化 `retry_of_tool_call_id`，该字�
 
 ## ContextSnapshot
 
-Snapshot 固定 conversation revision、Agent Version、模型 Deployment、来源 sequence 范围、parent、kind、策略版本与 Token 估算。Runtime Context 不是 Message；Snapshot 只附加 run/context/policy version、timezone/source 与 evaluated_at refs，不保存完整动态 Prompt、称呼或记忆正文。Snapshot 创建使用租户内会话级幂等键，创建后不可覆盖 payload。
+Snapshot 固定 conversation revision、Agent Version、模型 Deployment、来源 sequence 范围、kind、策略版本与 Token 估算。Eino Summarization 的完成 Callback 写入审计 Snapshot；每轮模型输入重新从 Session Store 读取 canonical 历史，旧 parent compaction 快照链不再由 Runtime 产生。Runtime Context 不是 Message；Snapshot 不保存完整动态 Prompt、称呼或记忆正文。Snapshot 创建使用租户内会话级幂等键，创建后不可覆盖 payload。
 
 Snapshot 的 retained messages 必须把文档 `derived_text` 还原为 canonical `input_file` 引用，禁止持久化解析正文。Attachment Reference Manifest 不进入 Snapshot；Snapshot 消息装配完成后，Runtime 必须从 canonical Message 重新投影并注入 Manifest，不能依赖摘要、retained messages 或历史 Tool Result 偶然保留附件 ID。
 
