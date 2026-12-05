@@ -23,7 +23,7 @@ AINP_TEST_DATABASE_DSN='host=127.0.0.1 user=ainp password=ainp dbname=ainp port=
 
 | 环境变量 | 内容 | 来源 |
 | --- | --- | --- |
-| `AINP_TEST_LLM_BASE_URL` | OpenAI 兼容 API 基础地址（HTTPS，不含凭据） | Gitea Actions Variables |
+| `AINP_TEST_LLM_BASE_URL` | OpenAI 兼容 API 根地址（HTTPS，不含凭据，**不带 `/v1`**，框架 Adapter 自动拼接 `/v1/chat/completions` 等路径） | Gitea Actions Variables |
 | `AINP_TEST_LLM_MODEL` | 测试用模型名称 | Gitea Actions Variables |
 | `AINP_TEST_LLM_API_KEY` | 供应商密钥 | Gitea Actions Secrets |
 

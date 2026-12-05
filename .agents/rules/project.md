@@ -6,6 +6,7 @@
 
 - ainp 是平台仓库，ERP 是首个下游业务应用；业务装配见 `downstream-composition`。
 - 主平台为自建 Gitea（`origin`，用 `gt`）；`github` 远端为 GitHub 镜像，推送同步需用户明确指示。
+- 自动编码/自动审查等智能体工作流由组织全局接管（`yzxingtu/internal-agent-skills` 的 `.gitea/scoped_workflows`），本仓库不保留本地副本；工作流改动去组织仓库提 PR。
 
 ## 与通用规则的冲突裁决
 
