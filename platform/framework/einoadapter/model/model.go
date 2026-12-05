@@ -91,6 +91,15 @@ func (m *ChatModel) EinoModel() modelapi.BaseChatModel {
 	return &meteredChatModel{native: m.native, resolved: m.resolved, alias: m.alias, recorder: m.recorder}
 }
 
+// EinoInput converts the canonical request with the same multimodal and tool
+// pairing rules used by Generate and Stream. ADK supplies tools separately.
+func (m *ChatModel) EinoInput(request aimodelruntime.GenerateRequest) ([]*schema.Message, error) {
+	request.Instructions = ""
+	request.Tools = nil
+	input, _, err := prepare(request)
+	return input, err
+}
+
 func (m *ChatModel) Generate(ctx context.Context, request aimodelruntime.GenerateRequest) (*aimodelruntime.GenerateResponse, error) {
 	if m.alias != "" && request.ModelAlias != m.alias {
 		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "model alias does not match resolved deployment"}

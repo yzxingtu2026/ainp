@@ -21,6 +21,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
@@ -41,15 +42,18 @@ const (
 	agentRunResumeEvent              = "ai.agent_run.resume_requested.v1"
 	agentRunTerminalEvent            = AgentRunTerminalEvent
 	agentRunConfirmationTimeoutEvent = "ai.agent_run.confirmation_timeout.v1"
-	confirmationResumeStepAllowance  = 4
 	conversationToolRestoreLimit     = 4
 	toolRehydrateLimitPerRun         = 3
 )
 
 type AgentRuntimeService struct {
-	db               tenantdata.GuardedDatabase
-	conversations    *ConversationService
-	invocations      *modelruntime.InvocationService
+	db            tenantdata.GuardedDatabase
+	conversations *ConversationService
+	invocations   *modelruntime.InvocationService
+	modelRuntime  interface {
+		NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error)
+	}
+	middleware       einoadapter.MiddlewareConfig
 	tools            *tooling.ToolService
 	compactor        aiconversation.ContextCompactor
 	writer           outbox.Writer
@@ -58,7 +62,6 @@ type AgentRuntimeService struct {
 	pageContexts     *pagecontext.Registry
 	memoryRetriever  MemoryRecallFunc
 	contracts        *aiagent.Registry
-	budgetProvider   *modelruntime.RuntimeBudgetProvider
 	captureAssets    aimodelruntime.AssetResolver
 	attachmentLinker attachment.ResourceLinker
 	contextBudget    interface {
@@ -86,7 +89,9 @@ func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime
 	if len(runtimeContext) > 0 {
 		provider = runtimeContext[0]
 	}
-	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts, leaseDuration: 30 * time.Second, now: func() time.Time { return time.Now().UTC() }}
+	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts,
+		middleware:    einoadapter.MiddlewareConfig{SummaryTriggerRatio: 0.85, SummaryRetries: 2, FailoverRetries: 1, ReductionLength: 8192},
+		leaseDuration: 30 * time.Second, now: func() time.Time { return time.Now().UTC() }}
 	service.contextBudget, _ = compactor.(interface {
 		ContextTokenLimit(context.Context, string) (int, error)
 		ModelTurnBudget(context.Context, string) (ModelContextBudget, error)
@@ -95,9 +100,17 @@ func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime
 	return service
 }
 
-func (s *AgentRuntimeService) SetBudgetProvider(provider *modelruntime.RuntimeBudgetProvider) {
-	s.budgetProvider = provider
+func (s *AgentRuntimeService) SetModelRuntime(service interface {
+	NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error)
+}) {
+	s.modelRuntime = service
 }
+
+func (s *AgentRuntimeService) SetMiddlewareConfig(config einoadapter.MiddlewareConfig) {
+	s.middleware = config
+}
+
+type runtimeContextReserve struct{ OutputTokens, SafetyTokens int64 }
 
 type toolWaitMode int
 
@@ -186,12 +199,9 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 		return nil, errs.New(errs.CodeNotFound, "trigger message not found")
 	}
 	trigger := triggers[0]
-	budget, budgetSource, err := s.budgetProvider.Resolve(ctx, ac.TenantID)
-	if err != nil {
-		return nil, errs.New(errs.CodeInternal, "agent runtime budget unavailable")
-	}
-	budgetJSON, _ := json.Marshal(budget)
-	logging.Info(ctx, "agent runtime budget resolved", "source", budgetSource, "max_steps", budget.MaxSteps, "max_model_calls", budget.MaxModelCalls, "max_tool_calls", budget.MaxToolCalls, "max_compactions", budget.MaxCompactions, "max_duration_seconds", budget.MaxDurationSeconds, "run_token_budget", budget.RunTokenBudget)
+	// Retain the historical JSON column for existing rows; new Runs have no
+	// cumulative model, tool, step, or token budget.
+	budgetJSON := json.RawMessage(`{}`)
 	pageContextJSON := json.RawMessage(`{}`)
 	pageContextType, pageContextStatus, pageContextBytes := "", "none", 0
 	if r.PageContext != nil {
@@ -214,7 +224,7 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 	if !principal.Valid() {
 		principal = auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: ac.PrincipalID}
 	}
-	run := AgentRun{ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID, PrincipalKind: string(principal.Kind), ClientSurface: ac.ClientSurface, Audience: ac.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: trigger.ID, AgentVersionID: conversation.AgentVersionID, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, OriginRequestID: ac.RequestID, TraceID: traceID, PageContextJSON: pageContextJSON, PageContextType: pageContextType, PageContextStatus: pageContextStatus, PageContextBytes: pageContextBytes, Status: string(aiagentruntime.RunQueued), ExecutionMode: string(aiagentruntime.ExecutionModeNormal), BudgetJSON: budgetJSON, IdempotencyKey: key, Revision: 1}
+	run := AgentRun{ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID, PrincipalKind: string(principal.Kind), ClientSurface: ac.ClientSurface, Audience: ac.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: trigger.ID, AgentVersionID: conversation.AgentVersionID, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, OriginRequestID: ac.RequestID, TraceID: traceID, PageContextJSON: pageContextJSON, PageContextType: pageContextType, PageContextStatus: pageContextStatus, PageContextBytes: pageContextBytes, Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: budgetJSON, IdempotencyKey: key, Revision: 1}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if e := tx.Where("user_id=? AND idempotency_key=?", ac.PrincipalID, key).First(&run).Error; e == nil {
 			return nil
@@ -714,13 +724,6 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if pageSnapshot != nil {
 		ctx = pagecontext.WithSnapshot(ctx, pageSnapshot)
 	}
-	var budget aiagentruntime.Budget
-	if json.Unmarshal(run.BudgetJSON, &budget) != nil || budget.Validate() != nil {
-		return s.fail(ctx, run, "invalid_budget")
-	}
-	if run.ExecutionMode == "" {
-		run.ExecutionMode = string(aiagentruntime.ExecutionModeNormal)
-	}
 	if err := s.syncModelUsage(ctx, run); err != nil {
 		return err
 	}
@@ -737,17 +740,12 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if recovered, err := s.recoverFinalAnswer(ctx, run); err != nil {
 		return err
 	} else if recovered {
-		completionReason := ""
-		if run.ExecutionMode == string(aiagentruntime.ExecutionModeCompletionOnly) {
-			completionReason = "budget_limit"
-		}
-		return s.completeWithReason(ctx, run, completionReason)
+		return s.completeWithReason(ctx, run, "")
 	}
 	startedAt := s.now()
 	if run.StartedAt != nil {
 		startedAt = *run.StartedAt
 	}
-	deadline := startedAt.Add(time.Duration(budget.MaxDurationSeconds) * time.Second)
 	version, err := agentpkg.GetVersion(ctx, s.db.WithContext(ctx), run.AgentVersionID)
 	if err != nil {
 		return s.fail(ctx, run, "agent_version_unavailable")
@@ -784,7 +782,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	}
 	trustedContext, err := s.resolveRuntimeContext(ctx, run, &conversation, &agentRow)
 	if err != nil {
-		return s.finalizeSafeFailure(ctx, run, "runtime_context_failed", version.ModelAlias, budget, startedAt)
+		return s.finalizeSafeFailure(ctx, run, "runtime_context_failed", version.ModelAlias, startedAt)
 	}
 	if trustedContext.Locale != "" {
 		localizedActor := *auth.MustFromContext(ctx)
@@ -810,41 +808,26 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if run.Status != "running" {
 		return nil
 	}
-	stepLimit := stepLimitAfterConfirmation(budget.MaxSteps, run.CurrentStep, resumedConfirmation || resumedPageCapture)
-	waiting, queuedToolResultsPending, queueErr := s.continueDeferredConfirmationQueue(ctx, run, scopeID, budget.MaxToolCalls, stepLimit)
+	waiting, queuedToolResultsPending, queueErr := s.continueDeferredConfirmationQueue(ctx, run, scopeID)
 	if queueErr != nil {
 		return s.fail(ctx, run, "deferred_confirmation_queue_failed")
 	}
 	if waiting {
 		return nil
 	}
-	toolResultsPending := resumedConfirmation || resumedPageCapture || queuedToolResultsPending
-	for {
-		allowed, stepCompletionOnly := reactTurnMode(run.CurrentStep, stepLimit, toolResultsPending)
-		if !allowed || !s.now().Before(deadline) {
-			break
+	_ = resumedConfirmation
+	_ = resumedPageCapture
+	_ = queuedToolResultsPending
+	return einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
+		if ctx.Err() != nil {
+			return false, s.terminateModelError(ctx, run, modelFailureCategory(ctx.Err()))
 		}
-		toolResultsPending = false
-		if run.ModelCalls >= budget.MaxModelCalls {
-			if run.ExecutionMode == string(aiagentruntime.ExecutionModeCompletionOnly) {
-				return s.fail(ctx, run, "budget_completion_unavailable")
-			}
-			return s.fail(ctx, run, "model_budget_exhausted")
-		}
-		reserve := s.completionReserve(run, budget.RunTokenBudget, int64(modelBudget.ReservedOutputTokens), 1)
-		preCompletionOnly := stepCompletionOnly || run.ExecutionMode == string(aiagentruntime.ExecutionModeCompletionOnly) || run.ModelCalls+1 >= budget.MaxModelCalls
-		remaining := budget.RunTokenBudget - run.InputTokens - run.OutputTokens
-		compactionTarget := completionInputTarget(remaining, int64(modelBudget.AvailableTokens), reserve, preCompletionOnly)
-		if compactionTarget <= 0 {
-			return s.fail(ctx, run, "budget_completion_unavailable")
-		}
-		messages, snapshotID, err := s.runtimeMessages(ctx, run, version.ModelAlias, budget.MaxCompactions, trustedContext, int(compactionTarget), reserve, preCompletionOnly)
+		messages, snapshotID, err := s.runtimeMessages(ctx, run, version.ModelAlias, trustedContext,
+			modelBudget.AvailableTokens, runtimeContextReserve{
+				OutputTokens: int64(modelBudget.ReservedOutputTokens), SafetyTokens: int64(modelBudget.SafetyMarginTokens),
+			}, false)
 		if err != nil {
-			category := documentRuntimeCategory(err)
-			if category != "document_parse_failed" {
-				return s.finalizeSafeFailure(ctx, run, category, version.ModelAlias, budget, startedAt)
-			}
-			return s.fail(ctx, run, "budget_completion_unavailable")
+			return false, s.finalizeSafeFailure(ctx, run, documentRuntimeCategory(err), version.ModelAlias, startedAt)
 		}
 		run.ContextSnapshotID = snapshotID
 		if snapshotID != nil {
@@ -857,109 +840,60 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		}
 		effective, err := aiagent.ResolveInstructions(s.contracts, agentRow.ContractKey, agentRow.ContractVersion, version.TenantInstructions)
 		if err != nil {
-			return s.fail(ctx, run, "agent_contract_unavailable")
+			return false, s.fail(ctx, run, "agent_contract_unavailable")
 		}
 		metadata := map[string]string{"agent_id": agentRow.ID, "agent_run_id": run.ID, "has_tenant_supplement": fmt.Sprint(effective.HasTenantSupplement)}
 		if effective.ContractKey != "" {
 			metadata["contract_key"], metadata["contract_version"] = effective.ContractKey, effective.ContractVersion
 		}
 		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ToolScopeID: scopeID, EnableTools: true, Instructions: effective.Text, Messages: messages, Metadata: metadata}
-		forceCompletion := preCompletionOnly
-		if forceCompletion {
-			request = completionOnlyRequest(request)
-		}
 		estimatedInput, estimateErr := s.estimateRuntimeRequest(ctx, request)
 		if estimateErr != nil {
-			return s.fail(ctx, run, "budget_estimate_failed")
+			return false, s.fail(ctx, run, "model_context_budget_unavailable")
 		}
-		if run.CompletionReservedInputTokens == 0 {
-			reserve = aiagentruntime.DefaultCompletionReserve(budget.RunTokenBudget, int64(modelBudget.ReservedOutputTokens), int64(estimatedInput))
-		}
-		plannerMode := aiagentruntime.ExecutionMode(run.ExecutionMode)
-		if forceCompletion {
-			plannerMode = aiagentruntime.ExecutionModeCompletionOnly
-		}
-		plan, planErr := aiagentruntime.PlanTurn(aiagentruntime.TurnBudgetInput{
-			HardLimit: budget.RunTokenBudget, ConsumedInput: run.InputTokens, ConsumedOutput: run.OutputTokens,
-			EstimatedInput: int64(estimatedInput), DeploymentMaxOutput: int64(modelBudget.ReservedOutputTokens),
-			Reserve: reserve, CurrentMode: plannerMode, CompletionAttempted: run.CompletionAttempted,
-		})
-		if planErr != nil {
-			return s.fail(ctx, run, "budget_estimate_failed")
-		}
-		budgetCompletion := !stepCompletionOnly && (run.ExecutionMode == string(aiagentruntime.ExecutionModeCompletionOnly) || plan.Mode == aiagentruntime.ExecutionModeCompletionOnly)
-		completionOnly := stepCompletionOnly || plan.Mode == aiagentruntime.ExecutionModeCompletionOnly
-		if completionOnly && request.EnableTools {
-			request = completionOnlyRequest(request)
-			estimatedInput, estimateErr = s.estimateRuntimeRequest(ctx, request)
-			if estimateErr != nil {
-				return s.fail(ctx, run, "budget_estimate_failed")
-			}
-			reserve.InputTokens = int64(estimatedInput)
-			plan, planErr = aiagentruntime.PlanTurn(aiagentruntime.TurnBudgetInput{
-				HardLimit: budget.RunTokenBudget, ConsumedInput: run.InputTokens, ConsumedOutput: run.OutputTokens,
-				EstimatedInput: int64(estimatedInput), DeploymentMaxOutput: int64(modelBudget.ReservedOutputTokens),
-				Reserve: reserve, CurrentMode: aiagentruntime.ExecutionModeCompletionOnly, CompletionAttempted: run.CompletionAttempted,
-			})
-			if planErr != nil {
-				return s.fail(ctx, run, "budget_estimate_failed")
-			}
-		}
-		if !plan.Allowed {
-			logging.Info(ctx, "agent turn budget rejected", "run_token_budget", budget.RunTokenBudget, "input_tokens", run.InputTokens, "output_tokens", run.OutputTokens, "estimated_input_tokens", estimatedInput, "remaining_tokens", plan.RemainingTokens, "reason", plan.Reason)
-			return s.fail(ctx, run, "budget_completion_unavailable")
-		}
-		if budgetCompletion && run.ExecutionMode != string(aiagentruntime.ExecutionModeCompletionOnly) {
-			if err := s.enterCompletionOnly(ctx, run, reserve, plan.Reason); err != nil {
-				return err
-			}
-		}
-		if completionOnly && budgetCompletion {
-			if err := s.markCompletionAttempted(ctx, run); err != nil {
-				return err
-			}
-		}
-		maxOutput := plan.MaxOutputTokens
+		maxOutput := int64(modelBudget.ReservedOutputTokens)
 		request.MaxOutputTokens = &maxOutput
-		logging.Info(ctx, "agent turn budget planned", "mode", plan.Mode, "reason", plan.Reason, "run_token_budget", budget.RunTokenBudget, "input_tokens", run.InputTokens, "output_tokens", run.OutputTokens, "estimated_input_tokens", estimatedInput, "max_output_tokens", plan.MaxOutputTokens, "reserved_input_tokens", reserve.InputTokens, "reserved_output_tokens", reserve.OutputTokens, "safety_margin_tokens", reserve.SafetyTokens)
-		step, err := s.newStep(ctx, run, aiagentruntime.StepModel, map[string]any{"message_count": len(messages), "context_snapshot_id": snapshotID, "execution_mode": plan.Mode, "estimated_input_tokens": estimatedInput, "max_output_tokens": plan.MaxOutputTokens})
+		step, err := s.newStep(ctx, run, aiagentruntime.StepModel, map[string]any{"message_count": len(messages), "context_snapshot_id": snapshotID, "estimated_input_tokens": estimatedInput, "max_output_tokens": maxOutput})
 		if err != nil {
-			return err
+			return false, err
 		}
-		timeoutMS, timeoutOK := aiagentruntime.ModelTimeoutMS(s.now(), deadline)
-		if !timeoutOK {
-			return s.fail(ctx, run, "timeout")
-		}
-		request.TimeoutMS = timeoutMS
-		response, callErr := s.streamModel(ctx, run, request)
+		// Each provider connection has its own timeout. The Run has no turn count
+		// or cumulative duration budget; cancellation remains authoritative.
+		request.TimeoutMS = 300000
+		response, waitMode, callErr := s.runEinoTurn(ctx, run, step, request, modelBudget.AvailableTokens)
 		run.ModelCalls++
 		terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if e := s.attachModelInvocation(terminalCtx, run, step, response.InvocationID); e != nil {
 			cancelTerminal()
-			return e
+			return false, e
 		}
 		if e := s.syncModelUsage(terminalCtx, run); e != nil {
 			cancelTerminal()
-			return e
+			return false, e
+		}
+		if waitMode != toolWaitNone && callErr == nil {
+			cancelTerminal()
+			_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output)}, "")
+			if waitMode == toolWaitPageCapture {
+				if err := s.finalizePageCaptureWait(ctx, run); err != nil {
+					return false, s.fail(ctx, run, "capture_wait_persist_failed")
+				}
+				return false, nil
+			}
+			if err := s.finalizeConfirmationWait(ctx, run); err != nil {
+				return false, s.fail(ctx, run, "confirmation_wait_persist_failed")
+			}
+			return false, nil
 		}
 		if callErr != nil {
 			category := modelFailureCategory(callErr)
-			var re *aimodelruntime.RuntimeError
-			if errors.As(callErr, &re) && re.Category == aimodelruntime.ErrorContextLength && run.Compactions < budget.MaxCompactions {
-				if err := s.finishStep(terminalCtx, run, step, "failed", map[string]any{}, category); err != nil {
-					cancelTerminal()
-					return err
-				}
-				cancelTerminal()
-				continue
-			}
 			if err := s.finishStep(terminalCtx, run, step, "failed", map[string]any{}, category); err != nil {
 				cancelTerminal()
-				return err
+				return false, err
 			}
 			err := s.terminateModelError(terminalCtx, run, category)
 			cancelTerminal()
-			return err
+			return false, err
 		}
 		cancelTerminal()
 		toolCalls := []aimodelruntime.OutputItem{}
@@ -982,109 +916,34 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			}
 			if strings.TrimSpace(refusalText) == "" {
 				_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason, "refusal_text_available": false}, string(aimodelruntime.ErrorContentFiltered))
-				return s.fail(ctx, run, string(aimodelruntime.ErrorContentFiltered))
+				return false, s.fail(ctx, run, string(aimodelruntime.ErrorContentFiltered))
 			}
 			decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{
 				Status: aiagentruntime.RunFailed, ErrorCategory: string(aimodelruntime.ErrorContentFiltered), HasSafeRefusalText: true,
 			})
 			if persistErr := s.markRefusalDetected(ctx, run, decision); persistErr != nil {
-				return persistErr
+				return false, persistErr
 			}
 			messageID, commitErr := s.commitTerminalMessage(ctx, run, refusalText, "run-refusal:"+run.ID, startedAt)
 			if commitErr != nil {
 				_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason, "fallback": "notice_only"}, "finalize_failed")
-				return s.fail(ctx, run, "finalize_failed")
+				return false, s.fail(ctx, run, "finalize_failed")
 			}
 			run.TerminalMessageID = &messageID
 			_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "refusal_text_committed": true, "terminal_message_id": messageID}, "")
-			return s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
+			return false, s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
 		}
-		hardExceeded := run.InputTokens+run.OutputTokens > budget.RunTokenBudget
-		usableText := strings.TrimSpace(text) != ""
-		resultPlan := aiagentruntime.PlanTurnResult(aiagentruntime.TurnResultInput{HasUsableText: usableText, ToolCallCount: len(toolCalls), CompletionOnly: completionOnly, BudgetCompletion: budgetCompletion, HardExceeded: hardExceeded})
-		if resultPlan.ErrorCategory != "" {
-			_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output), "tool_calls_ignored": resultPlan.IgnoreToolCalls}, resultPlan.ErrorCategory)
-			return s.fail(ctx, run, resultPlan.ErrorCategory)
-		}
-		if resultPlan.CommitFinal {
-			_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output), "hard_budget_exceeded": hardExceeded, "tool_calls_ignored": resultPlan.IgnoreToolCalls}, "")
-			return s.commitFinalAnswer(ctx, run, text, startedAt, resultPlan.CompletionReason)
+		if len(toolCalls) == 0 {
+			if strings.TrimSpace(text) == "" {
+				_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason}, "model_empty_output")
+				return false, s.fail(ctx, run, "model_empty_output")
+			}
+			_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output)}, "")
+			return false, s.commitFinalAnswer(ctx, run, text, startedAt, "")
 		}
 		_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output)}, "")
-		// Provider 要求 tool_result 前必须有配对的 assistant tool_call；先落库再执行工具。
-		if e := s.appendAssistantToolCalls(ctx, run, step, text, toolCalls); e != nil {
-			return s.fail(ctx, run, "assistant_tool_call_persist_failed")
-		}
-		for callIndex, call := range toolCalls {
-			if run.ToolCalls >= budget.MaxToolCalls {
-				return s.fail(ctx, run, "tool_budget_exhausted")
-			}
-			waitMode, err := s.executeToolCall(ctx, run, scopeID, call)
-			if err != nil {
-				return s.finalizeSafeFailure(ctx, run, "tool_failed", version.ModelAlias, budget, startedAt)
-			}
-			run.ToolCalls++
-			if err := s.persistCounters(ctx, run); err != nil {
-				return err
-			}
-			if waitMode != toolWaitNone {
-				for _, deferredCall := range toolCalls[callIndex+1:] {
-					if err := s.appendSyntheticToolFailure(ctx, run, deferredCall, "deferred_for_confirmation", "tool call was not executed because another call requires confirmation; retry after confirmation if still needed"); err != nil {
-						return s.fail(ctx, run, "tool_result_persist_failed")
-					}
-				}
-				if waitMode == toolWaitPageCapture {
-					if err := s.finalizePageCaptureWait(ctx, run); err != nil {
-						return s.fail(ctx, run, "capture_wait_persist_failed")
-					}
-					return nil
-				}
-				if err := s.finalizeConfirmationWait(ctx, run); err != nil {
-					return s.fail(ctx, run, "confirmation_wait_persist_failed")
-				}
-				return nil
-			}
-		}
-		toolResultsPending = true
-	}
-	if !s.now().Before(deadline) {
-		return s.fail(ctx, run, "timeout")
-	}
-	return s.fail(ctx, run, "step_budget_exhausted")
-}
-
-func reactTurnMode(currentStep, stepLimit int, toolResultsPending bool) (allowed, completionOnly bool) {
-	if currentStep < stepLimit {
-		return true, false
-	}
-	return toolResultsPending, toolResultsPending
-}
-
-func completionInputTarget(remaining, contextLimit int64, reserve aiagentruntime.CompletionReserve, completionOnly bool) int64 {
-	available := remaining - reserve.OutputTokens - reserve.SafetyTokens
-	if !completionOnly {
-		available /= 2
-	}
-	if available > contextLimit {
-		available = contextLimit
-	}
-	return available
-}
-
-func completionOnlyRequest(request aimodelruntime.GenerateRequest) aimodelruntime.GenerateRequest {
-	request.EnableTools = false
-	request.ToolScopeID = ""
-	request.Tools = nil
-	request.ToolChoice = &aimodelruntime.ToolChoice{Mode: "none"}
-	request.Instructions = strings.TrimSpace(request.Instructions) + "\n\n" + prompt.MustGet("ai/budget-completion")
-	return request
-}
-
-func (s *AgentRuntimeService) completionReserve(run *AgentRun, hardLimit, deploymentMaxOutput, estimatedInput int64) aiagentruntime.CompletionReserve {
-	if run.CompletionReservedInputTokens > 0 || run.CompletionReservedOutputTokens > 0 || run.CompletionSafetyMarginTokens > 0 {
-		return aiagentruntime.CompletionReserve{InputTokens: run.CompletionReservedInputTokens, OutputTokens: run.CompletionReservedOutputTokens, SafetyTokens: run.CompletionSafetyMarginTokens}
-	}
-	return aiagentruntime.DefaultCompletionReserve(hardLimit, deploymentMaxOutput, estimatedInput)
+		return true, nil
+	})
 }
 
 func (s *AgentRuntimeService) estimateRuntimeRequest(ctx context.Context, request aimodelruntime.GenerateRequest) (int, error) {
@@ -1097,50 +956,6 @@ func (s *AgentRuntimeService) estimateRuntimeRequest(ctx context.Context, reques
 		estimate.Tools = definitions
 	}
 	return s.contextBudget.EstimateRequestTokens(ctx, estimate)
-}
-
-func (s *AgentRuntimeService) enterCompletionOnly(ctx context.Context, run *AgentRun, reserve aiagentruntime.CompletionReserve, reason string) error {
-	if run.ExecutionMode == string(aiagentruntime.ExecutionModeCompletionOnly) {
-		return nil
-	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		updates := map[string]any{
-			"execution_mode":                    string(aiagentruntime.ExecutionModeCompletionOnly),
-			"completion_reserved_input_tokens":  reserve.InputTokens,
-			"completion_reserved_output_tokens": reserve.OutputTokens,
-			"completion_safety_margin_tokens":   reserve.SafetyTokens,
-			"revision":                          gorm.Expr("revision+1"),
-		}
-		res := tx.Model(&AgentRun{}).Where("id=? AND status=? AND lease_owner=? AND execution_mode=?", run.ID, "running", run.LeaseOwner, string(aiagentruntime.ExecutionModeNormal)).Updates(updates)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected != 1 {
-			return errs.New(errs.CodeConflict, "agent run execution mode changed")
-		}
-		run.ExecutionMode = string(aiagentruntime.ExecutionModeCompletionOnly)
-		run.CompletionReservedInputTokens = reserve.InputTokens
-		run.CompletionReservedOutputTokens = reserve.OutputTokens
-		run.CompletionSafetyMarginTokens = reserve.SafetyTokens
-		return s.appendEvent(ctx, tx, run, "run.mode_changed", nil, map[string]any{"execution_mode": run.ExecutionMode, "reason": reason, "reserved_input_tokens": reserve.InputTokens, "reserved_output_tokens": reserve.OutputTokens, "safety_margin_tokens": reserve.SafetyTokens})
-	})
-}
-
-func (s *AgentRuntimeService) markCompletionAttempted(ctx context.Context, run *AgentRun) error {
-	if run.CompletionAttempted {
-		return errs.New(errs.CodeConflict, "agent run completion already attempted")
-	}
-	res := s.db.WithContext(ctx).Model(&AgentRun{}).
-		Where("id=? AND status=? AND lease_owner=? AND execution_mode=? AND completion_attempted=?", run.ID, "running", run.LeaseOwner, string(aiagentruntime.ExecutionModeCompletionOnly), false).
-		Updates(map[string]any{"completion_attempted": true, "revision": gorm.Expr("revision+1")})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected != 1 {
-		return errs.New(errs.CodeConflict, "agent run completion attempt changed")
-	}
-	run.CompletionAttempted = true
-	return nil
 }
 
 func (s *AgentRuntimeService) syncModelUsage(ctx context.Context, run *AgentRun) error {
@@ -1227,13 +1042,12 @@ func (s *AgentRuntimeService) markRefusalDetected(ctx context.Context, run *Agen
 	return nil
 }
 
-func (s *AgentRuntimeService) finalizeSafeFailure(ctx context.Context, run *AgentRun, category, modelAlias string, budget aiagentruntime.Budget, startedAt time.Time) error {
+func (s *AgentRuntimeService) finalizeSafeFailure(ctx context.Context, run *AgentRun, category, modelAlias string, startedAt time.Time) error {
 	operations, err := loadTerminalOperationSummary(s.db.WithContext(ctx), run.ID)
 	if err != nil {
 		return s.fail(ctx, run, category)
 	}
-	canUseModel := s.invocations != nil && s.conversations != nil && s.contextBudget != nil &&
-		!run.FinalizationAttempted && run.ModelCalls < budget.MaxModelCalls
+	canUseModel := s.invocations != nil && s.conversations != nil && s.contextBudget != nil && !run.FinalizationAttempted
 	decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{
 		Status: aiagentruntime.RunFailed, ErrorCategory: category, CanUseModel: canUseModel,
 		CompletedOperations: operations.Completed,
@@ -1256,12 +1070,15 @@ func (s *AgentRuntimeService) finalizeSafeFailure(ctx context.Context, run *Agen
 	if err != nil {
 		return s.fail(ctx, run, category)
 	}
-	remaining := budget.RunTokenBudget - run.InputTokens - run.OutputTokens - int64(estimatedInput)
-	maxOutput := int64(512)
-	if remaining < maxOutput {
-		maxOutput = remaining
+	modelBudget, err := s.contextBudget.ModelTurnBudget(ctx, modelAlias)
+	if err != nil || estimatedInput >= modelBudget.AvailableTokens {
+		return s.fail(ctx, run, category)
 	}
-	if maxOutput < aiagentruntime.MinCompletionOutputTokens {
+	maxOutput := int64(512)
+	if int64(modelBudget.ReservedOutputTokens) < maxOutput {
+		maxOutput = int64(modelBudget.ReservedOutputTokens)
+	}
+	if maxOutput < 128 {
 		return s.fail(ctx, run, category)
 	}
 	request.MaxOutputTokens = &maxOutput
@@ -1521,7 +1338,7 @@ func (s *AgentRuntimeService) heartbeatLease(ctx context.Context, cancel context
 	}
 }
 
-func (s *AgentRuntimeService) runtimeMessages(ctx context.Context, run *AgentRun, modelAlias string, maxCompactions int, trusted *runtimecontext.TrustedRuntimeContext, targetInputTokens int, reserve aiagentruntime.CompletionReserve, disableTools bool) ([]aimodelruntime.Message, *string, error) {
+func (s *AgentRuntimeService) runtimeMessages(ctx context.Context, run *AgentRun, modelAlias string, trusted *runtimecontext.TrustedRuntimeContext, targetInputTokens int, reserve runtimeContextReserve, disableTools bool) ([]aimodelruntime.Message, *string, error) {
 	pageSnapshot, err := pageContextSnapshot(run.PageContextJSON)
 	if err != nil {
 		return nil, nil, err
@@ -1552,14 +1369,14 @@ func (s *AgentRuntimeService) runtimeMessages(ctx context.Context, run *AgentRun
 		}
 		reason := ""
 		if targetInputTokens > 0 && targetInputTokens < contextTokenLimit {
-			reason = "run_budget_pressure"
+			reason = "context_window_pressure"
 		}
 		result, err := s.compactor.Compact(ctx, aiconversation.CompactionRequest{
 			ConversationID: run.ConversationID, TriggerMessageID: run.TriggerMessageID, ModelAlias: modelAlias,
 			ReservedOutputTokens: int(reserve.OutputTokens), SafetyMarginTokens: int(reserve.SafetyTokens),
 			AttachmentTokens:  assembly.AttachmentTokens,
 			TargetInputTokens: targetInputTokens, Reason: reason, AgentRunID: run.ID, DisableTools: disableTools,
-			IdempotencyKey: fmt.Sprintf("run:%s:compact:%d:%d", run.ID, run.Compactions, targetInputTokens), ParentSnapshotID: run.ContextSnapshotID,
+			IdempotencyKey: fmt.Sprintf("run:%s:compact:%d:%d", run.ID, s.currentConversationRevision(ctx, run), targetInputTokens), ParentSnapshotID: run.ContextSnapshotID,
 		})
 		if syncErr := s.syncModelUsage(ctx, run); syncErr != nil {
 			return nil, nil, syncErr
@@ -1577,9 +1394,6 @@ func (s *AgentRuntimeService) runtimeMessages(ctx context.Context, run *AgentRun
 		}
 		_ = s.finishStep(ctx, run, compactStep, "completed", map[string]any{"status": result.Status, "reason": reason, "snapshot_id": result.SnapshotID, "input_tokens": result.InputTokens, "output_tokens": result.OutputTokens, "usage_input_tokens": result.UsageInputTokens, "usage_output_tokens": result.UsageOutputTokens}, "")
 		if result.Status == "compacted" {
-			if run.Compactions >= maxCompactions {
-				return nil, nil, fmt.Errorf("compaction budget exhausted")
-			}
 			run.Compactions++
 			id := result.SnapshotID
 			run.ContextSnapshotID = &id
@@ -1868,7 +1682,8 @@ func (s *AgentRuntimeService) attachModelInvocation(ctx context.Context, run *Ag
 func (s *AgentRuntimeService) attachModelInvocationMode(ctx context.Context, run *AgentRun, step *AgentStep, invocationID, mode string) error {
 	if invocationID == "" {
 		var invocation modelruntime.ModelInvocation
-		if err := s.db.WithContext(ctx).Where("agent_run_id=? AND mode=?", run.ID, mode).Order("created_at DESC").First(&invocation).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("agent_run_id=? AND mode=? AND started_at>=?", run.ID, mode, step.StartedAt).
+			Order("started_at DESC").First(&invocation).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
@@ -2430,7 +2245,7 @@ func (s *AgentRuntimeService) appendDeferredConfirmationRetry(ctx context.Contex
 	return err
 }
 
-func (s *AgentRuntimeService) continueDeferredConfirmationQueue(ctx context.Context, run *AgentRun, scopeID string, maxToolCalls, stepLimit int) (waiting, toolResultsPending bool, resultErr error) {
+func (s *AgentRuntimeService) continueDeferredConfirmationQueue(ctx context.Context, run *AgentRun, scopeID string) (waiting, toolResultsPending bool, resultErr error) {
 	for {
 		queue, err := s.deferredConfirmationQueue(ctx, run)
 		if err != nil {
@@ -2491,12 +2306,6 @@ func (s *AgentRuntimeService) continueDeferredConfirmationQueue(ctx context.Cont
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return false, toolResultsPending, err
 			}
-		}
-		if run.ToolCalls >= maxToolCalls {
-			return false, toolResultsPending, errs.New(errs.CodeConflict, "tool budget exhausted while continuing confirmations")
-		}
-		if run.CurrentStep+2 > stepLimit {
-			return false, toolResultsPending, errs.New(errs.CodeConflict, "step budget exhausted while continuing confirmations")
 		}
 		if !item.RetryPersisted {
 			if err = s.appendDeferredConfirmationRetry(ctx, run, item); err != nil {
@@ -2655,12 +2464,6 @@ func (s *AgentRuntimeService) finishRejectedConfirmation(ctx context.Context, ru
 	return s.fail(ctx, run, category)
 }
 
-func stepLimitAfterConfirmation(configured, current int, resumed bool) int {
-	if resumed && current+confirmationResumeStepAllowance > configured {
-		return current + confirmationResumeStepAllowance
-	}
-	return configured
-}
 func (s *AgentRuntimeService) currentConversationRevision(ctx context.Context, run *AgentRun) uint64 {
 	tdb, err := s.db.Tenant(ctx)
 	if err != nil {
@@ -2731,11 +2534,6 @@ func terminalDecision(run *AgentRun, status, category, completionReason string) 
 			TerminalReason:   completionReason,
 			CompletionReason: completionReason,
 			Mode:             aiagentruntime.FinalizationNone,
-		}
-		if completionReason == "budget_limit" {
-			decision.Mode = aiagentruntime.FinalizationModel
-			decision.UserMessageKey = "ai.run.terminal.budget_limit"
-			decision.SafeSummary = "run_budget_exhausted"
 		}
 		return decision
 	}

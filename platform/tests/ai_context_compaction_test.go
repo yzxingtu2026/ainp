@@ -136,7 +136,7 @@ func TestConversationCompactionKeepsDocumentBodiesOutOfSnapshots(t *testing.T) {
 	}
 	text := string(body)
 	for _, expected := range []string{
-		"retainsAllDocumentDerivations(assembly.Messages, payload.RetainedMessages)",
+		"retainsAllDocumentDerivations(fullAssembly.Messages, payload.RetainedMessages)",
 		"Reason: \"attachments_exceed_model_window\"",
 		"payload.RetainedMessages = canonicalizeDocumentDerivations(payload.RetainedMessages)",
 	} {

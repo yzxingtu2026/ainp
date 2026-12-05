@@ -143,12 +143,6 @@ func DecideTerminal(in TerminalDecisionInput) TerminalDecision {
 		decision.SafeSummary = "model_service_unavailable"
 		return decision
 	}
-	if strings.Contains(category, "budget") || category == "step_budget_exhausted" || category == "token_budget_exhausted" {
-		decision.TerminalReason = "budget_limit"
-		decision.UserMessageKey = "ai.run.terminal.budget_limit"
-		decision.SafeSummary = "run_budget_exhausted"
-		return decision
-	}
 	if strings.HasPrefix(category, "document_") || strings.Contains(category, "context") || category == "input_too_large" || category == "context_length_exceeded" {
 		decision.TerminalReason = "context_unavailable"
 		decision.Retryable = true

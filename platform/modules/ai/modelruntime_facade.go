@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"context"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	frameworkruntime "github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
-	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
 	"gorm.io/gorm"
 )
@@ -47,19 +45,9 @@ type (
 	AliasListRequest        = modelruntime.AliasListRequest
 	InvocationService       = modelruntime.InvocationService
 	ToolProjector           = modelruntime.ToolProjector
-	RuntimeBudgetProvider   = modelruntime.RuntimeBudgetProvider
 )
 
-const (
-	SettingKeyAgentRuntimeBudget       = modelruntime.SettingKeyAgentRuntimeBudget
-	RuntimeBudgetSourceTenant          = modelruntime.RuntimeBudgetSourceTenant
-	RuntimeBudgetSourceBuiltinFallback = modelruntime.RuntimeBudgetSourceBuiltinFallback
-	invocationFinishedEvent            = modelruntime.InvocationFinishedEvent
-)
-
-type runtimeBudgetSettingProvider interface {
-	Get(context.Context, string, string) (*setting.Effective, error)
-}
+const invocationFinishedEvent = modelruntime.InvocationFinishedEvent
 
 // Deprecated: use modelruntime.NewService.
 func NewService(db *gorm.DB, types *aimodel.ProviderTypeRegistry, credentials aimodel.CredentialCipher) *Service {
@@ -69,9 +57,4 @@ func NewService(db *gorm.DB, types *aimodel.ProviderTypeRegistry, credentials ai
 // Deprecated: use modelruntime.NewInvocationService.
 func NewInvocationService(db *gorm.DB, resolver aimodel.Resolver, adapters *frameworkruntime.AdapterRegistry, writer outbox.Writer) *InvocationService {
 	return modelruntime.NewInvocationService(db, resolver, adapters, writer)
-}
-
-// Deprecated: use modelruntime.NewRuntimeBudgetProvider.
-func NewRuntimeBudgetProvider(settings runtimeBudgetSettingProvider) *RuntimeBudgetProvider {
-	return modelruntime.NewRuntimeBudgetProvider(settings)
 }

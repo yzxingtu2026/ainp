@@ -6,7 +6,6 @@ export type TerminalNotice =
   | 'contextUnavailable'
   | 'persistenceUnavailable'
   | 'cancelled'
-  | 'budgetLimit'
   | 'operationFailed'
   | 'unknown';
 
@@ -18,7 +17,6 @@ const noticeByMessageKey: Record<string, TerminalNotice> = {
   'ai.run.terminal.context_unavailable': 'contextUnavailable',
   'ai.run.terminal.persistence_unavailable': 'persistenceUnavailable',
   'ai.run.terminal.cancelled': 'cancelled',
-  'ai.run.terminal.budget_limit': 'budgetLimit',
   'ai.run.terminal.operation_failed': 'operationFailed',
   'ai.run.terminal.unknown': 'unknown'
 };
@@ -52,7 +50,6 @@ export function runTerminalNotice(run: Api.AI.AgentRun): TerminalNotice | null {
   if (category.startsWith('document_') || category.includes('context') || category === 'input_too_large') {
     return 'contextUnavailable';
   }
-  if (category.includes('budget')) return 'budgetLimit';
   if (category === 'tool_failed') return 'operationFailed';
   if (run.status === 'failed') return 'unknown';
   return null;

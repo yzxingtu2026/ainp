@@ -19,7 +19,7 @@ import (
 const AgentRunJobType = "ai.agent_run.execute"
 
 func AgentRunJobDefinition() job.Definition {
-	return job.Definition{Type: AgentRunJobType, SchemaVersion: 1, Queue: job.QueueAI, MaxAttempts: 3, Timeout: 10 * time.Minute, Description: "Execute an Agent Run with lease and recovery"}
+	return job.Definition{Type: AgentRunJobType, SchemaVersion: 1, Queue: job.QueueAI, MaxAttempts: 3, Timeout: 24 * time.Hour, Description: "Execute an Agent Run with lease and recovery"}
 }
 
 type agentRunJobPayload struct {

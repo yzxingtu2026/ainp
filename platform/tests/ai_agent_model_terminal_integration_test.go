@@ -59,7 +59,7 @@ func TestAgentModelTimeoutPersistsCanonicalTerminalFactsPostgres(t *testing.T) {
 	conversation := ai.Conversation{ID: "conversation-a", TenantID: agent.TenantID, OwnerUserID: userID, Title: "Fixture", AgentID: agent.ID, AgentVersionID: version.ID, Purpose: ai.ConversationPurposeWorkspace, Visibility: "private", Status: "active", Revision: 1, CreatedAt: now}
 	content, _ := json.Marshal([]aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "hello"}})
 	message := ai.ConversationMessage{ID: "message-a", TenantID: agent.TenantID, ConversationID: conversation.ID, Role: "user", Status: "committed", Sequence: 1, AuthorUserID: &userID, Content: content, IdempotencyKey: "message-a", CreatedAt: now, CommittedAt: &now}
-	budget, _ := json.Marshal(aiagentruntime.SystemDefaultBudget())
+	budget, _ := json.Marshal(map[string]any{})
 	run := ai.AgentRun{ID: "run-a", TenantID: agent.TenantID, UserID: userID, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: message.ID, AgentVersionID: version.ID, SessionID: "session-a", AuthVersion: 1, OriginRequestID: "request-a", TraceID: "trace-a", Status: "queued", ExecutionMode: "normal", BudgetJSON: budget, IdempotencyKey: "run-a", Revision: 1, CreatedAt: now}
 	statements := []struct {
 		query string
@@ -92,6 +92,7 @@ func TestAgentModelTimeoutPersistsCanonicalTerminalFactsPostgres(t *testing.T) {
 	conversations := ai.NewConversationService(db, nil)
 	authorization := &fakeAuthorizationProvider{snapshot: &auth.AuthorizationSnapshot{TenantID: run.TenantID, PrincipalID: run.UserID, SessionID: run.SessionID, AuthVersion: run.AuthVersion}}
 	runtime := ai.NewAgentRuntimeService(db, conversations, invocations, tools, agentTerminalCompactor{}, nil, authorization, nil, agentTerminalContextProvider{now: now})
+	runtime.SetModelRuntime(migratedRuntimeModelFactory{source: invocations})
 
 	baseCtx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: run.TenantID, PrincipalID: run.UserID, SessionID: run.SessionID, AuthVersion: run.AuthVersion, Realm: auth.RealmTenant})
 	deadlineCtx := &deadlineSignalContext{Context: baseCtx, done: make(chan struct{})}

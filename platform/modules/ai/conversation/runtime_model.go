@@ -29,9 +29,9 @@ type AgentRun struct {
 	Timezone                       string          `gorm:"size:64;not null;default:''" json:"timezone,omitempty"`
 	TimeSnapshotJSON               json.RawMessage `gorm:"type:jsonb;not null;default:'{}'" json:"-"`
 	Status                         string          `gorm:"size:32;not null;index:idx_ai_run_list,priority:3" json:"status"`
-	ExecutionMode                  string          `gorm:"size:32;not null;default:'normal'" json:"execution_mode"`
+	ExecutionMode                  string          `gorm:"size:32;not null;default:'normal'" json:"-"`
 	CompletionReason               string          `gorm:"size:64;not null;default:''" json:"completion_reason,omitempty"`
-	CompletionAttempted            bool            `gorm:"not null;default:false" json:"completion_attempted"`
+	CompletionAttempted            bool            `gorm:"not null;default:false" json:"-"`
 	TerminalProtocolVersion        string          `gorm:"size:16;not null;default:'v1'" json:"terminal_protocol_version,omitempty"`
 	TerminalReason                 string          `gorm:"size:64;not null;default:''" json:"terminal_reason,omitempty"`
 	FinalizationMode               string          `gorm:"size:16;not null;default:'none'" json:"finalization_mode,omitempty"`
@@ -44,10 +44,10 @@ type AgentRun struct {
 	CompletedOperationCount        int             `gorm:"not null;default:0" json:"completed_operation_count"`
 	FailedOperationCount           int             `gorm:"not null;default:0" json:"failed_operation_count"`
 	UnfinishedOperationCount       int             `gorm:"not null;default:0" json:"unfinished_operation_count"`
-	CompletionReservedInputTokens  int64           `gorm:"not null;default:0" json:"completion_reserved_input_tokens"`
-	CompletionReservedOutputTokens int64           `gorm:"not null;default:0" json:"completion_reserved_output_tokens"`
-	CompletionSafetyMarginTokens   int64           `gorm:"not null;default:0" json:"completion_safety_margin_tokens"`
-	BudgetJSON                     json.RawMessage `gorm:"type:jsonb;not null" json:"budget"`
+	CompletionReservedInputTokens  int64           `gorm:"not null;default:0" json:"-"`
+	CompletionReservedOutputTokens int64           `gorm:"not null;default:0" json:"-"`
+	CompletionSafetyMarginTokens   int64           `gorm:"not null;default:0" json:"-"`
+	BudgetJSON                     json.RawMessage `gorm:"type:jsonb;not null" json:"-"`
 	CurrentStep                    int             `gorm:"not null;default:0" json:"current_step"`
 	ModelCalls                     int             `gorm:"not null;default:0" json:"model_calls"`
 	ToolCalls                      int             `gorm:"not null;default:0" json:"tool_calls"`

@@ -37,7 +37,7 @@ Deployment 是管理员确认后的本地模型资产。远端发现结果只是
 
 Resolver 再验证调用方 `CapabilityRequirements` 是否为有效能力的子集。非法 modality、feature 或负数 limit 拒绝保存。Embedding Deployment 可通过 `limits.dimensions` / `limits.max_dimensions` 声明默认维度与可覆盖上限；Runtime 在调用前强制校验。
 
-Chat Deployment 的三个 Token 概念不可混用：`context_window` 是供应商声明的单次请求总容量，`max_output_tokens` 是单次响应上限且属于该窗口，`run_token_budget` 是 Agent Run 跨多轮调用累计的 input + output 上限。Enabled Chat Deployment 必须满足：
+Chat Deployment 的 `context_window` 是供应商声明的单次请求总容量，`max_output_tokens` 是单次响应上限且属于该窗口。Agent Run 不再有累计 Token 预算。Enabled Chat Deployment 必须满足：
 
 ```text
 context_window > 0

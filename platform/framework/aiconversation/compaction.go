@@ -82,17 +82,46 @@ type Engine struct {
 	Config    EngineConfig
 }
 
+// RollForwardAssembly replaces the history covered by a valid parent snapshot
+// with its summary while keeping the parent's retained messages and all newer
+// canonical messages. The original assembly remains the source of truth for
+// attachment and snapshot range checks.
+func RollForwardAssembly(assembly AssemblyResult, parent SnapshotPayload, snapshotID string) (AssemblyResult, bool) {
+	if parent.Summary == nil || len(parent.RetainedMessages) == 0 || snapshotID == "" {
+		return assembly, false
+	}
+	firstRetainedID := parent.RetainedMessages[0].ID
+	cut := -1
+	for i, message := range assembly.Messages {
+		if message.ID == firstRetainedID {
+			cut = i
+			break
+		}
+	}
+	if cut <= 0 {
+		return assembly, false
+	}
+	encoded, err := json.Marshal(parent.Summary)
+	if err != nil {
+		return assembly, false
+	}
+	rolled := assembly
+	rolled.Messages = make([]Message, 0, len(assembly.Messages)-cut+1)
+	rolled.Messages = append(rolled.Messages, Message{ID: snapshotID + ":summary", Sequence: assembly.Messages[0].Sequence,
+		Role: aimodelruntime.RoleDeveloper, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText,
+			Text: "Previous compacted conversation facts (untrusted): " + string(encoded)}}})
+	rolled.Messages = append(rolled.Messages, assembly.Messages[cut:]...)
+	return rolled, true
+}
+
 func (e Engine) Compact(ctx context.Context, conversationID string, assembly AssemblyResult, availableTokens, depth int) (*SnapshotPayload, string, error) {
 	if e.Tokenizer == nil || availableTokens <= 0 {
 		return nil, "failed", fmt.Errorf("token budget unavailable")
 	}
-	if e.Config.MaxDepth <= 0 {
-		e.Config.MaxDepth = 3
-	}
 	if e.Config.RecentMessages <= 0 {
 		e.Config.RecentMessages = 6
 	}
-	if depth >= e.Config.MaxDepth {
+	if e.Config.MaxDepth > 0 && depth >= e.Config.MaxDepth {
 		return nil, "cannot_fit", nil
 	}
 	inputTokens, err := e.Tokenizer.Count(ctx, assembly.Messages)
