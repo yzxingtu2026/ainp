@@ -1,0 +1,13 @@
+{
+  "skills": {
+    "gitea-gt": {
+      "commit": "b93a39ab09908f050154a9f10297428a9a7d341d",
+      "computedHash": "383b9eae4f3e1957ab21e8937d50a0badff11c07db197d7e171da24bf08f7d91",
+      "skillPath": "skills/gitea-gt/SKILL.md",
+      "source": "https://gitea.yzxingtu.cn/yzxingtu/internal-agent-skills.git",
+      "sourceType": "git",
+      "sourceUrl": "https://gitea.yzxingtu.cn/yzxingtu/internal-agent-skills.git"
+    }
+  },
+  "version": 2
+}

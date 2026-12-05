@@ -4,7 +4,7 @@ applyTo: ".agents/**,docs/**,.github/**,README.md"
 
 # 规则与文档审查路由
 
-审查规则、文档和 GitHub 配置时，读取 `.agents/rules/project-context-and-docs.md` 与 `.agents/rules/github-issues-workflow.md`。
+审查规则、文档和 GitHub 配置时，读取 `.agents/rules/project-context-and-docs.md`、`.agents/rules/remote-workflow.md` 与 `.agents/rules/project.md`。
 
 重点检查：
 
