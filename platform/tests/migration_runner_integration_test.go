@@ -59,6 +59,40 @@ func TestMigrationRunnerAppliesCurrentSchemaOnce(t *testing.T) {
 	if len(second.Pending) != 0 || len(second.Applied) != len(first.Applied) {
 		t.Fatalf("migration rerun was not idempotent: %#v", second)
 	}
+	if db.Migrator().HasTable("ai_assistant_streams") || db.Migrator().HasTable("ai_assistant_stream_deltas") {
+		t.Fatal("fresh install recreated retired assistant stream tables")
+	}
+	// Simulate tables left by the old schema and verify that the shared reset SQL
+	// removes them and the retired setting on every invocation.
+	if err := db.Exec("CREATE TABLE ai_assistant_streams (id varchar(64) PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE ai_assistant_stream_deltas (id varchar(64) PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO tenant_setting_values (id, tenant_id, setting_key, schema_version, value_json, revision, updated_by)
+		VALUES ('retired-budget', 'test-tenant', 'ai.agent_runtime_budget', 1, '{}'::jsonb, 1, 'test')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	reset, err := migrations.Find(74)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := db.Exec(reset.SQL).Error; err != nil {
+			t.Fatalf("reset attempt %d: %v", attempt+1, err)
+		}
+	}
+	if db.Migrator().HasTable("ai_assistant_streams") || db.Migrator().HasTable("ai_assistant_stream_deltas") {
+		t.Fatal("reset left retired assistant stream tables")
+	}
+	var retiredSettings int64
+	if err := db.Table("tenant_setting_values").Where("setting_key = ?", "ai.agent_runtime_budget").Count(&retiredSettings).Error; err != nil {
+		t.Fatal(err)
+	}
+	if retiredSettings != 0 {
+		t.Fatal("reset left the retired runtime budget setting")
+	}
 	if err := db.Exec("UPDATE schema_migrations SET checksum = 'tampered' WHERE version = (SELECT MIN(version) FROM schema_migrations)").Error; err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,7 @@ var conversationModelRegistration struct {
 
 func registerConversationTenantModels() error {
 	conversationModelRegistration.Do(func() {
-		for _, model := range []any{Conversation{}, ConversationMessage{}, AssistantStream{}, AssistantStreamDelta{}, ContextSnapshot{}} {
+		for _, model := range []any{Conversation{}, ConversationMessage{}, ContextSnapshot{}} {
 			if err := tenantdata.DefaultRegistry.Register(model, tenantdata.ModelOptions{Kind: tenantdata.TenantOwned, InjectOnCreate: true, SystemAccess: true}); err != nil {
 				conversationModelRegistration.err = err
 				return

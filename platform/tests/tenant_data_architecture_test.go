@@ -39,8 +39,6 @@ var tenantModelClassifications = map[string]tenantModelClassification{
 	"modules/ai/conversation/runtime_model.go:PageCaptureRequest":                      {Registered: true},
 	"modules/ai/agent/slot_model.go:AgentSlotBinding":                                  {Registered: true},
 	"modules/ai/agent/slot_model.go:AgentSlotPreference":                               {Registered: true},
-	"modules/ai/conversation/model.go:AssistantStream":                                 {Registered: true},
-	"modules/ai/conversation/model.go:AssistantStreamDelta":                            {Registered: true},
 	"modules/ai/conversation/model.go:ContextSnapshot":                                 {Registered: true},
 	"modules/ai/conversation/model.go:Conversation":                                    {Registered: true},
 	"modules/ai/conversation/model.go:ConversationMessage":                             {Registered: true},

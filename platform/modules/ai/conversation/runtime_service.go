@@ -1352,45 +1352,14 @@ func (s *AgentRuntimeService) recoverTerminalFinalization(ctx context.Context, r
 	if !run.FinalizationAttempted || run.Status != "running" {
 		return false, nil
 	}
-	message, lookupErr := s.findRunMessage(ctx, run, "run-terminal-final:"+run.ID)
-	if lookupErr != nil {
-		return false, lookupErr
-	}
-	if message != nil {
-		run.TerminalMessageID = &message.ID
-		decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{Status: aiagentruntime.RunFailed, ErrorCategory: run.ErrorCategory, CanUseModel: true})
-		return true, s.terminalWithDecision(ctx, run, "failed", run.ErrorCategory, "", true, decision)
-	}
-	var stream AssistantStream
-	err := s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=?", run.ConversationID, run.ID, "run-terminal-final:"+run.ID).First(&stream).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return true, s.fail(ctx, run, run.ErrorCategory)
-	}
+	message, err := s.findRunMessage(ctx, run, "run-terminal-final:"+run.ID)
 	if err != nil {
 		return false, err
 	}
-	if stream.Status == "streaming" {
-		var deltas []AssistantStreamDelta
-		if err = s.db.WithContext(ctx).Where("stream_id=? AND type=?", stream.ID, "output_text.delta").Order("cursor ASC").Find(&deltas).Error; err != nil {
-			return false, err
-		}
-		var text strings.Builder
-		for _, delta := range deltas {
-			text.Write(delta.Data)
-		}
-		if strings.TrimSpace(text.String()) == "" {
-			return true, s.fail(ctx, run, run.ErrorCategory)
-		}
-		messageID, commitErr := s.conversations.Commit(ctx, stream.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text.String()}})
-		if commitErr != nil {
-			return true, s.fail(ctx, run, "finalize_failed")
-		}
-		stream.MessageID = &messageID
+	if message == nil {
+		return true, s.fail(ctx, run, run.ErrorCategory)
 	}
-	if stream.MessageID == nil {
-		return true, s.fail(ctx, run, "finalize_failed")
-	}
-	run.TerminalMessageID = stream.MessageID
+	run.TerminalMessageID = &message.ID
 	decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{Status: aiagentruntime.RunFailed, ErrorCategory: run.ErrorCategory, CanUseModel: true})
 	return true, s.terminalWithDecision(ctx, run, "failed", run.ErrorCategory, "", true, decision)
 }
@@ -1402,44 +1371,14 @@ func (s *AgentRuntimeService) recoverRefusalFinalization(ctx context.Context, ru
 	decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{
 		Status: aiagentruntime.RunFailed, ErrorCategory: string(aimodelruntime.ErrorContentFiltered), HasSafeRefusalText: true,
 	})
-	message, lookupErr := s.findRunMessage(ctx, run, "run-refusal:"+run.ID)
-	if lookupErr != nil {
-		return false, lookupErr
-	}
-	if message != nil {
-		run.TerminalMessageID = &message.ID
-		return true, s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
-	}
-	var stream AssistantStream
-	err := s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=?", run.ConversationID, run.ID, "run-refusal:"+run.ID).First(&stream).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return true, s.fail(ctx, run, string(aimodelruntime.ErrorContentFiltered))
-	}
+	message, err := s.findRunMessage(ctx, run, "run-refusal:"+run.ID)
 	if err != nil {
 		return false, err
 	}
-	if stream.Status == "streaming" {
-		var deltas []AssistantStreamDelta
-		if err = s.db.WithContext(ctx).Where("stream_id=? AND type=?", stream.ID, "output_text.delta").Order("cursor ASC").Find(&deltas).Error; err != nil {
-			return false, err
-		}
-		var text strings.Builder
-		for _, delta := range deltas {
-			text.Write(delta.Data)
-		}
-		if strings.TrimSpace(text.String()) == "" {
-			return true, s.fail(ctx, run, string(aimodelruntime.ErrorContentFiltered))
-		}
-		messageID, commitErr := s.conversations.Commit(ctx, stream.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text.String()}})
-		if commitErr != nil {
-			return true, s.fail(ctx, run, "finalize_failed")
-		}
-		stream.MessageID = &messageID
+	if message == nil {
+		return true, s.fail(ctx, run, string(aimodelruntime.ErrorContentFiltered))
 	}
-	if stream.MessageID == nil {
-		return true, s.fail(ctx, run, "finalize_failed")
-	}
-	run.TerminalMessageID = stream.MessageID
+	run.TerminalMessageID = &message.ID
 	return true, s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
 }
 
@@ -1460,53 +1399,15 @@ func (s *AgentRuntimeService) commitFinalAnswer(ctx context.Context, run *AgentR
 
 func (s *AgentRuntimeService) recoverFinalAnswer(ctx context.Context, run *AgentRun) (bool, error) {
 	message, err := s.findRunMessage(ctx, run, "run-final:"+run.ID)
-	if err != nil {
+	if err != nil || message == nil {
 		return false, err
 	}
-	if message != nil {
-		run.TerminalMessageID = &message.ID
-		var step AgentStep
-		if err := s.db.WithContext(ctx).Where("run_id=? AND type=? AND status=?", run.ID, string(aiagentruntime.StepFinalize), string(aiagentruntime.StepRunning)).Order("step_index DESC").First(&step).Error; err == nil {
-			if err := s.finishStep(ctx, run, &step, "completed", map[string]any{"message_committed": true, "recovered": true, "terminal_message_id": message.ID}, ""); err != nil {
-				return true, err
-			}
-		}
-		return true, nil
-	}
-	var stream AssistantStream
-	err = s.db.WithContext(ctx).Where("conversation_id=? AND run_id=? AND idempotency_key=?", run.ConversationID, run.ID, "run-final:"+run.ID).First(&stream).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if stream.Status == "committed" {
-		run.TerminalMessageID = stream.MessageID
-		return true, nil
-	}
-	if stream.Status != "streaming" {
-		return false, nil
-	}
-	var deltas []AssistantStreamDelta
-	if err := s.db.WithContext(ctx).Where("stream_id=? AND type=?", stream.ID, "output_text.delta").Order("cursor ASC").Find(&deltas).Error; err != nil {
-		return false, err
-	}
-	var text strings.Builder
-	for _, delta := range deltas {
-		text.Write(delta.Data)
-	}
-	if strings.TrimSpace(text.String()) == "" {
-		return false, nil
-	}
-	messageID, err := s.conversations.Commit(ctx, stream.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text.String()}})
-	if err != nil {
-		return false, err
-	}
-	run.TerminalMessageID = &messageID
+	run.TerminalMessageID = &message.ID
 	var step AgentStep
 	if err := s.db.WithContext(ctx).Where("run_id=? AND type=? AND status=?", run.ID, string(aiagentruntime.StepFinalize), string(aiagentruntime.StepRunning)).Order("step_index DESC").First(&step).Error; err == nil {
-		_ = s.finishStep(ctx, run, &step, "completed", map[string]any{"message_committed": true, "recovered": true}, "")
+		if err := s.finishStep(ctx, run, &step, "completed", map[string]any{"message_committed": true, "recovered": true, "terminal_message_id": message.ID}, ""); err != nil {
+			return true, err
+		}
 	}
 	return true, nil
 }

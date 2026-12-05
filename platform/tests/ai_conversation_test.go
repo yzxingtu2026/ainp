@@ -60,7 +60,7 @@ func TestConversationMigrationContainsSafetyConstraints(t *testing.T) {
 		t.Fatal(err)
 	}
 	sql := string(body)
-	for _, expected := range []string{"UNIQUE (tenant_id, conversation_id, sequence)", "UNIQUE (tenant_id, conversation_id, idempotency_key)", "ai_assistant_stream_deltas", "UNIQUE (tenant_id, stream_id, cursor)", "CHECK (role IN ('user','assistant','system','tool'))", "CHECK (kind IN ('raw','assembled'))", "ON DELETE RESTRICT"} {
+	for _, expected := range []string{"UNIQUE (tenant_id, conversation_id, sequence)", "UNIQUE (tenant_id, conversation_id, idempotency_key)", "CHECK (role IN ('user','assistant','system','tool'))", "CHECK (kind IN ('raw','assembled'))", "ON DELETE RESTRICT"} {
 		if !strings.Contains(sql, expected) {
 			t.Fatalf("migration missing %q", expected)
 		}

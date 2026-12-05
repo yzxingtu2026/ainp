@@ -37,7 +37,6 @@ type ConversationMessage struct {
 	Sequence         uint64          `gorm:"not null;uniqueIndex:ux_ai_message_sequence,priority:3" json:"sequence"`
 	ReplyToMessageID *string         `gorm:"size:64;index" json:"reply_to_message_id,omitempty"`
 	RunID            *string         `gorm:"size:64;index" json:"run_id,omitempty"`
-	StreamID         *string         `gorm:"size:64;uniqueIndex:ux_ai_message_stream,priority:2" json:"stream_id,omitempty"`
 	AuthorUserID     *string         `gorm:"size:64" json:"author_user_id,omitempty"`
 	Content          json.RawMessage `gorm:"type:jsonb;not null" json:"content"`
 	IdempotencyKey   string          `gorm:"size:191;not null;uniqueIndex:ux_ai_message_idem,priority:3" json:"-"`
@@ -46,33 +45,6 @@ type ConversationMessage struct {
 }
 
 func (ConversationMessage) TableName() string { return "ai_messages" }
-
-type AssistantStream struct {
-	ID             string     `gorm:"primaryKey;size:64" json:"id"`
-	TenantID       string     `gorm:"size:64;not null;uniqueIndex:ux_ai_stream_idem,priority:1" json:"-"`
-	ConversationID string     `gorm:"size:64;not null;uniqueIndex:ux_ai_stream_idem,priority:2;index" json:"conversation_id"`
-	RunID          *string    `gorm:"size:64;index" json:"run_id,omitempty"`
-	IdempotencyKey string     `gorm:"size:191;not null;uniqueIndex:ux_ai_stream_idem,priority:3" json:"-"`
-	Status         string     `gorm:"size:16;not null;check:ck_ai_stream_status,status IN ('streaming','committed','failed','cancelled')" json:"status"`
-	MessageID      *string    `gorm:"size:64" json:"message_id,omitempty"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
-}
-
-func (AssistantStream) TableName() string { return "ai_assistant_streams" }
-
-type AssistantStreamDelta struct {
-	ID        string    `gorm:"primaryKey;size:64" json:"id"`
-	TenantID  string    `gorm:"size:64;not null;uniqueIndex:ux_ai_stream_cursor,priority:1" json:"-"`
-	StreamID  string    `gorm:"size:64;not null;uniqueIndex:ux_ai_stream_cursor,priority:2;index" json:"stream_id"`
-	Cursor    uint64    `gorm:"not null;uniqueIndex:ux_ai_stream_cursor,priority:3" json:"cursor"`
-	Type      string    `gorm:"size:64;not null" json:"type"`
-	Data      []byte    `gorm:"type:bytea;not null" json:"data"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-func (AssistantStreamDelta) TableName() string { return "ai_assistant_stream_deltas" }
 
 type ContextSnapshot struct {
 	ID                     string          `gorm:"primaryKey;size:64" json:"id"`
