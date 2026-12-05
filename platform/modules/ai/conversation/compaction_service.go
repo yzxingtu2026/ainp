@@ -37,6 +37,20 @@ func (s *ContextCompactionService) SetMemoryFlushHook(h aiconversation.DurableMe
 	}
 }
 
+// FlushBeforeSummarization evaluates completed runs in the durable session
+// before its summary is recorded. EvaluateRun is idempotent across callbacks
+// and the terminal outbox job.
+func (s *ContextCompactionService) FlushBeforeSummarization(ctx context.Context, conversationID string) error {
+	session, err := NewSessionService(s.conversations).Load(ctx, conversationID)
+	if err != nil {
+		return err
+	}
+	if len(session.Messages) == 0 {
+		return nil
+	}
+	return s.memory.FlushBeforeCompaction(ctx, conversationID, session.Messages[0].Sequence, session.Messages[len(session.Messages)-1].Sequence)
+}
+
 type ModelContextBudget = aimodel.ContextBudget
 
 func ResolveModelContextBudget(limits aimodel.Limits) (ModelContextBudget, error) {

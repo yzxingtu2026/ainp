@@ -25,6 +25,9 @@ type MiddlewareConfig struct {
 	ReductionLength     int
 	ReductionTokens     int
 	Extensions          []MiddlewareExtension
+	// MemoryRecall returns an untrusted reference section for the latest user text.
+	// The business callback owns retrieval and provenance persistence.
+	MemoryRecall        func(context.Context, string) (string, error)
 	OnSummaryFallback   func(context.Context)
 	OnSummary           func(context.Context, SummaryEvent) error
 	UsageBaselineTokens int
@@ -112,6 +115,9 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 		return nil, err
 	}
 	handlers := []adk.ChatModelAgentMiddleware{reduce, &summaryFallback{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, summary: summary, notify: c.OnSummaryFallback, maxTokens: c.ContextWindowTokens}}
+	if c.MemoryRecall != nil {
+		handlers = append(handlers, &memoryRecallMiddleware{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, recall: c.MemoryRecall})
+	}
 	for _, extension := range c.Extensions {
 		if extension == nil {
 			return nil, fmt.Errorf("nil middleware extension")
@@ -126,6 +132,45 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 		handlers = append(handlers, handler)
 	}
 	return handlers, nil
+}
+
+// memoryRecallMiddleware runs after summarization, so the reference section
+// exists only in the current model view and never enters canonical history.
+type memoryRecallMiddleware struct {
+	*adk.BaseChatModelAgentMiddleware
+	recall func(context.Context, string) (string, error)
+}
+
+func (m *memoryRecallMiddleware) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	if state == nil {
+		return ctx, state, nil
+	}
+	for i := len(state.Messages) - 1; i >= 0; i-- {
+		message := state.Messages[i]
+		if message == nil || message.Role != schema.User {
+			continue
+		}
+		query := message.Content
+		for _, part := range message.UserInputMultiContent {
+			if part.Type == schema.ChatMessagePartType("text") && query == "" {
+				query = part.Text
+			}
+		}
+		if query == "" {
+			continue
+		}
+		section, err := m.recall(ctx, query)
+		if err != nil || section == "" {
+			return ctx, state, err
+		}
+		next := *state
+		next.Messages = make([]*schema.Message, 0, len(state.Messages)+1)
+		next.Messages = append(next.Messages, state.Messages[:i]...)
+		next.Messages = append(next.Messages, schema.UserMessage(section))
+		next.Messages = append(next.Messages, state.Messages[i:]...)
+		return ctx, &next, nil
+	}
+	return ctx, state, nil
 }
 
 // A failed summarizer must not discard the canonical user messages or end a
