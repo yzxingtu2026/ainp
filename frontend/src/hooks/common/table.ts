@@ -107,6 +107,7 @@ export function useTableSort<T>(
       return {
         ...column,
         sorter: 'default' as const,
+        customNextSortOrder: order => (order === 'ascend' ? 'descend' : order === 'descend' ? false : 'ascend'),
         sortOrder: sort.sort_by === column.sortField ? (sort.sort_dir === 'desc' ? 'descend' : 'ascend') : false
       };
     });
@@ -115,8 +116,10 @@ export function useTableSort<T>(
   async function onUpdateSorter(update: SorterUpdate) {
     const column = columns.value.find(item => 'key' in item && item.key === update?.columnKey);
     const field = column && 'sortField' in column ? column.sortField : undefined;
-    sort.sort_by = field && update?.order ? field : undefined;
-    sort.sort_dir = sort.sort_by ? (update?.order === 'descend' ? 'desc' : 'asc') : undefined;
+    // Naive UI starts a newly selected column at descend, ignoring customNextSortOrder.
+    const order = field && sort.sort_by !== field && update?.order === 'descend' ? 'ascend' : update?.order;
+    sort.sort_by = field && order ? field : undefined;
+    sort.sort_dir = sort.sort_by ? (order === 'descend' ? 'desc' : 'asc') : undefined;
     await onChange({ ...sort });
   }
 

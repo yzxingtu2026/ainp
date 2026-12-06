@@ -247,7 +247,7 @@ func TestUserManagementTenantIsolationAndProtection(t *testing.T) {
 	if listed.(pagination.Result[system.AccountView]).Total != 1 {
 		t.Fatalf("tenant user list leaked data: %#v", listed)
 	}
-	for page, want := range []string{"alice", "admin"} {
+	for page, want := range []string{"admin", "alice"} {
 		sorted, sortErr := service.List(ctxA, json.RawMessage(fmt.Sprintf(`{"page":%d,"page_size":1,"sort_by":"username","sort_dir":"asc"}`, page+1)))
 		if sortErr != nil {
 			t.Fatal(sortErr)
