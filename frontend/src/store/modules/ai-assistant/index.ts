@@ -33,7 +33,6 @@ export const useAiAssistantStore = defineStore(SetupStoreId.AiAssistant, () => {
       siderCollapseToRestore = appStore.siderCollapse;
       appStore.setSiderCollapse(true);
     }
-    void controller.initialize();
   }
 
   function close() {

@@ -14,6 +14,7 @@ const emit = defineEmits<{ openRun: [runId: string] }>();
 
 const authStore = useAuthStore();
 const controller = useAiConversationController();
+let detachSurface: (() => void) | null = null;
 const online = useOnline();
 const personalization = useAssistantPersonalization();
 const runActive = computed(
@@ -143,6 +144,7 @@ watch(
   }
 );
 onMounted(() => {
+  detachSurface = controller.attachSurface();
   void controller.initialize();
   void personalization.load(`${authStore.userInfo.userId || ''}`);
   const pendingPrompt = personalization.consumePrompt();
@@ -150,6 +152,8 @@ onMounted(() => {
   void nextTick(updateScrollState);
 });
 onBeforeUnmount(() => {
+  detachSurface?.();
+  detachSurface = null;
   if (controller.messageListEl.value === surfaceElement) controller.messageListEl.value = null;
 });
 </script>

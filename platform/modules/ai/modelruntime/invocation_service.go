@@ -416,6 +416,16 @@ func releaseResolvedImageData(items [][]byte) {
 	}
 }
 
+// ResolveRequestImages resolves native image parts for callers that drive the
+// Eino adapter directly; ADK turns bypass the Generate/Stream entry points.
+func (s *InvocationService) ResolveRequestImages(ctx context.Context, req *aimodelruntime.GenerateRequest) (func(), error) {
+	_, _, data, err := s.resolveImages(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return func() { releaseResolvedImageData(data) }, nil
+}
+
 func requirementsFor(req aimodelruntime.GenerateRequest, stream bool) aimodel.CapabilityRequirements {
 	features := []aimodel.Feature{}
 	if stream {

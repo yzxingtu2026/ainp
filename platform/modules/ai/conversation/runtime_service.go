@@ -393,10 +393,19 @@ func (s *AgentRuntimeService) Subscribe(ctx context.Context, r AgentRunEventsReq
 			_ = send(AgentRunEvent{ID: uuid.NewString(), RunID: run.ID, Sequence: cursor + 1, Type: "run." + latest.Status, Payload: payload, CreatedAt: s.now()})
 			return
 		}
+		// A standalone worker executes the run in another process, so its live
+		// pipe never reaches this subscriber; tail the persisted events instead.
+		tail := time.NewTicker(150 * time.Millisecond)
+		defer tail.Stop()
 		for {
 			select {
 			case <-streamCtx.Done():
 				return
+			case <-tail.C:
+				_, terminal, replayErr := s.replayRunEvents(streamCtx, run.ID, cursor, send)
+				if replayErr != nil || terminal {
+					return
+				}
 			case event, ok := <-live:
 				if !ok {
 					return

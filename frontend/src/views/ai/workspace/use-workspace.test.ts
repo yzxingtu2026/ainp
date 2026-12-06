@@ -1,0 +1,97 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
+
+const testState = vi.hoisted(() => {
+  const subscriptions: Array<{
+    runId: string;
+    cursor: number;
+    signal: AbortSignal;
+    emit: (event: Api.AI.AgentRunEvent) => void;
+  }> = [];
+  return { subscriptions, snapshots: vi.fn() };
+});
+
+vi.mock('@/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@/service/api', () => ({
+  fetchAIAgentSlot: async () => ({ data: { healthy: true } }),
+  fetchAIConversations: async ({ status }: { status: string }) => ({
+    data: { items: status === 'active' ? [{ id: 'conversation-1' }, { id: 'conversation-2' }] : [] }
+  }),
+  fetchAIMessages: async () => ({ data: { items: [], next_sequence: 0, has_more: false } }),
+  fetchAIAgentRuns: async ({ conversation_id }: { conversation_id: string }) => ({
+    data: { items: [{ id: `run-${conversation_id.at(-1)}`, status: 'running' }] }
+  }),
+  fetchAIAgentRun: async (runId: string) => ({
+    data: { run: { id: runId, conversation_id: `conversation-${runId.at(-1)}`, status: 'running' }, steps: [] }
+  })
+}));
+vi.mock('@/service/ai-run-stream', async importOriginal => {
+  const original = await importOriginal<typeof import('@/service/ai-run-stream')>();
+  return {
+    ...original,
+    createAgentRunWatcher: (options: Parameters<typeof original.createAgentRunWatcher>[0]) =>
+      original.createAgentRunWatcher({
+        ...options,
+        onSnapshot: async (runId, signal) => {
+          testState.snapshots();
+          return options.onSnapshot(runId, signal);
+        },
+        subscribe: (runId, cursor, signal, emit) => {
+          testState.subscriptions.push({ runId, cursor, signal, emit });
+          return new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+        }
+      })
+  };
+});
+
+import { useAiConversationController } from './use-workspace';
+
+afterEach(() => {
+  window.sessionStorage.clear();
+});
+
+describe('shared conversation surface lifecycle', () => {
+  it('stops only after the last surface exits, resumes from the cursor, and switches conversations', async () => {
+    window.sessionStorage.setItem('ainp:ai-assistant:conversation-id', 'conversation-1');
+    const controller = useAiConversationController();
+    const detachSidebar = controller.attachSurface();
+    await controller.initialize();
+    await flushPromises();
+    expect(testState.subscriptions.map(item => [item.runId, item.cursor])).toEqual([['run-1', 0]]);
+
+    const first = testState.subscriptions[0];
+    first.emit({
+      id: 'event-1',
+      run_id: 'run-1',
+      sequence: 1,
+      type: 'run.delta',
+      payload: { delta: '你' },
+      created_at: ''
+    });
+    detachSidebar();
+    await flushPromises();
+    expect(first.signal.aborted).toBe(true);
+    expect(testState.snapshots).not.toHaveBeenCalled();
+
+    const detachReopenedSidebar = controller.attachSurface();
+    await flushPromises();
+    expect(testState.subscriptions.map(item => [item.runId, item.cursor])).toEqual([
+      ['run-1', 0],
+      ['run-1', 1]
+    ]);
+    expect(testState.subscriptions[1].signal.aborted).toBe(false);
+
+    const detachWorkspace = controller.attachSurface();
+    detachReopenedSidebar();
+    expect(testState.subscriptions[1].signal.aborted).toBe(false);
+
+    await controller.selectConversation({ id: 'conversation-2' } as Api.AI.Conversation);
+    await flushPromises();
+    expect(testState.subscriptions[1].signal.aborted).toBe(true);
+    expect(testState.subscriptions[2].runId).toBe('run-2');
+    expect(testState.subscriptions[2].cursor).toBe(0);
+    detachWorkspace();
+    await flushPromises();
+    expect(testState.subscriptions[2].signal.aborted).toBe(true);
+  });
+});

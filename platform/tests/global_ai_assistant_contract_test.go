@@ -8,14 +8,18 @@ import (
 
 func TestGlobalAiAssistantUsesOneControllerAndConversationSurface(t *testing.T) {
 	controller := readFrontendContract(t, "views/ai/workspace/use-workspace.ts")
+	stream := readFrontendContract(t, "service/ai-run-stream.ts")
 	workspace := readFrontendContract(t, "views/ai/workspace/index.vue")
 	panel := readFrontendContract(t, "layouts/modules/global-ai-assistant/index.vue")
 	surface := readFrontendContract(t, "components/ai/ai-conversation-surface.vue")
 
-	for _, expected := range []string{"sharedController ||= createAiConversationController()", "startAIAgentRun(", "subscribeAgentRun(", "capturePageContext()", "function dispose()", "function reset()"} {
+	for _, expected := range []string{"sharedController ||= createAiConversationController()", "startAIAgentRun(", "const runWatcher = createAgentRunWatcher({", "await runWatcher.watch(", "capturePageContext()", "function dispose()", "function reset()"} {
 		if !strings.Contains(controller, expected) {
 			t.Fatalf("shared AI controller missing %q", expected)
 		}
+	}
+	if !strings.Contains(stream, "export function createAgentRunWatcher(") || !strings.Contains(stream, "(options.subscribe || subscribeAgentRun)(") {
+		t.Fatal("shared run watcher must subscribe through subscribeAgentRun")
 	}
 	if !strings.Contains(workspace, `<AiConversationSurface density="workspace"`) || !strings.Contains(panel, `<AiConversationSurface density="sidebar"`) {
 		t.Fatal("Workspace and global sidebar must use the shared conversation surface")

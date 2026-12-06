@@ -18,7 +18,7 @@ import {
   submitAIPageCapture,
   updateAIConversation
 } from '@/service/api';
-import { agentRunEventDelta, subscribeAgentRun } from '@/service/ai-run-stream';
+import { agentRunEventDelta, createAgentRunWatcher, uncommittedRunText } from '@/service/ai-run-stream';
 import { $t } from '@/locales';
 import { capturePageContext } from '@/composables/page-context';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
@@ -99,9 +99,8 @@ function createAiConversationController() {
   const capturingPage = ref(false);
   const messageListEl = ref<HTMLElement | null>(null);
 
-  let abort: AbortController | null = null;
   let eventCursor = 0;
-  let pollTimer: number | null = null;
+  let visibleSurfaces = 0;
   let initialized = false;
   let initializePromise: Promise<void> | null = null;
   const handledCaptureRequestIds = new Set<string>();
@@ -119,33 +118,15 @@ function createAiConversationController() {
     return 'idle';
   });
 
-  /** 当前 run 已落库的 assistant 输出文本（按消息顺序拼接 output_text） */
-  const persistedRunText = computed(() => {
-    const runId = runDetail.value?.run.id;
-    if (!runId) return '';
-    return messages.value
-      .filter(message => message.role === 'assistant' && message.run_id === runId)
-      .map(message =>
-        (message.content || [])
-          .filter(part => part.type === 'output_text')
-          .map(part => part.text || '')
-          .join('')
-      )
-      .join('');
-  });
-
   /**
    * 扣除已落库部分后的流式文本。
    * 模型每轮输出会一边发 run.delta（累积为 streamingText）一边在本轮结束后将同文本落库为 assistant 消息，
    * refreshMessages 拉回后若不清理会造成重复渲染；这里减去已落库前缀，
    * 只保留尚未落库的当前轮输出（工具执行等待期间为空，配合思考动画占位）。
    */
-  const displayStreamingText = computed(() => {
-    const persisted = persistedRunText.value;
-    const raw = streamingText.value;
-    if (persisted && raw.startsWith(persisted)) return raw.slice(persisted.length);
-    return raw;
-  });
+  const displayStreamingText = computed(() =>
+    uncommittedRunText(streamingText.value, messages.value, runDetail.value?.run.id)
+  );
 
   /** 当前正在运行的 run ID（未运行时为空串），供消息列表标记活跃 run 分组 */
   const activeRunId = computed(() => {
@@ -330,9 +311,16 @@ function createAiConversationController() {
     return true;
   }
 
-  async function refreshRun(runId: string, refreshContent = false) {
+  async function refreshRun(runId: string, refreshContent = false, signal?: AbortSignal) {
     const { data } = await fetchAIAgentRun(runId);
-    if (!data) return null;
+    if (
+      !data ||
+      signal?.aborted ||
+      !conversation.value ||
+      data.run.conversation_id !== conversation.value.id ||
+      (runDetail.value && runDetail.value.run.id !== runId)
+    )
+      return null;
     runDetail.value = data;
     applyRunStatus(data.run);
     if (isRunTerminal(data.run.status)) {
@@ -346,26 +334,18 @@ function createAiConversationController() {
     }
     if (refreshContent || isRunTerminal(data.run.status)) {
       const refreshed = await refreshMessages();
-      if (isRunTerminal(data.run.status) && refreshed) streamingText.value = '';
+      if (isRunTerminal(data.run.status) && refreshed && !signal?.aborted && runDetail.value?.run.id === runId)
+        streamingText.value = '';
     }
     return data.run;
   }
 
-  function stopPolling() {
-    if (pollTimer != null) window.clearInterval(pollTimer);
-    pollTimer = null;
-  }
-
-  function startPolling(runId: string) {
-    stopPolling();
-    pollTimer = window.setInterval(() => {
-      void refreshRun(runId);
-      void refreshMessages();
-    }, 2500);
-  }
-
   function handleEvent(runId: string, event: Api.AI.AgentRunEvent) {
     eventCursor = Math.max(eventCursor, event.sequence || 0);
+    if (status.value === 'reconnecting') {
+      status.value = 'running';
+      error.value = '';
+    }
     if (event.type === 'run.delta') {
       streamingText.value += agentRunEventDelta(event);
       void scrollToBottom();
@@ -400,7 +380,6 @@ function createAiConversationController() {
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
       activeCaptureRequestIds.clear();
       capturingPage.value = false;
-      void refreshRun(runId, true);
       return;
     }
     if (event.type.startsWith('step.') || event.type.startsWith('run.')) {
@@ -410,35 +389,50 @@ function createAiConversationController() {
     }
   }
 
-  async function watchRun(runId: string, afterSequence = 0) {
-    abort?.abort();
-    abort = new AbortController();
-    eventCursor = afterSequence;
-    status.value = 'running';
-    startPolling(runId);
-    try {
-      await subscribeAgentRun(runId, eventCursor, abort.signal, event => handleEvent(runId, event));
-    } catch (cause) {
-      if (cause instanceof DOMException && cause.name === 'AbortError') return;
+  const runWatcher = createAgentRunWatcher({
+    onEvent: handleEvent,
+    async onSnapshot(runId, signal) {
+      const run = await refreshRun(runId, true, signal);
+      return Boolean(
+        run && (isRunTerminal(run.status) || run.status === 'waiting_confirmation' || run.status === 'paused')
+      );
+    },
+    onReconnect(cause) {
       status.value = 'reconnecting';
       error.value = getStandaloneErrorMessage(cause, $t('page.aiWorkspace.reconnectFallback'));
-    } finally {
-      stopPolling();
     }
-    const current = await refreshRun(runId, true);
-    if (
-      current &&
-      !isRunTerminal(current.status) &&
-      current.status !== 'waiting_confirmation' &&
-      current.status !== 'paused'
-    ) {
-      window.setTimeout(() => void watchRun(runId, eventCursor), 1000);
+  });
+
+  async function watchRun(runId: string, afterSequence = 0) {
+    eventCursor = afterSequence;
+    status.value = 'running';
+    if (visibleSurfaces === 0) return;
+    await runWatcher.watch(runId, afterSequence);
+  }
+
+  function attachSurface() {
+    const wasHidden = visibleSurfaces === 0;
+    visibleSurfaces += 1;
+    if (wasHidden && initialized) {
+      const run = runDetail.value?.run;
+      if (run && !isRunTerminal(run.status) && run.status !== 'waiting_confirmation' && run.status !== 'paused') {
+        void watchRun(run.id, eventCursor);
+      }
     }
+    let detached = false;
+    return () => {
+      if (detached) return;
+      detached = true;
+      visibleSurfaces -= 1;
+      if (visibleSurfaces === 0) {
+        runWatcher.stop();
+        messageRefreshGate.invalidate();
+      }
+    };
   }
 
   async function selectConversation(item: Api.AI.Conversation) {
-    abort?.abort();
-    stopPolling();
+    runWatcher.stop();
     messageRefreshGate.invalidate();
     conversation.value = item;
     storeConversationId(item.id);
@@ -469,8 +463,7 @@ function createAiConversationController() {
   }
 
   function newConversation() {
-    abort?.abort();
-    stopPolling();
+    runWatcher.stop();
     messageRefreshGate.invalidate();
     activeCaptureRequestIds.clear();
     capturingPage.value = false;
@@ -559,8 +552,7 @@ function createAiConversationController() {
   }
 
   async function stop() {
-    abort?.abort();
-    stopPolling();
+    runWatcher.stop();
     activeCaptureRequestIds.clear();
     capturingPage.value = false;
     const run = runDetail.value?.run;
@@ -568,6 +560,7 @@ function createAiConversationController() {
       const { data } = await cancelAIAgentRun(run.id, run.revision);
       if (data) runDetail.value = data;
     }
+    await refreshMessages();
     status.value = 'cancelled';
     busy.value = false;
     streamingText.value = '';
@@ -669,9 +662,7 @@ function createAiConversationController() {
   }
 
   function dispose() {
-    abort?.abort();
-    abort = null;
-    stopPolling();
+    runWatcher.stop();
     activeCaptureRequestIds.clear();
     capturingPage.value = false;
     messageRefreshGate.invalidate();
@@ -724,6 +715,7 @@ function createAiConversationController() {
     canSend,
     mascotState,
     messageListEl,
+    attachSurface,
     initialize,
     selectConversation,
     newConversation,
