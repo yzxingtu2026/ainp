@@ -4,7 +4,7 @@
 
 Eino `v0.9.23` 的 ChatModel（三种现有协议）已装配到 Agent Run Execute；ADK TurnLoop 顺序调度 ChatModelAgent / Runner，每轮重建工具投影。Session Store 与 CheckPoint Store 契约仍用于持久化边界。ChatModel 仍需经现有模型解析、凭证和能力校验。事件适配必须保持 `run.delta`、`step.*` 和 `run.*` 的既有契约，并在持久化前应用现有脱敏、安全与租户规则。
 
-Eino v0.9.23 的 ADK 提供 `CheckPointStore`，但没有公开的持久化 Session Store 接口，因此会话存储采用本仓库契约，按 tenant、principal 和 conversation 隔离并以 revision 进行并发控制。新 ChatModel 工厂位于 `framework/einoadapter/model`：调用方先以租户 Alias 经 `Factory.Resolve` 解析并校验能力，再创建三协议模型。OpenAI 使用独立 Responses API 薄适配器，Anthropic 和 OpenAI-Compatible 使用 eino-ext 组件。旧 `aimodelruntime` 适配器仍供内部模型任务使用。
+Eino v0.9.23 的 ADK 提供 `CheckPointStore`，但没有公开的持久化 Session Store 接口，因此会话存储采用本仓库契约，按 tenant、principal 和 conversation 隔离并以 revision 进行并发控制。新 ChatModel 工厂位于 `framework/einoadapter/model`：调用方先以租户 Alias 经 `Factory.Resolve` 解析并校验能力，再创建三协议模型。OpenAI 使用独立 Responses API 薄适配器，Anthropic 和 OpenAI-Compatible 使用 eino-ext 组件。旧 `aimodelruntime` 手写 Chat Adapter 已移除，保留的平台请求、响应与流事件类型仍供内部模型任务使用。
 
 新 ChatModel 的结构化输出按已解析 Deployment 的有序 `structured_output_strategies` 与协议适配器支持集取第一个交集；空交集拒绝请求。OpenAI Responses 支持 `openai_json_schema` 与 `response_only_function`；Anthropic 支持 `anthropic_output_config` 与 `response_only_function`；OpenAI-Compatible 支持 `openai_json_schema`、`response_only_function`、`json_mode`、`text_json`。`strict` 不选 `text_json`。内部 response function 只映射为结构化文本，不向工具执行层暴露；Generate 和 Stream 都在完成前按请求 Schema 校验响应。
 
@@ -26,4 +26,4 @@ Eino v0.9.23 的官方 `toolsearch` 中间件在构造时接收完整 `DynamicTo
 
 `conversation.AgentRuntimeService.Execute` 在 Run 授权和 Scope 校验后调用 `einoadapter.RunTurnLoop`。每轮使用 `RunAgentTurn` 构造 ADK Agent/Runner，动态投影当前 Scope 中可见工具；所有工具经 ToolService 执行，assistant Tool Call 先持久化，确认等待和恢复继续使用现有 Run/Step/Message/Invocation 事实。每轮工具返回后重新构造 Agent，使 `tool.search` 新激活的 Schema 生效。
 
-中间件管线在 `middleware.go`：Reduction 降低大体积工具结果占用，Summarization 以可用输入窗口的 85% 触发；TokenCounter 使用上一轮真实 Usage 作为基线，并估算当前消息与工具投影，取两者较大值。摘要失败时重试并回退到 ContextCompactor 已压缩的输入。`MiddlewareExtension` 是后续记忆等中间件的注册点，仅适配层直接引用 Eino 类型。Run 不再按调用次数或累计 Token 停机。
+中间件管线在 `middleware.go`：Reduction 降低大体积工具结果占用，Summarization 以可用输入窗口的 85% 触发；TokenCounter 使用上一轮真实 Usage 作为基线，并估算当前消息与工具投影，取两者较大值。摘要失败时重试并回退到 ContextCompactor 已压缩的输入。MemoryRecall 已在 Summarization 后接入；`MiddlewareExtension` 供其他能力在服务装配时注册，只有适配层实现直接引用 Eino 类型。Run 不再按调用次数或累计 Token 停机。架构、扩展示例、升级与交付步骤分别见 `docs/architecture/eino-runtime.md`、`docs/guides/eino-middleware.md`、`docs/guides/eino-upgrade.md`、`docs/guides/eino-acceptance.md`。
