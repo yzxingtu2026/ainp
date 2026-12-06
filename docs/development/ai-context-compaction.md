@@ -12,6 +12,8 @@ Eino ADK Summarization 中间件在可用输入窗口的 85% 触发；TokenCount
 
 成功摘要的 Callback 将摘要及前后消息数量写入 `ai_context_snapshots` 作审计溯源，固定 conversation revision、Agent Version、模型 Deployment、来源 sequence、策略版本和 Token 估算。Snapshot 不作为下一轮模型输入，也不建立新的 parent compaction 快照链；下一轮仍从 Session Store 读取 canonical 消息。Snapshot 不复制原始消息或即时文档解析正文，租户/用户/授权、工具副作用和确认状态始终从结构化运行时事实读取。
 
+可见性契约：`available-chat-models/list` 返回有效 Chat Deployment 的 `context_window`。前端使用最近完成的 `context_assemble.output_summary.estimated_tokens / context_window` 显示上下文用量。摘要中间件命中原有阈值后、调用摘要模型前写 `run.compaction_started`；成功写 `run.compaction_completed`（含前后消息数与摘要后估算 token），失败写 `run.compaction_failed`。这些事件与 `run.delta` 共用 Run 的持久化 sequence、订阅和回放；客户端以完成/失败事件收起瞬态提示，并在完成时临时显示摘要后的估算值，直到下一次 `context_assemble`。不在事件中写消息或摘要正文。
+
 ## 安全与可观测性
 
 Attachment Reference Manifest 不进入摘要或 Snapshot，每次请求都从 canonical 消息重建。文档派生正文只在 Turn 内存中使用；历史文档按需通过附件工具查看。日志、审计和诊断只输出 Snapshot ID、范围、版本、Token、原因与状态，不输出消息、摘要、工具敏感结果或附件内容。

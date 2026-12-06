@@ -422,7 +422,9 @@ const renderedItems = computed<RenderedItem[]>(() => {
       key: props.activeRunId,
       runId: props.activeRunId,
       segments: [
-        ...(props.reasoningText ? [{ kind: 'reasoning' as const, key: 'streaming-reasoning', text: props.reasoningText }] : []),
+        ...(props.reasoningText
+          ? [{ kind: 'reasoning' as const, key: 'streaming-reasoning', text: props.reasoningText }]
+          : []),
         ...(props.streamingText ? [{ kind: 'text' as const, key: 'streaming', text: props.streamingText }] : [])
       ],
       live: true,
@@ -732,7 +734,7 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
         <AiMascot state="thinking" :size="34" :breathe="false" />
       </span>
       <div class="message__content">
-        <div class="thinking-status" role="status" :aria-label="hint.text">
+        <div class="thinking-status" role="status" aria-live="polite" :aria-label="hint.text">
           <span class="thinking-status__icon" aria-hidden="true">
             <SvgIcon :icon="hint.icon" />
           </span>

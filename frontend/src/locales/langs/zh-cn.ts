@@ -1169,6 +1169,10 @@ const local: App.I18n.Schema = {
   chat: {
     thinking: '思考中',
     thinkingThinking: '正在思考',
+    thinkingCompaction: '正在整理前面的对话…',
+    contextUsage: '上下文使用率 {percent}%',
+    contextUsed: '已用 {used} / {window} token',
+    contextThreshold: '使用率接近 85% 时可能触发对话摘要。',
     reasoningComplete: '已深度思考',
     thinkingContext: '正在整理对话上下文',
     thinkingToolSearch: '正在检索可用工具',

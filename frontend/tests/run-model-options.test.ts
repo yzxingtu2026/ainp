@@ -10,10 +10,11 @@ const models: Api.AI.AvailableChatModel[] = [
   {
     code: 'default',
     display_name: '中文模型',
+    context_window: 128000,
     supports_reasoning: true,
     available_efforts: ['off', 'low', 'medium', 'high']
   },
-  { code: 'simple', display_name: '基础模型', supports_reasoning: false, available_efforts: [] }
+  { code: 'simple', display_name: '基础模型', context_window: 32000, supports_reasoning: false, available_efforts: [] }
 ];
 
 function mountOptions(props: Record<string, unknown> = {}) {

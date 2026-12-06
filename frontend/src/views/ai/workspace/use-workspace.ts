@@ -31,6 +31,7 @@ import { capturePageContext } from '@/composables/page-context';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
 import { runFailurePresentation } from '@/components/ai/run-failure-message';
 import { runTerminalNotice } from '@/components/ai/run-terminal-notice';
+import { latestContextTokens } from '@/components/ai/context-usage';
 import { createLatestRequestGate, loadAllCursorPages } from './modules/message-sync';
 import { isWorkspaceDocument } from './modules/document-attachment';
 import {
@@ -106,6 +107,11 @@ function createAiConversationController() {
   const streamingText = ref('');
   const reasoningText = ref('');
   const reasoningActive = ref(false);
+  const compacting = ref(false);
+  const postCompactionTokens = ref<number | null>(null);
+  const contextUsedTokens = computed(
+    () => postCompactionTokens.value ?? latestContextTokens(runDetail.value?.steps || [])
+  );
   const input = ref('');
   const attachments = ref<Api.Attachment.Item[]>([]);
   const busy = ref(false);
@@ -128,6 +134,7 @@ function createAiConversationController() {
     streamingText.value = '';
     reasoningText.value = '';
     reasoningActive.value = false;
+    compacting.value = false;
   }
 
   let eventCursor = 0;
@@ -178,6 +185,7 @@ function createAiConversationController() {
 
   /** 步骤感知的思考占位提示：根据当前运行中的 step 动态映射图标与文案 */
   const thinkingHint = computed<{ icon: string; text: string; toolName?: string }>(() => {
+    if (compacting.value) return { icon: 'mdi:text-box-compress-outline', text: $t('chat.thinkingCompaction') };
     if (capturingPage.value) {
       return { icon: 'mdi:monitor-screenshot', text: $t('chat.thinkingPageCapture') };
     }
@@ -351,6 +359,7 @@ function createAiConversationController() {
     )
       return null;
     runDetail.value = data;
+    if (isRunTerminal(data.run.status)) compacting.value = false;
     applyRunStatus(data.run);
     if (isRunTerminal(data.run.status)) {
       activeCaptureRequestIds.clear();
@@ -375,6 +384,19 @@ function createAiConversationController() {
       status.value = 'running';
       error.value = '';
     }
+    if (event.type === 'run.compaction_started') {
+      compacting.value = true;
+      return;
+    }
+    if (event.type === 'run.compaction_completed' || event.type === 'run.compaction_failed') {
+      compacting.value = false;
+      if (event.type === 'run.compaction_completed' && typeof event.payload?.after_estimated_tokens === 'number') {
+        postCompactionTokens.value = event.payload.after_estimated_tokens;
+      }
+      void refreshRun(runId);
+      return;
+    }
+    if (event.type === 'step.started' && event.payload?.type === 'context_assemble') postCompactionTokens.value = null;
     if (event.type === 'run.delta') {
       reasoningBuffer.flush();
       reasoningActive.value = false;
@@ -485,6 +507,8 @@ function createAiConversationController() {
     storeConversationId(item.id);
     messages.value = [];
     runDetail.value = null;
+    compacting.value = false;
+    postCompactionTokens.value = null;
     confirmations.value = [];
     clearStreamingText();
     error.value = '';
@@ -519,6 +543,8 @@ function createAiConversationController() {
     messages.value = [];
     confirmations.value = [];
     runDetail.value = null;
+    compacting.value = false;
+    postCompactionTokens.value = null;
     clearStreamingText();
     input.value = '';
     attachments.value = [];
@@ -549,6 +575,8 @@ function createAiConversationController() {
     error.value = '';
     clearStreamingText();
     runDetail.value = null;
+    compacting.value = false;
+    postCompactionTokens.value = null;
     try {
       const current = await ensureConversation(text);
       runOptions.carryTo(current.id, selection);
@@ -740,6 +768,7 @@ function createAiConversationController() {
     messages.value = [];
     confirmations.value = [];
     runDetail.value = null;
+    postCompactionTokens.value = null;
     clearStreamingText();
     input.value = '';
     attachments.value = [];
@@ -763,6 +792,8 @@ function createAiConversationController() {
     displayStreamingText,
     reasoningText,
     reasoningActive,
+    compacting,
+    contextUsedTokens,
     activeRunId,
     failedRunId,
     canRetryFailedRun,

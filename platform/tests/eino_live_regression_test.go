@@ -130,6 +130,7 @@ func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
 			var previousSummaries int
 			for round := 0; round < 3; round++ {
 				compressed := &fixture.SummaryState{}
+				starts, completions, failures := 0, 0, 0
 				for i := 0; i < 8; i++ {
 					filler := fmt.Sprintf("Meeting note %d.%d: ", round, i) + strings.Repeat("The inventory count was reviewed and no action was required. ", 24)
 					messages = append(messages, liveText(aimodelruntime.RoleUser, filler), liveText(aimodelruntime.RoleAssistant, "Acknowledged the inventory note."))
@@ -143,7 +144,22 @@ func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
 				result, err := einoadapter.RunAgentTurn(ctx, m, aimodelruntime.GenerateRequest{
 					ModelAlias: "live-regression", Instructions: "Preserve the project code through summaries. Answer the latest user question concisely.", Messages: messages,
 				}, nil, einoadapter.MiddlewareConfig{ContextWindowTokens: 1200, SummaryRetries: 2, FailoverRetries: 1,
-					Extensions: []einoadapter.MiddlewareExtension{compressed.Extension()}},
+					OnSummaryStart: func(_ context.Context, tokens, messages int) error {
+						if tokens <= 1020 || messages == 0 {
+							t.Fatalf("invalid summary start: %d tokens, %d messages", tokens, messages)
+						}
+						starts++
+						return nil
+					},
+					OnSummary: func(_ context.Context, event einoadapter.SummaryEvent) error {
+						if event.BeforeMessages <= event.AfterMessages || event.AfterTokens <= 0 {
+							t.Fatalf("invalid summary completion: %+v", event)
+						}
+						completions++
+						return nil
+					},
+					OnSummaryFailed: func(context.Context) error { failures++; return nil },
+					Extensions:      []einoadapter.MiddlewareExtension{compressed.Extension()}},
 					einoadapter.TurnCallbacks{AfterModel: func(_ context.Context, response aimodelruntime.GenerateResponse) error {
 						for _, item := range response.Output {
 							if item.Type == aimodelruntime.PartOutputText {
@@ -158,6 +174,9 @@ func TestEinoLiveLongDialogueSurvivesRepeatedSummaries(t *testing.T) {
 				count, summary := m.LatestSummary()
 				if count <= previousSummaries {
 					t.Fatalf("long dialogue turn %d did not produce a new summary", round+1)
+				}
+				if starts == 0 || completions == 0 || failures != 0 {
+					t.Fatalf("summary lifecycle callbacks: starts=%d completions=%d failures=%d", starts, completions, failures)
 				}
 				if !strings.Contains(summary, fact) {
 					t.Fatalf("summary after turn %d lost the project code", round+1)

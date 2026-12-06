@@ -25,6 +25,7 @@ import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
 import { PAGE_CAPTURE_EVENT_REQUESTED, parsePageCaptureRequestEvent } from '../workspace/modules/page-capture';
 import { renderBusinessMainContentFile, uploadCapturedPageImage } from '../workspace/modules/page-capture-render';
 import { useRunModelOptions } from '@/composables/use-run-model-options';
+import { latestContextTokens } from '@/components/ai/context-usage';
 
 export type BuilderPreviewStatus =
   | 'idle'
@@ -92,6 +93,9 @@ export function useBuilderPreview(options: {
   const reasoningActive = ref(false);
   const streaming = ref(false);
   const currentStepType = ref('');
+  const compacting = ref(false);
+  const contextUsedTokens = ref(0);
+  const postCompactionTokens = ref<number | null>(null);
   const messageListEl = ref<HTMLElement | null>(null);
   const scrollFollower = createSmoothScrollFollower();
   const streamBuffer = createSmoothTextBuffer(delta => {
@@ -196,6 +200,7 @@ export function useBuilderPreview(options: {
     reasoningActive.value = false;
     streaming.value = false;
     currentStepType.value = '';
+    compacting.value = false;
   }
 
   function appendStreamDelta(delta: string) {
@@ -220,6 +225,8 @@ export function useBuilderPreview(options: {
       }
       conversation.value = null;
       messages.value = [];
+      contextUsedTokens.value = 0;
+      postCompactionTokens.value = null;
       clearStreaming();
     }
     const { data, error: createError } = await createAIConversation({
@@ -276,6 +283,8 @@ export function useBuilderPreview(options: {
       }
       conversation.value = null;
       messages.value = [];
+      contextUsedTokens.value = 0;
+      postCompactionTokens.value = null;
       clearStreaming();
     }
     previewVersionId.value = data.id;
@@ -287,6 +296,8 @@ export function useBuilderPreview(options: {
     if (signal?.aborted || !data?.run || run.value?.id !== runId || data.run.conversation_id !== conversation.value?.id)
       return null;
     run.value = data.run;
+    contextUsedTokens.value = postCompactionTokens.value ?? latestContextTokens(data.steps || []);
+    if (['completed', 'failed', 'cancelled'].includes(data.run.status)) compacting.value = false;
     if (data.run.status === 'waiting_confirmation' || data.run.status === 'paused') {
       status.value = 'waiting_confirmation';
       await refreshConfirmations();
@@ -328,6 +339,21 @@ export function useBuilderPreview(options: {
     if (typeof event.sequence === 'number') {
       eventCursor = Math.max(eventCursor, event.sequence);
     }
+    if (event.type === 'run.compaction_started') {
+      compacting.value = true;
+      currentStepType.value = $t('chat.thinkingCompaction');
+      return;
+    }
+    if (event.type === 'run.compaction_completed' || event.type === 'run.compaction_failed') {
+      compacting.value = false;
+      currentStepType.value = '';
+      if (event.type === 'run.compaction_completed' && typeof event.payload?.after_estimated_tokens === 'number') {
+        postCompactionTokens.value = event.payload.after_estimated_tokens;
+        contextUsedTokens.value = postCompactionTokens.value;
+      }
+      scheduleSnapshot(runId);
+      return;
+    }
     switch (event.type) {
       case 'run.queued':
       case 'run.started':
@@ -336,6 +362,7 @@ export function useBuilderPreview(options: {
         scheduleSnapshot(runId);
         break;
       case 'step.started': {
+        if (event.payload?.type === 'context_assemble') postCompactionTokens.value = null;
         reasoningBuffer.flush();
         streamBuffer.flush();
         status.value = 'running';
@@ -540,6 +567,8 @@ export function useBuilderPreview(options: {
       }
     }
     conversation.value = null;
+    contextUsedTokens.value = 0;
+    postCompactionTokens.value = null;
     run.value = null;
     messages.value = [];
     confirmations.value = [];
@@ -581,6 +610,8 @@ export function useBuilderPreview(options: {
     reasoningActive,
     streaming,
     currentStepType,
+    compacting,
+    contextUsedTokens,
     messageListEl,
     messageText,
     send,

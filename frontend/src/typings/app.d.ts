@@ -1309,6 +1309,10 @@ declare namespace App {
       chat: {
         thinking: string;
         thinkingThinking: string;
+        thinkingCompaction: string;
+        contextUsage: string;
+        contextUsed: string;
+        contextThreshold: string;
         reasoningComplete: string;
         thinkingContext: string;
         thinkingToolSearch: string;

@@ -68,6 +68,26 @@ describe('shared conversation surface lifecycle', () => {
       payload: { delta: '你' },
       created_at: ''
     });
+    first.emit({
+      id: 'event-2',
+      run_id: 'run-1',
+      sequence: 2,
+      type: 'run.compaction_started',
+      payload: { estimated_tokens: 8500 },
+      created_at: ''
+    });
+    expect(controller.compacting.value).toBe(true);
+    expect(controller.thinkingHint.value.text).toBe('chat.thinkingCompaction');
+    first.emit({
+      id: 'event-3',
+      run_id: 'run-1',
+      sequence: 3,
+      type: 'run.compaction_completed',
+      payload: { after_estimated_tokens: 2400 },
+      created_at: ''
+    });
+    expect(controller.compacting.value).toBe(false);
+    expect(controller.contextUsedTokens.value).toBe(2400);
     detachSidebar();
     await flushPromises();
     expect(first.signal.aborted).toBe(true);
@@ -77,7 +97,7 @@ describe('shared conversation surface lifecycle', () => {
     await flushPromises();
     expect(testState.subscriptions.map(item => [item.runId, item.cursor])).toEqual([
       ['run-1', 0],
-      ['run-1', 1]
+      ['run-1', 3]
     ]);
     expect(testState.subscriptions[1].signal.aborted).toBe(false);
 

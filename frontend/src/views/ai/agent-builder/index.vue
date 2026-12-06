@@ -169,6 +169,8 @@ const {
   reasoningActive: previewReasoningActive,
   streaming: previewStreaming,
   currentStepType: previewStepType,
+  compacting: previewCompacting,
+  contextUsedTokens: previewContextUsedTokens,
   messageListEl: previewMessageListEl,
   messageText: previewMessageText,
   send: sendPreview,
@@ -1206,7 +1208,15 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                 />
               </template>
               <div
-                v-if="previewStreaming || previewStreamingText || previewReasoningText"
+                v-if="previewCompacting"
+                class="mb-8px rounded-8px bg-gray-500/10 px-10px py-8px text-12px text-warning"
+                role="status"
+                aria-live="polite"
+              >
+                {{ $t('chat.thinkingCompaction') }}
+              </div>
+              <div
+                v-if="!previewCompacting && (previewStreaming || previewStreamingText || previewReasoningText)"
                 class="mb-8px rounded-8px bg-gray-500/10 px-10px py-8px"
               >
                 <div class="mb-4px flex items-center gap-6px text-12px text-gray-500">
@@ -1224,7 +1234,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                 <span v-if="previewStreaming" class="preview-caret">▍</span>
               </div>
               <NEmpty
-                v-if="previewTimeline.length === 0 && !previewStreaming && !previewStreamingText"
+                v-if="previewTimeline.length === 0 && !previewCompacting && !previewStreaming && !previewStreamingText"
                 class="py-24px"
                 :description="$t('page.agentBuilder.previewIdleSummary')"
               />
@@ -1237,6 +1247,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                 v-model:reasoning-effort="previewModelOptions.reasoningEffort.value"
                 :available-models="previewModelOptions.models.value"
                 :default-model-alias="draft.model_alias"
+                :context-used-tokens="previewContextUsedTokens"
                 :can-send="previewCanSend"
                 :active="previewActive"
                 :supports-vision="previewSupportsVision"
@@ -1416,7 +1427,15 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
               />
             </template>
             <div
-              v-if="previewStreaming || previewStreamingText || previewReasoningText"
+              v-if="previewCompacting"
+              class="mb-8px rounded-8px bg-gray-500/10 px-10px py-8px text-12px text-warning"
+              role="status"
+              aria-live="polite"
+            >
+              {{ $t('chat.thinkingCompaction') }}
+            </div>
+            <div
+              v-if="!previewCompacting && (previewStreaming || previewStreamingText || previewReasoningText)"
               class="mb-8px rounded-8px bg-gray-500/10 px-10px py-8px"
             >
               <div class="mb-4px text-12px text-gray-500">assistant</div>
@@ -1431,6 +1450,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
               v-model:reasoning-effort="previewModelOptions.reasoningEffort.value"
               :available-models="previewModelOptions.models.value"
               :default-model-alias="draft.model_alias"
+              :context-used-tokens="previewContextUsedTokens"
               class="mt-12px"
               :can-send="previewCanSend"
               :active="previewActive"

@@ -13,6 +13,7 @@ import { useAttachmentThumbStatusPolling } from '@/hooks/business/attachment-thu
 import AttachmentPicker from '@/components/common/attachment-picker.vue';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import RunModelOptions from '@/components/ai/run-model-options.vue';
+import ContextUsageGauge from '@/components/ai/context-usage-gauge.vue';
 import type { ReasoningEffort } from '@/composables/use-run-model-options';
 import { $t } from '@/locales';
 import { normalizeClipboardImage } from './clipboard-image';
@@ -36,6 +37,7 @@ const props = defineProps<{
   density?: 'workspace' | 'sidebar';
   availableModels?: Api.AI.AvailableChatModel[];
   defaultModelAlias?: string;
+  contextUsedTokens?: number;
 }>();
 const text = defineModel<string>({ default: '' });
 const attachments = defineModel<Api.Attachment.Item[]>('attachments', { default: () => [] });
@@ -276,6 +278,13 @@ function selectAttachments(items: Api.Attachment.Item[]) {
         >
           <SvgIcon icon="mdi:plus" class="text-22px" />
         </button>
+        <ContextUsageGauge
+          :used-tokens="contextUsedTokens"
+          :context-window="
+            availableModels?.find(item => item.code === (modelAlias || defaultModelAlias))?.context_window
+          "
+          :compact="density === 'sidebar'"
+        />
         <div class="workspace-composer__toolbar-right">
           <RunModelOptions
             v-model:model-alias="modelAlias"
@@ -562,6 +571,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex: 1;
   min-width: 0;
 }
 

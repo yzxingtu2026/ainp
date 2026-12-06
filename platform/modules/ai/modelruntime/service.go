@@ -506,6 +506,7 @@ type AliasListRequest struct {
 type AvailableChatModel struct {
 	Code              string   `json:"code"`
 	DisplayName       string   `json:"display_name"`
+	ContextWindow     int64    `json:"context_window"`
 	SupportsReasoning bool     `json:"supports_reasoning"`
 	AvailableEfforts  []string `json:"available_efforts"`
 }
@@ -546,7 +547,7 @@ func (s *Service) ListAvailableChatModels(ctx context.Context, _ struct{}) (any,
 		if !aimodel.Satisfies(effective, aimodel.CapabilityRequirements{ModelType: aimodel.ModelTypeChat, Features: []aimodel.Feature{aimodel.FeatureStreaming, aimodel.FeatureToolCalling}}) {
 			continue
 		}
-		model := AvailableChatModel{Code: alias.Code, DisplayName: deployment.DisplayName, SupportsReasoning: containsFeature(effective.Features, aimodel.FeatureReasoning), AvailableEfforts: []string{}}
+		model := AvailableChatModel{Code: alias.Code, DisplayName: deployment.DisplayName, ContextWindow: limits.ContextWindow, SupportsReasoning: containsFeature(effective.Features, aimodel.FeatureReasoning), AvailableEfforts: []string{}}
 		if model.SupportsReasoning {
 			if provider.Protocol != aimodel.ProtocolOpenAI {
 				model.AvailableEfforts = append(model.AvailableEfforts, "off")
