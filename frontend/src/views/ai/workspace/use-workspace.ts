@@ -100,6 +100,7 @@ function createAiConversationController() {
   const messageListEl = ref<HTMLElement | null>(null);
 
   let eventCursor = 0;
+  let visibleSurfaces = 0;
   let initialized = false;
   let initializePromise: Promise<void> | null = null;
   const handledCaptureRequestIds = new Set<string>();
@@ -405,7 +406,29 @@ function createAiConversationController() {
   async function watchRun(runId: string, afterSequence = 0) {
     eventCursor = afterSequence;
     status.value = 'running';
+    if (visibleSurfaces === 0) return;
     await runWatcher.watch(runId, afterSequence);
+  }
+
+  function attachSurface() {
+    const wasHidden = visibleSurfaces === 0;
+    visibleSurfaces += 1;
+    if (wasHidden && initialized) {
+      const run = runDetail.value?.run;
+      if (run && !isRunTerminal(run.status) && run.status !== 'waiting_confirmation' && run.status !== 'paused') {
+        void watchRun(run.id, eventCursor);
+      }
+    }
+    let detached = false;
+    return () => {
+      if (detached) return;
+      detached = true;
+      visibleSurfaces -= 1;
+      if (visibleSurfaces === 0) {
+        runWatcher.stop();
+        messageRefreshGate.invalidate();
+      }
+    };
   }
 
   async function selectConversation(item: Api.AI.Conversation) {
@@ -692,6 +715,7 @@ function createAiConversationController() {
     canSend,
     mascotState,
     messageListEl,
+    attachSurface,
     initialize,
     selectConversation,
     newConversation,
