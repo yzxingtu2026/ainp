@@ -748,11 +748,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if err != nil || len(budgetSearch.Items) != 1 || len(budgetSearch.Tools) != 0 || len(budgetSearch.ActivationFailures) != 1 {
 		t.Fatalf("budget failure must preserve candidate: %#v %v", budgetSearch, err)
 	}
+	budgetSearchText, err := aitool.RenderModelSearchValue(budgetSearch)
+	if err != nil || !strings.Contains(budgetSearchText, "candidates:") || !strings.Contains(budgetSearchText, actionTool.ID) || !strings.Contains(budgetSearchText, "activation_failed: "+actionTool.ID) || strings.Contains(budgetSearchText, "input_schema") || strings.Contains(budgetSearchText, "handle") {
+		t.Fatalf("budget failure model projection lost a safe candidate or failure reason: %s %v", budgetSearchText, err)
+	}
 	if err := guarded.WithContext(ctx).Model(&ai.ToolScope{}).Where("id=?", scopeID).Update("schema_bytes", 0).Error; err != nil {
 		t.Fatal(err)
 	}
 	einoSearchText, err := einoProjection.Search.InvokableRun(ctx, `{"query":"采购订单"}`)
-	if err != nil || !strings.Contains(einoSearchText, actionTool.ID) || !strings.Contains(einoSearchText, "items:") || !strings.Contains(einoSearchText, "tools:") || strings.Contains(einoSearchText, "handle") {
+	if err != nil || !strings.Contains(einoSearchText, "candidates:") || !strings.Contains(einoSearchText, "newly_loaded_tool_ids: "+actionTool.ID) || !strings.Contains(einoSearchText, "next model turn's native tool list") || strings.Contains(einoSearchText, "input_schema") || strings.Contains(einoSearchText, "handle") {
 		t.Fatalf("Eino search did not safely activate result: %s %v", einoSearchText, err)
 	}
 	if _, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "select:missing"}); err == nil {
