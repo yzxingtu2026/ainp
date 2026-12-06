@@ -30,6 +30,35 @@ func NewResponsesModel(baseURL, modelName, apiKey string) *ResponsesPoCModel {
 
 type responsesOptions struct{ ExtraFields map[string]any }
 
+// responsesInputContent projects multimodal user input into Responses content
+// parts; plain text keeps the string form accepted by all providers.
+func responsesInputContent(msg *schema.Message) any {
+	if len(msg.UserInputMultiContent) == 0 {
+		return msg.Content
+	}
+	parts := make([]map[string]any, 0, len(msg.UserInputMultiContent))
+	for _, part := range msg.UserInputMultiContent {
+		switch part.Type {
+		case schema.ChatMessagePartTypeText:
+			parts = append(parts, map[string]any{"type": "input_text", "text": part.Text})
+		case schema.ChatMessagePartTypeImageURL:
+			if part.Image == nil {
+				continue
+			}
+			url := ""
+			if part.Image.URL != nil {
+				url = *part.Image.URL
+			} else if part.Image.Base64Data != nil {
+				url = "data:" + part.Image.MIMEType + ";base64," + *part.Image.Base64Data
+			}
+			if url != "" {
+				parts = append(parts, map[string]any{"type": "input_image", "image_url": url})
+			}
+		}
+	}
+	return parts
+}
+
 // WithResponsesExtraFields carries protocol-specific request fields without
 // exposing provider configuration to callers of the tenant model facade.
 func WithResponsesExtraFields(fields map[string]any) model.Option {
@@ -50,8 +79,8 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 	items := make([]map[string]any, 0, len(in))
 	for _, msg := range in {
 		switch msg.Role {
-		case schema.System, schema.User:
-			items = append(items, map[string]any{"role": string(msg.Role), "content": msg.Content})
+		case schema.System, schema.User, schema.RoleType("developer"):
+			items = append(items, map[string]any{"role": string(msg.Role), "content": responsesInputContent(msg)})
 		case schema.Assistant:
 			if msg.Content != "" {
 				items = append(items, map[string]any{"role": "assistant", "content": msg.Content})
@@ -70,7 +99,7 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 	for _, t := range common.Tools {
 		parameters, err := t.ToJSONSchema()
 		if err != nil {
-			return nil, fmt.Errorf("invalid Responses tool schema")
+			return nil, fmt.Errorf("invalid Responses tool schema for %s: %w", t.Name, err)
 		}
 		functions = append(functions, map[string]any{"type": "function", "name": t.Name, "description": t.Desc, "parameters": parameters})
 	}

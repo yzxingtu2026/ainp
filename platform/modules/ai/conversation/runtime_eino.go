@@ -110,6 +110,13 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 		run.ContextSnapshotID = &snapshot.ID
 		return s.persistCounters(ctx, run)
 	}
+	if s.invocations != nil {
+		releaseImages, err := s.invocations.ResolveRequestImages(ctx, &request)
+		if err != nil {
+			return response, toolWaitNone, err
+		}
+		defer releaseImages()
+	}
 	result, err := einoadapter.RunAgentTurn(ctx, native, request, definitions, middleware,
 		einoadapter.TurnCallbacks{
 			AfterModel: func(ctx context.Context, answer aimodelruntime.GenerateResponse) error {
