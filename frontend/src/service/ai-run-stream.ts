@@ -9,6 +9,51 @@ export function agentRunEventDelta(event: Api.AI.AgentRunEvent): string {
   return '';
 }
 
+/** Canonical assistant messages replace matching streamed text once committed. */
+export function uncommittedRunText(streamed: string, messages: Api.AI.ConversationMessage[], runId?: string) {
+  if (!runId) return streamed;
+  const committed = messages
+    .filter(message => message.role === 'assistant' && message.run_id === runId)
+    .flatMap(message => message.content || [])
+    .filter(part => part.type === 'output_text')
+    .map(part => part.text || '')
+    .join('');
+  return committed && streamed.startsWith(committed) ? streamed.slice(committed.length) : streamed;
+}
+
+/** SSE frames may span network chunks and may contain multiple data lines. */
+export function createRunEventParser(onEvent: (event: Api.AI.AgentRunEvent) => void) {
+  let buffer = '';
+  let data: string[] = [];
+  const dispatch = () => {
+    if (!data.length) return;
+    try {
+      const event = JSON.parse(data.join('\n')) as Api.AI.AgentRunEvent;
+      if (event && typeof event.sequence === 'number' && typeof event.type === 'string') onEvent(event);
+    } catch {
+      // Ignore one malformed frame and keep parsing the stream.
+    }
+    data = [];
+  };
+  return {
+    feed(chunk: string) {
+      buffer += chunk;
+      let newline = buffer.indexOf('\n');
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '');
+        buffer = buffer.slice(newline + 1);
+        if (!line) dispatch();
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+        newline = buffer.indexOf('\n');
+      }
+    },
+    finish() {
+      if (buffer) this.feed('\n');
+      dispatch();
+    }
+  };
+}
+
 export async function subscribeAgentRun(
   runId: string,
   afterSequence: number,
@@ -41,21 +86,82 @@ export async function subscribeAgentRun(
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let buffer = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const frames = buffer.split('\n\n');
-    buffer = frames.pop() || '';
-    for (const frame of frames) {
-      const line = frame.split('\n').find(item => item.startsWith('data: '));
-      if (!line) continue;
-      try {
-        onEvent(JSON.parse(line.slice(6)) as Api.AI.AgentRunEvent);
-      } catch {
-        // A malformed frame must not terminate a recoverable stream.
+  const parser = createRunEventParser(onEvent);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parser.feed(decoder.decode(value, { stream: true }));
+    }
+    parser.feed(decoder.decode());
+    parser.finish();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export function createAgentRunWatcher(options: {
+  onEvent: (runId: string, event: Api.AI.AgentRunEvent) => void;
+  onSnapshot: (runId: string, signal: AbortSignal) => Promise<boolean>; // true when terminal or waiting for a user action
+  onReconnect?: (cause: unknown) => void;
+  subscribe?: typeof subscribeAgentRun;
+}) {
+  let controller: AbortController | null = null;
+  let generation = 0;
+  let cursor = 0;
+  const delay = (ms: number, signal: AbortSignal) =>
+    new Promise<void>(resolve => {
+      if (signal.aborted) return resolve();
+      const timer = window.setTimeout(done, ms);
+      function done() {
+        signal.removeEventListener('abort', done);
+        window.clearTimeout(timer);
+        resolve();
+      }
+      signal.addEventListener('abort', done, { once: true });
+    });
+  return {
+    get cursor() {
+      return cursor;
+    },
+    stop() {
+      generation += 1;
+      controller?.abort();
+      controller = null;
+    },
+    async watch(runId: string, afterSequence = 0) {
+      this.stop();
+      const current = generation;
+      controller = new AbortController();
+      const { signal } = controller;
+      cursor = afterSequence;
+      let failures = 0;
+      while (!signal.aborted) {
+        try {
+          await (options.subscribe || subscribeAgentRun)(runId, cursor, signal, event => {
+            if (signal.aborted || current !== generation || event.run_id !== runId || event.sequence <= cursor) return;
+            cursor = event.sequence;
+            options.onEvent(runId, event);
+          });
+          // An active stream ending without a terminal event needs a reconnect too.
+          failures += 1;
+        } catch (cause) {
+          if (signal.aborted || current !== generation) return;
+          failures += 1;
+          options.onReconnect?.(cause);
+        }
+        if (signal.aborted || current !== generation) return;
+        let settled = false;
+        try {
+          settled = await options.onSnapshot(runId, signal);
+        } catch (cause) {
+          failures += 1;
+          options.onReconnect?.(cause);
+        }
+        if (signal.aborted || current !== generation || settled) return;
+        // Failed streams use a low frequency snapshot fallback while reconnecting.
+        await delay(failures > 1 ? 8000 : 1000, signal);
       }
     }
-  }
+  };
 }

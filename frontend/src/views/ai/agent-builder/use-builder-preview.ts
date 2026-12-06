@@ -12,7 +12,7 @@ import {
   startAIAgentRun,
   submitAIPageCapture
 } from '@/service/api';
-import { agentRunEventDelta, subscribeAgentRun } from '@/service/ai-run-stream';
+import { agentRunEventDelta, createAgentRunWatcher, uncommittedRunText } from '@/service/ai-run-stream';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
 import { PAGE_CAPTURE_EVENT_REQUESTED, parsePageCaptureRequestEvent } from '../workspace/modules/page-capture';
 import { renderBusinessMainContentFile, uploadCapturedPageImage } from '../workspace/modules/page-capture-render';
@@ -78,7 +78,6 @@ export function useBuilderPreview(options: {
   const currentStepType = ref('');
   const messageListEl = ref<HTMLElement | null>(null);
 
-  let abort: AbortController | null = null;
   let eventCursor = 0;
   let snapshotTimer: number | null = null;
   const handledCaptureRequestIds = new Set<string>();
@@ -136,6 +135,8 @@ export function useBuilderPreview(options: {
     return status.value;
   });
 
+  const displayStreamingText = computed(() => uncommittedRunText(streamingText.value, messages.value, run.value?.id));
+
   async function scrollMessagesToBottom() {
     await nextTick();
     const el = messageListEl.value;
@@ -143,9 +144,12 @@ export function useBuilderPreview(options: {
   }
 
   async function refreshMessages() {
-    if (!conversation.value) return;
-    const { data } = await fetchAIMessages(conversation.value.id, 0, 100);
+    const conversationId = conversation.value?.id;
+    if (!conversationId) return;
+    const { data } = await fetchAIMessages(conversationId, 0, 100);
+    if (conversation.value?.id !== conversationId) return;
     messages.value = data?.items || [];
+    if (streamingText.value && !displayStreamingText.value) streaming.value = false;
     await scrollMessagesToBottom();
   }
 
@@ -245,9 +249,10 @@ export function useBuilderPreview(options: {
     return data.id;
   }
 
-  async function applyRunSnapshot(runId: string, opts: { refreshMsgs?: boolean } = {}) {
+  async function applyRunSnapshot(runId: string, opts: { refreshMsgs?: boolean } = {}, signal?: AbortSignal) {
     const { data } = await fetchAIAgentRun(runId);
-    if (!data?.run) return null;
+    if (signal?.aborted || !data?.run || run.value?.id !== runId || data.run.conversation_id !== conversation.value?.id)
+      return null;
     run.value = data.run;
     if (data.run.status === 'waiting_confirmation' || data.run.status === 'paused') {
       status.value = 'waiting_confirmation';
@@ -266,6 +271,7 @@ export function useBuilderPreview(options: {
       data.run.status === 'paused';
     if (opts.refreshMsgs || terminal) {
       await refreshMessages();
+      if (signal?.aborted || run.value?.id !== runId) return null;
       if (terminal && data.run.status !== 'waiting_confirmation' && data.run.status !== 'paused') {
         clearStreaming();
       }
@@ -282,6 +288,7 @@ export function useBuilderPreview(options: {
   }
 
   function handleRunEvent(runId: string, event: Api.AI.AgentRunEvent) {
+    error.value = '';
     if (typeof event.sequence === 'number') {
       eventCursor = Math.max(eventCursor, event.sequence);
     }
@@ -339,47 +346,34 @@ export function useBuilderPreview(options: {
         break;
       case 'run.completed':
         status.value = 'completed';
-        void applyRunSnapshot(runId, { refreshMsgs: true }).then(() => clearStreaming());
         break;
       case 'run.failed':
         status.value = 'failed';
-        void applyRunSnapshot(runId, { refreshMsgs: true }).then(() => clearStreaming());
         break;
       case 'run.cancelled':
         status.value = 'cancelled';
-        void applyRunSnapshot(runId, { refreshMsgs: true }).then(() => clearStreaming());
         break;
       default:
         scheduleSnapshot(runId);
     }
   }
 
-  async function watchRun(runId: string) {
-    abort?.abort();
-    abort = new AbortController();
-    eventCursor = 0;
-    status.value = 'running';
-    clearStreaming();
-    const poll = window.setInterval(() => {
-      void applyRunSnapshot(runId);
-    }, 2500);
-    try {
-      await subscribeAgentRun(runId, eventCursor, abort.signal, event => {
-        handleRunEvent(runId, event);
-      });
-    } catch (cause) {
-      if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
-        throw cause;
-      }
-      return;
-    } finally {
-      window.clearInterval(poll);
-      if (snapshotTimer != null) {
-        window.clearTimeout(snapshotTimer);
-        snapshotTimer = null;
-      }
+  const runWatcher = createAgentRunWatcher({
+    onEvent: handleRunEvent,
+    async onSnapshot(runId, signal) {
+      const current = await applyRunSnapshot(runId, { refreshMsgs: true }, signal);
+      return Boolean(
+        current && ['completed', 'failed', 'cancelled', 'waiting_confirmation', 'paused'].includes(current.status)
+      );
+    },
+    onReconnect(cause) {
+      error.value = getStandaloneErrorMessage(cause, $t('page.agentBuilder.previewFailed'));
     }
-    await applyRunSnapshot(runId, { refreshMsgs: true });
+  });
+
+  async function watchRun(runId: string, afterSequence = eventCursor) {
+    status.value = 'running';
+    await runWatcher.watch(runId, afterSequence);
   }
 
   async function send() {
@@ -421,11 +415,8 @@ export function useBuilderPreview(options: {
       );
       if (runError || !started) throw runError || new Error($t('page.agentBuilder.previewRunFailed'));
       run.value = started;
-      await watchRun(started.id);
-      if (status.value === 'waiting_confirmation') return;
-      if (status.value === 'running') {
-        await watchRun(started.id);
-      }
+      eventCursor = 0;
+      await watchRun(started.id, 0);
     } catch (cause) {
       status.value = 'failed';
       if (!isRequestError(cause)) {
@@ -453,8 +444,9 @@ export function useBuilderPreview(options: {
   }
 
   async function stop() {
-    abort?.abort();
-    abort = null;
+    runWatcher.stop();
+    if (snapshotTimer != null) window.clearTimeout(snapshotTimer);
+    snapshotTimer = null;
     if (
       run.value &&
       (run.value.status === 'queued' || run.value.status === 'running' || run.value.status === 'waiting_confirmation')
@@ -462,14 +454,16 @@ export function useBuilderPreview(options: {
       const { data } = await cancelAIAgentRun(run.value.id, run.value.revision);
       if (data?.run) run.value = data.run;
     }
+    await refreshMessages();
     status.value = 'stopped';
     busy.value = false;
     clearStreaming();
   }
 
   async function clear() {
-    abort?.abort();
-    abort = null;
+    runWatcher.stop();
+    if (snapshotTimer != null) window.clearTimeout(snapshotTimer);
+    snapshotTimer = null;
     if (conversation.value) {
       try {
         await archiveAIConversation(conversation.value.id, conversation.value.revision);
@@ -494,8 +488,9 @@ export function useBuilderPreview(options: {
   }
 
   onBeforeUnmount(() => {
-    abort?.abort();
+    runWatcher.stop();
     if (snapshotTimer != null) window.clearTimeout(snapshotTimer);
+    snapshotTimer = null;
   });
 
   return {
@@ -510,7 +505,7 @@ export function useBuilderPreview(options: {
     busy,
     canSend,
     runSummary,
-    streamingText,
+    streamingText: displayStreamingText,
     streaming,
     currentStepType,
     messageListEl,

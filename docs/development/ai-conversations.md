@@ -14,7 +14,7 @@ Conversation 是租户内、供应商无关的会话事实边界。它固定一�
 
 - Conversation、Message 与 Agent Run 是所有 tenant 已登录用户的自助能力，不要求额外角色 permission；管理 Agent、Slot、模型或知识库不属于本层。
 - `tenant_id`、owner 和当前 actor 只来自 `AuthContext`。Conversation / Run owner 使用 `AuthContext.PrincipalID`；社区等非 Account 主体不写独立 `user_id` 也能建立 private 会话。
-- 已注册 Client Surface 上的已登录主体通过 Host 投影路径使用同一套运行面 Action，例如 `{PathPrefix}ai/conversations/create-for-slot`、`messages/create`、`agent-runs/start|get|events|cancel` 与 `tool-confirmations/list|approve|reject`。第一期官方出口是 `events` cursor 轮询，不要求 SSE/WebSocket。
+- 已注册 Client Surface 上的已登录主体通过 Host 投影路径使用同一套运行面 Action，例如 `{PathPrefix}ai/conversations/create-for-slot`、`messages/create`、`agent-runs/start|get|subscribe|cancel` 与 `tool-confirmations/list|approve|reject`。管理端运行中使用 POST `agent-runs/subscribe` SSE；`events` 游标接口保留给恢复检查等按需读取。
 - `create-for-slot` 只解析当前 Surface/Principal 允许的 Slot；社区主体不得解析 `workspace.default`。
 - 默认 `private`，只有 owner 可见；`tenant` 会话可供同租户授权用户读取。
 - 跨租户、无权 private 会话、消息和 Snapshot 统一按不存在处理。
@@ -46,4 +46,4 @@ Eino Summarization 的 Snapshot 只保存摘要审计信息、消息数量与来
 
 ## 前端边界
 
-`frontend/src/service/api/ai.ts` 和 `store/modules/ai-conversation` 提供最小 Client/Store，包括会话分页、消息游标和当前会话状态。完整会话页面、模型流、工具确认与恢复属于后续 AI Workspace。
+管理端工作台、全局助手和 Builder 预览共用 `frontend/src/service/ai-run-stream.ts` 的 POST + Bearer SSE 解析及 Run watcher。订阅用 `after_sequence` 续传，按 Run ID 与 sequence 去重；执行期间由事件触发状态及 canonical 消息刷新，不定时轮询。连接中断时按游标重连，并以低频 Run/消息快照兜底。终态或等待人工操作时停止订阅，组件卸载及会话切换时取消请求。`run.delta` 只用于当前气泡的临时展示；`step.completed` 和 Run 终态后重新读取 `messages/list`，以已提交消息为准，不能把 delta 当作 canonical Message。
