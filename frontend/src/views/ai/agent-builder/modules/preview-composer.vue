@@ -102,13 +102,6 @@ function removeImage(id: string) {
 
 <template>
   <div>
-    <RunModelOptions
-      v-model:model-alias="modelAlias"
-      v-model:reasoning-effort="reasoningEffort"
-      :models="availableModels || []"
-      :default-alias="defaultModelAlias || ''"
-      :disabled="disabled || active"
-    />
     <div class="preview-composer flex items-end gap-10px">
       <button
         type="button"
@@ -173,19 +166,27 @@ function removeImage(id: string) {
             >
               <SvgIcon icon="mdi:plus" class="text-16px" />
             </button>
-            <span class="preview-composer__divider" />
-            <button
-              type="button"
-              class="preview-composer__primary"
-              :class="{ 'preview-composer__primary--stop': showStop }"
-              :disabled="showStop ? false : !canSend || disabled"
-              :title="showStop ? $t('page.agentBuilder.stopPreview') : $t('page.agentBuilder.runPreview')"
-              :aria-label="showStop ? $t('page.agentBuilder.stopPreview') : $t('page.agentBuilder.runPreview')"
-              @click="onPrimaryAction"
-            >
-              <SvgIcon v-if="showStop" icon="mdi:stop" class="text-18px" />
-              <SvgIcon v-else icon="mdi:send" class="text-18px" />
-            </button>
+            <div class="preview-composer__actions-right">
+              <RunModelOptions
+                v-model:model-alias="modelAlias"
+                v-model:reasoning-effort="reasoningEffort"
+                :models="availableModels || []"
+                :default-alias="defaultModelAlias || ''"
+                :disabled="disabled || active"
+              />
+              <button
+                type="button"
+                class="preview-composer__primary"
+                :class="{ 'preview-composer__primary--stop': showStop }"
+                :disabled="showStop ? false : !canSend || disabled"
+                :title="showStop ? $t('page.agentBuilder.stopPreview') : $t('page.agentBuilder.runPreview')"
+                :aria-label="showStop ? $t('page.agentBuilder.stopPreview') : $t('page.agentBuilder.runPreview')"
+                @click="onPrimaryAction"
+              >
+                <SvgIcon v-if="showStop" icon="mdi:stop" class="text-18px" />
+                <SvgIcon v-else icon="mdi:send" class="text-18px" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -208,10 +209,10 @@ function removeImage(id: string) {
   width: 36px;
   height: 36px;
   flex-shrink: 0;
-  border: 1px solid rgb(0 0 0 / 12%);
+  border: 1px solid rgb(var(--primary-color) / 18%);
   border-radius: 9999px;
   background: transparent;
-  color: rgb(0 0 0 / 45%);
+  color: inherit;
   cursor: pointer;
   transition:
     color 0.15s ease,
@@ -227,15 +228,16 @@ function removeImage(id: string) {
 
 .preview-composer__capsule {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   gap: 6px;
   min-width: 0;
   flex: 1;
-  height: 42px;
-  padding: 0 8px 0 16px;
+  min-height: 84px;
+  padding: 8px;
   border: 1px solid rgb(var(--primary-color));
   border-radius: 9999px;
-  background: #fff;
+  background: rgb(var(--container-bg-color));
 }
 
 .preview-composer__capsule--disabled {
@@ -245,7 +247,8 @@ function removeImage(id: string) {
 .preview-composer__input {
   min-width: 0;
   flex: 1;
-  height: 100%;
+  width: 100%;
+  min-height: 28px;
   border: none;
   outline: none;
   background: transparent;
@@ -255,14 +258,23 @@ function removeImage(id: string) {
 }
 
 .preview-composer__input::placeholder {
-  color: rgb(0 0 0 / 35%);
+  color: rgba(127, 127, 127, 0.95);
 }
 
 .preview-composer__actions {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.preview-composer__actions-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
 }
 
 .preview-composer__plus {
@@ -271,10 +283,10 @@ function removeImage(id: string) {
   justify-content: center;
   width: 26px;
   height: 26px;
-  border: 1px solid rgb(0 0 0 / 12%);
+  border: 1px solid rgb(var(--primary-color) / 18%);
   border-radius: 9999px;
   background: transparent;
-  color: rgb(0 0 0 / 40%);
+  color: inherit;
   cursor: pointer;
 }
 
@@ -311,12 +323,6 @@ function removeImage(id: string) {
 
 .preview-composer__warning {
   color: #d97706;
-}
-
-.preview-composer__divider {
-  width: 1px;
-  height: 18px;
-  background: rgb(0 0 0 / 12%);
 }
 
 .preview-composer__primary {

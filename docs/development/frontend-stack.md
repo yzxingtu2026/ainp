@@ -27,6 +27,10 @@ Soybean Admin（壳）
 └── 业务菜单 ← 平台 Metadata / 后端动态路由（icon 为 Iconify 字符串）
 ```
 
+## 助手输入区运行选项
+
+工作台、全局助手和 Builder 预览共用 `components/ai/run-model-options.vue`。输入胶囊底部工具栏右侧显示模型名及当前推理强度；模型列表优先使用 `display_name`，强度弹层按当前模型 `available_efforts` 提供离散档位与默认档。不支持调整强度时展示 `reasoningUnavailable` 提示。控件只更新 `modelAlias` 和 `reasoningEffort`，会话记忆和请求投影继续由 `useRunModelOptions` 负责；运行中由调用方传入 `disabled`。
+
 ## Markdown 富文本编辑器
 
 - 公共组件：`components/common/markdown-editor.vue`，基于 Milkdown Crepe，`v-model` 始终为纯 Markdown 字符串。
