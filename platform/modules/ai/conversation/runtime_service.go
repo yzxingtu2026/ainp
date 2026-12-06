@@ -329,7 +329,35 @@ func (s *AgentRuntimeService) Get(ctx context.Context, r AgentRunIDRequest) (any
 	if err = s.db.WithContext(ctx).Where("run_id=?", run.ID).Order("step_index ASC").Find(&steps).Error; err != nil {
 		return nil, err
 	}
-	return map[string]any{"run": run, "steps": steps, "page_context": safePageContextProjection(run.PageContextJSON)}, nil
+	contextTokens := 0
+	assemblyIndex := 0
+	stepIndexes := make(map[string]int, len(steps))
+	for _, step := range steps {
+		stepIndexes[step.ID] = step.StepIndex
+		if step.Type == "context_assemble" && step.Status == "completed" {
+			var summary struct {
+				EstimatedTokens int `json:"estimated_tokens"`
+			}
+			if json.Unmarshal(step.OutputSummary, &summary) == nil && summary.EstimatedTokens >= 0 {
+				contextTokens = summary.EstimatedTokens
+				assemblyIndex = step.StepIndex
+			}
+		}
+	}
+	var compaction AgentRunEvent
+	err = s.db.WithContext(ctx).Where("run_id=? AND type=?", run.ID, "run.compaction_completed").Order("sequence DESC").First(&compaction).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if err == nil && compaction.StepID != nil && stepIndexes[*compaction.StepID] > assemblyIndex {
+		var payload struct {
+			AfterEstimatedTokens *int `json:"after_estimated_tokens"`
+		}
+		if json.Unmarshal(compaction.Payload, &payload) == nil && payload.AfterEstimatedTokens != nil && *payload.AfterEstimatedTokens >= 0 {
+			contextTokens = *payload.AfterEstimatedTokens
+		}
+	}
+	return map[string]any{"run": run, "steps": steps, "context_used_tokens": contextTokens, "page_context": safePageContextProjection(run.PageContextJSON)}, nil
 }
 
 func safePageContextProjection(raw json.RawMessage) any {

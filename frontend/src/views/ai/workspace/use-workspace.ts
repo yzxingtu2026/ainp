@@ -110,7 +110,7 @@ function createAiConversationController() {
   const compacting = ref(false);
   const postCompactionTokens = ref<number | null>(null);
   const contextUsedTokens = computed(
-    () => postCompactionTokens.value ?? latestContextTokens(runDetail.value?.steps || [])
+    () => postCompactionTokens.value ?? runDetail.value?.context_used_tokens ?? latestContextTokens(runDetail.value?.steps || [])
   );
   const input = ref('');
   const attachments = ref<Api.Attachment.Item[]>([]);
@@ -359,6 +359,7 @@ function createAiConversationController() {
     )
       return null;
     runDetail.value = data;
+    if (data.context_used_tokens === postCompactionTokens.value) postCompactionTokens.value = null;
     if (isRunTerminal(data.run.status)) compacting.value = false;
     applyRunStatus(data.run);
     if (isRunTerminal(data.run.status)) {

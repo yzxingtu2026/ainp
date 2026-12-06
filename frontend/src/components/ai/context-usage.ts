@@ -1,4 +1,4 @@
-/** The latest completed assembly is the same estimate shown in the Run detail. */
+/** Fallback for Run details from servers without context_used_tokens. */
 export function latestContextTokens(steps: Api.AI.AgentStep[]): number {
   for (let index = steps.length - 1; index >= 0; index -= 1) {
     const step = steps[index];

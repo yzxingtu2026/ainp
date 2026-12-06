@@ -12,7 +12,7 @@ Eino ADK Summarization 中间件在可用输入窗口的 85% 触发；TokenCount
 
 成功摘要的 Callback 将摘要及前后消息数量写入 `ai_context_snapshots` 作审计溯源，固定 conversation revision、Agent Version、模型 Deployment、来源 sequence、策略版本和 Token 估算。Snapshot 不作为下一轮模型输入，也不建立新的 parent compaction 快照链；下一轮仍从 Session Store 读取 canonical 消息。Snapshot 不复制原始消息或即时文档解析正文，租户/用户/授权、工具副作用和确认状态始终从结构化运行时事实读取。
 
-可见性契约：`available-chat-models/list` 返回有效 Chat Deployment 的 `context_window`。前端使用最近完成的 `context_assemble.output_summary.estimated_tokens / context_window` 显示上下文用量。摘要中间件命中原有阈值后、调用摘要模型前写 `run.compaction_started`；成功写 `run.compaction_completed`（含前后消息数与摘要后估算 token），失败写 `run.compaction_failed`。这些事件与 `run.delta` 共用 Run 的持久化 sequence、订阅和回放；客户端以完成/失败事件收起瞬态提示，并在完成时临时显示摘要后的估算值，直到下一次 `context_assemble`。不在事件中写消息或摘要正文。
+可见性契约：`available-chat-models/list` 返回有效 Chat Deployment 的 `context_window`。前端使用 Run 详情的 `context_used_tokens / context_window` 显示上下文用量；该字段取最近完成的 `context_assemble.output_summary.estimated_tokens`，若之后发生成功摘要则取最后一条 `run.compaction_completed.after_estimated_tokens`，直到下一次装配。摘要后估算只计 Eino 投影中的会话内容部分，沿用装配的内容 JSON 字节估算口径，不计 Eino 消息元数据和独立的 system 指令。摘要中间件命中原有阈值后、调用摘要模型前写 `run.compaction_started`；成功写 `run.compaction_completed`（含前后消息数与摘要后估算 token），失败写 `run.compaction_failed`。这些事件与 `run.delta` 共用 Run 的持久化 sequence、订阅和回放；客户端以完成/失败事件收起瞬态提示，并在完成时先显示事件估算值，随后从 Run 详情回读，刷新或重新进入会话也使用同一值。不在事件中写消息或摘要正文。
 
 ## 安全与可观测性
 

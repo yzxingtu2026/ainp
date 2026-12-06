@@ -296,7 +296,8 @@ export function useBuilderPreview(options: {
     if (signal?.aborted || !data?.run || run.value?.id !== runId || data.run.conversation_id !== conversation.value?.id)
       return null;
     run.value = data.run;
-    contextUsedTokens.value = postCompactionTokens.value ?? latestContextTokens(data.steps || []);
+    if (data.context_used_tokens === postCompactionTokens.value) postCompactionTokens.value = null;
+    contextUsedTokens.value = postCompactionTokens.value ?? data.context_used_tokens ?? latestContextTokens(data.steps || []);
     if (['completed', 'failed', 'cancelled'].includes(data.run.status)) compacting.value = false;
     if (data.run.status === 'waiting_confirmation' || data.run.status === 'paused') {
       status.value = 'waiting_confirmation';

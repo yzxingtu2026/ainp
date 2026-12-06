@@ -257,6 +257,7 @@ declare namespace Api.AI {
   interface AgentRunDetail {
     run: AgentRun;
     steps: AgentStep[];
+    context_used_tokens?: number;
   }
   interface AgentRunEvent {
     id: string;

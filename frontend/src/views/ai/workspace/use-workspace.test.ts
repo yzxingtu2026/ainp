@@ -8,7 +8,7 @@ const testState = vi.hoisted(() => {
     signal: AbortSignal;
     emit: (event: Api.AI.AgentRunEvent) => void;
   }> = [];
-  return { subscriptions, snapshots: vi.fn() };
+  return { subscriptions, snapshots: vi.fn(), runDetails: {} as Record<string, Api.AI.AgentRunDetail> };
 });
 
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
@@ -22,7 +22,7 @@ vi.mock('@/service/api', () => ({
     data: { items: [{ id: `run-${conversation_id.at(-1)}`, status: 'running' }] }
   }),
   fetchAIAgentRun: async (runId: string) => ({
-    data: { run: { id: runId, conversation_id: `conversation-${runId.at(-1)}`, status: 'running' }, steps: [] }
+    data: testState.runDetails[runId] || { run: { id: runId, conversation_id: `conversation-${runId.at(-1)}`, status: 'running' }, steps: [] }
   })
 }));
 vi.mock('@/service/ai-run-stream', async importOriginal => {
@@ -47,6 +47,10 @@ vi.mock('@/service/ai-run-stream', async importOriginal => {
 import { useAiConversationController } from './use-workspace';
 
 afterEach(() => {
+  useAiConversationController().reset();
+  testState.subscriptions.length = 0;
+  testState.runDetails = {};
+  vi.clearAllMocks();
   window.sessionStorage.clear();
 });
 
@@ -113,5 +117,25 @@ describe('shared conversation surface lifecycle', () => {
     detachWorkspace();
     await flushPromises();
     expect(testState.subscriptions[2].signal.aborted).toBe(true);
+  });
+});
+
+describe('compaction usage recovery', () => {
+  it('restores the persisted post-summary usage after reopening the conversation', async () => {
+    const controller = useAiConversationController();
+    testState.runDetails['run-1'] = {
+      run: { id: 'run-1', conversation_id: 'conversation-1', status: 'completed' } as Api.AI.AgentRun,
+      steps: [{
+        id: 'step-1', run_id: 'run-1', step_index: 1, type: 'context_assemble', status: 'completed',
+        input_summary: {}, output_summary: { estimated_tokens: 1020 }, created_at: ''
+      }],
+      context_used_tokens: 288
+    };
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    expect(controller.contextUsedTokens.value).toBe(288);
+    controller.newConversation();
+    expect(controller.contextUsedTokens.value).toBe(0);
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    expect(controller.contextUsedTokens.value).toBe(288);
   });
 });
