@@ -47,3 +47,5 @@ Eino Summarization 的 Snapshot 只保存摘要审计信息、消息数量与来
 ## 前端边界
 
 管理端工作台、全局助手和 Builder 预览共用 `frontend/src/service/ai-run-stream.ts` 的 POST + Bearer SSE 解析及 Run watcher。订阅用 `after_sequence` 续传，按 Run ID 与 sequence 去重；执行期间由事件触发状态及 canonical 消息刷新，不定时轮询。连接中断时按游标重连，并以低频 Run/消息快照兜底。终态或等待人工操作时停止订阅，组件卸载及会话切换时取消请求。`run.delta` 只用于当前气泡的临时展示；`step.completed` 和 Run 终态后重新读取 `messages/list`，以已提交消息为准，不能把 delta 当作 canonical Message。
+
+流式显示统一经 `createSmoothTextBuffer` 入队，按动画帧自适应出队；sequence 去重仍由 watcher 完成。触发消息刷新或进入终态时先同步 flush，切换会话或取消时 clear，避免旧帧污染新 Run。工作台与 Builder 预览使用 `createSmoothScrollFollower` 跟随新增内容；距离底部超过 120px 或用户主动上滚时停止跟随。Markdown 渲染器复用 Marked 实例，流式文本按帧合并解析并继续经过 DOMPurify；代码块、表格、列表、引用等边界可能回溯影响前文，因此保持全量解析以确保与最终 canonical 渲染一致。

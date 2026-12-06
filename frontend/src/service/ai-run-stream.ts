@@ -21,6 +21,65 @@ export function uncommittedRunText(streamed: string, messages: Api.AI.Conversati
   return committed && streamed.startsWith(committed) ? streamed.slice(committed.length) : streamed;
 }
 
+/** Smooth bursty SSE text without changing the canonical text or event cursor. */
+export function createSmoothTextBuffer(onText: (text: string) => void) {
+  let pending: string[] = [];
+  let offset = 0;
+  let frame: number | null = null;
+  let lastTime: number | null = null;
+  let characterBudget = 0;
+
+  const remaining = () => pending.length - offset;
+  const cancelFrame = () => {
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    lastTime = null;
+    characterBudget = 0;
+  };
+  const tick = (time: number) => {
+    frame = null;
+    // A small queue types slowly; a large replay catches up without a long tail.
+    const speed = Math.min(800, 45 + remaining() * 1.5);
+    characterBudget += (Math.min(64, time - (lastTime ?? time - 16)) * speed) / 1000;
+    lastTime = time;
+    const count = Math.min(remaining(), Math.floor(characterBudget));
+    if (count > 0) {
+      onText(pending.slice(offset, offset + count).join(''));
+      offset += count;
+      characterBudget -= count;
+    }
+    if (remaining() > 0) frame = requestAnimationFrame(tick);
+    else {
+      pending = [];
+      offset = 0;
+      lastTime = null;
+      characterBudget = 0;
+    }
+  };
+
+  return {
+    enqueue(delta: string) {
+      if (!delta) return;
+      for (const character of delta) pending.push(character);
+      if (frame === null) frame = requestAnimationFrame(tick);
+    },
+    flush() {
+      cancelFrame();
+      if (remaining() > 0) onText(pending.slice(offset).join(''));
+      pending = [];
+      offset = 0;
+    },
+    clear() {
+      cancelFrame();
+      pending = [];
+      offset = 0;
+    },
+    get pendingLength() {
+      return remaining();
+    }
+  };
+}
+
 /** SSE frames may span network chunks and may contain multiple data lines. */
 export function createRunEventParser(onEvent: (event: Api.AI.AgentRunEvent) => void) {
   let buffer = '';

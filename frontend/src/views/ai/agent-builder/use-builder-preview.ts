@@ -12,7 +12,13 @@ import {
   startAIAgentRun,
   submitAIPageCapture
 } from '@/service/api';
-import { agentRunEventDelta, createAgentRunWatcher, uncommittedRunText } from '@/service/ai-run-stream';
+import {
+  agentRunEventDelta,
+  createAgentRunWatcher,
+  createSmoothTextBuffer,
+  uncommittedRunText
+} from '@/service/ai-run-stream';
+import { createSmoothScrollFollower } from '@/service/ai-scroll';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
 import { PAGE_CAPTURE_EVENT_REQUESTED, parsePageCaptureRequestEvent } from '../workspace/modules/page-capture';
 import { renderBusinessMainContentFile, uploadCapturedPageImage } from '../workspace/modules/page-capture-render';
@@ -77,6 +83,11 @@ export function useBuilderPreview(options: {
   const streaming = ref(false);
   const currentStepType = ref('');
   const messageListEl = ref<HTMLElement | null>(null);
+  const scrollFollower = createSmoothScrollFollower();
+  const streamBuffer = createSmoothTextBuffer(delta => {
+    streamingText.value += delta;
+    void scrollMessagesToBottom();
+  });
 
   let eventCursor = 0;
   let snapshotTimer: number | null = null;
@@ -138,12 +149,13 @@ export function useBuilderPreview(options: {
   const displayStreamingText = computed(() => uncommittedRunText(streamingText.value, messages.value, run.value?.id));
 
   async function scrollMessagesToBottom() {
+    const follow = scrollFollower.shouldFollow(messageListEl.value);
     await nextTick();
-    const el = messageListEl.value;
-    if (el) el.scrollTop = el.scrollHeight;
+    scrollFollower.scroll(messageListEl.value, follow);
   }
 
   async function refreshMessages() {
+    streamBuffer.flush();
     const conversationId = conversation.value?.id;
     if (!conversationId) return;
     const { data } = await fetchAIMessages(conversationId, 0, 100);
@@ -159,6 +171,7 @@ export function useBuilderPreview(options: {
   }
 
   function clearStreaming() {
+    streamBuffer.clear();
     streamingText.value = '';
     streaming.value = false;
     currentStepType.value = '';
@@ -167,8 +180,7 @@ export function useBuilderPreview(options: {
   function appendStreamDelta(delta: string) {
     if (!delta) return;
     streaming.value = true;
-    streamingText.value += delta;
-    void scrollMessagesToBottom();
+    streamBuffer.enqueue(delta);
   }
 
   async function ensureConversation(versionId: string) {
@@ -300,6 +312,7 @@ export function useBuilderPreview(options: {
         scheduleSnapshot(runId);
         break;
       case 'step.started': {
+        streamBuffer.flush();
         status.value = 'running';
         const stepType = typeof event.payload?.type === 'string' ? event.payload.type : '';
         currentStepType.value = stepType;
@@ -307,22 +320,28 @@ export function useBuilderPreview(options: {
           streaming.value = true;
         } else {
           streaming.value = false;
+          streamBuffer.clear();
           streamingText.value = '';
+          void refreshMessages();
         }
         scheduleSnapshot(runId, stepType !== 'model' && stepType !== 'finalize');
         break;
       }
       case 'step.completed': {
+        streamBuffer.flush();
         const stepType = typeof event.payload?.type === 'string' ? String(event.payload.type) : currentStepType.value;
         currentStepType.value = stepType;
         // 模型正文仍由 run.delta 展示；工具步骤完成后立即刷新配对响应。
+        if (stepType !== 'model' && stepType !== 'finalize') void refreshMessages();
         scheduleSnapshot(runId, stepType !== 'model' && stepType !== 'finalize');
         break;
       }
       case 'step.failed':
       case 'step.waiting':
+        streamBuffer.flush();
         currentStepType.value =
           typeof event.payload?.type === 'string' ? String(event.payload.type) : currentStepType.value;
+        void refreshMessages();
         scheduleSnapshot(runId, true);
         break;
       case 'run.delta':
@@ -335,6 +354,7 @@ export function useBuilderPreview(options: {
       }
       case 'run.waiting_confirmation':
       case 'run.paused':
+        streamBuffer.flush();
         if (event.type === 'run.paused' && event.payload?.reason === 'waiting_page_capture') {
           const requestId =
             typeof event.payload?.capture_request_id === 'string' ? event.payload.capture_request_id : '';
@@ -345,13 +365,19 @@ export function useBuilderPreview(options: {
         void applyRunSnapshot(runId, { refreshMsgs: true });
         break;
       case 'run.completed':
+        streamBuffer.flush();
         status.value = 'completed';
+        void applyRunSnapshot(runId, { refreshMsgs: true });
         break;
       case 'run.failed':
+        streamBuffer.flush();
         status.value = 'failed';
+        void applyRunSnapshot(runId, { refreshMsgs: true });
         break;
       case 'run.cancelled':
+        streamBuffer.flush();
         status.value = 'cancelled';
+        void applyRunSnapshot(runId, { refreshMsgs: true });
         break;
       default:
         scheduleSnapshot(runId);
@@ -445,6 +471,7 @@ export function useBuilderPreview(options: {
 
   async function stop() {
     runWatcher.stop();
+    scrollFollower.stop();
     if (snapshotTimer != null) window.clearTimeout(snapshotTimer);
     snapshotTimer = null;
     if (
@@ -462,6 +489,7 @@ export function useBuilderPreview(options: {
 
   async function clear() {
     runWatcher.stop();
+    scrollFollower.stop();
     if (snapshotTimer != null) window.clearTimeout(snapshotTimer);
     snapshotTimer = null;
     if (conversation.value) {
@@ -489,6 +517,8 @@ export function useBuilderPreview(options: {
 
   onBeforeUnmount(() => {
     runWatcher.stop();
+    streamBuffer.clear();
+    scrollFollower.stop();
     if (snapshotTimer != null) window.clearTimeout(snapshotTimer);
     snapshotTimer = null;
   });

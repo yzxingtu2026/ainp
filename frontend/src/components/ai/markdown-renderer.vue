@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import DOMPurify from 'dompurify';
 import { Marked, Renderer, type Tokens } from 'marked';
 import { $t } from '@/locales';
@@ -40,47 +40,66 @@ onBeforeUnmount(() => {
   copyTimers.clear();
 });
 
-const html = computed(() => {
-  const copyText = escapeHtml($t('chat.copy'));
-  const copyAria = escapeHtml($t('chat.copyCode'));
-  const fallbackLang = escapeHtml($t('chat.codeLanguage'));
-  const baseRenderer = new Renderer();
-  const markdown = new Marked({
-    gfm: true,
-    breaks: true,
-    renderer: {
-      code({ text, lang }: Tokens.Code) {
-        const safeLang = normalizeCodeLang(lang);
-        const langLabel = safeLang ? escapeHtml(safeLang) : fallbackLang;
-        const langClass = safeLang ? ` class="language-${escapeHtml(safeLang)}"` : '';
-        const escapedCode = escapeHtml(text);
-        return (
-          `<div class="md-code-block">` +
-          `<div class="md-code-block__header">` +
-          `<span class="md-code-block__meta">` +
-          `<span class="md-code-block__dots" aria-hidden="true"><i></i><i></i><i></i></span>` +
-          `<span class="md-code-block__lang">${langLabel}</span>` +
-          `</span>` +
-          `<button type="button" class="md-code-block__copy" data-md-copy="true" aria-label="${copyAria}">` +
-          `<span class="md-code-block__copy-label">${copyText}</span>` +
-          `</button>` +
-          `</div>` +
-          `<pre class="md-code-block__pre"><code${langClass}>${escapedCode}</code></pre>` +
-          `</div>\n`
-        );
-      },
-      table(token: Tokens.Table) {
-        return `<div class="md-table-wrap">${baseRenderer.table.call(this, token)}</div>\n`;
-      }
+const baseRenderer = new Renderer();
+const markdown = new Marked({
+  gfm: true,
+  breaks: true,
+  renderer: {
+    code({ text, lang }: Tokens.Code) {
+      const copyText = escapeHtml($t('chat.copy'));
+      const copyAria = escapeHtml($t('chat.copyCode'));
+      const fallbackLang = escapeHtml($t('chat.codeLanguage'));
+      const safeLang = normalizeCodeLang(lang);
+      const langLabel = safeLang ? escapeHtml(safeLang) : fallbackLang;
+      const langClass = safeLang ? ` class="language-${escapeHtml(safeLang)}"` : '';
+      const escapedCode = escapeHtml(text);
+      return (
+        `<div class="md-code-block">` +
+        `<div class="md-code-block__header">` +
+        `<span class="md-code-block__meta">` +
+        `<span class="md-code-block__dots" aria-hidden="true"><i></i><i></i><i></i></span>` +
+        `<span class="md-code-block__lang">${langLabel}</span>` +
+        `</span>` +
+        `<button type="button" class="md-code-block__copy" data-md-copy="true" aria-label="${copyAria}">` +
+        `<span class="md-code-block__copy-label">${copyText}</span>` +
+        `</button>` +
+        `</div>` +
+        `<pre class="md-code-block__pre"><code${langClass}>${escapedCode}</code></pre>` +
+        `</div>\n`
+      );
+    },
+    table(token: Tokens.Table) {
+      return `<div class="md-table-wrap">${baseRenderer.table.call(this, token)}</div>\n`;
     }
-  });
+  }
+});
 
-  const rendered = markdown.parse(props.content, { async: false }) as string;
+function renderMarkdown(content: string) {
+  const rendered = markdown.parse(content, { async: false }) as string;
 
   return DOMPurify.sanitize(rendered, {
     FORBID_TAGS: ['form', 'iframe', 'img', 'style'],
     FORBID_ATTR: ['style']
   });
+}
+
+const html = ref(renderMarkdown(props.content));
+let renderFrame: number | null = null;
+watch([() => props.content, () => props.streaming], ([content, streaming]) => {
+  if (renderFrame !== null) cancelAnimationFrame(renderFrame);
+  renderFrame = null;
+  if (!streaming) {
+    html.value = renderMarkdown(content);
+    return;
+  }
+  renderFrame = requestAnimationFrame(() => {
+    renderFrame = null;
+    html.value = renderMarkdown(props.content);
+  });
+});
+
+onBeforeUnmount(() => {
+  if (renderFrame !== null) cancelAnimationFrame(renderFrame);
 });
 
 async function onContainerClick(event: MouseEvent) {

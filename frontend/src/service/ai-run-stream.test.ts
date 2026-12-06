@@ -1,13 +1,103 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { agentRunEventDelta, createAgentRunWatcher, createRunEventParser, uncommittedRunText } from './ai-run-stream';
+import {
+  agentRunEventDelta,
+  createAgentRunWatcher,
+  createRunEventParser,
+  createSmoothTextBuffer,
+  uncommittedRunText
+} from './ai-run-stream';
 
 function event(sequence: number, type = 'run.delta'): Api.AI.AgentRunEvent {
   return { id: String(sequence), run_id: 'run-1', sequence, type, payload: { delta: '好' }, created_at: '' };
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+function fakeFrames() {
+  let nextId = 0;
+  let time = 0;
+  const scheduled = new Map<number, FrameRequestCallback>();
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    const id = ++nextId;
+    scheduled.set(id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => scheduled.delete(id));
+  return {
+    advance() {
+      time += 16;
+      const callbacks = [...scheduled.values()];
+      scheduled.clear();
+      callbacks.forEach(callback => callback(time));
+    },
+    get scheduled() {
+      return scheduled.size;
+    }
+  };
+}
 
 describe('agent run SSE', () => {
+  it('types a burst across frames and flushes all remaining text at a terminal event', () => {
+    const frames = fakeFrames();
+    let visible = '';
+    const buffer = createSmoothTextBuffer(text => {
+      visible += text;
+    });
+    const full = '你好🙂'.repeat(100);
+    buffer.enqueue(full);
+    expect(visible).toBe('');
+    frames.advance();
+    expect(visible.length).toBeGreaterThan(0);
+    expect(visible.length).toBeLessThan(full.length);
+    frames.advance();
+    expect(visible.length).toBeGreaterThan(2);
+    buffer.flush();
+    expect(visible).toBe(full);
+    expect(buffer.pendingLength).toBe(0);
+    expect(frames.scheduled).toBe(0);
+  });
+
+  it('keeps replayed deltas exactly once through cursor deduplication and a canonical refresh', async () => {
+    const frames = fakeFrames();
+    let visible = '';
+    const buffer = createSmoothTextBuffer(text => {
+      visible += text;
+    });
+    const cursors: number[] = [];
+    const watcher = createAgentRunWatcher({
+      subscribe: async (_runId, cursor, _signal, emit) => {
+        cursors.push(cursor);
+        emit({ ...event(1), payload: { delta: '甲' } });
+        if (cursor === 0) throw new Error('disconnect');
+        emit({ ...event(2), payload: { delta: '乙' } });
+        emit(event(3, 'run.completed'));
+      },
+      onEvent: (_runId, item) => {
+        if (item.type === 'run.delta') buffer.enqueue(agentRunEventDelta(item));
+        else buffer.flush();
+      },
+      onSnapshot: async () => cursors.length > 1
+    });
+    vi.useFakeTimers();
+    const watching = watcher.watch('run-1');
+    frames.advance();
+    await vi.advanceTimersByTimeAsync(1000);
+    await watching;
+    expect(cursors).toEqual([0, 1]);
+    expect(visible).toBe('甲乙');
+    expect(
+      uncommittedRunText(
+        visible,
+        [
+          { role: 'assistant', run_id: 'run-1', content: [{ type: 'output_text', text: '甲乙' }] }
+        ] as Api.AI.ConversationMessage[],
+        'run-1'
+      )
+    ).toBe('');
+  });
   it('parses split CRLF frames and multiline data', () => {
     const received: Api.AI.AgentRunEvent[] = [];
     const parser = createRunEventParser(item => received.push(item));
