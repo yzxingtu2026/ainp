@@ -4,6 +4,7 @@ import { $t } from '@/locales';
 import { isImageContentType, useAttachmentGridThumbs } from '@/hooks/business/attachment';
 import AttachmentPicker from '@/components/common/attachment-picker.vue';
 import RunModelOptions from '@/components/ai/run-model-options.vue';
+import ContextUsageGauge from '@/components/ai/context-usage-gauge.vue';
 import type { ReasoningEffort } from '@/composables/use-run-model-options';
 
 defineOptions({ name: 'PreviewComposer' });
@@ -19,6 +20,7 @@ const props = defineProps<{
   supportsVision?: boolean;
   availableModels?: Api.AI.AvailableChatModel[];
   defaultModelAlias?: string;
+  contextUsedTokens?: number;
 }>();
 
 const model = defineModel<string>({ default: '' });
@@ -166,6 +168,12 @@ function removeImage(id: string) {
             >
               <SvgIcon icon="mdi:plus" class="text-16px" />
             </button>
+            <ContextUsageGauge
+              :used-tokens="contextUsedTokens"
+              :context-window="
+                availableModels?.find(item => item.code === (modelAlias || defaultModelAlias))?.context_window
+              "
+            />
             <div class="preview-composer__actions-right">
               <RunModelOptions
                 v-model:model-alias="modelAlias"
@@ -274,6 +282,7 @@ function removeImage(id: string) {
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  flex: 1;
   min-width: 0;
 }
 

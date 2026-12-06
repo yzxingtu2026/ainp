@@ -98,6 +98,13 @@ func (s *AgentRuntimeService) emitReasoningDelta(ctx context.Context, run *Agent
 	return s.emitTextDelta(ctx, run, "run.reasoning_delta", delta)
 }
 
+// Compaction events use the same persisted cursor and subscriber path as run deltas.
+func (s *AgentRuntimeService) emitCompactionEvent(ctx context.Context, run *AgentRun, step *AgentStep, kind string, payload any) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return s.appendEvent(ctx, tx, run, kind, &step.ID, payload)
+	})
+}
+
 func (s *AgentRuntimeService) emitTextDelta(ctx context.Context, run *AgentRun, kind, delta string) error {
 	if delta == "" {
 		return nil

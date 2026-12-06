@@ -13,6 +13,7 @@ import (
 	"github.com/cloudwego/eino/adk/middlewares/summarization"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 )
 
 // MiddlewareConfig is resolved once for each agent turn. A new turn receives a
@@ -29,6 +30,8 @@ type MiddlewareConfig struct {
 	// The business callback owns retrieval and provenance persistence.
 	MemoryRecall        func(context.Context, string) (string, error)
 	OnSummaryFallback   func(context.Context)
+	OnSummaryStart      func(context.Context, int, int) error
+	OnSummaryFailed     func(context.Context) error
 	OnSummary           func(context.Context, SummaryEvent) error
 	UsageBaselineTokens int
 }
@@ -39,6 +42,7 @@ type SummaryEvent struct {
 	Summary        string
 	BeforeMessages int
 	AfterMessages  int
+	AfterTokens    int
 }
 
 type summaryAuditError struct{ err error }
@@ -66,10 +70,11 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 	}
 	retries, failovers := c.SummaryRetries, c.FailoverRetries
 	trigger := int(float64(c.ContextWindowTokens) * ratio)
+	summaryStarted := false
 	summary, err := summarization.New(ctx, &summarization.Config{
 		Model:   summaryModel,
 		Trigger: &summarization.TriggerCondition{ContextTokens: trigger},
-		TokenCounter: func(_ context.Context, input *summarization.TokenCounterInput) (int, error) {
+		TokenCounter: func(ctx context.Context, input *summarization.TokenCounterInput) (int, error) {
 			// The previous model invocation's reported input+output usage is
 			// the floor. Rebuilding an ADK Agent each turn loses ResponseMeta
 			// from canonical messages, so estimate the current projection too.
@@ -79,7 +84,15 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 			}
 			estimate := (len(encoded) + 3) / 4
 			if c.UsageBaselineTokens > estimate {
-				return c.UsageBaselineTokens, nil
+				estimate = c.UsageBaselineTokens
+			}
+			if estimate > trigger {
+				if c.OnSummaryStart != nil {
+					if err := c.OnSummaryStart(ctx, estimate, len(input.Messages)); err != nil {
+						return 0, err
+					}
+				}
+				summaryStarted = true
 			}
 			return estimate, nil
 		},
@@ -91,7 +104,7 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 				return &summaryAuditError{err: fmt.Errorf("summarization returned no message")}
 			}
 			if err := c.OnSummary(ctx, SummaryEvent{Summary: after.Messages[len(after.Messages)-1].Content,
-				BeforeMessages: len(before.Messages), AfterMessages: len(after.Messages)}); err != nil {
+				BeforeMessages: len(before.Messages), AfterMessages: len(after.Messages), AfterTokens: estimateSummaryContentTokens(after.Messages)}); err != nil {
 				return &summaryAuditError{err: err}
 			}
 			return nil
@@ -114,7 +127,7 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 	if err != nil {
 		return nil, err
 	}
-	handlers := []adk.ChatModelAgentMiddleware{reduce, &summaryFallback{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, summary: summary, notify: c.OnSummaryFallback, maxTokens: c.ContextWindowTokens}}
+	handlers := []adk.ChatModelAgentMiddleware{reduce, &summaryFallback{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, summary: summary, notify: c.OnSummaryFallback, failed: c.OnSummaryFailed, started: &summaryStarted, maxTokens: c.ContextWindowTokens}}
 	if c.MemoryRecall != nil {
 		handlers = append(handlers, &memoryRecallMiddleware{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, recall: c.MemoryRecall})
 	}
@@ -132,6 +145,35 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 		handlers = append(handlers, handler)
 	}
 	return handlers, nil
+}
+
+// The Run context_assemble estimate counts serialized content parts, not Eino
+// message metadata. Keep the post-summary gauge on that same content basis.
+func estimateSummaryContentTokens(messages []*schema.Message) int {
+	bytes := 0
+	for _, message := range messages {
+		if message == nil || message.Role == schema.System {
+			continue
+		}
+		partType := aimodelruntime.PartInputText
+		if message.Role == schema.Assistant {
+			partType = aimodelruntime.PartOutputText
+		}
+		parts := []aimodelruntime.ContentPart{}
+		if message.Content != "" {
+			parts = append(parts, aimodelruntime.ContentPart{Type: partType, Text: message.Content})
+		}
+		for _, part := range message.UserInputMultiContent {
+			if part.Text != "" {
+				parts = append(parts, aimodelruntime.ContentPart{Type: partType, Text: part.Text})
+			}
+		}
+		if len(parts) > 0 {
+			encoded, _ := json.Marshal(parts)
+			bytes += len(encoded)
+		}
+	}
+	return (bytes + 3) / 4
 }
 
 // memoryRecallMiddleware runs after summarization, so the reference section
@@ -179,13 +221,23 @@ type summaryFallback struct {
 	*adk.BaseChatModelAgentMiddleware
 	summary   adk.ChatModelAgentMiddleware
 	notify    func(context.Context)
+	failed    func(context.Context) error
+	started   *bool
 	maxTokens int
 }
 
 func (m *summaryFallback) BeforeModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, mc *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	if m.started != nil {
+		*m.started = false
+	}
 	nextCtx, next, err := m.summary.BeforeModelRewriteState(ctx, state, mc)
 	if err == nil {
 		return nextCtx, next, nil
+	}
+	if m.started != nil && *m.started && m.failed != nil {
+		if eventErr := m.failed(ctx); eventErr != nil {
+			return nextCtx, next, errors.Join(err, eventErr)
+		}
 	}
 	var auditErr *summaryAuditError
 	if errors.As(err, &auditErr) {

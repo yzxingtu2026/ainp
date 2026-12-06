@@ -1191,6 +1191,10 @@ const local: App.I18n.Schema = {
   chat: {
     thinking: 'Thinking',
     thinkingThinking: 'Thinking',
+    thinkingCompaction: 'Summarizing earlier conversation…',
+    contextUsage: 'Context usage {percent}%',
+    contextUsed: '{used} / {window} tokens used',
+    contextThreshold: 'A conversation summary may start near 85% usage.',
     reasoningComplete: 'Thought through',
     thinkingContext: 'Organizing conversation context',
     thinkingToolSearch: 'Searching available tools',

@@ -76,6 +76,12 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	middleware.OnSummaryFallback = func(ctx context.Context) {
 		logging.Warn(ctx, "agent summary degraded to compacted context", "run_id", run.ID)
 	}
+	middleware.OnSummaryStart = func(ctx context.Context, tokens, messages int) error {
+		return s.emitCompactionEvent(ctx, run, step, "run.compaction_started", map[string]any{"estimated_tokens": tokens, "messages": messages})
+	}
+	middleware.OnSummaryFailed = func(ctx context.Context) error {
+		return s.emitCompactionEvent(ctx, run, step, "run.compaction_failed", map[string]any{"status": "failed"})
+	}
 	summaryIndex := 0
 	middleware.OnSummary = func(ctx context.Context, event einoadapter.SummaryEvent) error {
 		if flusher, ok := s.compactor.(interface {
@@ -108,7 +114,10 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 		}
 		run.Compactions++
 		run.ContextSnapshotID = &snapshot.ID
-		return s.persistCounters(ctx, run)
+		if err := s.persistCounters(ctx, run); err != nil {
+			return err
+		}
+		return s.emitCompactionEvent(ctx, run, step, "run.compaction_completed", map[string]any{"before_messages": event.BeforeMessages, "after_messages": event.AfterMessages, "after_estimated_tokens": event.AfterTokens, "compactions": run.Compactions})
 	}
 	if s.invocations != nil {
 		releaseImages, err := s.invocations.ResolveRequestImages(ctx, &request)

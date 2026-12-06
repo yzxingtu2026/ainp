@@ -257,6 +257,7 @@ declare namespace Api.AI {
   interface AgentRunDetail {
     run: AgentRun;
     steps: AgentStep[];
+    context_used_tokens?: number;
   }
   interface AgentRunEvent {
     id: string;
@@ -326,6 +327,7 @@ declare namespace Api.AI {
   interface AvailableChatModel {
     code: string;
     display_name: string;
+    context_window: number;
     supports_reasoning: boolean;
     available_efforts: Array<'off' | 'low' | 'medium' | 'high'>;
   }
