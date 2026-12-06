@@ -22,6 +22,8 @@ type RemoteModel struct {
 	DisplayName           string       `json:"display_name"`
 	SuggestedType         ModelType    `json:"suggested_type,omitempty"`
 	SuggestedCapabilities Capabilities `json:"suggested_capabilities"`
+	SuggestedLimits       Limits       `json:"suggested_limits"`
+	MetadataSource        string       `json:"metadata_source"`
 	MetadataConfirmed     bool         `json:"metadata_confirmed"`
 	Imported              bool         `json:"imported"`
 }
@@ -100,29 +102,33 @@ func (a *HTTPDiscoveryAdapter) Discover(ctx context.Context, in DiscoveryRequest
 		return RemoteModelPage{}, diagnostic.New(category, "ai.model_discovery.response_status", "model discovery returned non-success status", fmt.Errorf("status %d", resp.StatusCode), upstreamAttributes(u, resp.StatusCode))
 	}
 	var raw struct {
-		Data []struct {
-			ID          string `json:"id"`
-			DisplayName string `json:"display_name"`
-		} `json:"data"`
-		HasMore bool   `json:"has_more"`
-		LastID  string `json:"last_id"`
+		Data    []json.RawMessage `json:"data"`
+		HasMore bool              `json:"has_more"`
+		LastID  string            `json:"last_id"`
 	}
-	dec := json.NewDecoder(io.LimitReader(resp.Body, MaxDiscoveryBody+1))
-	if err := dec.Decode(&raw); err != nil {
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxDiscoveryBody+1))
+	if readErr != nil || len(body) > MaxDiscoveryBody {
+		return RemoteModelPage{}, diagnostic.New(diagnostic.UpstreamInvalidResponse, "ai.model_discovery.body_limit", "model discovery response exceeds body limit", readErr, upstreamAttributes(u, resp.StatusCode))
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
 		return RemoteModelPage{}, diagnostic.New(diagnostic.UpstreamInvalidResponse, "ai.model_discovery.decode", "invalid model discovery response", err, upstreamAttributes(u, resp.StatusCode))
 	}
 	if len(raw.Data) > 1000 {
 		return RemoteModelPage{}, fmt.Errorf("model discovery response exceeds item limit")
 	}
 	out := RemoteModelPage{Items: make([]RemoteModel, 0, len(raw.Data))}
+	native := a.nativeMetadata(ctx, in, u)
 	for _, v := range raw.Data {
-		if strings.TrimSpace(v.ID) != "" {
-			name := v.DisplayName
-			if name == "" {
-				name = v.ID
-			}
-			out.Items = append(out.Items, RemoteModel{ID: v.ID, DisplayName: name, SuggestedCapabilities: Capabilities{}, MetadataConfirmed: false})
+		var entry struct {
+			ID string `json:"id"`
 		}
+		if json.Unmarshal(v, &entry) != nil || strings.TrimSpace(entry.ID) == "" {
+			continue
+		}
+		if enriched, ok := native[entry.ID]; ok {
+			v = enriched
+		}
+		out.Items = append(out.Items, ParseDiscoveryMetadata(entry.ID, a.Protocol, v))
 	}
 	if raw.HasMore {
 		out.NextCursor = raw.LastID
@@ -153,4 +159,48 @@ func SafeEndpoint(raw string) (*url.URL, error) {
 		}
 	}
 	return u, nil
+}
+
+// Native metadata is optional: an unavailable endpoint must never hide the model list.
+func (a *HTTPDiscoveryAdapter) nativeMetadata(ctx context.Context, in DiscoveryRequest, listURL *url.URL) map[string]json.RawMessage {
+	out := map[string]json.RawMessage{}
+	if a.Protocol != ProtocolOpenAICompatible || !strings.HasSuffix(strings.ToLower(listURL.Hostname()), ".maas.aliyuncs.com") {
+		return out
+	}
+	native := *listURL
+	native.Path = "/api/v1/models"
+	native.RawQuery = ""
+	checked, err := SafeEndpoint(native.String())
+	if err != nil {
+		return out
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, checked.String(), nil)
+	req.Header.Set("Authorization", "Bearer "+in.APIKey)
+	resp, err := a.Client.Do(req)
+	if err != nil {
+		return out
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return out
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxDiscoveryBody+1))
+	if err != nil || len(body) > MaxDiscoveryBody {
+		return out
+	}
+	var page struct {
+		Data []json.RawMessage `json:"data"`
+	}
+	if json.Unmarshal(body, &page) != nil || len(page.Data) > 1000 {
+		return out
+	}
+	for _, item := range page.Data {
+		var m struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(item, &m) == nil && m.ID != "" {
+			out[m.ID] = item
+		}
+	}
+	return out
 }

@@ -351,6 +351,16 @@ func (s *Service) createDeployment(ctx context.Context, tid string, r Deployment
 	if r.Status == "" {
 		r.Status = enabled
 	}
+	if r.Config == nil {
+		r.Config = map[string]any{}
+	}
+	if _, ok := r.Config["metadata_source"]; !ok {
+		r.Config["metadata_source"] = aimodel.MetadataManual
+	}
+	source, ok := r.Config["metadata_source"].(string)
+	if !ok || (source != aimodel.MetadataManual && source != aimodel.MetadataDefault && source != aimodel.MetadataBuiltinCatalog && source != aimodel.MetadataProviderAPI) {
+		return Deployment{}, errs.Validation("invalid metadata source")
+	}
 	v := Deployment{ID: uuid.NewString(), TenantID: tid, ProviderID: r.ProviderID, Code: r.Code, RemoteModelID: r.RemoteModelID, DisplayName: r.DisplayName, ModelType: string(r.ModelType), CapabilitiesJSON: marshal(r.Capabilities), LimitsJSON: marshal(r.Limits), Status: r.Status, ConfigJSON: marshal(r.Config)}
 	e := s.db.WithContext(ctx).Create(&v).Error
 	return v, dbError(e, "deployment")

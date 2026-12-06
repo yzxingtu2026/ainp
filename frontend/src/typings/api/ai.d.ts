@@ -309,6 +309,7 @@ declare namespace Api.AI {
       structured_output_strategies?: string[];
     };
     limits_json: { context_window?: number; max_output_tokens?: number };
+    config_json: { metadata_source?: string; [key: string]: unknown };
     status: Status;
     created_at: string;
     updated_at: string;
@@ -324,7 +325,14 @@ declare namespace Api.AI {
     id: string;
     display_name: string;
     suggested_type?: string;
-    suggested_capabilities: { input_modalities: string[]; output_modalities: string[]; features: string[] };
+    suggested_capabilities: {
+      input_modalities: string[];
+      output_modalities: string[];
+      features: string[];
+      structured_output_strategies?: string[];
+    };
+    suggested_limits: { context_window?: number; max_output_tokens?: number };
+    metadata_source: 'provider_api' | 'builtin_catalog' | 'default' | 'manual';
     metadata_confirmed: boolean;
     imported: boolean;
   }

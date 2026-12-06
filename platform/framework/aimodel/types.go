@@ -21,12 +21,14 @@ const (
 	ModalityText                          Modality                 = "text"
 	ModalityImage                         Modality                 = "image"
 	ModalityAudio                         Modality                 = "audio"
+	ModalityVideo                         Modality                 = "video"
 	ModalityFile                          Modality                 = "file"
 	FeatureStreaming                      Feature                  = "streaming"
 	FeatureToolCalling                    Feature                  = "tool_calling"
 	FeatureParallelToolCalls              Feature                  = "parallel_tool_calls"
 	FeatureStructuredOutput               Feature                  = "structured_output"
 	FeatureVision                         Feature                  = "vision"
+	FeatureReasoning                      Feature                  = "reasoning"
 	FeatureEmbeddings                     Feature                  = "embeddings"
 	FeatureImageGeneration                Feature                  = "image_generation"
 	FeatureAudioInput                     Feature                  = "audio_input"
@@ -40,8 +42,8 @@ const (
 )
 
 var validModelTypes = set(ModelTypeChat, ModelTypeEmbedding, ModelTypeRerank, ModelTypeImage, ModelTypeSpeech, ModelTypeTranscription)
-var validModalities = set(ModalityText, ModalityImage, ModalityAudio, ModalityFile)
-var validFeatures = set(FeatureStreaming, FeatureToolCalling, FeatureParallelToolCalls, FeatureStructuredOutput, FeatureVision, FeatureEmbeddings, FeatureImageGeneration, FeatureAudioInput, FeatureAudioOutput)
+var validModalities = set(ModalityText, ModalityImage, ModalityAudio, ModalityVideo, ModalityFile)
+var validFeatures = set(FeatureStreaming, FeatureToolCalling, FeatureParallelToolCalls, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration, FeatureAudioInput, FeatureAudioOutput)
 var validStructuredOutputStrategies = set(StructuredOutputOpenAIJSONSchema, StructuredOutputAnthropicOutputConfig, StructuredOutputConstrainedDecoding, StructuredOutputResponseOnlyFunction, StructuredOutputJSONMode, StructuredOutputTextJSON)
 
 func set[T comparable](values ...T) map[T]struct{} {

@@ -1132,13 +1132,14 @@ const local: App.I18n.Schema = {
       outputWithinWindow: '最大输出必须小于上下文窗口',
       inputCapacity: '扣除最大输出和 10% 安全余量后，必须保留可用输入 Token'
     },
-    modalities: { text: '文本', image: '图片', audio: '音频', file: '文件' },
+    modalities: { text: '文本', image: '图片', audio: '音频', video: '视频', file: '文件' },
     features: {
       streaming: '流式输出',
       tool_calling: '工具调用',
       parallel_tool_calls: '并行工具调用',
       structured_output: '结构化输出',
       vision: '视觉理解',
+      reasoning: '思考',
       embeddings: '向量嵌入',
       image_generation: '图像生成',
       audio_input: '音频输入',
