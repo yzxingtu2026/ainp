@@ -351,6 +351,7 @@ func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []model
 		return nil, nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: err.Error()}
 	}
 	input := make([]*schema.Message, 0, len(request.Messages)+1)
+	toolNames := make(map[string]string)
 	if request.Instructions != "" {
 		input = append(input, schema.SystemMessage(request.Instructions))
 	}
@@ -368,8 +369,15 @@ func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []model
 				v.UserInputMultiContent = append(v.UserInputMultiContent, schema.MessageInputPart{Type: schema.ChatMessagePartType("image_url"), Image: &schema.MessageInputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: part.ResolvedImage.MIME}}})
 			case aimodelruntime.PartToolCall:
 				v.ToolCalls = append(v.ToolCalls, schema.ToolCall{ID: part.ToolCallID, Type: "function", Function: schema.FunctionCall{Name: part.ToolName, Arguments: string(part.Arguments)}})
+				toolNames[part.ToolCallID] = part.ToolName
 			case aimodelruntime.PartToolResult:
-				content, err := aitool.RenderResultJSON(part.Result)
+				var content string
+				var err error
+				if toolNames[part.ToolCallID] == "meta__tool_search" {
+					content, err = aitool.RenderModelSearchJSON(part.Result)
+				} else {
+					content, err = aitool.RenderResultJSON(part.Result)
+				}
 				if err != nil {
 					return nil, nil, fmt.Errorf("invalid persisted tool result: %w", err)
 				}

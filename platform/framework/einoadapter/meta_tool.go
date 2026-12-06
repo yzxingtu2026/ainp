@@ -58,5 +58,5 @@ func (t *MetaTool) InvokableRun(ctx context.Context, arguments string, _ ...tool
 	if err != nil {
 		return "", err
 	}
-	return aitool.RenderValue(value)
+	return aitool.RenderModelSearchValue(value)
 }

@@ -78,6 +78,14 @@ func TestToolResultRenderFailureTruncationAndRedaction(t *testing.T) {
 	}
 }
 
+func TestModelSearchErrorProjectionPreservesFailure(t *testing.T) {
+	raw := json.RawMessage(`{"status":"failed","error_category":"invalid_arguments","summary":"invalid search filter"}`)
+	output, err := aitool.RenderModelSearchJSON(raw)
+	if err != nil || output != "error: invalid_arguments invalid search filter" {
+		t.Fatalf("search failure was hidden: %q %v", output, err)
+	}
+}
+
 type resultBudgetStore struct{ values map[string]map[string]any }
 
 func (s resultBudgetStore) Get(_ context.Context, tenantID, _ string) (*setting.StoredValue, error) {

@@ -6,7 +6,7 @@
 
 `ToolRegistry` 是完整工具定义的服务端事实源，不等于模型 Prompt。模型只获得 Agent 的 Contract 必选项与用户可选绑定；没有有效绑定的 Agent 不注入工具。模型面只绑定 `tool.search` 发现工具：普通查询返回最多 10 个安全候选并自动激活前三个；`select:<name1>,<name2>` 通过模型投影名或 Registry ID 直选激活，单次最多三个。激活受 Scope 总量、32 KiB Schema 预算及实时鉴权限制；失败项保留为候选并说明原因。`knowledge.search` / `memory.search` 等条件工具只有已绑定且实时资源条件满足时才投影。
 
-同一 Agent Run 的 `loaded_tools` 单调递增，每轮模型调用从持久化 Scope 投影 `allowed_tools + loaded_tools`；不同 Run 不继承 Scope。Progressive 工具未进入当前投影时不得通过普通执行路径隐式激活，须经模型面 `tool.search` 搜索或 `select:` 直选。重复激活只返回紧凑 `already_loaded_tool_ids`，首次激活才返回完整 Definition；模型结果不含 Handle。搜索和直选可以使用稳定 Registry ID（如 `action:system.account_update`），执行必须使用投影后的模型工具名（如 `action__system_account_update`）；混用时返回可恢复错误。内部 `ToolService.Search` / `Load` 仍分别只搜索和加载，供页面上下文、附件、恢复和 Eino 桥接使用。
+同一 Agent Run 的 `loaded_tools` 单调递增，每轮模型调用从持久化 Scope 投影 `allowed_tools + loaded_tools`；不同 Run 不继承 Scope。Progressive 工具未进入当前投影时不得通过普通执行路径隐式激活，须经模型面 `tool.search` 搜索或 `select:` 直选。搜索与直选的持久化 JSON 保留完整 Definition；模型侧只看候选摘要、`newly_loaded_tool_ids`、`already_loaded_tool_ids` 和激活失败原因，已激活工具的完整 Schema 在下一轮原生工具列表中提供。搜索和直选可以使用稳定 Registry ID（如 `action:system.account_update`），执行必须使用投影后的模型工具名（如 `action__system_account_update`）；混用时返回可恢复错误。内部 `ToolService.Search` / `Load` 仍分别只搜索和加载，供页面上下文、附件、恢复和 Eino 桥接使用。
 
 调用方使用 `enable_tools=true` 创建新 Scope，后续携带返回的 `tool_scope_id`。禁止直接提交 `tools` 绕过 Registry。结构化输出的 response-only function 是 Model Adapter 私有输出约束，不进入 Registry、Scope、Handle、Confirmation、Step 或执行事实，也不得由业务调用方通过 `Tools/ToolChoice` 构造。`tool.execute` 是服务端内部协议，不是常驻模型工具。
 

@@ -46,6 +46,73 @@ func RenderValue(value any) (string, error) {
 	return RenderResultJSON(encoded)
 }
 
+// RenderModelSearchJSON keeps discovery results small for the model. Newly
+// activated tools are projected as native tool schemas on the next turn, so
+// repeating their full definitions in a tool message wastes context.
+func RenderModelSearchJSON(raw json.RawMessage) (string, error) {
+	var source struct {
+		Status               string      `json:"status"`
+		Items                []Candidate `json:"items"`
+		NewlyLoadedToolIDs   []string    `json:"newly_loaded_tool_ids"`
+		AlreadyLoadedToolIDs []string    `json:"already_loaded_tool_ids"`
+		ActivationFailures   []struct {
+			ToolID string `json:"tool_id"`
+			Reason string `json:"reason"`
+		} `json:"activation_failures"`
+		Hint          string `json:"hint"`
+		Degraded      bool   `json:"degraded"`
+		DegradeReason string `json:"degrade_reason"`
+	}
+	if err := json.Unmarshal(raw, &source); err != nil {
+		return RenderResultJSON(raw)
+	}
+	if source.Status != "" {
+		return RenderResultJSON(raw)
+	}
+	lines := []string{}
+	if len(source.Items) > 0 {
+		lines = append(lines, "candidates:")
+		for _, item := range source.Items {
+			line := cell(item.ID) + " | " + cell(item.Summary) + " | risk=" + cell(item.Risk) + " | side_effect=" + cell(item.SideEffect)
+			if len(item.InputHints) > 0 {
+				line += " | input_hints=" + cell(item.InputHints)
+			}
+			if len(item.Prerequisites) > 0 {
+				line += " | prerequisites=" + cell(item.Prerequisites)
+			}
+			lines = append(lines, line)
+		}
+	}
+	if len(source.NewlyLoadedToolIDs) > 0 {
+		lines = append(lines, "newly_loaded_tool_ids: "+strings.Join(source.NewlyLoadedToolIDs, ", "))
+		lines = append(lines, "Newly loaded tools are available in the next model turn's native tool list.")
+	}
+	if len(source.AlreadyLoadedToolIDs) > 0 {
+		lines = append(lines, "already_loaded_tool_ids: "+strings.Join(source.AlreadyLoadedToolIDs, ", "))
+	}
+	for _, failure := range source.ActivationFailures {
+		lines = append(lines, "activation_failed: "+cell(failure.ToolID)+" "+cell(failure.Reason))
+	}
+	if source.Degraded {
+		lines = append(lines, "search_degraded: "+cell(source.DegradeReason))
+	}
+	if source.Hint != "" {
+		lines = append(lines, "hint: "+cell(source.Hint))
+	}
+	if len(lines) == 0 {
+		return "No matching tools were found or activated.", nil
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func RenderModelSearchValue(value any) (string, error) {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return "", err
+	}
+	return RenderModelSearchJSON(raw)
+}
+
 func renderResultObject(result map[string]any) string {
 	var lines []string
 	status, _ := result["status"].(string)
