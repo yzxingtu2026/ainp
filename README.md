@@ -140,6 +140,8 @@ app.RegisterMenu(Menu{ /* directory | menu | button，见 docs */ })
 
 AINP 中的 Agent 不是附加在系统旁边的聊天框，而是理解和操作企业能力的运行时。
 
+当前 Eino 运行架构、单轮中间件扩展、升级流程与交付验收见 [Eino 架构](docs/architecture/eino-runtime.md)、[中间件扩展指南](docs/guides/eino-middleware.md)、[升级指引](docs/guides/eino-upgrade.md) 和 [验收步骤](docs/guides/eino-acceptance.md)。
+
 ```text
 User
   ↓
