@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
-	frameworkruntime "github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
@@ -55,6 +54,6 @@ func NewService(db *gorm.DB, types *aimodel.ProviderTypeRegistry, credentials ai
 }
 
 // Deprecated: use modelruntime.NewInvocationService.
-func NewInvocationService(db *gorm.DB, resolver aimodel.Resolver, adapters *frameworkruntime.AdapterRegistry, writer outbox.Writer) *InvocationService {
-	return modelruntime.NewInvocationService(db, resolver, adapters, writer)
+func NewInvocationService(db *gorm.DB, resolver aimodel.Resolver, writer outbox.Writer) *InvocationService {
+	return modelruntime.NewInvocationService(db, resolver, writer)
 }

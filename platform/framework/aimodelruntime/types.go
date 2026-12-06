@@ -266,33 +266,6 @@ const (
 	StructuredOutputTextJSON              = aimodel.StructuredOutputTextJSON
 )
 
-type StructuredOutputStrategyProvider interface {
-	StructuredOutputStrategies() []StructuredOutputStrategy
-}
-
-func SelectStructuredOutputStrategy(model *aimodel.ResolvedModel, adapter ModelAdapter, contract *StructuredOutput) (StructuredOutputStrategy, error) {
-	if contract == nil {
-		return "", nil
-	}
-	provider, ok := adapter.(StructuredOutputStrategyProvider)
-	if !ok {
-		return "", &RuntimeError{Category: ErrorCapabilityNotSupported, Message: "adapter does not support structured output"}
-	}
-	supported := map[StructuredOutputStrategy]bool{}
-	for _, strategy := range provider.StructuredOutputStrategies() {
-		supported[strategy] = true
-	}
-	for _, strategy := range model.Capabilities.StructuredOutputStrategies {
-		if supported[strategy] {
-			if contract.Strict && strategy == StructuredOutputTextJSON {
-				continue
-			}
-			return strategy, nil
-		}
-	}
-	return "", &RuntimeError{Category: ErrorCapabilityNotSupported, Message: "deployment and adapter have no compatible structured output strategy"}
-}
-
 type GenerateRequest struct {
 	ModelAlias       string                     `json:"model_alias" validate:"required"`
 	ToolScopeID      string                     `json:"tool_scope_id,omitempty"`
@@ -533,17 +506,6 @@ type ResultStream struct {
 	Events       <-chan StreamEvent
 	Terminal     <-chan error
 	Cancel       context.CancelFunc
-}
-
-type AdapterRequest struct {
-	Request                  GenerateRequest
-	Model                    *aimodel.ResolvedModel
-	StructuredOutputStrategy StructuredOutputStrategy
-	DisableReasoning         bool
-}
-type ModelAdapter interface {
-	Generate(context.Context, AdapterRequest) (*GenerateResponse, error)
-	Stream(context.Context, AdapterRequest) (EventStream, error)
 }
 
 func ValidateStructuredResponse(response *GenerateResponse, contract *StructuredOutput) error {

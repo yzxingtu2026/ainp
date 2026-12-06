@@ -95,6 +95,9 @@ func (m *ChatModel) EinoModel() modelapi.BaseChatModel {
 func (m *ChatModel) EinoInput(request aimodelruntime.GenerateRequest) ([]*schema.Message, error) {
 	request.Instructions = ""
 	request.Tools = nil
+	if err := m.validateImageLimits(request); err != nil {
+		return nil, err
+	}
 	input, _, err := prepare(request)
 	return input, err
 }
@@ -248,6 +251,9 @@ func SelectStructuredOutputStrategy(resolved *aimodel.ResolvedModel, contract *a
 }
 
 func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []modelapi.Option, aimodel.StructuredOutputStrategy, error) {
+	if err := m.validateImageLimits(request); err != nil {
+		return nil, nil, "", err
+	}
 	input, opts, err := prepare(request)
 	if err != nil {
 		return nil, nil, "", err
@@ -306,6 +312,31 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	return input, opts, strategy, nil
 }
 
+func (m *ChatModel) validateImageLimits(request aimodelruntime.GenerateRequest) error {
+	count := 0
+	var total int64
+	for _, message := range request.Messages {
+		for _, part := range message.Content {
+			if part.Type != aimodelruntime.PartInputImage || part.ResolvedImage == nil {
+				continue
+			}
+			count++
+			size := max(part.ResolvedImage.Size, int64(len(part.ResolvedImage.Data)))
+			if count > aimodelruntime.MaxNativeImagesPerRequest || size > 10<<20 {
+				return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "image input exceeds platform limit"}
+			}
+			if m.resolved.Protocol == aimodel.ProtocolAnthropic && size > 5<<20 {
+				return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "image input exceeds provider limit"}
+			}
+			total += size
+			if total > 20<<20 {
+				return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "image input exceeds total limit"}
+			}
+		}
+	}
+	return nil
+}
+
 func requestContext(ctx context.Context, timeoutMS int64) (context.Context, context.CancelFunc) {
 	if timeoutMS > 0 {
 		return context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
@@ -314,6 +345,10 @@ func requestContext(ctx context.Context, timeoutMS int64) (context.Context, cont
 }
 
 func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []modelapi.Option, error) {
+	request.Normalize()
+	if err := request.Validate(context.Background()); err != nil {
+		return nil, nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: err.Error()}
+	}
 	input := make([]*schema.Message, 0, len(request.Messages)+1)
 	if request.Instructions != "" {
 		input = append(input, schema.SystemMessage(request.Instructions))

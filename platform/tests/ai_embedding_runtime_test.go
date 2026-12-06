@@ -443,12 +443,11 @@ func TestModelCatalogAndEmbeddingRuntimePostgresInvocationAndTenantIsolation(t *
 	if _, err = svc.UpsertAlias(ctx1, ai.AliasUpsertRequest{Code: "embed-default", DeploymentID: deployment.ID}); err != nil {
 		t.Fatal(err)
 	}
-	adapters := aimodelruntime.NewAdapterRegistry()
 	embeddings := aimodelruntime.NewEmbeddingAdapterRegistry()
 	if err = embeddings.Register(aimodel.ProtocolOpenAI, aimodelruntime.NewFakeEmbeddingAdapter(8)); err != nil {
 		t.Fatal(err)
 	}
-	invocations := ai.NewInvocationService(db, svc, adapters, rt.Writer)
+	invocations := ai.NewInvocationService(db, svc, rt.Writer)
 	invocations.SetEmbeddingAdapters(embeddings)
 	resp, err := invocations.Embed(ctx1, aimodelruntime.EmbeddingRequest{
 		ModelAlias: "embed-default",

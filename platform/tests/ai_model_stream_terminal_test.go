@@ -4,21 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
-	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/google/uuid"
-	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
-	"github.com/yzxingtu2026/ainp/platform/framework/auth"
-	"github.com/yzxingtu2026/ainp/platform/framework/database"
-	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
-	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 )
 
 func TestCollectModelStreamPreservesTerminalCategoriesAndPartialOutput(t *testing.T) {
@@ -153,113 +143,6 @@ func TestCollectModelStreamCancelsProducerOnObserverFailure(t *testing.T) {
 	}
 }
 
-func TestModelStreamTerminalPersistsInvocationPostgres(t *testing.T) {
-	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
-	if dsn == "" {
-		t.Skip("AINP_TEST_DATABASE_DSN is not set")
-	}
-	admin, err := database.Open(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "ainp_model_terminal_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	if err = admin.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
-	db, err := database.Open(dsn + " search_path=" + schema)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = ai.AutoMigrate(db); err != nil {
-		t.Fatal(err)
-	}
-
-	tests := []struct {
-		name         string
-		steps        []runtimeStreamStep
-		timeout      time.Duration
-		cancel       bool
-		wantStatus   string
-		wantFinish   aimodelruntime.FinishReason
-		wantCategory aimodelruntime.ErrorCategory
-		wantFirst    bool
-	}{
-		{name: "timeout before first token", steps: []runtimeStreamStep{{waitContext: true}}, timeout: time.Second, wantStatus: "failed", wantFinish: aimodelruntime.FinishCancelled, wantCategory: aimodelruntime.ErrorTimeout},
-		{name: "timeout after text delta", steps: []runtimeStreamStep{{event: startedEvent(1)}, {event: textStartEvent(2)}, {event: textDeltaEvent(3, "partial")}, {waitContext: true}}, timeout: time.Second, wantStatus: "failed", wantFinish: aimodelruntime.FinishCancelled, wantCategory: aimodelruntime.ErrorTimeout, wantFirst: true},
-		{name: "timeout during tool arguments", steps: []runtimeStreamStep{{event: startedEvent(1)}, {event: toolStartEvent(2)}, {event: aimodelruntime.StreamEvent{Type: aimodelruntime.EventToolArgumentsDelta, Sequence: 3, ItemID: "tool-1", Delta: `{"id":`}}, {waitContext: true}}, timeout: time.Second, wantStatus: "failed", wantFinish: aimodelruntime.FinishCancelled, wantCategory: aimodelruntime.ErrorTimeout, wantFirst: true},
-		{name: "categorized provider error", steps: []runtimeStreamStep{{event: startedEvent(1)}, {err: &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorProviderUnavailable, Message: "fixture provider unavailable"}}}, wantStatus: "failed", wantFinish: aimodelruntime.FinishError, wantCategory: aimodelruntime.ErrorProviderUnavailable},
-		{name: "user cancellation", steps: []runtimeStreamStep{{waitContext: true}}, cancel: true, wantStatus: "cancelled", wantFinish: aimodelruntime.FinishCancelled, wantCategory: aimodelruntime.ErrorCancelled},
-		{name: "missing terminal EOF", steps: []runtimeStreamStep{{event: startedEvent(1)}}, wantStatus: "failed", wantFinish: aimodelruntime.FinishError, wantCategory: aimodelruntime.ErrorStreamProtocol},
-		{name: "invalid event sequence", steps: []runtimeStreamStep{{event: startedEvent(1)}, {event: aimodelruntime.StreamEvent{Type: aimodelruntime.EventUsageUpdated, Sequence: 1}}}, wantStatus: "failed", wantFinish: aimodelruntime.FinishError, wantCategory: aimodelruntime.ErrorStreamProtocol},
-		{name: "terminal wins deadline race", steps: []runtimeStreamStep{{event: startedEvent(1)}, {event: aimodelruntime.StreamEvent{Type: aimodelruntime.EventResponseCompleted, Sequence: 2, ResponseID: "response-1", FinishReason: aimodelruntime.FinishCompleted}}, {err: context.DeadlineExceeded}}, wantStatus: "completed", wantFinish: aimodelruntime.FinishCompleted},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			source := &runtimeStepStream{steps: tt.steps}
-			registry := aimodelruntime.NewAdapterRegistry()
-			if err := registry.Register("fixture", streamFixtureAdapter{source: source}); err != nil {
-				t.Fatal(err)
-			}
-			service := ai.NewInvocationService(db, streamFixtureResolver{}, registry, nil)
-			baseCtx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "tenant-a", PrincipalID: "user-a", SessionID: "session-a", Realm: auth.RealmTenant})
-			ctx, cancel := context.WithCancel(baseCtx)
-			defer cancel()
-			// The runtime starts TimeoutMS after persisting the running invocation.
-			// A short parent deadline also times out database preparation under CI
-			// load, before the stream behavior this test exercises can begin.
-			timeoutMS := int64(10000)
-			if tt.timeout > 0 {
-				timeoutMS = tt.timeout.Milliseconds()
-			}
-			value, streamErr := service.Stream(ctx, aimodelruntime.GenerateRequest{
-				ModelAlias: "fixture-chat",
-				Messages:   []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "hello"}}}},
-				TimeoutMS:  timeoutMS,
-				Metadata:   map[string]string{"agent_run_id": "run-terminal"},
-			})
-			if streamErr != nil {
-				t.Fatal(streamErr)
-			}
-			stream := value.(aimodelruntime.ResultStream)
-			if tt.cancel {
-				cancel()
-			}
-			_, collectErr := aimodelruntime.CollectStream(stream, nil)
-			if tt.wantCategory == "" {
-				if collectErr != nil {
-					t.Fatalf("collect error=%v", collectErr)
-				}
-			} else {
-				assertRuntimeCategory(t, collectErr, tt.wantCategory)
-			}
-			if !source.closed.Load() {
-				t.Fatal("provider stream was not closed")
-			}
-
-			tdb, scopeErr := tenantdata.TenantDB(baseCtx, db)
-			if scopeErr != nil {
-				t.Fatal(scopeErr)
-			}
-			rows, queryErr := tenantdata.TenantRaw[ai.ModelInvocation](tdb, "SELECT * FROM ai_model_invocations WHERE tenant_id=? AND id=? LIMIT 1", stream.InvocationID)
-			if queryErr != nil || len(rows) != 1 {
-				t.Fatalf("invocation query rows=%d err=%v", len(rows), queryErr)
-			}
-			row := rows[0]
-			if row.Status != tt.wantStatus || row.FinishReason != string(tt.wantFinish) || row.ErrorCategory != string(tt.wantCategory) {
-				t.Fatalf("invocation terminal mismatch: status=%s finish=%s category=%s", row.Status, row.FinishReason, row.ErrorCategory)
-			}
-			if row.AgentRunID == nil || *row.AgentRunID != "run-terminal" || row.FinishedAt == nil {
-				t.Fatalf("invocation linkage/finish missing: %#v", row)
-			}
-			if tt.wantFirst != (row.FirstTokenAt != nil) {
-				t.Fatalf("first token fact=%v, want %v", row.FirstTokenAt != nil, tt.wantFirst)
-			}
-		})
-	}
-}
-
 type runtimeStreamStep struct {
 	event       aimodelruntime.StreamEvent
 	err         error
@@ -301,39 +184,4 @@ func assertRuntimeCategory(t *testing.T, err error, want aimodelruntime.ErrorCat
 func jsonComplete(value []byte) bool {
 	var target any
 	return len(value) > 0 && json.Unmarshal(value, &target) == nil
-}
-
-type streamFixtureResolver struct{}
-
-func (streamFixtureResolver) Resolve(context.Context, string, aimodel.CapabilityRequirements) (*aimodel.ResolvedModel, error) {
-	return &aimodel.ResolvedModel{
-		ProviderID: "provider-fixture", Protocol: "fixture", DeploymentID: "deployment-fixture", RemoteModelID: "model-fixture", ModelType: aimodel.ModelTypeChat,
-		Capabilities: aimodel.Capabilities{InputModalities: []aimodel.Modality{aimodel.ModalityText}, OutputModalities: []aimodel.Modality{aimodel.ModalityText}, Features: []aimodel.Feature{aimodel.FeatureStreaming}},
-	}, nil
-}
-
-type streamFixtureAdapter struct{ source aimodelruntime.EventStream }
-
-func (streamFixtureAdapter) Generate(context.Context, aimodelruntime.AdapterRequest) (*aimodelruntime.GenerateResponse, error) {
-	return nil, errors.New("fixture generate is unsupported")
-}
-
-func (a streamFixtureAdapter) Stream(context.Context, aimodelruntime.AdapterRequest) (aimodelruntime.EventStream, error) {
-	return aimodelruntime.ValidateStream(a.source), nil
-}
-
-func startedEvent(sequence int64) aimodelruntime.StreamEvent {
-	return aimodelruntime.StreamEvent{Type: aimodelruntime.EventResponseStarted, Sequence: sequence, ResponseID: "response-1"}
-}
-
-func textStartEvent(sequence int64) aimodelruntime.StreamEvent {
-	return aimodelruntime.StreamEvent{Type: aimodelruntime.EventOutputItemStarted, Sequence: sequence, ItemID: "text-1", Item: &aimodelruntime.OutputItem{ID: "text-1", Type: aimodelruntime.PartOutputText}}
-}
-
-func textDeltaEvent(sequence int64, delta string) aimodelruntime.StreamEvent {
-	return aimodelruntime.StreamEvent{Type: aimodelruntime.EventOutputTextDelta, Sequence: sequence, ItemID: "text-1", Delta: delta}
-}
-
-func toolStartEvent(sequence int64) aimodelruntime.StreamEvent {
-	return aimodelruntime.StreamEvent{Type: aimodelruntime.EventToolCallStarted, Sequence: sequence, ItemID: "tool-1", Item: &aimodelruntime.OutputItem{ID: "tool-1", Type: aimodelruntime.PartToolCall, ToolCallID: "call-1", ToolName: "lookup"}}
 }

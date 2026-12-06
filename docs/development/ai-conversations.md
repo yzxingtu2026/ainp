@@ -42,7 +42,7 @@ Runtime 为 deferred retry Tool Call 持久化 `retry_of_tool_call_id`，该字�
 
 Snapshot 固定 conversation revision、Agent Version、模型 Deployment、来源 sequence 范围、kind、策略版本与 Token 估算。Eino Summarization 的完成 Callback 写入审计 Snapshot；每轮模型输入重新从 Session Store 读取 canonical 历史，旧 parent compaction 快照链不再由 Runtime 产生。Runtime Context 不是 Message；Snapshot 不保存完整动态 Prompt、称呼或记忆正文。Snapshot 创建使用租户内会话级幂等键，创建后不可覆盖 payload。
 
-Snapshot 的 retained messages 必须把文档 `derived_text` 还原为 canonical `input_file` 引用，禁止持久化解析正文。Attachment Reference Manifest 不进入 Snapshot；Snapshot 消息装配完成后，Runtime 必须从 canonical Message 重新投影并注入 Manifest，不能依赖摘要、retained messages 或历史 Tool Result 偶然保留附件 ID。
+Eino Summarization 的 Snapshot 只保存摘要审计信息、消息数量与来源 sequence 范围，不保存 retained messages 或解析后的文档正文。Attachment Reference Manifest 不进入 Snapshot；Runtime 每轮都必须从 canonical Message 重新投影并注入 Manifest，不能依赖摘要或历史 Tool Result 偶然保留附件 ID。
 
 ## 前端边界
 

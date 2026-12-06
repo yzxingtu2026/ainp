@@ -1,7 +1,6 @@
 package aimodelruntime
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -13,13 +12,6 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 )
-
-func defaultBaseURL(value, fallback string) string {
-	if strings.TrimSpace(value) == "" {
-		return fallback
-	}
-	return value
-}
 
 const maxProviderBody = 4 << 20
 const maxProviderDebugBody = 64 << 10
@@ -119,51 +111,3 @@ func classifyHTTPStatus(status int) error {
 	return e
 }
 func int64ptr(v int64) *int64 { return &v }
-
-type sseMapper func(json.RawMessage) ([]StreamEvent, error)
-type httpEventStream struct {
-	body    io.ReadCloser
-	scanner *bufio.Scanner
-	mapper  sseMapper
-	pending []StreamEvent
-}
-
-func newHTTPEventStream(body io.ReadCloser, mapper sseMapper) EventStream {
-	s := bufio.NewScanner(body)
-	s.Buffer(make([]byte, 64<<10), 1<<20)
-	return &httpEventStream{body: body, scanner: s, mapper: mapper}
-}
-func (s *httpEventStream) Recv(ctx context.Context) (StreamEvent, error) {
-	for {
-		if len(s.pending) > 0 {
-			e := s.pending[0]
-			s.pending = s.pending[1:]
-			return e, nil
-		}
-		select {
-		case <-ctx.Done():
-			return StreamEvent{}, ctx.Err()
-		default:
-		}
-		if !s.scanner.Scan() {
-			if err := s.scanner.Err(); err != nil {
-				return StreamEvent{}, err
-			}
-			return StreamEvent{}, io.EOF
-		}
-		line := s.scanner.Text()
-		if !strings.HasPrefix(line, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-		if data == "" || data == "[DONE]" {
-			continue
-		}
-		events, err := s.mapper(json.RawMessage(data))
-		if err != nil {
-			return StreamEvent{}, err
-		}
-		s.pending = append(s.pending, events...)
-	}
-}
-func (s *httpEventStream) Close() error { return s.body.Close() }

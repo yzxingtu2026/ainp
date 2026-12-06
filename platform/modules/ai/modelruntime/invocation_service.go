@@ -150,8 +150,8 @@ func (s *InvocationService) Generate(ctx context.Context, req aimodelruntime.Gen
 		_ = s.finish(ctx, prepared.row, nil, aimodelruntime.FinishError, aimodelruntime.ErrorProviderUnavailable, "")
 		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorProviderUnavailable, Message: "empty model response"}
 	}
-	if prepared.request.Request.StructuredOutput != nil {
-		if err := aimodelruntime.ValidateStructuredResponse(resp, prepared.request.Request.StructuredOutput); err != nil {
+	if prepared.request.StructuredOutput != nil {
+		if err := aimodelruntime.ValidateStructuredResponse(resp, prepared.request.StructuredOutput); err != nil {
 			_ = s.finish(ctx, prepared.row, &resp.Usage, aimodelruntime.FinishError, runtimeErrorCategory(err), resp.ProviderRequestID)
 			return nil, err
 		}
@@ -325,6 +325,7 @@ func (s *InvocationService) prepare(ctx context.Context, req aimodelruntime.Gene
 	}
 	ac := auth.MustFromContext(ctx)
 	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" {
+		releaseResolvedImageData(imageData)
 		return nil, fmt.Errorf("authenticated tenant context is required")
 	}
 	now := time.Now().UTC()
@@ -338,6 +339,7 @@ func (s *InvocationService) prepare(ctx context.Context, req aimodelruntime.Gene
 		row.AgentRunID = &v
 	}
 	if err := s.db.WithContext(ctx).Create(row).Error; err != nil {
+		releaseResolvedImageData(imageData)
 		return nil, err
 	}
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond)
@@ -550,9 +552,9 @@ func (s *InvocationService) forwardStream(parent context.Context, p *preparedInv
 func (p *preparedInvocation) releaseImages() {
 	releaseResolvedImageData(p.imageData)
 	p.imageData = nil
-	for mi := range p.request.Request.Messages {
-		for pi := range p.request.Request.Messages[mi].Content {
-			p.request.Request.Messages[mi].Content[pi].ResolvedImage = nil
+	for mi := range p.request.Messages {
+		for pi := range p.request.Messages[mi].Content {
+			p.request.Messages[mi].Content[pi].ResolvedImage = nil
 		}
 	}
 }
