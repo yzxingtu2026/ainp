@@ -15,6 +15,8 @@
 
 供应商拒绝应映射为受控的 `content_filtered` 或安全文本。Agent Runtime 只可原样交付安全拒绝文本，或使用本地化模板；禁止把供应商原始响应、请求正文及错误细节写入日志、账本或 Outbox。
 
+Responses API 的 `response.failed` 与非 2xx 响应在适配器边界统一分类：参数/请求类 4xx 为不可重试的 `invalid_request`，鉴权、权限、限流和服务故障沿用各自类别与重试语义。公开摘要只保留经格式校验的错误 code 和已知安全的数值范围诊断；任意供应商 message 仅留在进程内 cause。Agent Run 与模型调用账本可保存该受控摘要，不能保存完整供应商响应体。
+
 ## 结构化输出
 
 业务只声明 `StructuredOutput` 的名称、JSON Schema 和 strict 期望。`framework/einoadapter/model.SelectStructuredOutputStrategy` 按 Deployment 声明顺序与当前协议已实现策略取交集，空交集失败。当前实现包括 OpenAI Responses 的 JSON Schema、Anthropic 的 output config，以及各协议适用的 response-only function；OpenAI Compatible 还可用 JSON Mode 或文本 JSON。
@@ -25,7 +27,7 @@ Response-only function 是模型内部的输出约束，不注册 Tool、Scope�
 
 模型调用在访问供应商前写入 `running` Invocation。Eino callback 或 Embedding Runtime 完成终态更新，并在同一事务写入 `ai.model_invocation.finished.v1`。遗留 `running` 只恢复为 `unknown`，不重放模型调用。
 
-账本和 Outbox 仅存路由标识、状态、时间、用量、finish reason、受控错误分类和关联 ID。Embedding 可额外记录 purpose、item count、输入字节、dimensions 与子批数。提示词、模型输出、工具参数、向量、凭证、供应商原始错误和响应体均不得持久化。
+账本和 Outbox 仅存路由标识、状态、时间、用量、finish reason、受控错误分类、安全摘要和关联 ID。Embedding 可额外记录 purpose、item count、输入字节、dimensions 与子批数。提示词、模型输出、工具参数、向量、凭证、供应商原始错误和响应体均不得持久化。
 
 ## 测试
 

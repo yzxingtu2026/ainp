@@ -1054,11 +1054,17 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		}
 		if callErr != nil {
 			category := modelFailureCategory(callErr)
+			var runtimeErr *aimodelruntime.RuntimeError
+			summary := "model invocation failed"
+			if errors.As(callErr, &runtimeErr) && runtimeErr.ProviderCode != "" {
+				summary = runtimeErr.Message
+			}
+			logging.Warn(ctx, "agent model invocation failed", "error_category", category, "safe_summary", summary)
 			if err := s.finishStep(terminalCtx, run, step, "failed", map[string]any{}, category); err != nil {
 				cancelTerminal()
 				return false, err
 			}
-			err := s.terminateModelError(terminalCtx, run, category)
+			err := s.terminateModelError(terminalCtx, run, category, callErr)
 			cancelTerminal()
 			return false, err
 		}
@@ -1727,11 +1733,16 @@ func modelFailureCategory(err error) string {
 	return "model_failed"
 }
 
-func (s *AgentRuntimeService) terminateModelError(ctx context.Context, run *AgentRun, category string) error {
+func (s *AgentRuntimeService) terminateModelError(ctx context.Context, run *AgentRun, category string, cause error) error {
 	if category == string(aimodelruntime.ErrorCancelled) {
 		return s.terminalLike(ctx, run, "cancelled", category, "", true)
 	}
-	return s.fail(ctx, run, category)
+	decision := terminalDecision(run, "failed", category, "")
+	var runtimeErr *aimodelruntime.RuntimeError
+	if errors.As(cause, &runtimeErr) && runtimeErr.ProviderCode != "" {
+		decision.SafeSummary = runtimeErr.Message
+	}
+	return s.terminalWithDecision(ctx, run, "failed", category, "", true, decision)
 }
 
 func asGenerateResponse(value any) (aimodelruntime.GenerateResponse, bool) {
