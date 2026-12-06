@@ -2,6 +2,7 @@
 
 import { mount } from '@vue/test-utils';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 
 beforeAll(() => {
   const probe = document.createElement('div');
@@ -95,6 +96,7 @@ const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount());
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 async function mountMarkdown(content: string, streaming = false) {
@@ -107,6 +109,24 @@ async function mountMarkdown(content: string, streaming = false) {
 }
 
 describe('MarkdownRenderer terminal code blocks, tables, and sanitization', () => {
+  it('parses a burst of streaming updates only once in the next animation frame', async () => {
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callbacks.set(++nextId, callback);
+      return nextId;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => callbacks.delete(id));
+    const wrapper = await mountMarkdown('起始', true);
+    await wrapper.setProps({ content: '第一段' });
+    await wrapper.setProps({ content: '第一段\n\n```js\n代码' });
+    expect(callbacks.size).toBe(1);
+    expect(wrapper.text()).toContain('起始');
+    [...callbacks.values()].forEach(callback => callback(16));
+    await nextTick();
+    expect(wrapper.text()).toContain('代码');
+  });
+
   it('renders language header, wraps GFM tables, and copies raw code via delegated click', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {

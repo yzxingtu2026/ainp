@@ -18,7 +18,13 @@ import {
   submitAIPageCapture,
   updateAIConversation
 } from '@/service/api';
-import { agentRunEventDelta, createAgentRunWatcher, uncommittedRunText } from '@/service/ai-run-stream';
+import {
+  agentRunEventDelta,
+  createAgentRunWatcher,
+  createSmoothTextBuffer,
+  uncommittedRunText
+} from '@/service/ai-run-stream';
+import { createSmoothScrollFollower } from '@/service/ai-scroll';
 import { $t } from '@/locales';
 import { capturePageContext } from '@/composables/page-context';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
@@ -98,6 +104,16 @@ function createAiConversationController() {
   const retrying = ref(false);
   const capturingPage = ref(false);
   const messageListEl = ref<HTMLElement | null>(null);
+  const scrollFollower = createSmoothScrollFollower();
+  const streamBuffer = createSmoothTextBuffer(delta => {
+    streamingText.value += delta;
+    void scrollToBottom();
+  });
+
+  function clearStreamingText() {
+    streamBuffer.clear();
+    streamingText.value = '';
+  }
 
   let eventCursor = 0;
   let visibleSurfaces = 0;
@@ -170,12 +186,9 @@ function createAiConversationController() {
 
   async function scrollToBottom(force = false) {
     const before = messageListEl.value;
-    const nearBottom = !before || before.scrollHeight - before.scrollTop - before.clientHeight <= 120;
+    const follow = scrollFollower.shouldFollow(before, force);
     await nextTick();
-    const current = messageListEl.value;
-    if (current && (force || nearBottom)) {
-      current.scrollTop = current.scrollHeight;
-    }
+    scrollFollower.scroll(messageListEl.value, follow);
   }
 
   async function loadConversations() {
@@ -188,6 +201,7 @@ function createAiConversationController() {
   }
 
   async function refreshMessages() {
+    streamBuffer.flush();
     const currentConversation = conversation.value;
     if (!currentConversation) return false;
     const requestVersion = messageRefreshGate.begin();
@@ -335,7 +349,7 @@ function createAiConversationController() {
     if (refreshContent || isRunTerminal(data.run.status)) {
       const refreshed = await refreshMessages();
       if (isRunTerminal(data.run.status) && refreshed && !signal?.aborted && runDetail.value?.run.id === runId)
-        streamingText.value = '';
+        clearStreamingText();
     }
     return data.run;
   }
@@ -347,10 +361,16 @@ function createAiConversationController() {
       error.value = '';
     }
     if (event.type === 'run.delta') {
-      streamingText.value += agentRunEventDelta(event);
-      void scrollToBottom();
+      streamBuffer.enqueue(agentRunEventDelta(event));
       return;
     }
+    if (
+      event.type.startsWith('step.') ||
+      event.type === 'run.completed' ||
+      event.type === 'run.failed' ||
+      event.type === 'run.cancelled'
+    )
+      streamBuffer.flush();
     if (event.type === PAGE_CAPTURE_EVENT_REQUESTED) {
       const parsed = parsePageCaptureRequestEvent(event);
       if (parsed) {
@@ -380,6 +400,7 @@ function createAiConversationController() {
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
       activeCaptureRequestIds.clear();
       capturingPage.value = false;
+      void refreshRun(runId, true);
       return;
     }
     if (event.type.startsWith('step.') || event.type.startsWith('run.')) {
@@ -427,6 +448,7 @@ function createAiConversationController() {
       if (visibleSurfaces === 0) {
         runWatcher.stop();
         messageRefreshGate.invalidate();
+        scrollFollower.stop();
       }
     };
   }
@@ -439,7 +461,7 @@ function createAiConversationController() {
     messages.value = [];
     runDetail.value = null;
     confirmations.value = [];
-    streamingText.value = '';
+    clearStreamingText();
     error.value = '';
     status.value = 'loading';
     await refreshMessages();
@@ -472,7 +494,7 @@ function createAiConversationController() {
     messages.value = [];
     confirmations.value = [];
     runDetail.value = null;
-    streamingText.value = '';
+    clearStreamingText();
     input.value = '';
     attachments.value = [];
     error.value = '';
@@ -498,7 +520,7 @@ function createAiConversationController() {
     const selectedAttachments = [...attachments.value];
     busy.value = true;
     error.value = '';
-    streamingText.value = '';
+    clearStreamingText();
     runDetail.value = null;
     try {
       const current = await ensureConversation(text);
@@ -563,7 +585,7 @@ function createAiConversationController() {
     await refreshMessages();
     status.value = 'cancelled';
     busy.value = false;
-    streamingText.value = '';
+    clearStreamingText();
   }
 
   async function renameConversation(item: Api.AI.Conversation, title: string) {
@@ -617,7 +639,7 @@ function createAiConversationController() {
       const { data, error: retryError } = await retryAIAgentRun(target.run.id, target.run.revision);
       if (retryError || !data) return;
       runDetail.value = data;
-      streamingText.value = '';
+      clearStreamingText();
       eventCursor = 0;
       await scrollToBottom(true);
       void watchRun(data.run.id, 0);
@@ -663,6 +685,8 @@ function createAiConversationController() {
 
   function dispose() {
     runWatcher.stop();
+    scrollFollower.stop();
+    streamBuffer.clear();
     activeCaptureRequestIds.clear();
     capturingPage.value = false;
     messageRefreshGate.invalidate();
@@ -683,7 +707,7 @@ function createAiConversationController() {
     messages.value = [];
     confirmations.value = [];
     runDetail.value = null;
-    streamingText.value = '';
+    clearStreamingText();
     input.value = '';
     attachments.value = [];
     busy.value = false;
