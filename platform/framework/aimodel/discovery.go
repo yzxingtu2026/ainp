@@ -164,7 +164,10 @@ func SafeEndpoint(raw string) (*url.URL, error) {
 // Native metadata is optional: an unavailable endpoint must never hide the model list.
 func (a *HTTPDiscoveryAdapter) nativeMetadata(ctx context.Context, in DiscoveryRequest, listURL *url.URL) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
-	if a.Protocol != ProtocolOpenAICompatible || !strings.HasSuffix(strings.ToLower(listURL.Hostname()), ".maas.aliyuncs.com") {
+	// Aliyun Bailian serves the native metadata API for both the compatible-mode
+	// and Responses protocols under the same maas host and key.
+	maas := strings.HasSuffix(strings.ToLower(listURL.Hostname()), ".maas.aliyuncs.com")
+	if !maas || (a.Protocol != ProtocolOpenAICompatible && a.Protocol != ProtocolOpenAI) {
 		return out
 	}
 	native := *listURL
