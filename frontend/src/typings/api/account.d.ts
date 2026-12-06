@@ -26,6 +26,8 @@ declare namespace Api {
     interface ListParams {
       page: number;
       page_size: number;
+      sort_by?: string;
+      sort_dir?: 'asc' | 'desc';
       keyword?: string;
       status?: ActivationStatus | '';
       role_id?: string;

@@ -42,6 +42,12 @@ type roleListRequest struct {
 	Status  status.ActivationStatus `json:"status,omitempty" validate:"omitempty,oneof=enabled disabled"`
 }
 
+var roleSortFields = pagination.SortWhitelist{"created_at": "r.created_at", "code": "r.code", "name": "r.name"}
+
+func (r roleListRequest) Validate(context.Context) error {
+	return pagination.ValidateSort(r.Request, roleSortFields)
+}
+
 type roleIDRequest struct {
 	ID string `json:"id" validate:"required"`
 }
@@ -170,6 +176,10 @@ WHERE r.tenant_id = ? AND (? = '' OR r.code ILIKE ? OR r.name ILIKE ?)
 	if len(counts) == 1 {
 		total = counts[0].Count
 	}
+	order, err := pagination.OrderClause(req.Request, roleSortFields, "r.is_builtin DESC, r.created_at ASC, r.id ASC", "r.id")
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tenant.TenantRaw[struct {
 		model.Role
 		UserCount int64 `gorm:"column:user_count"`
@@ -177,7 +187,7 @@ WHERE r.tenant_id = ? AND (? = '' OR r.code ILIKE ? OR r.name ILIKE ?)
 LEFT JOIN tenant_account_roles ur ON ur.role_id = r.id AND ur.tenant_id = r.tenant_id
 WHERE r.tenant_id = ? AND (? = '' OR r.code ILIKE ? OR r.name ILIKE ?)
   AND (? = '' OR r.status = ?)
-GROUP BY r.id ORDER BY r.is_builtin DESC, r.created_at ASC, r.id ASC OFFSET ? LIMIT ?`,
+GROUP BY r.id ORDER BY `+order+` OFFSET ? LIMIT ?`,
 		keyword, like, like, req.Status, req.Status, req.Offset(), req.PageSize)
 	if err != nil {
 		return nil, errs.Wrap(errs.CodeInternal, "list roles failed", err)

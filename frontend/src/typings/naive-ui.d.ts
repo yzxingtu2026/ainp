@@ -11,7 +11,10 @@ declare namespace NaiveUI {
 
   type SetTableColumnKey<C, T> = Omit<C, 'key'> & { key: keyof T | (string & {}) };
 
-  type TableColumnWithKey<T> = SetTableColumnKey<DataTableBaseColumn<T>, T> | SetTableColumnKey<TableColumnGroup<T>, T>;
+  type TableColumnWithKey<T> = (
+    | SetTableColumnKey<DataTableBaseColumn<T>, T>
+    | SetTableColumnKey<TableColumnGroup<T>, T>
+  ) & { sortField?: string };
 
   type TableColumn<T> = TableColumnWithKey<T> | DataTableSelectionColumn<T> | DataTableExpandColumn<T>;
 

@@ -48,6 +48,12 @@ type accountListRequest struct {
 	RoleID  string                  `json:"role_id,omitempty" validate:"omitempty"`
 }
 
+var accountSortFields = pagination.SortWhitelist{"created_at": "u.created_at", "username": "u.username"}
+
+func (r accountListRequest) Validate(context.Context) error {
+	return pagination.ValidateSort(r.Request, accountSortFields)
+}
+
 type accountIDRequest struct {
 	ID string `json:"id" validate:"required"`
 }
@@ -300,13 +306,17 @@ WHERE u.tenant_id = ? AND (? = '' OR u.username ILIKE ? OR u.display_name ILIKE 
 	if len(counts) == 1 {
 		total = counts[0].Count
 	}
+	order, err := pagination.OrderClause(req.Request, accountSortFields, "u.created_at ASC, u.id ASC", "u.id")
+	if err != nil {
+		return nil, err
+	}
 	accounts, err := tenant.TenantRaw[model.TenantAccount](tdb, `SELECT u.* FROM tenant_accounts u
 WHERE u.tenant_id = ? AND (? = '' OR u.username ILIKE ? OR u.display_name ILIKE ?)
   AND (? = '' OR u.status = ?)
   AND (? = '' OR EXISTS (
     SELECT 1 FROM tenant_account_roles ur WHERE ur.tenant_id = u.tenant_id AND ur.account_id = u.id AND ur.role_id = ?
   ))
-ORDER BY u.created_at ASC, u.id ASC OFFSET ? LIMIT ?`, keyword, like, like, req.Status, req.Status, roleID, roleID, req.Offset(), req.PageSize)
+ORDER BY `+order+` OFFSET ? LIMIT ?`, keyword, like, like, req.Status, req.Status, roleID, roleID, req.Offset(), req.PageSize)
 	if err != nil {
 		return nil, errs.Wrap(errs.CodeInternal, "list users failed", err)
 	}

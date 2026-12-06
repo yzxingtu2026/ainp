@@ -8,8 +8,10 @@ const (
 )
 
 type Request struct {
-	Page     int `json:"page,omitempty" validate:"omitempty,min=1"`
-	PageSize int `json:"page_size,omitempty" validate:"omitempty,min=1,max=100"`
+	Page     int    `json:"page,omitempty" validate:"omitempty,min=1"`
+	PageSize int    `json:"page_size,omitempty" validate:"omitempty,min=1,max=100"`
+	SortBy   string `json:"sort_by,omitempty" validate:"omitempty"`
+	SortDir  string `json:"sort_dir,omitempty" validate:"omitempty,oneof=asc desc"`
 }
 
 func (r *Request) Normalize() {
