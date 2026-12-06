@@ -58,9 +58,5 @@ func (t *MetaTool) InvokableRun(ctx context.Context, arguments string, _ ...tool
 	if err != nil {
 		return "", err
 	}
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return "", err
-	}
-	return string(encoded), nil
+	return aitool.RenderValue(value)
 }

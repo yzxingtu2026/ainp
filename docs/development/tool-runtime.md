@@ -92,6 +92,8 @@ Runtime 必须先完成同批全部 canonical Tool Result，再固定最终 Conv
 
 所有 Executor Result 在返回模型前统一规范化为 JSON value。typed/untyped struct、map、slice、array、pointer 与 interface 使用同一递归脱敏规则；password、secret、token、authorization、credential 字段一律脱敏。Runtime 使用单一共享编码字节预算约束 `data + truncation`，按稳定 key/数组前缀裁剪且保持 object/array JSON 类型；受控 `truncation.entries` 只报告 path、kind、returned/omitted count 与原因，不生成业务 cursor。Invocation、Outbox 和审计仍只保存安全摘要，不因裁剪诊断扩大 Result 留存。
 
+模型输入边界将已脱敏的 Tool Result JSON 投影为确定性紧凑文本：成功结果只显示 `data`，对象按键排序，列表对象共用 TSV 表头；失败显示安全错误分类和摘要，截断只显示省略数量，资源引用保留 `refs` 行。会话 `PartToolResult`、Invocation `result_json` 与确认队列仍使用 JSON，不从文本反向解析治理事实。租户后台设置 `ai.tool_result.model_result_budget_bytes` 控制 ToolService 在持久化前的结果预算，默认 16 KiB、范围 4–64 KiB；因此会话和 Invocation 保存的是同一份预算内的安全结果，审计继续只保存安全摘要，原始完整 Executor 结果不进入持久化。管理端经 Settings Action 修改该设置，Worker 和 API 进程均按租户读取同一持久化配置。
+
 Slot 的专用预算由通用 Tool Runtime 按 `BudgetCategory/MaxCallsPerRun` 计数；Agent Runtime 不识别具体 Tool ID。Step 类型、Invocation 分类和事实摘要从 Slot 元数据生成，只有 `Observations` 声明的字段及受控来源映射可以进入 Step/事件；未列入 `FailureCategories` 的失败子分类统一收敛为 `execution_failed`。知识工具只允许记录次数、候选/返回/Citation 数、耗时、降级、缓存命中与稳定失败分类；Chunk 正文只存在于发给模型的 Tool Result，不进入这些事实摘要。
 
 ## 扩展示例

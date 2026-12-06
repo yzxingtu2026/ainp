@@ -18,6 +18,7 @@ import (
 	jsonschema "github.com/eino-contrib/jsonschema"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 )
 
@@ -368,7 +369,11 @@ func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []model
 			case aimodelruntime.PartToolCall:
 				v.ToolCalls = append(v.ToolCalls, schema.ToolCall{ID: part.ToolCallID, Type: "function", Function: schema.FunctionCall{Name: part.ToolName, Arguments: string(part.Arguments)}})
 			case aimodelruntime.PartToolResult:
-				input = append(input, &schema.Message{Role: schema.Tool, ToolCallID: part.ToolCallID, Content: string(part.Result)})
+				content, err := aitool.RenderResultJSON(part.Result)
+				if err != nil {
+					return nil, nil, fmt.Errorf("invalid persisted tool result: %w", err)
+				}
+				input = append(input, &schema.Message{Role: schema.Tool, ToolCallID: part.ToolCallID, Content: content})
 			default:
 				return nil, nil, fmt.Errorf("unsupported model input part %q", part.Type)
 			}

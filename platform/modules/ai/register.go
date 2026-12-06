@@ -202,6 +202,9 @@ func Register(a *app.App) error {
 	if err := a.SettingValidators.Register(aitool.SettingKeySearch, validateEmbeddingSetting(aitool.SettingFieldModelAlias)); err != nil {
 		return err
 	}
+	if err := a.SettingValidators.Register(aitool.SettingKeyResult, tooling.ValidateResultBudgetSetting); err != nil {
+		return err
+	}
 	if err := a.SettingValidators.Register(menu.SettingKeySemanticSearch, validateEmbeddingSetting(menu.SettingFieldModelAlias)); err != nil {
 		return err
 	}
