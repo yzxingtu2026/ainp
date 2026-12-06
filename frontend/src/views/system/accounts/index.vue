@@ -7,6 +7,7 @@ import { ACTIVATION_STATUS } from '@/constants/codeset';
 import { SYSTEM_ACTIONS } from '@/constants/system';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
+import { triggerBrowserDownload } from '@/hooks/business/attachment';
 import { usePageContextProvider } from '@/composables/page-context';
 import { useTableSort } from '@/hooks/common/table';
 import {
@@ -15,6 +16,9 @@ import {
   fetchAccountIdentities,
   fetchRoleList,
   fetchAccountList,
+  fetchAccountExportOptions,
+  downloadAccountExport,
+  enqueueAccountExport,
   resetAccountPassword,
   updateAccount,
   updateAccountRoles,
@@ -26,6 +30,9 @@ import { useAuthStore } from '@/store/modules/auth';
 defineOptions({ name: 'SystemAccounts' });
 
 const loading = ref(false);
+const exportLoading = ref(false);
+const exportFormats = ref<string[]>([]);
+const asyncExportFormats = ref<string[]>([]);
 const saving = ref(false);
 const authStore = useAuthStore();
 const records = ref<Api.Account.Record[]>([]);
@@ -207,6 +214,25 @@ const { sortableColumns, onUpdateSorter } = useTableSort(columns, async sort => 
   query.sort_dir = sort.sort_dir;
   query.page = 1;
   await loadAccounts();
+});
+const columnChecks = ref<NaiveUI.TableColumnCheck[]>(
+  columns.value.map(column => {
+    const key = 'key' in column ? String(column.key) : '';
+    return {
+      key,
+      title: ('title' in column ? column.title : key) || key,
+      checked: true,
+      visible: key !== 'actions',
+      fixed: column.fixed || 'unFixed'
+    };
+  })
+);
+const displayedColumns = computed(() => {
+  const byKey = new Map(sortableColumns.value.map(column => ['key' in column ? String(column.key) : '', column]));
+  return columnChecks.value
+    .filter(check => check.checked)
+    .map(check => byKey.get(check.key))
+    .filter((column): column is NaiveUI.TableColumn<Api.Account.Record> => Boolean(column));
 });
 
 async function loadRoleOptions() {
@@ -412,8 +438,38 @@ async function handleStatus(account: Api.Account.Record, status: Api.Account.Act
   }
 }
 
+async function exportAccounts(format: string) {
+  exportLoading.value = true;
+  try {
+    const visibleColumns = columnChecks.value.filter(check => check.checked && check.visible).map(check => check.key);
+    if (format.endsWith(':async')) {
+      const result = await enqueueAccountExport({
+        ...query,
+        format: format.slice(0, -6),
+        visible_columns: visibleColumns
+      });
+      if (result.error) throw result.error;
+      window.$message?.success($t('common.exportQueued'));
+    } else {
+      const blob = await downloadAccountExport({ ...query, format, visible_columns: visibleColumns });
+      triggerBrowserDownload(blob, `账号列表.${format}`);
+    }
+  } catch (error) {
+    window.$message?.error(error instanceof Error ? error.message : $t('request.failed'));
+  } finally {
+    exportLoading.value = false;
+  }
+}
+
 onMounted(async () => {
-  await Promise.all([loadRoleOptions(), loadAccounts()]);
+  await Promise.all([
+    loadRoleOptions(),
+    loadAccounts(),
+    fetchAccountExportOptions().then(({ data }) => {
+      exportFormats.value = data?.formats || [];
+      asyncExportFormats.value = data?.async_enabled ? data.formats : [];
+    })
+  ]);
 });
 </script>
 
@@ -454,9 +510,20 @@ onMounted(async () => {
         <NButton v-if="can(SYSTEM_ACTIONS.accountCreate)" type="primary" secondary @click="openEditor()">
           {{ $t('common.add') }}
         </NButton>
+        <TableHeaderOperation
+          v-if="can(SYSTEM_ACTIONS.accountList)"
+          v-model:columns="columnChecks"
+          :export-formats="exportFormats"
+          :async-export-formats="asyncExportFormats"
+          :export-loading="exportLoading"
+          :show-refresh="false"
+          @export="exportAccounts"
+        >
+          <template #default></template>
+        </TableHeaderOperation>
       </NSpace>
       <NDataTable
-        :columns="sortableColumns"
+        :columns="displayedColumns"
         :data="records"
         :loading="loading"
         :row-key="row => row.id"

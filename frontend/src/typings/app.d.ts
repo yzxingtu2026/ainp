@@ -338,6 +338,9 @@ declare namespace App {
         confirmDelete: string;
         detail: string;
         edit: string;
+        export: string;
+        backgroundExport: string;
+        exportQueued: string;
         warning: string;
         error: string;
         index: string;

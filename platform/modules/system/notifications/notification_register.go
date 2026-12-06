@@ -1028,6 +1028,22 @@ func RegisterActions(a *app.App) error {
 		return err
 	}
 
+	if err := a.RegisterNotification(notification.Definition{
+		Key: "system.export_ready", Category: "system", Surface: notification.SurfaceTenant,
+		NameKey: "notification.system.export_ready.name", DescriptionKey: "notification.system.export_ready.description",
+		Priority:        notification.PriorityNormal,
+		AllowedChannels: []notification.Channel{notification.ChannelInApp}, DefaultChannels: []notification.Channel{notification.ChannelInApp},
+		Variables: notification.VariableSchema{Fields: []notification.VariableField{
+			{Name: "filename", Type: "string", Required: true},
+			{Name: "attachment_id", Type: "string", Required: true},
+		}},
+		Templates: &notification.TemplateDefinition{Version: 1, Variants: map[string]notification.ChannelTemplate{
+			"in_app:zh-CN": {Channel: notification.ChannelInApp, Locale: "zh-CN", InApp: &notification.InAppTemplate{Title: "导出完成", Body: "{{.filename}}已生成，点击下载。", Icon: "mdi:file-download-outline", Action: &notification.ActionDescriptor{Type: "route", Target: "/system/attachments?download={{.attachment_id}}", Label: "下载"}}},
+			"in_app:en":    {Channel: notification.ChannelInApp, Locale: "en", InApp: &notification.InAppTemplate{Title: "Export ready", Body: "{{.filename}} is ready. Click to download.", Icon: "mdi:file-download-outline", Action: &notification.ActionDescriptor{Type: "route", Target: "/system/attachments?download={{.attachment_id}}", Label: "Download"}}},
+		}},
+	}); err != nil {
+		return err
+	}
 	return nil
 }
 

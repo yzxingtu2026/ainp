@@ -2,6 +2,7 @@ package notification
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -113,6 +114,9 @@ func (a ActionDescriptor) Validate() error {
 	}
 	if a.Target == "" {
 		return fmt.Errorf("notification: action target is required")
+	}
+	if a.Type == "route" && (!strings.HasPrefix(a.Target, "/") || strings.HasPrefix(a.Target, "//")) {
+		return fmt.Errorf("notification: route target must be an internal path")
 	}
 	// Reject dangerous schemes
 	if len(a.Target) > 11 && a.Target[:11] == "javascript:" {

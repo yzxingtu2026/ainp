@@ -1,7 +1,13 @@
 import { request } from '../request';
+import { getAuthorization, handleExpiredRequest } from '../request/shared';
+import { getServiceBaseURL, buildServiceURL } from '@/utils/service';
+import { localStg } from '@/utils/storage';
 
 const ACCOUNT_API = {
   list: '/api/v1/system/accounts/list',
+  export: '/api/v1/system/accounts/export',
+  exportOptions: '/api/v1/system/accounts/export/options',
+  exportAsync: '/api/v1/system/accounts/export/async',
   get: '/api/v1/system/accounts/get',
   create: '/api/v1/system/accounts/create',
   update: '/api/v1/system/accounts/update',
@@ -15,6 +21,46 @@ const ACCOUNT_API = {
 
 export function fetchAccountList(params: Api.Account.ListParams) {
   return request<Api.Account.ListResult>({ url: ACCOUNT_API.list, method: 'post', data: params });
+}
+
+export function fetchAccountExportOptions() {
+  return request<{ formats: string[]; async_enabled: boolean }>({
+    url: ACCOUNT_API.exportOptions,
+    method: 'post',
+    data: {}
+  });
+}
+
+export function enqueueAccountExport(params: Api.Account.ListParams & { format: string; visible_columns: string[] }) {
+  return request<{ job_id: string }>({ url: ACCOUNT_API.exportAsync, method: 'post', data: params });
+}
+
+export { ACCOUNT_API };
+
+/** Binary Action response uses the same bearer credential and refresh flow as JSON Actions. */
+export async function downloadAccountExport(
+  params: Api.Account.ListParams & { format: string; visible_columns: string[] }
+) {
+  const isProxy = import.meta.env.DEV && import.meta.env.VITE_HTTP_PROXY === 'Y';
+  const url = buildServiceURL(getServiceBaseURL(import.meta.env, isProxy).baseURL, ACCOUNT_API.export);
+  async function send() {
+    return fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: getAuthorization() || '',
+        'Content-Type': 'application/json',
+        'Accept-Language': localStg.get('lang') || 'zh-CN'
+      },
+      body: JSON.stringify(params)
+    });
+  }
+  let response = await send();
+  if (response.status === 401 && (await handleExpiredRequest(request.state))) response = await send();
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.message || 'Export failed');
+  }
+  return response.blob();
 }
 
 export function fetchAccount(id: string) {
