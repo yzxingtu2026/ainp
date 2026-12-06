@@ -10,6 +10,8 @@ import { formatDateTime } from '@/utils/datetime';
 import { triggerBrowserDownload } from '@/hooks/business/attachment';
 import { usePageContextProvider } from '@/composables/page-context';
 import { useTableSort } from '@/hooks/common/table';
+import { getStandaloneErrorMessage } from '@/service/request';
+import { buildAccountExportParams } from './account-export';
 import {
   createAccount,
   bindAccountIdentity,
@@ -441,21 +443,18 @@ async function handleStatus(account: Api.Account.Record, status: Api.Account.Act
 async function exportAccounts(format: string) {
   exportLoading.value = true;
   try {
-    const visibleColumns = columnChecks.value.filter(check => check.checked && check.visible).map(check => check.key);
     if (format.endsWith(':async')) {
-      const result = await enqueueAccountExport({
-        ...query,
-        format: format.slice(0, -6),
-        visible_columns: visibleColumns
-      });
-      if (result.error) throw result.error;
+      const result = await enqueueAccountExport(
+        buildAccountExportParams(query, columnChecks.value, format.slice(0, -6))
+      );
+      if (result.error) return;
       window.$message?.success($t('common.exportQueued'));
     } else {
-      const blob = await downloadAccountExport({ ...query, format, visible_columns: visibleColumns });
+      const blob = await downloadAccountExport(buildAccountExportParams(query, columnChecks.value, format));
       triggerBrowserDownload(blob, `账号列表.${format}`);
     }
   } catch (error) {
-    window.$message?.error(error instanceof Error ? error.message : $t('request.failed'));
+    window.$message?.error(getStandaloneErrorMessage(error, $t('request.failed')));
   } finally {
     exportLoading.value = false;
   }
@@ -517,10 +516,9 @@ onMounted(async () => {
           :async-export-formats="asyncExportFormats"
           :export-loading="exportLoading"
           :show-refresh="false"
+          :show-default-actions="false"
           @export="exportAccounts"
-        >
-          <template #default></template>
-        </TableHeaderOperation>
+        />
       </NSpace>
       <NDataTable
         :columns="displayedColumns"
