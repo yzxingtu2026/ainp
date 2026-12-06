@@ -254,24 +254,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
       </div>
     </div>
 
-    <RunModelOptions
-      v-model:model-alias="modelAlias"
-      v-model:reasoning-effort="reasoningEffort"
-      :models="availableModels || []"
-      :default-alias="defaultModelAlias || ''"
-      :disabled="disabled || active"
-    />
     <div class="workspace-composer__capsule">
-      <button
-        type="button"
-        class="workspace-composer__icon"
-        :title="$t('page.aiWorkspace.addAttachment')"
-        :aria-label="$t('page.aiWorkspace.addAttachment')"
-        :disabled="disabled || active || uploadQueue.busy.value || attachments.length >= 4"
-        @click="pickerVisible = true"
-      >
-        <SvgIcon icon="mdi:plus" class="text-22px" />
-      </button>
       <textarea
         ref="textareaElement"
         v-model="text"
@@ -282,20 +265,41 @@ function selectAttachments(items: Api.Attachment.Item[]) {
         @keydown="onKeydown"
         @paste="onPaste"
       />
-      <button
-        type="button"
-        class="workspace-composer__primary"
-        :class="{
-          'workspace-composer__primary--stop': active,
-          'workspace-composer__primary--ready': sendReady
-        }"
-        :title="active ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
-        :aria-label="active ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
-        :disabled="active ? false : !canSend || disabled || uploadQueue.busy.value"
-        @click="active ? emit('stop') : emit('send')"
-      >
-        <SvgIcon :icon="active ? 'mdi:stop' : 'mdi:arrow-up'" class="text-20px" />
-      </button>
+      <div class="workspace-composer__toolbar">
+        <button
+          type="button"
+          class="workspace-composer__icon"
+          :title="$t('page.aiWorkspace.addAttachment')"
+          :aria-label="$t('page.aiWorkspace.addAttachment')"
+          :disabled="disabled || active || uploadQueue.busy.value || attachments.length >= 4"
+          @click="pickerVisible = true"
+        >
+          <SvgIcon icon="mdi:plus" class="text-22px" />
+        </button>
+        <div class="workspace-composer__toolbar-right">
+          <RunModelOptions
+            v-model:model-alias="modelAlias"
+            v-model:reasoning-effort="reasoningEffort"
+            :models="availableModels || []"
+            :default-alias="defaultModelAlias || ''"
+            :disabled="disabled || active"
+          />
+          <button
+            type="button"
+            class="workspace-composer__primary"
+            :class="{
+              'workspace-composer__primary--stop': active,
+              'workspace-composer__primary--ready': sendReady
+            }"
+            :title="active ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
+            :aria-label="active ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
+            :disabled="active ? false : !canSend || disabled || uploadQueue.busy.value"
+            @click="active ? emit('stop') : emit('send')"
+          >
+            <SvgIcon :icon="active ? 'mdi:stop' : 'mdi:arrow-up'" class="text-20px" />
+          </button>
+        </div>
+      </div>
     </div>
 
     <AttachmentPicker
@@ -533,7 +537,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   isolation: isolate;
   min-height: 56px;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
   gap: 8px;
   border: 1px solid rgba(var(--aurora-indigo), 0.3);
   border-radius: 28px;
@@ -543,6 +547,22 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   transition:
     border-color 180ms ease,
     box-shadow 180ms ease;
+}
+
+.workspace-composer__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.workspace-composer__toolbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
 }
 
 /* Both decorative layers are hollow, so text and controls never sit under a gradient. */
@@ -659,7 +679,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   min-width: 0;
   min-height: 62px;
   max-height: var(--workspace-composer-textarea-max-height);
-  flex: 1;
+  width: 100%;
   resize: none;
   overflow-x: hidden;
   overflow-y: auto;
