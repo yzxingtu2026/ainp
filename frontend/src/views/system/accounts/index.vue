@@ -8,6 +8,7 @@ import { SYSTEM_ACTIONS } from '@/constants/system';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
 import { usePageContextProvider } from '@/composables/page-context';
+import { useTableSort } from '@/hooks/common/table';
 import {
   createAccount,
   bindAccountIdentity,
@@ -92,8 +93,8 @@ function roleNames(row: Api.Account.Record) {
   return row.roles.map(role => role.name || role.code).join(', ') || '-';
 }
 
-const columns = computed<DataTableColumns<Api.Account.Record>>(() => [
-  { title: $t('page.account.username'), key: 'username', minWidth: 140 },
+const columns = computed<NaiveUI.TableColumn<Api.Account.Record>[]>(() => [
+  { title: $t('page.account.username'), key: 'username', sortField: 'username', minWidth: 140 },
   { title: $t('page.account.displayName'), key: 'display_name', minWidth: 140 },
   {
     title: $t('page.account.status'),
@@ -114,6 +115,13 @@ const columns = computed<DataTableColumns<Api.Account.Record>>(() => [
     minWidth: 180,
     ellipsis: { tooltip: true },
     render: row => roleNames(row)
+  },
+  {
+    title: $t('page.attachment.createdAt'),
+    key: 'created_at',
+    sortField: 'created_at',
+    width: 160,
+    render: row => formatDateTime(row.created_at)
   },
   {
     title: $t('page.account.updatedAt'),
@@ -193,6 +201,13 @@ const columns = computed<DataTableColumns<Api.Account.Record>>(() => [
       })
   }
 ]);
+
+const { sortableColumns, onUpdateSorter } = useTableSort(columns, async sort => {
+  query.sort_by = sort.sort_by;
+  query.sort_dir = sort.sort_dir;
+  query.page = 1;
+  await loadAccounts();
+});
 
 async function loadRoleOptions() {
   const { data, error } = await fetchRoleList({ page: 1, page_size: 100, status: ACTIVATION_STATUS.enabled });
@@ -440,7 +455,15 @@ onMounted(async () => {
           {{ $t('common.add') }}
         </NButton>
       </NSpace>
-      <NDataTable :columns="columns" :data="records" :loading="loading" :row-key="row => row.id" :scroll-x="1100" />
+      <NDataTable
+        :columns="sortableColumns"
+        :data="records"
+        :loading="loading"
+        :row-key="row => row.id"
+        :scroll-x="1250"
+        remote
+        @update:sorter="onUpdateSorter"
+      />
       <div class="mt-16px flex justify-end">
         <NPagination
           v-model:page="query.page"

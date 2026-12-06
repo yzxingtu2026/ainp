@@ -69,6 +69,8 @@ type PaginationParams = Pick<PaginationProps, 'page' | 'pageSize'>;
 export interface ListPageQuery {
   page: number;
   page_size: number;
+  sort_by?: string;
+  sort_dir?: 'asc' | 'desc';
 }
 
 export interface ListPageResult<T> extends ListPageQuery {
@@ -85,8 +87,43 @@ export function defineTableFilters<Query extends object>(filters: Partial<Record
   return filters;
 }
 
-export function toListPageQuery(params: PaginationParams): ListPageQuery {
-  return { page: params.page || 1, page_size: params.pageSize || 20 };
+export function toListPageQuery(params: PaginationParams, sort?: TableSortQuery): ListPageQuery {
+  return { page: params.page || 1, page_size: params.pageSize || 20, ...(sort?.sort_by ? sort : {}) };
+}
+
+export type TableSortQuery = Pick<ListPageQuery, 'sort_by' | 'sort_dir'>;
+
+type SorterUpdate = { columnKey?: string | number; order?: 'ascend' | 'descend' | false } | null;
+
+/** Turns a column's sortField declaration into controlled, remote sorting. */
+export function useTableSort<T>(
+  columns: Ref<NaiveUI.TableColumn<T>[]>,
+  onChange: (sort: TableSortQuery) => void | Promise<void>
+) {
+  const sort = reactive<TableSortQuery>({});
+  const decorateColumns = (items: NaiveUI.TableColumn<T>[]): NaiveUI.TableColumn<T>[] =>
+    items.map((column): NaiveUI.TableColumn<T> => {
+      if (!('sortField' in column) || !column.sortField) return column;
+      return {
+        ...column,
+        sorter: 'default' as const,
+        customNextSortOrder: order => (order === 'ascend' ? 'descend' : order === 'descend' ? false : 'ascend'),
+        sortOrder: sort.sort_by === column.sortField ? (sort.sort_dir === 'desc' ? 'descend' : 'ascend') : false
+      };
+    });
+  const sortableColumns = computed(() => decorateColumns(columns.value));
+
+  async function onUpdateSorter(update: SorterUpdate) {
+    const column = columns.value.find(item => 'key' in item && item.key === update?.columnKey);
+    const field = column && 'sortField' in column ? column.sortField : undefined;
+    // Naive UI starts a newly selected column at descend, ignoring customNextSortOrder.
+    const order = field && sort.sort_by !== field && update?.order === 'descend' ? 'ascend' : update?.order;
+    sort.sort_by = field && order ? field : undefined;
+    sort.sort_dir = sort.sort_by ? (order === 'descend' ? 'desc' : 'asc') : undefined;
+    await onChange({ ...sort });
+  }
+
+  return { sort, sortableColumns, decorateColumns, onUpdateSorter };
 }
 
 export function pageAfterDelete(page: number, itemCount: number) {
@@ -113,6 +150,16 @@ export function useNaivePaginatedTable<ResponseData, ApiData>(
   const isMobile = computed(() => appStore.isMobile);
 
   const showTotal = computed(() => options.showTotal ?? true);
+
+  const declaredColumns = computed(() => options.columns());
+  const { sort, decorateColumns, onUpdateSorter } = useTableSort(declaredColumns, async () => {
+    if (pagination.page !== 1) {
+      pagination.page = 1;
+      return;
+    }
+    await options.onPaginationParamsChange?.(toListPageQuery(paginationParams.value, sort));
+    await result.getData();
+  });
 
   const pagination = reactive({
     page: 1,
@@ -155,7 +202,7 @@ export function useNaivePaginatedTable<ResponseData, ApiData>(
     ...options,
     pagination: true,
     getColumnChecks: cols => getColumnChecks(cols, options.getColumnVisible),
-    getColumns,
+    getColumns: (cols, checks) => getColumns<NaiveUI.TableColumn<ApiData>>(decorateColumns(cols), checks),
     onFetched: data => {
       pagination.itemCount = data.total;
       pagination.pageSize = data.pageSize;
@@ -181,7 +228,7 @@ export function useNaivePaginatedTable<ResponseData, ApiData>(
     );
 
     watch(paginationParams, async newVal => {
-      await options.onPaginationParamsChange?.(toListPageQuery(newVal));
+      await options.onPaginationParamsChange?.(toListPageQuery(newVal, sort));
 
       await result.getData();
     });
@@ -195,7 +242,8 @@ export function useNaivePaginatedTable<ResponseData, ApiData>(
     ...result,
     getDataByPage,
     pagination,
-    mobilePagination
+    mobilePagination,
+    onUpdateSorter
   };
 }
 

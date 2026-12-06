@@ -208,6 +208,16 @@ func TestRoleManagementTenantIsolationAndProtection(t *testing.T) {
 	if listed.(pagination.Result[system.RoleView]).Total != 1 {
 		t.Fatalf("tenant role list leaked data: %#v", listed)
 	}
+	for page, want := range []string{"operator", system.BuiltinAdminCode} {
+		sorted, sortErr := service.List(ctxA, json.RawMessage(fmt.Sprintf(`{"page":%d,"page_size":1,"sort_by":"code","sort_dir":"desc"}`, page+1)))
+		if sortErr != nil {
+			t.Fatal(sortErr)
+		}
+		data := sorted.(pagination.Result[system.RoleView])
+		if data.Total != 2 || len(data.Items) != 1 || data.Items[0].Code != want {
+			t.Fatalf("tenant role sorted page %d = %#v", page+1, data)
+		}
+	}
 
 	if _, err := service.Get(ctxA, json.RawMessage(fmt.Sprintf(`{"id":%q}`, roleB.ID))); appErrorCode(err) != errs.CodeNotFound {
 		t.Fatalf("cross-tenant role get error = %v", err)

@@ -247,6 +247,16 @@ func TestUserManagementTenantIsolationAndProtection(t *testing.T) {
 	if listed.(pagination.Result[system.AccountView]).Total != 1 {
 		t.Fatalf("tenant user list leaked data: %#v", listed)
 	}
+	for page, want := range []string{"admin", "alice"} {
+		sorted, sortErr := service.List(ctxA, json.RawMessage(fmt.Sprintf(`{"page":%d,"page_size":1,"sort_by":"username","sort_dir":"asc"}`, page+1)))
+		if sortErr != nil {
+			t.Fatal(sortErr)
+		}
+		data := sorted.(pagination.Result[system.AccountView])
+		if data.Total != 2 || len(data.Items) != 1 || data.Items[0].Username != want {
+			t.Fatalf("tenant account sorted page %d = %#v", page+1, data)
+		}
+	}
 	filtered, err := service.List(ctxA, json.RawMessage(`{"page":1,"page_size":20,"role_id":"operator-a"}`))
 	if err != nil {
 		t.Fatal(err)

@@ -117,6 +117,8 @@ greeting := i18n.T(lang, "demo.hello_greeting")
 
 列表请求统一使用 `page` / `page_size`；缺省值和上限由 `framework/pagination.Request.Normalize` 维护。
 
+可选排序字段为 `sort_by` / `sort_dir`。`sort_by` 为空时沿用列表默认顺序；非空且 `sort_dir` 省略时按 `asc` 处理，方向只接受 `asc` / `desc`。每个列表仅接受其声明的字段白名单；非法字段或方向返回 HTTP 400、`code=10001` 的统一错误信封。排序不改变响应结构。
+
 ```json
 {
   "code": 0,
