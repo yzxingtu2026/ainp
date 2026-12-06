@@ -197,7 +197,25 @@ func (r *TemplateResolver) Render(result *ResolveResult, variables map[string]an
 		}
 		out.Icon = result.InApp.Icon
 		out.LocalIcon = result.InApp.LocalIcon
-		out.Action = result.InApp.Action
+		if result.InApp.Action != nil {
+			action := *result.InApp.Action
+			target, err := r.renderer.Render(action.Target, variables, false)
+			if err != nil {
+				return nil, fmt.Errorf("notification: render action target: %w", err)
+			}
+			action.Target = target
+			if action.Label != "" {
+				label, err := r.renderer.Render(action.Label, variables, true)
+				if err != nil {
+					return nil, fmt.Errorf("notification: render action label: %w", err)
+				}
+				action.Label = label
+			}
+			if err := action.Validate(); err != nil {
+				return nil, err
+			}
+			out.Action = &action
+		}
 	}
 
 	if result.Email != nil {

@@ -151,6 +151,10 @@ AINP 已发布历史继续保存在 `schema_migrations`，不得插入、重排�
 
 下游模块仍遵循 owner contracts + composition root 注入、`modules/A` 不依赖 `modules/B`、集中测试和零架构豁免。公开 Host 不授予额外数据库、租户或权限能力。
 
+## 列表导出扩展
+
+下游列表导出按 [列表导出契约](list-export.md) 接入：在 Module `Register` 里注册可选自定义 `Exporter`，使用 `ExportColumn` 声明共享列，并为对应列表提供基于可信 tenant scope 的分批迭代器。平台提供内置 CSV/XLSX、格式冲突拒绝、二进制响应与有界迭代器；账号模块展示同步和异步 Action、附件与通知的装配。下游不得复制编码器、建立平行筛选/排序协议，或直接暴露 ObjectStore key。自定义 JSONL 格式示例见 `platform/examples/downstream/modules/orders/register.go`。
+
 ## 平台资源契约
 
 下游访问 AINP 平台资源只能依赖 `framework/platformresource`，并从 `app.App.PlatformResources` 获取 Host 注入的实现。附件使用最小元数据、授权后的 reader 和绑定投影；主体使用最小显示名/状态/认证版本投影及显式失效 Port。不得导入 `platform/internal/*`、`platform/modules/*/model` 或能力实现子包。

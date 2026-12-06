@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { $t } from '@/locales';
+import TableColumnSetting from './table-column-setting.vue';
 
 defineOptions({
   name: 'TableHeaderOperation'
@@ -9,14 +10,25 @@ interface Props {
   itemAlign?: NaiveUI.Align;
   disabledDelete?: boolean;
   loading?: boolean;
+  exportFormats?: string[];
+  asyncExportFormats?: string[];
+  exportLoading?: boolean;
+  showRefresh?: boolean;
+  showColumnSetting?: boolean;
+  showDefaultActions?: boolean;
 }
 
-defineProps<Props>();
+withDefaults(defineProps<Props>(), {
+  showRefresh: true,
+  showColumnSetting: true,
+  showDefaultActions: true
+});
 
 interface Emits {
   (e: 'add'): void;
   (e: 'delete'): void;
   (e: 'refresh'): void;
+  (e: 'export', format: string): void;
 }
 
 const emit = defineEmits<Emits>();
@@ -36,12 +48,16 @@ function batchDelete() {
 function refresh() {
   emit('refresh');
 }
+
+function exportFile(format: string | number) {
+  emit('export', String(format));
+}
 </script>
 
 <template>
   <NSpace :align="itemAlign" wrap justify="end" class="lt-sm:w-200px">
     <slot name="prefix"></slot>
-    <slot name="default">
+    <slot v-if="showDefaultActions" name="default">
       <NButton size="small" ghost type="primary" @click="add">
         <template #icon>
           <icon-ic-round-plus class="text-icon" />
@@ -60,13 +76,27 @@ function refresh() {
         {{ $t('common.confirmDelete') }}
       </NPopconfirm>
     </slot>
-    <NButton size="small" @click="refresh">
+    <NDropdown
+      v-if="exportFormats?.length || asyncExportFormats?.length"
+      trigger="click"
+      :options="[
+        ...(exportFormats || []).map(format => ({ label: format.toUpperCase(), key: format })),
+        ...(asyncExportFormats || []).map(format => ({
+          label: `${format.toUpperCase()} · ${$t('common.backgroundExport')}`,
+          key: `${format}:async`
+        }))
+      ]"
+      @select="exportFile"
+    >
+      <NButton size="small" :loading="exportLoading">{{ $t('common.export') }}</NButton>
+    </NDropdown>
+    <NButton v-if="showRefresh" size="small" @click="refresh">
       <template #icon>
         <icon-mdi-refresh class="text-icon" :class="{ 'animate-spin': loading }" />
       </template>
       {{ $t('common.refresh') }}
     </NButton>
-    <TableColumnSetting v-model:columns="columns" />
+    <TableColumnSetting v-if="showColumnSetting" v-model:columns="columns" />
     <slot name="suffix"></slot>
   </NSpace>
 </template>

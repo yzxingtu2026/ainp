@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -240,6 +241,18 @@ func actionHTTPHandler(actions *action.Registry, actionID string) gin.HandlerFun
 		if stream, ok := data.(action.StreamResult); ok {
 			exchange.Apply(c.Writer.Header())
 			writeActionStream(c, stream)
+			return
+		}
+		if binary, ok := data.(action.BinaryResult); ok {
+			exchange.Apply(c.Writer.Header())
+			c.Header("Content-Type", binary.ContentType)
+			c.Header("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(binary.Filename))
+			c.Header("X-Content-Type-Options", "nosniff")
+			c.Status(http.StatusOK)
+			if err := binary.Write(c.Request.Context(), c.Writer); err != nil {
+				logging.Error(c.Request.Context(), "action binary response failed", err, "action_id", actionID)
+				c.Abort()
+			}
 			return
 		}
 		exchange.Apply(c.Writer.Header())

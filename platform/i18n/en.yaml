@@ -509,6 +509,8 @@ notification.system.announcement.name: "System Announcement"
 notification.system.announcement.description: "Admin sends system announcement to tenant users"
 notification.system.notification_test.name: "Test Notification"
 notification.system.notification_test.description: "Test notification to verify notification system connectivity"
+notification.system.export_ready.name: "Export ready"
+notification.system.export_ready.description: "An exported file is ready to download"
 
 # ── AI Model Governance ──
 capability.ai.name: "AI Center"

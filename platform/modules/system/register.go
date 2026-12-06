@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 
 	"github.com/gin-gonic/gin"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -108,6 +109,9 @@ func Register(a *app.App) error {
 	if err := registerAccountActions(a, accountSvc); err != nil {
 		return err
 	}
+	if err := access.RegisterAccountExportAction(a, accountSvc); err != nil {
+		return err
+	}
 	identityResourceSvc := NewAccountIdentityResourceService(a.DB, a.Auditor)
 	if err := registerAccountIdentityAdminActions(a, access.NewAccountIdentityAdminActionService(identityResourceSvc)); err != nil {
 		return err
@@ -171,6 +175,14 @@ func Register(a *app.App) error {
 	}
 	policyProvider := NewSettingUploadPolicyProvider(settingSvc.Provider())
 	attachSvc := NewAttachmentService(a.DB, a.Storage, a.TransferTokens, a.AttachmentPolicies, policyProvider)
+	if a.Jobs != nil {
+		if err := access.RegisterAccountAsyncExport(a, accountSvc, func(ctx context.Context, id, name, contentType string, body io.Reader, size int64) (string, error) {
+			attachment, err := attachSvc.CreateGenerated(ctx, id, name, contentType, body, size)
+			return attachment.ID, err
+		}); err != nil {
+			return err
+		}
+	}
 	attachSvc.SetModelRuntimeProvider(func() aimodelruntime.GenerationRuntime { return a.AIModelRuntime })
 	a.PlatformResources.Attachments = attachSvc.ResourceReader()
 	a.PlatformResources.AttachmentLinks = attachSvc

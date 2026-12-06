@@ -1,5 +1,6 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import type { DataTableColumns } from 'naive-ui';
 import { NButton, NSpace } from 'naive-ui';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
@@ -22,6 +23,7 @@ import { pageAfterDelete } from '@/hooks/common/table';
 defineOptions({ name: 'SystemAttachments' });
 
 const loading = ref(false);
+const route = useRoute();
 const authStore = useAuthStore();
 const records = ref<Api.Attachment.Item[]>([]);
 const total = ref(0);
@@ -186,6 +188,20 @@ function handleDelete(row: Api.Attachment.Item) {
 }
 
 onMounted(loadData);
+
+watch(
+  () => route.query.download,
+  async id => {
+    if (typeof id !== 'string' || !id) return;
+    try {
+      const result = await downloadAttachmentById(id);
+      triggerBrowserDownload(result.blob, result.name);
+    } catch (err) {
+      window.$message?.error(getStandaloneErrorMessage(err, $t('page.attachment.downloadFailed')));
+    }
+  },
+  { immediate: true }
+);
 </script>
 
 <template>
@@ -205,7 +221,15 @@ onMounted(loadData);
           :code-set="CODESET_KEYS.attachmentStatus"
           :placeholder="$t('page.attachment.statusAll')"
         />
-        <NButton type="primary" @click="query.page = 1; loadData()">{{ $t('common.search') }}</NButton>
+        <NButton
+          type="primary"
+          @click="
+            query.page = 1;
+            loadData();
+          "
+        >
+          {{ $t('common.search') }}
+        </NButton>
       </NSpace>
       <NDataTable
         :columns="columns"
@@ -254,14 +278,20 @@ onMounted(loadData);
               <CodeTag :code-set="CODESET_KEYS.attachmentStatus" :value="detail.status" />
             </NDescriptionsItem>
             <NDescriptionsItem :label="$t('page.attachment.uploader')">{{ uploaderLabel(detail) }}</NDescriptionsItem>
-            <NDescriptionsItem :label="$t('page.attachment.createdAt')">{{ formatDateTime(detail.created_at) }}</NDescriptionsItem>
+            <NDescriptionsItem :label="$t('page.attachment.createdAt')">
+              {{ formatDateTime(detail.created_at) }}
+            </NDescriptionsItem>
           </NDescriptions>
           <div class="mt-16px text-14px font-medium">{{ $t('page.attachment.links') }}</div>
           <NEmpty v-if="!detail.links?.length" class="mt-8px" :description="$t('page.attachment.noLinks')" />
           <div v-else class="mt-8px flex-col gap-8px">
-            <div v-for="link in detail.links" :key="link.id" class="rounded-8px border border-gray-200 px-12px py-8px text-12px dark:border-gray-700">
+            <div
+              v-for="link in detail.links"
+              :key="link.id"
+              class="rounded-8px border border-gray-200 px-12px py-8px text-12px dark:border-gray-700"
+            >
               {{ link.resource_type }} / {{ link.resource_id }}
-              <span v-if="link.field"> · {{ link.field }}</span>
+              <span v-if="link.field">· {{ link.field }}</span>
             </div>
           </div>
         </template>

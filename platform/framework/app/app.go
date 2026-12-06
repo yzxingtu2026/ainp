@@ -27,6 +27,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
+	"github.com/yzxingtu2026/ainp/platform/framework/export"
 	"github.com/yzxingtu2026/ainp/platform/framework/httpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
@@ -57,6 +58,7 @@ type App struct {
 	AuthRateLimiter          authentication.RateLimiter
 	Capabilities             *capability.Registry
 	Actions                  *action.Registry
+	Exporters                *export.Registry
 	Menus                    *menu.Registry
 	PageHelp                 *menu.HelpRegistry
 	CodeSets                 *codeset.Registry
@@ -119,6 +121,9 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 	_ = codeSets.Register(codeset.NotificationDeliveryStatus())
 
 	actions := action.NewRegistry(checker, auditor)
+	exporters := export.NewRegistry()
+	_ = exporters.Register(export.CSV{})
+	_ = exporters.Register(export.XLSX{})
 
 	// Wire idempotency executor
 	idemRepo := idempotency.NewRepository(db)
@@ -139,6 +144,7 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 		AuthRateLimiter:      authentication.NewMemoryRateLimiter(10, time.Minute),
 		Capabilities:         capability.NewRegistry(),
 		Actions:              actions,
+		Exporters:            exporters,
 		Menus:                menu.NewRegistry(),
 		PageHelp:             menu.NewHelpRegistry(),
 		CodeSets:             codeSets,
@@ -158,6 +164,10 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 
 		WebSocketHandshakeTargets: auth.NewWebSocketHandshakeTargetRegistry(),
 	}
+}
+
+func (a *App) RegisterExporter(exporter export.Exporter) error {
+	return a.Exporters.Register(exporter)
 }
 
 func (a *App) RegisterCapability(c capability.Capability) error {
