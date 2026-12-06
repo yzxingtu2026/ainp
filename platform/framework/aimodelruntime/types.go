@@ -269,6 +269,7 @@ const (
 
 type GenerateRequest struct {
 	ModelAlias       string                     `json:"model_alias" validate:"required"`
+	ReasoningEffort  string                     `json:"reasoning_effort,omitempty"`
 	ToolScopeID      string                     `json:"tool_scope_id,omitempty"`
 	EnableTools      bool                       `json:"enable_tools,omitempty"`
 	Instructions     string                     `json:"instructions,omitempty"`
@@ -298,6 +299,9 @@ func (r *GenerateRequest) Normalize() {
 	}
 }
 func (r GenerateRequest) Validate(context.Context) error {
+	if r.ReasoningEffort != "" && r.ReasoningEffort != "off" && r.ReasoningEffort != "low" && r.ReasoningEffort != "medium" && r.ReasoningEffort != "high" {
+		return fmt.Errorf("invalid reasoning_effort")
+	}
 	if len(r.Extensions) > 0 {
 		return fmt.Errorf("adapter extensions are not enabled")
 	}

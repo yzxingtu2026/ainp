@@ -39,11 +39,13 @@ type TurnResult struct {
 }
 
 type turnModel struct {
-	model  model.BaseChatModel
-	output *int64
+	model   model.BaseChatModel
+	output  *int64
+	options []model.Option
 }
 
 func (m turnModel) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
+	options = append(options, m.options...)
 	if m.output != nil {
 		options = append(options, model.WithMaxTokens(int(*m.output)))
 	}
@@ -51,6 +53,7 @@ func (m turnModel) Generate(ctx context.Context, messages []*schema.Message, opt
 }
 
 func (m turnModel) Stream(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	options = append(options, m.options...)
 	if m.output != nil {
 		options = append(options, model.WithMaxTokens(int(*m.output)))
 	}
@@ -85,9 +88,9 @@ func (t *governedTool) InvokableRun(ctx context.Context, arguments string, _ ...
 // RunAgentTurn uses an ADK ChatModelAgent and Runner for one model/tool turn.
 // All tools return directly so the caller can refresh the governed projection
 // before the next model call (tool.search may have activated new definitions).
-func RunAgentTurn(ctx context.Context, model RuntimeModel, request aimodelruntime.GenerateRequest, tools []aimodelruntime.ToolDefinition, middleware MiddlewareConfig, callbacks TurnCallbacks) (TurnResult, error) {
+func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimodelruntime.GenerateRequest, tools []aimodelruntime.ToolDefinition, middleware MiddlewareConfig, callbacks TurnCallbacks) (TurnResult, error) {
 	var result TurnResult
-	if model == nil || (callbacks.AfterModel == nil && callbacks.AfterModelWithReasoning == nil) || callbacks.ExecuteTool == nil {
+	if runtimeModel == nil || (callbacks.AfterModel == nil && callbacks.AfterModelWithReasoning == nil) || callbacks.ExecuteTool == nil {
 		return result, fmt.Errorf("agent turn configuration is incomplete")
 	}
 	if request.TimeoutMS > 0 {
@@ -95,11 +98,19 @@ func RunAgentTurn(ctx context.Context, model RuntimeModel, request aimodelruntim
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(request.TimeoutMS)*time.Millisecond)
 		defer cancel()
 	}
-	input, err := model.EinoInput(request)
+	input, err := runtimeModel.EinoInput(request)
 	if err != nil {
 		return result, err
 	}
-	native := turnModel{model: model.EinoModel(), output: request.MaxOutputTokens}
+	native := turnModel{model: runtimeModel.EinoModel(), output: request.MaxOutputTokens}
+	if configurable, ok := runtimeModel.(interface {
+		ReasoningOptions(aimodelruntime.GenerateRequest) ([]model.Option, error)
+	}); ok {
+		native.options, err = configurable.ReasoningOptions(request)
+		if err != nil {
+			return result, err
+		}
+	}
 	handlers, err := middleware.handlers(ctx, native)
 	if err != nil {
 		return result, err

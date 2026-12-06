@@ -160,6 +160,7 @@ const {
   messages: previewMessages,
   confirmations: previewConfirmations,
   run: previewRun,
+  modelOptions: previewModelOptions,
   busy: previewBusy,
   canSend: previewCanSend,
   runSummary: previewRunSummary,
@@ -1076,8 +1077,8 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                         size="small"
                         :disabled="
                           !can(AI_ACTIONS.agentKnowledgeBind) ||
-                            !can(AI_ACTIONS.agentKnowledgeList) ||
-                            !can(AI_ACTIONS.knowledgeBaseList)
+                          !can(AI_ACTIONS.agentKnowledgeList) ||
+                          !can(AI_ACTIONS.knowledgeBaseList)
                         "
                         @click="knowledgePickerVisible = true"
                       >
@@ -1094,7 +1095,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                           :title="knowledgeBaseByID.get(binding.knowledge_base_id)?.name || binding.knowledge_base_id"
                           :description="
                             knowledgeBaseByID.get(binding.knowledge_base_id)?.description ||
-                              $t('page.agentBuilder.noKnowledgeDescription')
+                            $t('page.agentBuilder.noKnowledgeDescription')
                           "
                         >
                           <template #header-extra>
@@ -1214,7 +1215,11 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                     {{ previewStepType || 'streaming' }}
                   </NTag>
                 </div>
-                <ReasoningPanel v-if="previewReasoningText" :text="previewReasoningText" :live="previewReasoningActive" />
+                <ReasoningPanel
+                  v-if="previewReasoningText"
+                  :text="previewReasoningText"
+                  :live="previewReasoningActive"
+                />
                 <PreviewMarkdown :content="previewStreamingText || '…'" />
                 <span v-if="previewStreaming" class="preview-caret">▍</span>
               </div>
@@ -1228,6 +1233,10 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
               <PreviewComposer
                 v-model="previewInput"
                 v-model:images="previewImages"
+                v-model:model-alias="previewModelOptions.modelAlias.value"
+                v-model:reasoning-effort="previewModelOptions.reasoningEffort.value"
+                :available-models="previewModelOptions.models.value"
+                :default-model-alias="draft.model_alias"
                 :can-send="previewCanSend"
                 :active="previewActive"
                 :supports-vision="previewSupportsVision"
@@ -1418,6 +1427,10 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
             <PreviewComposer
               v-model="previewInput"
               v-model:images="previewImages"
+              v-model:model-alias="previewModelOptions.modelAlias.value"
+              v-model:reasoning-effort="previewModelOptions.reasoningEffort.value"
+              :available-models="previewModelOptions.models.value"
+              :default-model-alias="draft.model_alias"
               class="mt-12px"
               :can-send="previewCanSend"
               :active="previewActive"

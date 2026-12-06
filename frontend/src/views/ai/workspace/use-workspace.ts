@@ -39,6 +39,7 @@ import {
   parsePageCaptureRequestEvent
 } from './modules/page-capture';
 import { renderBusinessMainContentFile, uploadCapturedPageImage } from './modules/page-capture-render';
+import { useRunModelOptions } from '@/composables/use-run-model-options';
 
 export type WorkspaceStatus =
   | 'idle'
@@ -95,6 +96,10 @@ function createAiConversationController() {
   const activeConversations = ref<Api.AI.Conversation[]>([]);
   const archivedConversations = ref<Api.AI.Conversation[]>([]);
   const conversation = ref<Api.AI.Conversation | null>(null);
+  const runOptions = useRunModelOptions(
+    computed(() => conversation.value?.id || ''),
+    computed(() => slot.value?.agent_version?.model_alias || '')
+  );
   const messages = ref<Api.AI.ConversationMessage[]>([]);
   const confirmations = ref<Api.AI.ToolConfirmation[]>([]);
   const runDetail = ref<Api.AI.AgentRunDetail | null>(null);
@@ -536,6 +541,7 @@ function createAiConversationController() {
 
   async function send() {
     if (!canSend.value) return;
+    const requestedModelOptions = runOptions.requestOptions();
     const text = input.value.trim();
     const selectedAttachments = [...attachments.value];
     busy.value = true;
@@ -544,6 +550,7 @@ function createAiConversationController() {
     runDetail.value = null;
     try {
       const current = await ensureConversation(text);
+      runOptions.carryTo(current.id);
       const content: Api.AI.ConversationContentPart[] = [];
       if (text) content.push({ type: 'input_text', text });
       for (const attachment of selectedAttachments) {
@@ -576,7 +583,8 @@ function createAiConversationController() {
         {
           conversation_id: current.id,
           trigger_message_id: userMessage.id,
-          page_context: capturePageContext()
+          page_context: capturePageContext(),
+          ...requestedModelOptions
         },
         idempotencyKey('workspace-run')
       );
@@ -683,7 +691,11 @@ function createAiConversationController() {
     initializePromise = (async () => {
       status.value = 'loading';
       error.value = '';
-      const [slotResult] = await Promise.all([fetchAIAgentSlot('workspace.default'), loadConversations()]);
+      const [slotResult] = await Promise.all([
+        fetchAIAgentSlot('workspace.default'),
+        loadConversations(),
+        runOptions.load()
+      ]);
       slot.value = slotResult.data || null;
       if (slotResult.error || !slot.value) error.value = $t('page.aiWorkspace.slotResolveFailed');
       else if (!slot.value.healthy) error.value = slot.value.diagnostics.map(diagnosticMessage).join('；');
@@ -740,6 +752,7 @@ function createAiConversationController() {
     status,
     error,
     slot,
+    modelOptions: runOptions,
     activeConversations,
     archivedConversations,
     conversation,

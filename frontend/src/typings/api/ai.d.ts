@@ -203,6 +203,8 @@ declare namespace Api.AI {
     conversation_revision: number;
     trigger_message_id: string;
     agent_version_id: string;
+    model_alias?: string;
+    reasoning_effort?: 'off' | 'low' | 'medium' | 'high';
     context_snapshot_id?: string;
     status: AgentRunStatus;
     completion_reason?: string;
@@ -320,6 +322,12 @@ declare namespace Api.AI {
     deployment_id: string;
     created_at: string;
     updated_at: string;
+  }
+  interface AvailableChatModel {
+    code: string;
+    display_name: string;
+    supports_reasoning: boolean;
+    available_efforts: Array<'off' | 'low' | 'medium' | 'high'>;
   }
   interface RemoteModel {
     id: string;

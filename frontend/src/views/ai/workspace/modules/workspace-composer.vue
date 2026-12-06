@@ -12,6 +12,8 @@ import { useAttachmentUploadQueue } from '@/hooks/business/attachment-upload-que
 import { useAttachmentThumbStatusPolling } from '@/hooks/business/attachment-thumb-poll';
 import AttachmentPicker from '@/components/common/attachment-picker.vue';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
+import RunModelOptions from '@/components/ai/run-model-options.vue';
+import type { ReasoningEffort } from '@/composables/use-run-model-options';
 import { $t } from '@/locales';
 import { normalizeClipboardImage } from './clipboard-image';
 import {
@@ -32,9 +34,13 @@ const props = defineProps<{
   active?: boolean;
   draftKey?: string;
   density?: 'workspace' | 'sidebar';
+  availableModels?: Api.AI.AvailableChatModel[];
+  defaultModelAlias?: string;
 }>();
 const text = defineModel<string>({ default: '' });
 const attachments = defineModel<Api.Attachment.Item[]>('attachments', { default: () => [] });
+const modelAlias = defineModel<string>('modelAlias', { default: '' });
+const reasoningEffort = defineModel<ReasoningEffort>('reasoningEffort', { default: '' });
 const emit = defineEmits<{ send: []; stop: [] }>();
 
 const pickerVisible = ref(false);
@@ -248,6 +254,13 @@ function selectAttachments(items: Api.Attachment.Item[]) {
       </div>
     </div>
 
+    <RunModelOptions
+      v-model:model-alias="modelAlias"
+      v-model:reasoning-effort="reasoningEffort"
+      :models="availableModels || []"
+      :default-alias="defaultModelAlias || ''"
+      :disabled="disabled || active"
+    />
     <div class="workspace-composer__capsule">
       <button
         type="button"

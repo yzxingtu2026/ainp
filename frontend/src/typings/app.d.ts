@@ -607,6 +607,15 @@ declare namespace App {
           status: Record<'draft' | 'enabled' | 'disabled', string>;
         };
         aiWorkspace: {
+          runOptions: string;
+          modelChoice: string;
+          reasoningEffort: string;
+          effortDefault: string;
+          effortOff: string;
+          effortLow: string;
+          effortMedium: string;
+          effortHigh: string;
+          reasoningUnavailable: string;
           title: string;
           assistant: string;
           newConversation: string;
