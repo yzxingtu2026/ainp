@@ -14,6 +14,7 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	einomodel "github.com/yzxingtu2026/ainp/platform/framework/einoadapter/model"
 )
@@ -46,6 +47,30 @@ func newEinoTestModel(t *testing.T, protocol, base string) einoadapter.ChatModel
 
 func einoTestRequest() aimodelruntime.GenerateRequest {
 	return aimodelruntime.GenerateRequest{ModelAlias: "tenant-chat", Messages: []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "hello"}}}}}
+}
+
+func TestEinoToolResultProjectionKeepsPersistedJSON(t *testing.T) {
+	m := newEinoTestModel(t, aimodel.ProtocolOpenAICompatible, "http://localhost")
+	result := aitool.Result{CallID: "call-1", Status: aitool.ResultStatusCompleted, Data: map[string]any{"items": []any{map[string]any{"id": 1, "name": "sample"}}}}
+	stored, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := einoTestRequest()
+	request.Messages = append(request.Messages,
+		aimodelruntime.Message{Role: aimodelruntime.RoleAssistant, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartToolCall, ToolCallID: "call-1", ToolName: "lookup", Arguments: json.RawMessage(`{}`)}}},
+		aimodelruntime.Message{Role: aimodelruntime.RoleTool, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartToolResult, ToolCallID: "call-1", Result: stored}}},
+	)
+	input, err := m.(einoadapter.RuntimeModel).EinoInput(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input) == 0 || !strings.Contains(input[len(input)-1].Content, "id\tname") || strings.Contains(input[len(input)-1].Content, "call_id") {
+		t.Fatalf("wrong model projection: %+v", input)
+	}
+	if !json.Valid(stored) || !strings.Contains(string(stored), `"call_id"`) {
+		t.Fatalf("persisted tool result changed: %s", stored)
+	}
 }
 
 func collectEinoEvents(t *testing.T, stream aimodelruntime.EventStream) []aimodelruntime.StreamEvent {

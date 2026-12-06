@@ -22,6 +22,11 @@ type LoadingMode string
 const (
 	SettingKeySearch                                  = "ai.tool_search"
 	SettingFieldModelAlias                            = "embedding_model_alias"
+	SettingKeyResult                                  = "ai.tool_result"
+	SettingFieldResultBudget                          = "model_result_budget_bytes"
+	DefaultResultBudgetBytes                          = 16 << 10
+	MinResultBudgetBytes                              = 4 << 10
+	MaxResultBudgetBytes                              = 64 << 10
 	SourceMeta                            Source      = "meta"
 	SourceAction                          Source      = "action"
 	SourceBuiltin                         Source      = "builtin"

@@ -109,6 +109,9 @@ func toolSettingProvider(t *testing.T, alias string) *setting.Provider {
 	if err := registry.RegisterDefinition(setting.Definition{Key: aitool.SettingKeySearch, CategoryKey: "ai", Title: "Tool search", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldModelAlias, Type: setting.FieldText, Label: "Embedding Model Alias", Default: ""}}}); err != nil {
 		t.Fatal(err)
 	}
+	if err := registry.RegisterDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", Title: "Tool result", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "Budget", Default: float64(aitool.DefaultResultBudgetBytes)}}}); err != nil {
+		t.Fatal(err)
+	}
 	return setting.NewProvider(registry, fakeToolSettingStore{alias: alias})
 }
 
@@ -745,13 +748,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if err != nil || len(budgetSearch.Items) != 1 || len(budgetSearch.Tools) != 0 || len(budgetSearch.ActivationFailures) != 1 {
 		t.Fatalf("budget failure must preserve candidate: %#v %v", budgetSearch, err)
 	}
+	budgetSearchText, err := aitool.RenderModelSearchValue(budgetSearch)
+	if err != nil || !strings.Contains(budgetSearchText, "candidates:") || !strings.Contains(budgetSearchText, actionTool.ID) || !strings.Contains(budgetSearchText, "activation_failed: "+actionTool.ID) || strings.Contains(budgetSearchText, "input_schema") || strings.Contains(budgetSearchText, "handle") {
+		t.Fatalf("budget failure model projection lost a safe candidate or failure reason: %s %v", budgetSearchText, err)
+	}
 	if err := guarded.WithContext(ctx).Model(&ai.ToolScope{}).Where("id=?", scopeID).Update("schema_bytes", 0).Error; err != nil {
 		t.Fatal(err)
 	}
-	einoSearchJSON, err := einoProjection.Search.InvokableRun(ctx, `{"query":"采购订单"}`)
-	var einoSearch tooling.ModelToolSearchResponse
-	if err != nil || json.Unmarshal([]byte(einoSearchJSON), &einoSearch) != nil || len(einoSearch.Items) != 1 || einoSearch.Items[0].ID != actionTool.ID || len(einoSearch.Tools) != 1 || einoSearch.Tools[0].ID != actionTool.ID || strings.Contains(einoSearchJSON, `"handle"`) {
-		t.Fatalf("Eino search did not safely activate result: %s %v", einoSearchJSON, err)
+	einoSearchText, err := einoProjection.Search.InvokableRun(ctx, `{"query":"采购订单"}`)
+	if err != nil || !strings.Contains(einoSearchText, "candidates:") || !strings.Contains(einoSearchText, "newly_loaded_tool_ids: "+actionTool.ID) || !strings.Contains(einoSearchText, "next model turn's native tool list") || strings.Contains(einoSearchText, "input_schema") || strings.Contains(einoSearchText, "handle") {
+		t.Fatalf("Eino search did not safely activate result: %s %v", einoSearchText, err)
 	}
 	if _, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "select:missing"}); err == nil {
 		t.Fatal("unknown select name must be rejected")

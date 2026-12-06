@@ -880,7 +880,11 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 			return nil, err
 		}
 	}
-	aitool.SanitizeResult(result, 64<<10)
+	budget, err := s.resultBudget(ctx, inv.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	aitool.SanitizeResult(result, budget)
 	invocationStatus, category := "completed", ""
 	if result.Status == aitool.ResultStatusFailed {
 		invocationStatus, category = "failed", result.ErrorCategory
@@ -1084,7 +1088,11 @@ func (s *ToolService) CompleteClientFulfillment(ctx context.Context, tx *gorm.DB
 		return err
 	}
 	result.CallID = inv.ToolCallID
-	aitool.SanitizeResult(result, 64<<10)
+	budget, err := s.resultBudget(ctx, inv.TenantID)
+	if err != nil {
+		return err
+	}
+	aitool.SanitizeResult(result, budget)
 	status, category := ToolInvocationCompleted, ""
 	if result.Status == aitool.ResultStatusFailed {
 		status, category = ToolInvocationFailed, result.ErrorCategory

@@ -43,6 +43,9 @@ func RegisterExampleSettings(a *app.App) error {
 	if err := registerToolSearchSetting(a); err != nil {
 		return err
 	}
+	if err := registerToolResultSetting(a); err != nil {
+		return err
+	}
 	if err := registerNavigationSearchSetting(a); err != nil {
 		return err
 	}
@@ -95,6 +98,11 @@ func registerBrandSetting(a *app.App) error {
 
 func registerToolSearchSetting(a *app.App) error {
 	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeySearch, CategoryKey: "ai", Title: "工具语义检索", TitleKey: "setting.definition.ai.tool_search.title", Description: "配置工具目录和查询使用的 Embedding Model Alias；留空时降级为词法检索", DescriptionKey: "setting.definition.ai.tool_search.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 20, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldModelAlias, Type: setting.FieldRemoteSelect, Label: "Embedding 模型 Alias", LabelKey: "setting.field.ai.tool_search.embedding_model_alias.label", Default: "", RemoteSource: aliasRemoteSource("embedding")}}})
+}
+
+func registerToolResultSetting(a *app.App) error {
+	minBudget, maxBudget, step := float64(aitool.MinResultBudgetBytes), float64(aitool.MaxResultBudgetBytes), 1.0
+	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", Title: "工具结果预算", TitleKey: "setting.definition.ai.tool_result.title", Description: "限制模型可见工具结果大小", DescriptionKey: "setting.definition.ai.tool_result.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 25, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "模型结果预算（字节）", LabelKey: "setting.field.ai.tool_result.model_result_budget_bytes.label", Default: float64(aitool.DefaultResultBudgetBytes), Min: &minBudget, Max: &maxBudget, Step: &step}}})
 }
 
 func registerNavigationSearchSetting(a *app.App) error {

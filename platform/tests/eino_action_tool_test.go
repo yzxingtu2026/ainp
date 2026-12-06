@@ -47,7 +47,7 @@ func TestEinoMetaToolSearchContract(t *testing.T) {
 		t.Fatalf("search tool Info: %#v %v", info, err)
 	}
 	result, err := search.InvokableRun(context.Background(), `{"query":"采购订单","limit":2}`)
-	if err != nil || !strings.Contains(result, `"action:demo.hello"`) || gw.searchInput.Query != "采购订单" || gw.searchInput.Limit != 2 {
+	if err != nil || !strings.Contains(result, "action:demo.hello") || gw.searchInput.Query != "采购订单" || gw.searchInput.Limit != 2 {
 		t.Fatalf("search bridge: %q %v %#v", result, err, gw.searchInput)
 	}
 	if _, err := search.InvokableRun(context.Background(), `{"query":" "}`); err == nil {
@@ -99,7 +99,7 @@ func TestEinoActionToolProjectsSchemaAndReadResult(t *testing.T) {
 		t.Fatalf("Action schema was not projected: %#v, %v", inputSchema, err)
 	}
 	output, err := actionTool.InvokableRun(context.Background(), `{"name":"PoC"}`)
-	if err != nil || !strings.Contains(output, `"message":"hello"`) || gw.called != 1 || gw.toolID != "action:demo.hello" || gw.args != `{"name":"PoC"}` {
+	if err != nil || output != "message: hello" || gw.called != 1 || gw.toolID != "action:demo.hello" || gw.args != `{"name":"PoC"}` {
 		t.Fatalf("read-only Action invocation: output=%q err=%v calls=%d", output, err, gw.called)
 	}
 	if _, err := actionTool.InvokableRun(context.Background(), `[]`); err == nil || gw.called != 1 {

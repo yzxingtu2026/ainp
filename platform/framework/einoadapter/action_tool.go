@@ -100,9 +100,5 @@ func encodeActionToolResult(result *aitool.Result) (string, error) {
 	if result == nil || result.Status == aitool.ResultStatusConfirmationRequired {
 		return "", fmt.Errorf("Action result is not terminal")
 	}
-	b, err := json.Marshal(result)
-	if err != nil {
-		return "", err
-	}
-	return string(b), nil
+	return aitool.RenderResult(result)
 }
