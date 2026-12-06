@@ -1,0 +1,277 @@
+<script setup lang="tsx">
+import { computed, h, ref, watch } from 'vue';
+import { NTag } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
+import { $t } from '@/locales';
+import { MODEL_FEATURES, MODEL_MODALITIES, MODEL_TYPES, STRUCTURED_OUTPUT_STRATEGIES } from '@/constants/ai';
+import { importAIDeployments } from '@/service/api';
+import { loadDiscoveredModels } from './model-discovery';
+import { resolveModelContextBudget, type ContextBudgetFieldError } from './model-context-budget';
+
+const props = defineProps<{ providerId: string; canImport?: boolean }>();
+const emit = defineEmits<{ imported: [] }>();
+const show = defineModel<boolean>('show', { required: true });
+const discoveryLoading = ref(false);
+const importing = ref(false);
+let discoveryRequest = 0;
+const remoteModels = ref<Api.AI.RemoteModel[]>([]);
+const selectedRemote = ref<Array<string | number>>([]);
+const remoteKeyword = ref('');
+const advancedOverride = ref(false);
+const importType = ref('chat');
+const importInputModalities = ref<string[]>(['text']);
+const importOutputModalities = ref<string[]>(['text']);
+const importFeatures = ref<string[]>([]);
+const importStructuredOutputStrategies = ref<string[]>([]);
+const importContextWindow = ref<number | null>(null);
+const importMaxOutputTokens = ref<number | null>(null);
+const importContextBudget = computed(() =>
+  resolveModelContextBudget(importType.value, importContextWindow.value, importMaxOutputTokens.value)
+);
+function contextBudgetError(error?: ContextBudgetFieldError) {
+  return error ? $t(`aiModel.contextBudgetErrors.${error}`) : undefined;
+}
+watch(
+  () => importFeatures.value.includes('structured_output'),
+  enabled => {
+    if (!enabled) importStructuredOutputStrategies.value = [];
+  }
+);
+const importCandidates = computed(() => {
+  const keyword = remoteKeyword.value.trim().toLowerCase();
+  return remoteModels.value
+    .filter(
+      x =>
+        !x.imported &&
+        (!keyword || x.id.toLowerCase().includes(keyword) || x.display_name.toLowerCase().includes(keyword))
+    )
+    .sort((a, b) => (a.suggested_type || 'zz').localeCompare(b.suggested_type || 'zz') || a.id.localeCompare(b.id));
+});
+function metadataSourceLabel(source: string) {
+  return (
+    (
+      { provider_api: '供应商 API', builtin_catalog: '内置目录', default: '保守默认', manual: '人工覆盖' } as Record<
+        string,
+        string
+      >
+    )[source] || source
+  );
+}
+function featureLabel(feature: string) {
+  const known = MODEL_FEATURES.find(item => item === feature);
+  return known ? $t(`aiModel.features.${known}`) : feature;
+}
+function strategyLabel(strategy: string) {
+  const known = STRUCTURED_OUTPUT_STRATEGIES.find(item => item === strategy);
+  return known ? $t(`aiModel.structuredOutputStrategies.${known}`) : strategy;
+}
+function modalityLabel(modality: string) {
+  const known = MODEL_MODALITIES.find(item => item === modality);
+  return known ? $t(`aiModel.modalities.${known}`) : modality;
+}
+function capabilitySummary(model: Api.AI.RemoteModel) {
+  const caps = model.suggested_capabilities;
+  return `${caps.input_modalities.map(modalityLabel).join('、')} → ${caps.output_modalities.map(modalityLabel).join('、')}${caps.features.length ? `；${caps.features.map(featureLabel).join('、')}` : ''}`;
+}
+function modelRowKey(model: Api.AI.RemoteModel) {
+  return model.id;
+}
+const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
+  { type: 'selection' },
+  { title: '模型 ID', key: 'id' },
+  { title: '类型', key: 'suggested_type', render: model => model.suggested_type || '需人工选择' },
+  { title: '能力', key: 'suggested_capabilities', render: capabilitySummary },
+  {
+    title: '来源',
+    key: 'metadata_source',
+    render: model =>
+      h(
+        NTag,
+        { size: 'small', type: model.metadata_confirmed ? 'success' : 'info' },
+        {
+          default: () => metadataSourceLabel(model.metadata_source)
+        }
+      )
+  },
+  {
+    title: '上下文 / 最大输出',
+    key: 'suggested_limits',
+    render: model =>
+      model.suggested_type === 'chat'
+        ? `${model.suggested_limits?.context_window || '-'} / ${model.suggested_limits?.max_output_tokens || '-'}`
+        : '-'
+  }
+];
+function invalidVisionConfig(input: string[], features: string[]) {
+  return features.includes('vision') && !input.includes('image');
+}
+function invalidStructuredOutputConfig(features: string[], strategies: string[]) {
+  return features.includes('structured_output') !== strategies.length > 0;
+}
+watch([show, () => props.providerId], async ([visible, providerId]) => {
+  const requestId = ++discoveryRequest;
+  if (!visible || !providerId) return;
+  remoteModels.value = [];
+  selectedRemote.value = [];
+  advancedOverride.value = false;
+  remoteKeyword.value = '';
+  discoveryLoading.value = true;
+  try {
+    const models = await loadDiscoveredModels(providerId);
+    if (requestId === discoveryRequest && models) remoteModels.value = models;
+  } catch (cause) {
+    if (requestId === discoveryRequest) {
+      window.$message?.warning(cause instanceof Error ? cause.message : '模型发现未完成');
+    }
+  } finally {
+    if (requestId === discoveryRequest) discoveryLoading.value = false;
+  }
+});
+function deploymentCode(id: string) {
+  const normalized = id
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return (normalized || 'model').slice(0, 64);
+}
+async function importSelected() {
+  const selected = new Set(selectedRemote.value.map(String));
+  const models = remoteModels.value.filter(x => selected.has(x.id));
+  if (!models.length) return;
+  const items = models.map(x => {
+    const modelType = advancedOverride.value ? importType.value : x.suggested_type;
+    const capabilities = advancedOverride.value
+      ? {
+          input_modalities: importInputModalities.value,
+          output_modalities: importOutputModalities.value,
+          features: importFeatures.value,
+          structured_output_strategies: importStructuredOutputStrategies.value
+        }
+      : x.suggested_capabilities;
+    const limits = advancedOverride.value
+      ? { context_window: importContextWindow.value || 0, max_output_tokens: importMaxOutputTokens.value || 0 }
+      : x.suggested_limits;
+    return {
+      provider_id: props.providerId,
+      code: deploymentCode(x.id),
+      remote_model_id: x.id,
+      display_name: x.display_name || x.id,
+      model_type: modelType,
+      capabilities,
+      limits,
+      status: 'enabled',
+      config: { metadata_source: advancedOverride.value ? 'manual' : x.metadata_source }
+    };
+  });
+  if (
+    items.some(
+      x =>
+        !x.model_type ||
+        !resolveModelContextBudget(x.model_type, x.limits.context_window || null, x.limits.max_output_tokens || null)
+          .valid
+    )
+  ) {
+    window.$message?.warning('所选模型缺少可用类型或上下文限制，请在高级覆盖中填写');
+    return;
+  }
+  if (
+    items.some(
+      x =>
+        invalidVisionConfig(x.capabilities.input_modalities, x.capabilities.features) ||
+        invalidStructuredOutputConfig(x.capabilities.features, x.capabilities.structured_output_strategies || [])
+    )
+  ) {
+    window.$message?.warning('模型能力与模态或结构化输出策略不匹配');
+    return;
+  }
+  importing.value = true;
+  try {
+    const { error } = await importAIDeployments(items);
+    if (!error) {
+      show.value = false;
+      emit('imported');
+    }
+  } finally {
+    importing.value = false;
+  }
+}
+</script>
+
+<template>
+  <NModal v-model:show="show" preset="card" title="发现并导入模型" class="w-900px max-w-90vw">
+    <NInput v-model:value="remoteKeyword" class="mb-12px" :disabled="discoveryLoading" placeholder="搜索模型 ID" />
+    <NDataTable
+      v-model:checked-row-keys="selectedRemote"
+      :loading="discoveryLoading"
+      :scroll-x="1000"
+      max-height="min(430px, 50vh)"
+      virtual-scroll
+      :row-key="modelRowKey"
+      :columns="candidateColumns"
+      :data="importCandidates"
+    />
+    <NCollapse class="mt-12px">
+      <NCollapseItem title="高级覆盖" name="override">
+        <NCheckbox v-model:checked="advancedOverride">对本次所选模型使用以下人工设置</NCheckbox>
+        <div v-if="advancedOverride" class="mt-12px">
+          <AppSelect
+            v-model:value="importType"
+            class="w-180px mb-12px"
+            :options="MODEL_TYPES.map(x => ({ label: x, value: x }))"
+          />
+          <div class="mb-8px">{{ $t('aiModel.inputModalities') }}</div>
+          <NCheckboxGroup v-model:value="importInputModalities" class="mb-12px">
+            <NSpace><NCheckbox v-for="x in MODEL_MODALITIES" :key="x" :value="x" :label="modalityLabel(x)" /></NSpace>
+          </NCheckboxGroup>
+          <div class="mb-8px">{{ $t('aiModel.outputModalities') }}</div>
+          <NCheckboxGroup v-model:value="importOutputModalities" class="mb-12px">
+            <NSpace><NCheckbox v-for="x in MODEL_MODALITIES" :key="x" :value="x" :label="modalityLabel(x)" /></NSpace>
+          </NCheckboxGroup>
+          <div class="mb-8px">{{ $t('aiModel.capabilities') }}</div>
+          <NCheckboxGroup v-model:value="importFeatures" class="mb-12px">
+            <NSpace><NCheckbox v-for="x in MODEL_FEATURES" :key="x" :value="x" :label="featureLabel(x)" /></NSpace>
+          </NCheckboxGroup>
+          <AppSelect
+            v-if="importFeatures.includes('structured_output')"
+            v-model:value="importStructuredOutputStrategies"
+            multiple
+            class="mb-12px"
+            :options="STRUCTURED_OUTPUT_STRATEGIES.map(x => ({ label: strategyLabel(x), value: x }))"
+          />
+          <NSpace v-if="importType === 'chat'" align="start">
+            <NFormItem
+              :label="$t('aiModel.contextWindow')"
+              required
+              :validation-status="importContextBudget.contextWindowError ? 'error' : undefined"
+              :feedback="contextBudgetError(importContextBudget.contextWindowError)"
+            >
+              <NInputNumber v-model:value="importContextWindow" :min="1" :precision="0" />
+            </NFormItem>
+            <NFormItem
+              :label="$t('aiModel.maxOutputTokens')"
+              required
+              :validation-status="importContextBudget.maxOutputTokensError ? 'error' : undefined"
+              :feedback="contextBudgetError(importContextBudget.maxOutputTokensError)"
+            >
+              <NInputNumber v-model:value="importMaxOutputTokens" :min="1" :precision="0" />
+            </NFormItem>
+          </NSpace>
+        </div>
+      </NCollapseItem>
+    </NCollapse>
+    <template #footer>
+      <NSpace justify="end">
+        <NButton @click="show = false">取消</NButton>
+        <NButton
+          v-if="canImport"
+          type="primary"
+          :loading="importing"
+          :disabled="discoveryLoading || importing || selectedRemote.length === 0"
+          @click="importSelected"
+        >
+          导入所选
+        </NButton>
+      </NSpace>
+    </template>
+  </NModal>
+</template>

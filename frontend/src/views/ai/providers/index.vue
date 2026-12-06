@@ -5,13 +5,13 @@ import { NButton, NSpace, NTag } from 'naive-ui';
 import { AI_ACTIONS } from '@/constants/ai';
 import {
   createAIProvider,
-  discoverAIModels,
   fetchAIProviders,
   fetchProviderTypes,
   updateAIProvider,
   updateAIProviderStatus
 } from '@/service/api';
 import { useAuthStore } from '@/store/modules/auth';
+import DiscoveryImportDialog from '../models/DiscoveryImportDialog.vue';
 
 defineOptions({ name: 'AIProviders' });
 const auth = useAuthStore();
@@ -37,9 +37,8 @@ const endpointPlaceholder = computed(() =>
     ? '例如：https://api.example.com（结尾不带 /v1）'
     : '留空使用官方地址；自定义示例：https://api.example.com（不带 /v1）'
 );
-const discovered = ref<Api.AI.RemoteModel[]>([]);
+const discoveryProvider = ref('');
 const discoveryVisible = ref(false);
-const discoveryLoading = ref(false);
 const can = (p: string) => auth.userInfo.buttons.includes(p) || auth.userInfo.buttons.includes('*');
 async function load() {
   loading.value = true;
@@ -97,15 +96,8 @@ async function toggle(row: Api.AI.Provider) {
   if (!(await updateAIProviderStatus(row.id, status)).error) await load();
 }
 async function discover(row: Api.AI.Provider) {
-  discovered.value = [];
+  discoveryProvider.value = row.id;
   discoveryVisible.value = true;
-  discoveryLoading.value = true;
-  try {
-    const { data, error } = await discoverAIModels(row.id);
-    if (!error && data) discovered.value = data.items;
-  } finally {
-    discoveryLoading.value = false;
-  }
 }
 const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
   { title: '代码', key: 'code', minWidth: 130 },
@@ -169,6 +161,7 @@ onMounted(async () => {
   await load();
 });
 </script>
+
 <template>
   <div class="flex-col-stretch gap-16px">
     <NCard title="模型供应商" :bordered="false">
@@ -229,15 +222,10 @@ onMounted(async () => {
         </NSpace>
       </template>
     </NModal>
-    <NModal v-model:show="discoveryVisible" preset="card" title="远端候选模型" class="w-760px max-w-90vw">
-      <NAlert type="info" class="mb-12px">候选模型不会自动开放，需在模型目录确认类型与能力后导入。</NAlert>
-      <NDataTable
-        :loading="discoveryLoading"
-        max-height="min(460px, 58vh)"
-        virtual-scroll
-        :columns="[{title:'模型 ID',key:'id'},{title:'名称',key:'display_name'},{title:'元数据来源',key:'metadata_source',render:(r:any)=>({provider_api:'供应商 API',builtin_catalog:'内置目录',default:'保守默认',manual:'人工覆盖'} as Record<string,string>)[r.metadata_source]||r.metadata_source}]"
-        :data="discovered"
-      />
-    </NModal>
+    <DiscoveryImportDialog
+      v-model:show="discoveryVisible"
+      :provider-id="discoveryProvider"
+      :can-import="can(AI_ACTIONS.deploymentImport)"
+    />
   </div>
 </template>

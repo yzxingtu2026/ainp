@@ -1,0 +1,105 @@
+// @vitest-environment happy-dom
+import { defineComponent, nextTick } from 'vue';
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { importAIDeployments } from '@/service/api';
+import { loadDiscoveredModels } from '@/views/ai/models/model-discovery';
+import DiscoveryImportDialog from '@/views/ai/models/DiscoveryImportDialog.vue';
+
+vi.mock('@/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@/service/api', () => ({ importAIDeployments: vi.fn() }));
+vi.mock('@/views/ai/models/model-discovery', () => ({ loadDiscoveredModels: vi.fn() }));
+
+const Modal = defineComponent({
+  name: 'NModal',
+  props: { show: Boolean },
+  template: '<div v-if="show"><slot /><slot name="footer" /></div>'
+});
+const Table = defineComponent({
+  name: 'NDataTable',
+  props: { data: Array, checkedRowKeys: Array },
+  emits: ['update:checked-row-keys'],
+  template: '<div data-test="candidate-table" />'
+});
+const Button = defineComponent({
+  name: 'NButton',
+  props: { disabled: Boolean },
+  emits: ['click'],
+  template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>'
+});
+const mounted: Array<ReturnType<typeof mount>> = [];
+afterEach(() => {
+  mounted.splice(0).forEach(wrapper => wrapper.unmount());
+  vi.clearAllMocks();
+});
+
+function openDialog(canImport = true) {
+  const wrapper = mount(DiscoveryImportDialog, {
+    props: { show: false, providerId: 'provider-1', canImport },
+    global: {
+      stubs: {
+        NModal: Modal,
+        NDataTable: Table,
+        NButton: Button,
+        NInput: true,
+        NCollapse: { template: '<div><slot /></div>' },
+        NCollapseItem: { template: '<div />' },
+        NSpace: { template: '<div><slot /></div>' },
+        AppSelect: true
+      }
+    }
+  });
+  mounted.push(wrapper);
+  return wrapper;
+}
+
+const candidate = {
+  id: 'qwen3.7-plus',
+  display_name: 'Qwen',
+  suggested_type: 'chat',
+  suggested_capabilities: { input_modalities: ['text'], output_modalities: ['text'], features: [] },
+  suggested_limits: { context_window: 1000000, max_output_tokens: 131072 },
+  metadata_source: 'provider_api',
+  metadata_confirmed: true,
+  imported: false
+} as Api.AI.RemoteModel;
+
+describe('shared discovery import dialog', () => {
+  it('lets the provider entry select a discovered candidate and import its automatic metadata', async () => {
+    vi.mocked(loadDiscoveredModels).mockResolvedValue([candidate]);
+    vi.mocked(importAIDeployments).mockResolvedValue({ error: null } as Awaited<
+      ReturnType<typeof importAIDeployments>
+    >);
+    const wrapper = openDialog();
+    await wrapper.setProps({ show: true });
+    await flushPromises();
+    expect(loadDiscoveredModels).toHaveBeenCalledWith('provider-1');
+    expect(wrapper.getComponent(Table).props('data')).toEqual([candidate]);
+    wrapper.getComponent(Table).vm.$emit('update:checked-row-keys', [candidate.id]);
+    await nextTick();
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === '导入所选')
+      ?.trigger('click');
+    await flushPromises();
+    expect(importAIDeployments).toHaveBeenCalledWith([
+      expect.objectContaining({
+        provider_id: 'provider-1',
+        remote_model_id: candidate.id,
+        model_type: 'chat',
+        limits: candidate.suggested_limits,
+        capabilities: candidate.suggested_capabilities,
+        config: { metadata_source: 'provider_api' }
+      })
+    ]);
+    expect(wrapper.emitted('imported')).toHaveLength(1);
+  });
+
+  it('keeps import unavailable without deployment import permission', async () => {
+    vi.mocked(loadDiscoveredModels).mockResolvedValue([candidate]);
+    const wrapper = openDialog(false);
+    await wrapper.setProps({ show: true });
+    await flushPromises();
+    expect(wrapper.findAll('button').some(button => button.text() === '导入所选')).toBe(false);
+  });
+});
