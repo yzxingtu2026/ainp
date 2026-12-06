@@ -144,7 +144,7 @@ func (s *InvocationService) Generate(ctx context.Context, req aimodelruntime.Gen
 	resp, err := prepared.adapter.Generate(prepared.ctx, prepared.request)
 	prepared.cancel()
 	if err != nil {
-		_ = s.finish(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "")
+		_ = s.finishWithSummary(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "", runtimeErrorSummary(err))
 		return nil, err
 	}
 	if resp == nil {
@@ -174,7 +174,7 @@ func (s *InvocationService) Stream(ctx context.Context, req aimodelruntime.Gener
 	if err != nil {
 		prepared.cancel()
 		prepared.releaseImages()
-		_ = s.finish(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "")
+		_ = s.finishWithSummary(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "", runtimeErrorSummary(err))
 		return nil, err
 	}
 	events := make(chan aimodelruntime.StreamEvent, 16)
@@ -477,6 +477,10 @@ func (s *InvocationService) forwardStream(parent context.Context, p *preparedInv
 				finishReason = aimodelruntime.FinishCancelled
 			}
 			runtimeErr := &aimodelruntime.RuntimeError{Category: errorCategory, Message: "model stream failed"}
+			var providerErr *aimodelruntime.RuntimeError
+			if p.ctx.Err() == nil && errors.As(err, &providerErr) {
+				runtimeErr = providerErr
+			}
 			streamErr = runtimeErr
 			if p.ctx.Err() == nil {
 				lastSequence++
@@ -556,7 +560,7 @@ func (s *InvocationService) forwardStream(parent context.Context, p *preparedInv
 	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
-	finishErr := s.finish(finishCtx, p.row, usage, finishReason, errorCategory, providerRequestID, status)
+	finishErr := s.finishWithSummary(finishCtx, p.row, usage, finishReason, errorCategory, providerRequestID, runtimeErrorSummary(streamErr), status)
 	result <- errors.Join(streamErr, finishErr)
 }
 
@@ -582,6 +586,16 @@ func runtimeErrorCategory(err error) aimodelruntime.ErrorCategory {
 		return aimodelruntime.ErrorCancelled
 	}
 	return aimodelruntime.ErrorProviderUnavailable
+}
+
+// RuntimeError.Message is the adapter's public, sanitized diagnostic. Never
+// persist Error(), Cause or the provider response body from an arbitrary error.
+func runtimeErrorSummary(err error) string {
+	var re *aimodelruntime.RuntimeError
+	if !errors.As(err, &re) || re == nil {
+		return ""
+	}
+	return re.Message
 }
 
 func (s *InvocationService) finish(ctx context.Context, row *ModelInvocation, usage *aimodelruntime.Usage, reason aimodelruntime.FinishReason, category aimodelruntime.ErrorCategory, providerRequestID string, statusOverride ...string) error {
