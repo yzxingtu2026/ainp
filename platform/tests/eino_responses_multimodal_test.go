@@ -65,6 +65,7 @@ func TestResponsesModelProjectsMultimodalInputAsContentParts(t *testing.T) {
 		t.Fatalf("unexpected image part %#v", content[1])
 	}
 }
+
 // Runtime instruction sections (page context, trusted context, memory recall)
 // use the developer role; the Responses bridge must project them, not reject.
 func TestResponsesModelAcceptsDeveloperRoleInstructions(t *testing.T) {
