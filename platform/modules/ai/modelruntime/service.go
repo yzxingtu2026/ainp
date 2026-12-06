@@ -503,6 +503,68 @@ type AliasListRequest struct {
 	ModelType string `json:"model_type"`
 }
 
+type AvailableChatModel struct {
+	Code              string   `json:"code"`
+	DisplayName       string   `json:"display_name"`
+	SupportsReasoning bool     `json:"supports_reasoning"`
+	AvailableEfforts  []string `json:"available_efforts"`
+}
+
+// ListAvailableChatModels exposes only tenant-scoped, enabled aliases and
+// effective capabilities. It omits provider configuration and credentials.
+func (s *Service) ListAvailableChatModels(ctx context.Context, _ struct{}) (any, error) {
+	if _, err := tenant(ctx); err != nil {
+		return nil, err
+	}
+	var aliases []Alias
+	if err := s.db.WithContext(ctx).Order("code").Find(&aliases).Error; err != nil {
+		return nil, err
+	}
+	result := make([]AvailableChatModel, 0, len(aliases))
+	for _, alias := range aliases {
+		var deployment Deployment
+		if err := s.db.WithContext(ctx).Where("id=? AND status=? AND model_type=?", alias.DeploymentID, enabled, aimodel.ModelTypeChat).First(&deployment).Error; err != nil {
+			continue
+		}
+		var provider Provider
+		if err := s.db.WithContext(ctx).Where("id=? AND status=?", deployment.ProviderID, enabled).First(&provider).Error; err != nil {
+			continue
+		}
+		providerType, ok := s.types.Get(provider.Protocol)
+		if !ok {
+			continue
+		}
+		var declared aimodel.Capabilities
+		if json.Unmarshal(deployment.CapabilitiesJSON, &declared) != nil {
+			continue
+		}
+		var limits aimodel.Limits
+		if json.Unmarshal(deployment.LimitsJSON, &limits) != nil || aimodel.ValidateDeploymentLimits(aimodel.ModelTypeChat, deployment.Status, limits) != nil {
+			continue
+		}
+		effective := aimodel.Intersect(providerType.Capabilities, declared)
+		if !aimodel.Satisfies(effective, aimodel.CapabilityRequirements{ModelType: aimodel.ModelTypeChat, Features: []aimodel.Feature{aimodel.FeatureStreaming, aimodel.FeatureToolCalling}}) {
+			continue
+		}
+		model := AvailableChatModel{Code: alias.Code, DisplayName: deployment.DisplayName, SupportsReasoning: containsFeature(effective.Features, aimodel.FeatureReasoning), AvailableEfforts: []string{}}
+		if model.SupportsReasoning {
+			if provider.Protocol != aimodel.ProtocolOpenAI {
+				model.AvailableEfforts = append(model.AvailableEfforts, "off")
+			}
+			for _, option := range []struct {
+				name   string
+				budget int64
+			}{{"low", 1024}, {"medium", 2048}, {"high", 4096}} {
+				if provider.Protocol != aimodel.ProtocolAnthropic || option.budget < limits.MaxOutputTokens {
+					model.AvailableEfforts = append(model.AvailableEfforts, option.name)
+				}
+			}
+		}
+		result = append(result, model)
+	}
+	return result, nil
+}
+
 func (s *Service) ListAliases(ctx context.Context, r AliasListRequest) (any, error) {
 	_, e := tenant(ctx)
 	if e != nil {

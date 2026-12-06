@@ -28,6 +28,7 @@ export const updateAIDeploymentStatus = (id: string, status: Api.AI.Status) =>
   post<Api.AI.Deployment>('deployments/status/update', { id, status });
 export const deleteAIDeployment = (id: string) => post<{ deleted: boolean }>('deployments/delete', { id });
 export const fetchAIAliases = () => post<Api.AI.Alias[]>('aliases/list');
+export const fetchAvailableChatModels = () => post<Api.AI.AvailableChatModel[]>('available-chat-models/list');
 export const upsertAIAlias = (code: string, deploymentId: string) =>
   post<Api.AI.Alias>('aliases/upsert', { code, deployment_id: deploymentId });
 export const deleteAIAlias = (code: string) => post<{ deleted: boolean }>('aliases/delete', { code });

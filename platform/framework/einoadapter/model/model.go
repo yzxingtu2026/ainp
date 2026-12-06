@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/cloudwego/eino-ext/components/model/claude"
 	"github.com/cloudwego/eino-ext/components/model/openai"
 	modelapi "github.com/cloudwego/eino/components/model"
@@ -96,6 +97,57 @@ func (m *ChatModel) EinoModel() modelapi.BaseChatModel {
 		return m.native
 	}
 	return &meteredChatModel{native: m.native, resolved: m.resolved, alias: m.alias, recorder: m.recorder}
+}
+
+// ReasoningOptions is shared by direct model calls and the ADK turn wrapper.
+// The deployment's effective capability is authoritative; provider names and
+// model IDs are never used to infer support.
+func (m *ChatModel) ReasoningOptions(request aimodelruntime.GenerateRequest) ([]modelapi.Option, error) {
+	effort := request.ReasoningEffort
+	if effort == "" {
+		return nil, nil
+	}
+	if effort != "off" && effort != "low" && effort != "medium" && effort != "high" {
+		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "invalid reasoning effort"}
+	}
+	supported := false
+	for _, feature := range m.resolved.Capabilities.Features {
+		if feature == aimodel.FeatureReasoning {
+			supported = true
+			break
+		}
+	}
+	if !supported {
+		if effort == "off" {
+			return nil, nil
+		}
+		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment does not support reasoning"}
+	}
+	budget := map[string]int64{"low": 1024, "medium": 2048, "high": 4096}[effort]
+	switch m.resolved.Protocol {
+	case aimodel.ProtocolOpenAI:
+		if effort == "off" {
+			// Responses deployments do not all accept "none". An explicit off
+			// therefore leaves this provider's default request untouched.
+			return nil, nil
+		}
+		return []modelapi.Option{einoadapter.WithResponsesExtraFields(map[string]any{"reasoning": map[string]any{"effort": effort}})}, nil
+	case aimodel.ProtocolOpenAICompatible:
+		if effort == "off" {
+			return []modelapi.Option{openai.WithExtraFields(map[string]any{"enable_thinking": false})}, nil
+		}
+		return []modelapi.Option{openai.WithExtraFields(map[string]any{"enable_thinking": true, "thinking_budget": budget})}, nil
+	case aimodel.ProtocolAnthropic:
+		if effort == "off" {
+			return []modelapi.Option{claude.WithThinkingConfig(&anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}})}, nil
+		}
+		if request.MaxOutputTokens != nil && budget >= *request.MaxOutputTokens {
+			return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "output token limit is too small for selected thinking effort"}
+		}
+		return []modelapi.Option{claude.WithThinkingConfig(&anthropic.ThinkingConfigParamUnion{OfEnabled: &anthropic.ThinkingConfigEnabledParam{BudgetTokens: budget}})}, nil
+	default:
+		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "reasoning protocol is unavailable"}
+	}
 }
 
 // EinoInput converts the canonical request with the same multimodal and tool
@@ -266,6 +318,11 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	if err != nil {
 		return nil, nil, "", err
 	}
+	reasoningOptions, err := m.ReasoningOptions(request)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	opts = append(opts, reasoningOptions...)
 	contract := request.StructuredOutput
 	if contract == nil {
 		return input, opts, "", nil
@@ -471,6 +528,10 @@ func (m *ChatModel) response(request aimodelruntime.GenerateRequest, answer *sch
 		if u := answer.ResponseMeta.Usage; u != nil {
 			in, outTokens, total := int64(u.PromptTokens), int64(u.CompletionTokens), int64(u.TotalTokens)
 			out.Usage = aimodelruntime.Usage{InputTokens: &in, OutputTokens: &outTokens, TotalTokens: &total, Reported: true}
+			if u.CompletionTokensDetails.ReasoningTokens > 0 {
+				reasoning := int64(u.CompletionTokensDetails.ReasoningTokens)
+				out.Usage.ReasoningTokens = &reasoning
+			}
 		}
 	}
 	if id, ok := answer.Extra["openai-request-id"].(string); ok {
@@ -623,7 +684,12 @@ func (s *eventStream) Recv(ctx context.Context) (aimodelruntime.StreamEvent, err
 		if chunk.ResponseMeta != nil && chunk.ResponseMeta.Usage != nil {
 			u := chunk.ResponseMeta.Usage
 			in, output, total := int64(u.PromptTokens), int64(u.CompletionTokens), int64(u.TotalTokens)
-			s.pending = append(s.pending, aimodelruntime.StreamEvent{Type: aimodelruntime.EventUsageUpdated, Usage: &aimodelruntime.Usage{InputTokens: &in, OutputTokens: &output, TotalTokens: &total, Reported: true}})
+			usage := &aimodelruntime.Usage{InputTokens: &in, OutputTokens: &output, TotalTokens: &total, Reported: true}
+			if u.CompletionTokensDetails.ReasoningTokens > 0 {
+				reasoning := int64(u.CompletionTokensDetails.ReasoningTokens)
+				usage.ReasoningTokens = &reasoning
+			}
+			s.pending = append(s.pending, aimodelruntime.StreamEvent{Type: aimodelruntime.EventUsageUpdated, Usage: usage})
 		}
 	}
 	event := s.pending[0]

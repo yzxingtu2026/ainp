@@ -128,9 +128,17 @@ type AgentRunStartRequest struct {
 	ConversationID   string                `json:"conversation_id" validate:"required"`
 	TriggerMessageID string                `json:"trigger_message_id" validate:"required"`
 	PageContext      *pagecontext.Envelope `json:"page_context,omitempty"`
+	ModelAlias       string                `json:"model_alias,omitempty"`
+	ReasoningEffort  string                `json:"reasoning_effort,omitempty"`
 }
 
 func (r AgentRunStartRequest) Validate(context.Context) error {
+	if r.ReasoningEffort != "" && r.ReasoningEffort != "off" && r.ReasoningEffort != "low" && r.ReasoningEffort != "medium" && r.ReasoningEffort != "high" {
+		return errs.New(errs.CodeValidation, "invalid reasoning_effort")
+	}
+	if r.ModelAlias != strings.TrimSpace(r.ModelAlias) || len(r.ModelAlias) > 64 {
+		return errs.New(errs.CodeValidation, "invalid model_alias")
+	}
 	if r.PageContext != nil {
 		return r.PageContext.Validate()
 	}
@@ -172,6 +180,9 @@ func (s *AgentRuntimeService) get(ctx context.Context, id string) (*AgentRun, *a
 }
 
 func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest) (any, error) {
+	if err := r.Validate(ctx); err != nil {
+		return nil, err
+	}
 	ac, err := runActor(ctx)
 	if err != nil {
 		return nil, err
@@ -192,6 +203,36 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 	}
 	if conversation.Status != "active" {
 		return nil, errs.New(errs.CodeConflict, "conversation is not active")
+	}
+	if r.ModelAlias != "" || (r.ReasoningEffort != "" && r.ReasoningEffort != "off") {
+		version, versionErr := agentpkg.GetVersion(ctx, s.db.WithContext(ctx), conversation.AgentVersionID)
+		if versionErr != nil {
+			return nil, versionErr
+		}
+		alias := version.ModelAlias
+		if r.ModelAlias != "" {
+			alias = r.ModelAlias
+		}
+		resolver, ok := s.modelRuntime.(interface {
+			Resolve(context.Context, string, aimodel.CapabilityRequirements) (*aimodel.ResolvedModel, error)
+		})
+		if !ok {
+			return nil, errs.New(errs.CodeValidation, "model selection is unavailable")
+		}
+		requirements := aimodel.CapabilityRequirements{ModelType: aimodel.ModelTypeChat, Features: []aimodel.Feature{aimodel.FeatureStreaming, aimodel.FeatureToolCalling}}
+		if r.ReasoningEffort != "" && r.ReasoningEffort != "off" {
+			requirements.Features = append(requirements.Features, aimodel.FeatureReasoning)
+		}
+		resolved, err := resolver.Resolve(ctx, alias, requirements)
+		if err != nil {
+			return nil, errs.New(errs.CodeValidation, "model alias is unavailable or lacks required capabilities")
+		}
+		if resolved.Protocol == aimodel.ProtocolAnthropic {
+			budget := map[string]int64{"low": 1024, "medium": 2048, "high": 4096}[r.ReasoningEffort]
+			if budget > 0 && budget >= resolved.Limits.MaxOutputTokens {
+				return nil, errs.New(errs.CodeValidation, "selected thinking effort exceeds model output limit")
+			}
+		}
 	}
 	tdb, err := s.db.Tenant(ctx)
 	if err != nil {
@@ -228,7 +269,7 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 	if !principal.Valid() {
 		principal = auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: ac.PrincipalID}
 	}
-	run := AgentRun{ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID, PrincipalKind: string(principal.Kind), ClientSurface: ac.ClientSurface, Audience: ac.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: trigger.ID, AgentVersionID: conversation.AgentVersionID, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, OriginRequestID: ac.RequestID, TraceID: traceID, PageContextJSON: pageContextJSON, PageContextType: pageContextType, PageContextStatus: pageContextStatus, PageContextBytes: pageContextBytes, Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: budgetJSON, IdempotencyKey: key, Revision: 1}
+	run := AgentRun{ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID, PrincipalKind: string(principal.Kind), ClientSurface: ac.ClientSurface, Audience: ac.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: trigger.ID, AgentVersionID: conversation.AgentVersionID, ModelAliasOverride: r.ModelAlias, ReasoningEffort: r.ReasoningEffort, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, OriginRequestID: ac.RequestID, TraceID: traceID, PageContextJSON: pageContextJSON, PageContextType: pageContextType, PageContextStatus: pageContextStatus, PageContextBytes: pageContextBytes, Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: budgetJSON, IdempotencyKey: key, Revision: 1}
 	var cancelledIDs []string
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Serialize starts for this conversation, including the decision about which
@@ -904,6 +945,9 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if err != nil {
 		return s.fail(ctx, run, "agent_version_unavailable")
 	}
+	if run.ModelAliasOverride != "" {
+		version.ModelAlias = run.ModelAliasOverride
+	}
 	ctx = aimodelruntime.WithModelAlias(ctx, version.ModelAlias)
 	if s.contextBudget == nil {
 		return s.fail(ctx, run, "model_context_budget_unavailable")
@@ -1008,7 +1052,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				}
 			}
 		}
-		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ToolScopeID: scopeID, EnableTools: true, Instructions: instructions, Messages: messages, Metadata: metadata}
+		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ReasoningEffort: run.ReasoningEffort, ToolScopeID: scopeID, EnableTools: true, Instructions: instructions, Messages: messages, Metadata: metadata}
 		estimatedInput, estimateErr := s.estimateRuntimeRequest(ctx, request)
 		if estimateErr != nil {
 			return false, s.fail(ctx, run, "model_context_budget_unavailable")

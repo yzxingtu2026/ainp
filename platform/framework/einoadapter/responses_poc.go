@@ -183,9 +183,12 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 					Status string           `json:"status"`
 					Error  responsesFailure `json:"error"`
 					Usage  struct {
-						InputTokens  int `json:"input_tokens"`
-						OutputTokens int `json:"output_tokens"`
-						TotalTokens  int `json:"total_tokens"`
+						InputTokens         int `json:"input_tokens"`
+						OutputTokens        int `json:"output_tokens"`
+						TotalTokens         int `json:"total_tokens"`
+						OutputTokensDetails struct {
+							ReasoningTokens int `json:"reasoning_tokens"`
+						} `json:"output_tokens_details"`
 					} `json:"usage"`
 				} `json:"response"`
 				Item struct {
@@ -218,7 +221,7 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 			case "response.completed":
 				completed = true
 				usage := event.Response.Usage
-				writer.Send(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "stop", Usage: &schema.TokenUsage{PromptTokens: usage.InputTokens, CompletionTokens: usage.OutputTokens, TotalTokens: usage.TotalTokens}}}, nil)
+				writer.Send(&schema.Message{Role: schema.Assistant, ResponseMeta: &schema.ResponseMeta{FinishReason: "stop", Usage: &schema.TokenUsage{PromptTokens: usage.InputTokens, CompletionTokens: usage.OutputTokens, TotalTokens: usage.TotalTokens, CompletionTokensDetails: schema.CompletionTokensDetails{ReasoningTokens: usage.OutputTokensDetails.ReasoningTokens}}}}, nil)
 			}
 		}
 		if err := scan.Err(); err != nil {

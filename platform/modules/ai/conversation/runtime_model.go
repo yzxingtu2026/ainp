@@ -16,6 +16,8 @@ type AgentRun struct {
 	ConversationRevision           uint64          `gorm:"not null" json:"conversation_revision"`
 	TriggerMessageID               string          `gorm:"size:64;not null" json:"trigger_message_id"`
 	AgentVersionID                 string          `gorm:"size:64;not null" json:"agent_version_id"`
+	ModelAliasOverride             string          `gorm:"size:64;not null;default:''" json:"model_alias,omitempty"`
+	ReasoningEffort                string          `gorm:"size:16;not null;default:''" json:"reasoning_effort,omitempty"`
 	SessionID                      string          `gorm:"size:64" json:"session_id"`
 	AuthVersion                    uint64          `gorm:"not null" json:"auth_version"`
 	OriginRequestID                string          `gorm:"size:64;not null;default:'';index" json:"request_id,omitempty"`

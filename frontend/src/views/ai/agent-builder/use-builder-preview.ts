@@ -24,6 +24,7 @@ import { createSmoothScrollFollower } from '@/service/ai-scroll';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
 import { PAGE_CAPTURE_EVENT_REQUESTED, parsePageCaptureRequestEvent } from '../workspace/modules/page-capture';
 import { renderBusinessMainContentFile, uploadCapturedPageImage } from '../workspace/modules/page-capture-render';
+import { useRunModelOptions } from '@/composables/use-run-model-options';
 
 export type BuilderPreviewStatus =
   | 'idle'
@@ -77,6 +78,11 @@ export function useBuilderPreview(options: {
   const messages = ref<Api.AI.ConversationMessage[]>([]);
   const confirmations = ref<Api.AI.ToolConfirmation[]>([]);
   const conversation = ref<Api.AI.Conversation | null>(null);
+  const runOptions = useRunModelOptions(
+    computed(() => conversation.value?.id || ''),
+    computed(() => options.draft.model_alias)
+  );
+  void runOptions.load();
   const run = ref<Api.AI.AgentRun | null>(null);
   const previewVersionId = ref('');
   const busy = ref(false);
@@ -155,7 +161,9 @@ export function useBuilderPreview(options: {
   });
 
   const displayStreamingText = computed(() => uncommittedRunText(streamingText.value, messages.value, run.value?.id));
-  const displayReasoningText = computed(() => uncommittedRunReasoning(reasoningText.value, messages.value, run.value?.id));
+  const displayReasoningText = computed(() =>
+    uncommittedRunReasoning(reasoningText.value, messages.value, run.value?.id)
+  );
 
   async function scrollMessagesToBottom() {
     const follow = scrollFollower.shouldFollow(messageListEl.value);
@@ -433,6 +441,7 @@ export function useBuilderPreview(options: {
 
   async function send() {
     if (!canSend.value) return;
+    const requestedModelOptions = runOptions.requestOptions();
     const text = input.value.trim();
     const selectedImages = [...images.value];
     if (!text && selectedImages.length === 0) return;
@@ -442,6 +451,7 @@ export function useBuilderPreview(options: {
     try {
       const versionId = await materializeIfNeeded();
       const conv = await ensureConversation(versionId);
+      runOptions.carryTo(conv.id);
       const content: Api.AI.ConversationContentPart[] = [];
       if (text) content.push({ type: 'input_text', text });
       for (const image of selectedImages) {
@@ -465,7 +475,7 @@ export function useBuilderPreview(options: {
       images.value = [];
       await refreshMessages();
       const { data: started, error: runError } = await startAIAgentRun(
-        { conversation_id: conv.id, trigger_message_id: userMsg.id },
+        { conversation_id: conv.id, trigger_message_id: userMsg.id, ...requestedModelOptions },
         newIdempotencyKey('builder-run')
       );
       if (runError || !started) throw runError || new Error($t('page.agentBuilder.previewRunFailed'));
@@ -560,6 +570,7 @@ export function useBuilderPreview(options: {
     messages,
     confirmations,
     conversation,
+    modelOptions: runOptions,
     run,
     busy,
     canSend,

@@ -3,6 +3,8 @@ import { computed, ref } from 'vue';
 import { $t } from '@/locales';
 import { isImageContentType, useAttachmentGridThumbs } from '@/hooks/business/attachment';
 import AttachmentPicker from '@/components/common/attachment-picker.vue';
+import RunModelOptions from '@/components/ai/run-model-options.vue';
+import type { ReasoningEffort } from '@/composables/use-run-model-options';
 
 defineOptions({ name: 'PreviewComposer' });
 
@@ -15,10 +17,14 @@ const props = defineProps<{
   canSend?: boolean;
   active?: boolean;
   supportsVision?: boolean;
+  availableModels?: Api.AI.AvailableChatModel[];
+  defaultModelAlias?: string;
 }>();
 
 const model = defineModel<string>({ default: '' });
 const images = defineModel<Api.Attachment.Item[]>('images', { default: () => [] });
+const modelAlias = defineModel<string>('modelAlias', { default: '' });
+const reasoningEffort = defineModel<ReasoningEffort>('reasoningEffort', { default: '' });
 
 const emit = defineEmits<{
   send: [];
@@ -96,6 +102,13 @@ function removeImage(id: string) {
 
 <template>
   <div>
+    <RunModelOptions
+      v-model:model-alias="modelAlias"
+      v-model:reasoning-effort="reasoningEffort"
+      :models="availableModels || []"
+      :default-alias="defaultModelAlias || ''"
+      :disabled="disabled || active"
+    />
     <div class="preview-composer flex items-end gap-10px">
       <button
         type="button"
