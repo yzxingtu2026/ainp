@@ -1,5 +1,4 @@
-// Package model constructs the new Eino chat models after the tenant resolver
-// has selected a deployment. The legacy aimodelruntime adapters stay separate.
+// Package model constructs Eino chat models after the tenant resolver selects a deployment.
 package model
 
 import (
@@ -96,6 +95,9 @@ func (m *ChatModel) EinoModel() modelapi.BaseChatModel {
 func (m *ChatModel) EinoInput(request aimodelruntime.GenerateRequest) ([]*schema.Message, error) {
 	request.Instructions = ""
 	request.Tools = nil
+	if err := m.validateImageLimits(request); err != nil {
+		return nil, err
+	}
 	input, _, err := prepare(request)
 	return input, err
 }
@@ -208,7 +210,50 @@ func structuredMismatch(message string) error {
 	return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorResponseMismatch, Message: message}
 }
 
+func SelectStructuredOutputStrategy(resolved *aimodel.ResolvedModel, contract *aimodelruntime.StructuredOutput) (aimodel.StructuredOutputStrategy, error) {
+	if contract == nil {
+		return "", nil
+	}
+	if resolved == nil || contract.Name == "" || !json.Valid(contract.Schema) {
+		return "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output name or schema is invalid"}
+	}
+	hasFeature := false
+	for _, feature := range resolved.Capabilities.Features {
+		if feature == aimodel.FeatureStructuredOutput {
+			hasFeature = true
+			break
+		}
+	}
+	if !hasFeature {
+		return "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment does not support structured output"}
+	}
+	supported := map[aimodel.StructuredOutputStrategy]bool{}
+	switch resolved.Protocol {
+	case aimodel.ProtocolOpenAI:
+		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+	case aimodel.ProtocolAnthropic:
+		supported[aimodel.StructuredOutputAnthropicOutputConfig], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+	case aimodel.ProtocolOpenAICompatible:
+		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
+		supported[aimodel.StructuredOutputJSONMode], supported[aimodel.StructuredOutputTextJSON] = true, true
+	}
+	var strategy aimodel.StructuredOutputStrategy
+	for _, candidate := range resolved.Capabilities.StructuredOutputStrategies {
+		if supported[candidate] && (!contract.Strict || candidate != aimodel.StructuredOutputTextJSON) {
+			strategy = candidate
+			break
+		}
+	}
+	if strategy == "" {
+		return "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment and adapter have no compatible structured output strategy"}
+	}
+	return strategy, nil
+}
+
 func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []modelapi.Option, aimodel.StructuredOutputStrategy, error) {
+	if err := m.validateImageLimits(request); err != nil {
+		return nil, nil, "", err
+	}
 	input, opts, err := prepare(request)
 	if err != nil {
 		return nil, nil, "", err
@@ -220,35 +265,9 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	if contract.Name == "" || !json.Valid(contract.Schema) {
 		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output name or schema is invalid"}
 	}
-	hasFeature := false
-	for _, feature := range m.resolved.Capabilities.Features {
-		if feature == aimodel.FeatureStructuredOutput {
-			hasFeature = true
-			break
-		}
-	}
-	if !hasFeature {
-		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment does not support structured output"}
-	}
-	supported := map[aimodel.StructuredOutputStrategy]bool{}
-	switch m.resolved.Protocol {
-	case aimodel.ProtocolOpenAI:
-		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
-	case aimodel.ProtocolAnthropic:
-		supported[aimodel.StructuredOutputAnthropicOutputConfig], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
-	case aimodel.ProtocolOpenAICompatible:
-		supported[aimodel.StructuredOutputOpenAIJSONSchema], supported[aimodel.StructuredOutputResponseOnlyFunction] = true, true
-		supported[aimodel.StructuredOutputJSONMode], supported[aimodel.StructuredOutputTextJSON] = true, true
-	}
-	var strategy aimodel.StructuredOutputStrategy
-	for _, candidate := range m.resolved.Capabilities.StructuredOutputStrategies {
-		if supported[candidate] && (!contract.Strict || candidate != aimodel.StructuredOutputTextJSON) {
-			strategy = candidate
-			break
-		}
-	}
-	if strategy == "" {
-		return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment and adapter have no compatible structured output strategy"}
+	strategy, err := SelectStructuredOutputStrategy(&m.resolved, contract)
+	if err != nil {
+		return nil, nil, "", err
 	}
 	var schemaValue any
 	if err := json.Unmarshal(contract.Schema, &schemaValue); err != nil {
@@ -293,6 +312,31 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	return input, opts, strategy, nil
 }
 
+func (m *ChatModel) validateImageLimits(request aimodelruntime.GenerateRequest) error {
+	count := 0
+	var total int64
+	for _, message := range request.Messages {
+		for _, part := range message.Content {
+			if part.Type != aimodelruntime.PartInputImage || part.ResolvedImage == nil {
+				continue
+			}
+			count++
+			size := max(part.ResolvedImage.Size, int64(len(part.ResolvedImage.Data)))
+			if count > aimodelruntime.MaxNativeImagesPerRequest || size > 10<<20 {
+				return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "image input exceeds platform limit"}
+			}
+			if m.resolved.Protocol == aimodel.ProtocolAnthropic && size > 5<<20 {
+				return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "image input exceeds provider limit"}
+			}
+			total += size
+			if total > 20<<20 {
+				return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "image input exceeds total limit"}
+			}
+		}
+	}
+	return nil
+}
+
 func requestContext(ctx context.Context, timeoutMS int64) (context.Context, context.CancelFunc) {
 	if timeoutMS > 0 {
 		return context.WithTimeout(ctx, time.Duration(timeoutMS)*time.Millisecond)
@@ -301,6 +345,10 @@ func requestContext(ctx context.Context, timeoutMS int64) (context.Context, cont
 }
 
 func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []modelapi.Option, error) {
+	request.Normalize()
+	if err := request.Validate(context.Background()); err != nil {
+		return nil, nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: err.Error()}
+	}
 	input := make([]*schema.Message, 0, len(request.Messages)+1)
 	if request.Instructions != "" {
 		input = append(input, schema.SystemMessage(request.Instructions))

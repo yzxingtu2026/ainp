@@ -3,10 +3,8 @@ package ai
 import (
 	"context"
 
-	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
-	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -74,11 +72,11 @@ func NewSessionService(service *ConversationService) *SessionService {
 	return conversation.NewSessionService(service)
 }
 
-func NewContextCompactionService(db *gorm.DB, service *ConversationService, models aimodel.Resolver, invocations *InvocationService, tools *aitool.Registry) *ContextCompactionService {
-	return conversation.NewContextCompactionService(db, service, models, invocations, tools)
+func NewContextCompactionService(db *gorm.DB, service *ConversationService, models aimodel.Resolver) *ContextCompactionService {
+	return conversation.NewContextCompactionService(db, service, models)
 }
 
-func NewAgentRuntimeService(db *gorm.DB, service *ConversationService, invocations *InvocationService, tools *ToolService, compactor aiconversation.ContextCompactor, writer outbox.Writer, authorization auth.AuthorizationProvider, pages *pagecontext.Registry, providers ...runtimecontext.Provider) *AgentRuntimeService {
+func NewAgentRuntimeService(db *gorm.DB, service *ConversationService, invocations *InvocationService, tools *ToolService, compactor any, writer outbox.Writer, authorization auth.AuthorizationProvider, pages *pagecontext.Registry, providers ...runtimecontext.Provider) *AgentRuntimeService {
 	return conversation.NewAgentRuntimeService(db, service, invocations, tools, compactor, writer, authorization, pages, providers...)
 }
 

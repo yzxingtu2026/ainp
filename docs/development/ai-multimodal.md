@@ -32,12 +32,12 @@ ModelResolver 能力校验
   → tenant/user/AccessPolicy/ready 校验
   → ObjectStore 有界读取
   → MIME 嗅探、格式、大小、像素和数量校验
-  → Provider Adapter
+  → Eino Chat Model Adapter
 ```
 
 知道 attachment ID 不代表拥有权限。已绑定附件必须通过对应资源 AccessPolicy；未绑定附件仅上传者本人可用。读取必须使用 ObjectStore，业务模块不得读取路径或按存储 Provider 分支。
 
-平台当前限制为单图 10 MiB、最多 4 图、总计 20 MiB、最大边长 8192、最大 2500 万像素，仅允许 JPEG、PNG、GIF、WebP。Adapter 还需执行供应商限制，Anthropic 单图当前限制为 5 MiB。任何限制必须在发送 Provider 前完成。
+平台当前限制为单图 10 MiB、最多 4 图、总计 20 MiB、最大边长 8192、最大 2500 万像素，仅允许 JPEG、PNG、GIF、WebP；Eino Chat Model Adapter 还限制 Anthropic 单图 5 MiB。任何限制必须在发送 Provider 前完成。
 
 即时文档使用独立 `DocumentResolver`：消息创建时校验 tenant/user、AccessPolicy、ready、revision、MIME 和 10 MiB 上限；只有当前触发消息中的文档在本轮装配时重新授权并经 ObjectStore 有界读取。历史文档不得每轮重复解析，内容通过 `system.attachment_content_inspect` 按需读取。解析复用 `aiknowledge.SafeParser`，仅允许 PDF、XLSX、DOCX、UTF-8 TXT、Markdown；DOCX 普通 HTTP/HTTPS 超链接只读取显示文字且不访问目标，白名单字段只读取已保存结果，未知/危险/无缓存字段拒绝；XLSX 公式同样只读已保存缓存，绝不执行或刷新。单文档最多 100 页/工作表，Action Result 最多 8 个观察、12000 字符。MIME 伪造、主动 Office 内容、损坏/空文本、低质量提取、非 UTF-8/NUL 和资源超限均在 Provider 前 fail-closed；低质量 PDF 不得注入 `derived_text`。
 
@@ -47,7 +47,7 @@ ModelResolver 能力校验
 
 ## Provider 映射与生命周期
 
-OpenAI Adapter 映射到 Responses `input_image`，Anthropic Adapter 映射到 Messages `image` source。文档在 Adapter 前展开为 user 侧 `derived_text`，正文前置安全文件名、MIME 和页/工作表位置，明确标记为不可信参考；Provider 收不到 `input_file`、attachment ID/revision、object key 或下载 URL。任何 Adapter 收到未展开 `input_file` 都必须 fail-closed。
+Eino Chat Model Adapter 将已解析图片映射到相应协议的媒体输入。文档在调用前展开为 user 侧 `derived_text`，正文前置安全文件名、MIME 和页/工作表位置，明确标记为不可信参考；Provider 收不到 `input_file`、attachment ID/revision、object key 或下载 URL。未展开的 `input_file` 必须 fail-closed。
 
 Generate、Stream 成功、失败和取消后都必须释放解析后的媒体字节。Invocation 只记录输入 modality、附件数量和总字节，不记录附件 ID、正文、对象信息或供应商原始请求。
 
@@ -61,4 +61,4 @@ Generate、Stream 成功、失败和取消后都必须释放解析后的媒体�
 
 ## 测试
 
-测试至少覆盖严格字段/角色、跨租户和资源越权、revision/状态变化、MIME 伪造、五类文档成功解析、主动内容/损坏/空文本/资源上限、Run 内缓存、三个 Adapter wire-level 正向正文与内部标识负向断言、Stream 取消释放及敏感媒体不落账。
+测试至少覆盖严格字段/角色、跨租户和资源越权、revision/状态变化、MIME 伪造、五类文档成功解析、主动内容/损坏/空文本/资源上限、Run 内缓存、三协议 Eino 媒体投影与内部标识负向断言、Stream 取消释放及敏感媒体不落账。

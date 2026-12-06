@@ -68,38 +68,31 @@ type scriptedStreamAdapter struct {
 	responses [][]aimodelruntime.StreamEvent
 }
 
-type sliceEventStream struct {
-	events []aimodelruntime.StreamEvent
-	index  int
-}
-
-func (s *sliceEventStream) Recv(context.Context) (aimodelruntime.StreamEvent, error) {
-	if s.index >= len(s.events) {
-		return aimodelruntime.StreamEvent{}, os.ErrClosed
-	}
-	ev := s.events[s.index]
-	s.index++
-	return ev, nil
-}
-func (*sliceEventStream) Close() error { return nil }
-
-func (a *scriptedStreamAdapter) Generate(_ context.Context, in aimodelruntime.AdapterRequest) (*aimodelruntime.GenerateResponse, error) {
-	a.requests = append(a.requests, in.Request)
-	return &aimodelruntime.GenerateResponse{
+func (a *scriptedStreamAdapter) Generate(_ context.Context, in aimodelruntime.GenerateRequest) (any, error) {
+	a.requests = append(a.requests, in)
+	return aimodelruntime.GenerateResponse{
 		ID:           "gen-1",
 		FinishReason: aimodelruntime.FinishCompleted,
 		Output:       []aimodelruntime.OutputItem{{ID: "item-1", Type: aimodelruntime.PartOutputText, Text: "safe fallback"}},
 	}, nil
 }
 
-func (a *scriptedStreamAdapter) Stream(_ context.Context, in aimodelruntime.AdapterRequest) (aimodelruntime.EventStream, error) {
-	a.requests = append(a.requests, in.Request)
+func (a *scriptedStreamAdapter) Stream(_ context.Context, in aimodelruntime.GenerateRequest) (any, error) {
+	a.requests = append(a.requests, in)
 	idx := a.calls
 	a.calls++
 	if idx >= len(a.responses) {
 		idx = len(a.responses) - 1
 	}
-	return &sliceEventStream{events: a.responses[idx]}, nil
+	events := make(chan aimodelruntime.StreamEvent, len(a.responses[idx]))
+	for _, event := range a.responses[idx] {
+		events <- event
+	}
+	close(events)
+	terminal := make(chan error, 1)
+	terminal <- nil
+	close(terminal)
+	return aimodelruntime.ResultStream{Events: events, Terminal: terminal}, nil
 }
 
 type stubRuntimeContextProvider struct{}
@@ -338,7 +331,6 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 	}
 	tools := ai.NewToolService(db, toolRegistry, signer, nil)
 
-	adapters := aimodelruntime.NewAdapterRegistry()
 	streamAdapter := &scriptedStreamAdapter{
 		responses: [][]aimodelruntime.StreamEvent{
 			{
@@ -357,17 +349,14 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 			},
 		},
 	}
-	if err := adapters.Register(aimodel.ProtocolOpenAI, streamAdapter); err != nil {
-		t.Fatal(err)
-	}
-	invocations := ai.NewInvocationService(db, resolver, adapters, nil)
+	invocations := ai.NewInvocationService(db, resolver, nil)
 	invocations.SetToolProjector(tools)
 	invocations.SetAssetResolver(attSvc)
 
 	conversations := ai.NewConversationService(db, attSvc)
-	compactions := ai.NewContextCompactionService(db, conversations, resolver, invocations, toolRegistry)
+	compactions := ai.NewContextCompactionService(db, conversations, resolver)
 	runtimeSvc := ai.NewAgentRuntimeService(db, conversations, invocations, tools, compactions, nil, staticAuthProvider{}, nil, stubRuntimeContextProvider{})
-	runtimeSvc.SetModelRuntime(migratedRuntimeModelFactory{source: invocations})
+	runtimeSvc.SetModelRuntime(migratedRuntimeModelFactory{source: streamAdapter})
 	runtimeSvc.SetAgentContracts(contracts)
 	runtimeSvc.SetPageCaptureDependencies(attSvc, attSvc)
 

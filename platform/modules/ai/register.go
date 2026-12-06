@@ -139,16 +139,6 @@ func Register(a *app.App) error {
 	}
 	svc := NewService(a.DB, registry, credentialCipher)
 	a.ModelResolver = svc
-	adapters := aimodelruntime.NewAdapterRegistry()
-	if err := adapters.Register(aimodel.ProtocolOpenAI, aimodelruntime.NewOpenAIAdapter(nil)); err != nil {
-		return err
-	}
-	if err := adapters.Register(aimodel.ProtocolAnthropic, aimodelruntime.NewAnthropicAdapter(nil)); err != nil {
-		return err
-	}
-	if err := adapters.Register(aimodel.ProtocolOpenAICompatible, aimodelruntime.NewOpenAICompatibleAdapter(nil)); err != nil {
-		return err
-	}
 	embeddingAdapters := aimodelruntime.NewEmbeddingAdapterRegistry()
 	if err := embeddingAdapters.Register(aimodel.ProtocolOpenAI, aimodelruntime.NewOpenAIEmbeddingAdapter(nil)); err != nil {
 		return err
@@ -168,7 +158,7 @@ func Register(a *app.App) error {
 			}
 		}
 	}
-	invocations := NewInvocationService(a.DB, svc, adapters, writer)
+	invocations := NewInvocationService(a.DB, svc, writer)
 	svc.SetEinoInvocationRecorder(invocations)
 	invocations.SetEmbeddingAdapters(embeddingAdapters)
 	invocations.SetAssetResolver(a.AIAssetResolver)
@@ -279,7 +269,7 @@ func Register(a *app.App) error {
 	a.KnowledgeRetriever = retriever
 	conversations := NewConversationService(a.DB, a.AIAssetResolver)
 	conversations.SetDocumentResolver(a.AIDocumentResolver)
-	compactions := NewContextCompactionService(a.DB, conversations, svc, invocations, toolRegistry)
+	compactions := NewContextCompactionService(a.DB, conversations, svc)
 	memoryExtraction := NewMemoryExtractionService(a.DB, invocations)
 	memoryGovernance := NewMemoryGovernanceService(a.DB, writer)
 	memoryManagement := NewMemoryManagementService(a.DB, memoryGovernance, writer)
@@ -291,7 +281,6 @@ func Register(a *app.App) error {
 	memoryRuntimeTool := NewMemoryTool(memoryRetriever)
 	memoryConsolidation := NewMemoryConsolidationService(a.DB, invocations)
 	compactions.SetMemoryFlushHook(memoryExtraction)
-	a.ContextCompactor = compactions
 	agentRuntime := NewAgentRuntimeService(a.DB, conversations, invocations, tools, compactions, writer, a.Authorization, a.PageContexts, a.RuntimeContextProvider)
 	agentRuntime.SetModelRuntime(svc)
 	agentRuntime.SetAgentContracts(contracts)

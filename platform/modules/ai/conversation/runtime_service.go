@@ -57,7 +57,7 @@ type AgentRuntimeService struct {
 	}
 	middleware       einoadapter.MiddlewareConfig
 	tools            *tooling.ToolService
-	compactor        aiconversation.ContextCompactor
+	compactor        any
 	writer           outbox.Writer
 	authorization    auth.AuthorizationProvider
 	runtimeContext   runtimecontext.Provider
@@ -87,7 +87,7 @@ func (s *AgentRuntimeService) SetAgentContracts(contracts *aiagent.Registry) {
 	s.contracts = contracts
 }
 
-func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime.InvocationService, t *tooling.ToolService, compactor aiconversation.ContextCompactor, w outbox.Writer, authorization auth.AuthorizationProvider, pageContexts *pagecontext.Registry, runtimeContext ...runtimecontext.Provider) *AgentRuntimeService {
+func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime.InvocationService, t *tooling.ToolService, compactor any, w outbox.Writer, authorization auth.AuthorizationProvider, pageContexts *pagecontext.Registry, runtimeContext ...runtimecontext.Provider) *AgentRuntimeService {
 	if err := registerAgentRuntimeTenantModels(); err != nil {
 		panic(err)
 	}
@@ -1682,13 +1682,6 @@ func (s *AgentRuntimeService) injectMemoryRecall(ctx context.Context, run *Agent
 func (s *AgentRuntimeService) attachMemoryRecallRefs(ctx context.Context, snapshotID string, refs []MemoryProvenanceRef) error {
 	body, _ := json.Marshal(refs)
 	return s.db.WithContext(ctx).Model(&ContextSnapshot{}).Where("id=? AND memory_recall_refs='[]'::jsonb", snapshotID).Update("memory_recall_refs", body).Error
-}
-
-func resultStatus(result *aiconversation.CompactionResult) string {
-	if result == nil {
-		return "failed"
-	}
-	return result.Status
 }
 
 func (s *AgentRuntimeService) attachModelInvocation(ctx context.Context, run *AgentRun, step *AgentStep, invocationID string) error {

@@ -195,7 +195,7 @@ func TestEinoInvocationRecorderPersistsTenantTraceAndUsage(t *testing.T) {
 	if err := db.AutoMigrate(&ai.ModelInvocation{}); err != nil {
 		t.Fatal(err)
 	}
-	service := modelruntime.NewInvocationService(db, nil, nil, nil)
+	service := modelruntime.NewInvocationService(db, nil, nil)
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-eino-a", PrincipalID: "user-eino-a", SessionID: "session-eino-a", RequestID: "request-eino-a", TraceID: "trace-eino-a"})
 	record, err := service.StartEinoInvocation(ctx, einoadapter.InvocationStart{ModelAlias: "tenant-chat", Mode: "stream", Metadata: map[string]string{"agent_run_id": "run-eino-a"}, ProviderID: "provider-a", DeploymentID: "deployment-a", RemoteModelID: "remote-a"})
 	if err != nil {

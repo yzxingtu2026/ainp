@@ -14,7 +14,6 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/agentslot"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagent"
-	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiknowledge"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
@@ -71,7 +70,6 @@ type App struct {
 	AIProviderTypes          *aimodel.ProviderTypeRegistry
 	AgentContracts           *aiagent.Registry
 	AgentSlots               *agentslot.Registry
-	ContextCompactor         aiconversation.ContextCompactor
 	KnowledgeService         aiknowledge.Service
 	KnowledgeAccessPolicy    aiknowledge.AccessPolicy
 	KnowledgeSourceResolver  aiknowledge.DocumentSourceResolver
