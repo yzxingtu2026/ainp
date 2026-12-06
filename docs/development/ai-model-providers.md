@@ -70,3 +70,9 @@ resolved, err := app.ModelResolver.Resolve(ctx, "general-chat", aimodel.Capabili
 ```
 
 统一 Generate/Stream 见 `docs/development/ai-model-runtime.md`；统一 Embedding 见 `docs/development/ai-embedding-runtime.md`。
+
+## 发现元数据与来源
+
+Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`suggested_limits`、`metadata_source`。优先读取供应商返回的字段；百炼 workspace 的 compatible API 列表只给 ID 时，再以同一密钥请求该 workspace 的原生 `/api/v1/models`。原生请求仍执行 `SafeEndpoint` 校验，限制响应体为 2 MiB，失败则继续使用列表及后续回退。
+
+供应商没有提供可用字段时，按版本化的内置家族目录，再按保守默认值回退。目录版本由 `aimodel.CatalogVersion` 标记；新增型号时要核实 limits，避免把供应商上限推测为事实。`metadata_confirmed` 仅表示供应商提供了可解析的元数据，来源分别标为 `provider_api`、`builtin_catalog`、`default`、`manual`。用户通过高级覆盖修改后，部署的 `config_json.metadata_source` 记录为 `manual`；普通导入保留候选的来源。Chat 部署仍须通过统一上下文预算校验。

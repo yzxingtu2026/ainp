@@ -51,13 +51,14 @@ export const AI_ACTIONS = {
   pageCaptureSubmit: 'ai.page_capture_submit'
 } as const;
 export const MODEL_TYPES = ['chat', 'embedding', 'rerank', 'image', 'speech', 'transcription'] as const;
-export const MODEL_MODALITIES = ['text', 'image', 'audio', 'file'] as const;
+export const MODEL_MODALITIES = ['text', 'image', 'audio', 'video', 'file'] as const;
 export const MODEL_FEATURES = [
   'streaming',
   'tool_calling',
   'parallel_tool_calls',
   'structured_output',
   'vision',
+  'reasoning',
   'embeddings',
   'image_generation',
   'audio_input',

@@ -1154,13 +1154,14 @@ const local: App.I18n.Schema = {
       outputWithinWindow: 'Maximum output must be less than the context window',
       inputCapacity: 'Input capacity must remain after maximum output and the 10% safety margin'
     },
-    modalities: { text: 'Text', image: 'Image', audio: 'Audio', file: 'File' },
+    modalities: { text: 'Text', image: 'Image', audio: 'Audio', video: 'Video', file: 'File' },
     features: {
       streaming: 'Streaming',
       tool_calling: 'Tool Calling',
       parallel_tool_calls: 'Parallel Tool Calls',
       structured_output: 'Structured Output',
       vision: 'Vision',
+      reasoning: 'Reasoning',
       embeddings: 'Embeddings',
       image_generation: 'Image Generation',
       audio_input: 'Audio Input',
