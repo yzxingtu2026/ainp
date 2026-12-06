@@ -74,16 +74,23 @@ export function useRunModelOptions(conversationId: Ref<string>, defaultAlias: Re
     return options;
   }
 
-  function carryTo(conversation: string) {
+  function snapshot(): StoredOptions {
+    return { modelAlias: modelAlias.value, reasoningEffort: reasoningEffort.value };
+  }
+
+  function carryTo(conversation: string, selection: StoredOptions) {
+    // Restore the live refs too: creating the conversation flips conversationId
+    // from '' to its id, and that watcher reloads the (still empty) new key and
+    // clears the selection. Applying the captured snapshot keeps the picker and
+    // the persisted key in sync so the next turn keeps the chosen model.
+    modelAlias.value = selection.modelAlias;
+    reasoningEffort.value = selection.reasoningEffort;
     try {
-      window.sessionStorage.setItem(
-        storageKey(conversation),
-        JSON.stringify({ modelAlias: modelAlias.value, reasoningEffort: reasoningEffort.value })
-      );
+      window.sessionStorage.setItem(storageKey(conversation), JSON.stringify(selection));
     } catch {
       // Keep the in-memory selection when storage is unavailable.
     }
   }
 
-  return { models, modelAlias, reasoningEffort, selectedModel, load, requestOptions, carryTo };
+  return { models, modelAlias, reasoningEffort, selectedModel, load, requestOptions, snapshot, carryTo };
 }

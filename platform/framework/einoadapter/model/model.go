@@ -131,7 +131,9 @@ func (m *ChatModel) ReasoningOptions(request aimodelruntime.GenerateRequest) ([]
 			// therefore leaves this provider's default request untouched.
 			return nil, nil
 		}
-		return []modelapi.Option{einoadapter.WithResponsesExtraFields(map[string]any{"reasoning": map[string]any{"effort": effort}})}, nil
+		// Responses providers only stream reasoning_summary_text deltas when a
+		// summary is requested; effort alone reasons silently without any text.
+		return []modelapi.Option{einoadapter.WithResponsesExtraFields(map[string]any{"reasoning": map[string]any{"effort": effort, "summary": "auto"}})}, nil
 	case aimodel.ProtocolOpenAICompatible:
 		if effort == "off" {
 			return []modelapi.Option{openai.WithExtraFields(map[string]any{"enable_thinking": false})}, nil

@@ -57,6 +57,9 @@ func TestEinoReasoningEffortProtocolProjection(t *testing.T) {
 				if nestedEinoField(body, "reasoning", "effort") != "high" {
 					t.Fatalf("missing Responses effort: %v", body)
 				}
+				if nestedEinoField(body, "reasoning", "summary") != "auto" {
+					t.Fatalf("missing Responses reasoning summary: %v", body)
+				}
 				if response.Usage.ReasoningTokens == nil || *response.Usage.ReasoningTokens != 8 {
 					t.Fatalf("Responses reasoning usage lost: %+v", response.Usage)
 				}

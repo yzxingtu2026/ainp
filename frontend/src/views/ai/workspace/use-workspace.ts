@@ -541,6 +541,7 @@ function createAiConversationController() {
 
   async function send() {
     if (!canSend.value) return;
+    const selection = runOptions.snapshot();
     const requestedModelOptions = runOptions.requestOptions();
     const text = input.value.trim();
     const selectedAttachments = [...attachments.value];
@@ -550,7 +551,7 @@ function createAiConversationController() {
     runDetail.value = null;
     try {
       const current = await ensureConversation(text);
-      runOptions.carryTo(current.id);
+      runOptions.carryTo(current.id, selection);
       const content: Api.AI.ConversationContentPart[] = [];
       if (text) content.push({ type: 'input_text', text });
       for (const attachment of selectedAttachments) {

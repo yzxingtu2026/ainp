@@ -11,7 +11,7 @@
 
 `agent-runs/start` 可选传 `model_alias` 和 `reasoning_effort`（`off` / `low` / `medium` / `high`）。未传时不添加模型请求字段，继续使用固定 Agent Version 的 Alias 和既有 Provider 默认行为。显式 Alias 在 Start 阶段按当前租户的启用 Alias、Deployment、Provider 和流式/工具能力校验；推理档位还要求 Deployment 有效能力包含 `reasoning`。选项存入 Run，独立 worker 恢复 Run 后用于上下文预算、ADK 调用和 Invocation 归属。前端从 `available-chat-models/list` 取得租户可用模型和推理能力，按会话保留选择。
 
-协议参数仅由 `framework/einoadapter/model` 投影：OpenAI Responses 使用 `reasoning.effort`，OpenAI Compatible 使用 `enable_thinking` 和档位预算 `thinking_budget`，Anthropic 使用 Claude `WithThinkingConfig` 的 `budget_tokens`。无 reasoning 能力时不投影推理参数。Responses 的 `off` 不展示，因为部分部署不接受 `none`。Anthropic 的预算必须小于部署的 `max_output_tokens`；不满足的档位不展示，API 显式请求也会被拒绝。`reasoning_tokens` 沿用模型 Invocation 用量字段，不新增单独计数路径。
+协议参数仅由 `framework/einoadapter/model` 投影：OpenAI Responses 使用 `reasoning.effort` 并附带 `reasoning.summary=auto`（否则服务端只内部推理、不回传 `reasoning_summary_text` 增量），OpenAI Compatible 使用 `enable_thinking` 和档位预算 `thinking_budget`，Anthropic 使用 Claude `WithThinkingConfig` 的 `budget_tokens`。无 reasoning 能力时不投影推理参数。Responses 的 `off` 不展示，因为部分部署不接受 `none`。Anthropic 的预算必须小于部署的 `max_output_tokens`；不满足的档位不展示，API 显式请求也会被拒绝。`reasoning_tokens` 沿用模型 Invocation 用量字段，不新增单独计数路径。
 
 ## 生成与流式输出
 
