@@ -200,6 +200,10 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 				return
 			}
 			switch event.Type {
+			case "response.reasoning_summary_text.delta", "response.reasoning.summary_text.delta":
+				if event.Delta != "" {
+					writer.Send(&schema.Message{Role: schema.Assistant, ReasoningContent: event.Delta}, nil)
+				}
 			case "response.output_text.delta":
 				if event.Delta != "" {
 					writer.Send(schema.AssistantMessage(event.Delta, nil), nil)

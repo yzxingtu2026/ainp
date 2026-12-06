@@ -7,6 +7,7 @@ import (
 	"io"
 	"time"
 
+	claude "github.com/cloudwego/eino-ext/components/model/claude"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -25,9 +26,11 @@ type RuntimeModel interface {
 }
 
 type TurnCallbacks struct {
-	AfterModel  func(context.Context, aimodelruntime.GenerateResponse) error
-	ExecuteTool func(context.Context, aimodelruntime.OutputItem) error
-	OnDelta     func(context.Context, string) error
+	AfterModel              func(context.Context, aimodelruntime.GenerateResponse) error
+	AfterModelWithReasoning func(context.Context, aimodelruntime.GenerateResponse, string) error
+	ExecuteTool             func(context.Context, aimodelruntime.OutputItem) error
+	OnDelta                 func(context.Context, string) error
+	OnReasoningDelta        func(context.Context, string) error
 }
 
 type TurnResult struct {
@@ -84,7 +87,7 @@ func (t *governedTool) InvokableRun(ctx context.Context, arguments string, _ ...
 // before the next model call (tool.search may have activated new definitions).
 func RunAgentTurn(ctx context.Context, model RuntimeModel, request aimodelruntime.GenerateRequest, tools []aimodelruntime.ToolDefinition, middleware MiddlewareConfig, callbacks TurnCallbacks) (TurnResult, error) {
 	var result TurnResult
-	if model == nil || callbacks.AfterModel == nil || callbacks.ExecuteTool == nil {
+	if model == nil || (callbacks.AfterModel == nil && callbacks.AfterModelWithReasoning == nil) || callbacks.ExecuteTool == nil {
 		return result, fmt.Errorf("agent turn configuration is incomplete")
 	}
 	if request.TimeoutMS > 0 {
@@ -118,8 +121,12 @@ func RunAgentTurn(ctx context.Context, model RuntimeModel, request aimodelruntim
 			if len(state.Messages) == 0 {
 				return fmt.Errorf("agent model returned no message")
 			}
-			response := responseFromEino(state.Messages[len(state.Messages)-1], request)
+			message := state.Messages[len(state.Messages)-1]
+			response := responseFromEino(message, request)
 			result.Response = response
+			if callbacks.AfterModelWithReasoning != nil {
+				return callbacks.AfterModelWithReasoning(ctx, response, reasoningFromEino(message))
+			}
 			return callbacks.AfterModel(ctx, response)
 		}}},
 	})
@@ -152,7 +159,16 @@ func RunAgentTurn(ctx context.Context, model RuntimeModel, request aimodelruntim
 				output.MessageStream.Close()
 				return result, receiveErr
 			}
-			if output.Role == schema.Assistant && chunk != nil && chunk.Content != "" && callbacks.OnDelta != nil {
+			if output.Role != schema.Assistant || chunk == nil {
+				continue
+			}
+			if reasoning := reasoningFromEino(chunk); reasoning != "" && callbacks.OnReasoningDelta != nil {
+				if err := callbacks.OnReasoningDelta(ctx, reasoning); err != nil {
+					output.MessageStream.Close()
+					return result, err
+				}
+			}
+			if chunk.Content != "" && callbacks.OnDelta != nil {
 				if err := callbacks.OnDelta(ctx, chunk.Content); err != nil {
 					output.MessageStream.Close()
 					return result, err
@@ -162,6 +178,19 @@ func RunAgentTurn(ctx context.Context, model RuntimeModel, request aimodelruntim
 		output.MessageStream.Close()
 	}
 	return result, nil
+}
+
+func reasoningFromEino(message *schema.Message) string {
+	if message == nil {
+		return ""
+	}
+	if message.ReasoningContent != "" {
+		return message.ReasoningContent
+	}
+	// Claude keeps thinking in its public extra accessor on older component
+	// versions. Never inspect the component's private extra keys here.
+	thinking, _ := claude.GetThinking(message)
+	return thinking
 }
 
 func responseFromEino(message *schema.Message, request aimodelruntime.GenerateRequest) aimodelruntime.GenerateResponse {

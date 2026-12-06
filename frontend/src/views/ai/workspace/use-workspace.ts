@@ -20,6 +20,7 @@ import {
 } from '@/service/api';
 import {
   agentRunEventDelta,
+  agentRunEventReasoningDelta,
   createAgentRunWatcher,
   createSmoothTextBuffer,
   uncommittedRunText
@@ -98,6 +99,8 @@ function createAiConversationController() {
   const confirmations = ref<Api.AI.ToolConfirmation[]>([]);
   const runDetail = ref<Api.AI.AgentRunDetail | null>(null);
   const streamingText = ref('');
+  const reasoningText = ref('');
+  const reasoningActive = ref(false);
   const input = ref('');
   const attachments = ref<Api.Attachment.Item[]>([]);
   const busy = ref(false);
@@ -109,10 +112,17 @@ function createAiConversationController() {
     streamingText.value += delta;
     void scrollToBottom();
   });
+  const reasoningBuffer = createSmoothTextBuffer(delta => {
+    reasoningText.value += delta;
+    void scrollToBottom();
+  });
 
   function clearStreamingText() {
     streamBuffer.clear();
+    reasoningBuffer.clear();
     streamingText.value = '';
+    reasoningText.value = '';
+    reasoningActive.value = false;
   }
 
   let eventCursor = 0;
@@ -361,7 +371,14 @@ function createAiConversationController() {
       error.value = '';
     }
     if (event.type === 'run.delta') {
+      reasoningBuffer.flush();
+      reasoningActive.value = false;
       streamBuffer.enqueue(agentRunEventDelta(event));
+      return;
+    }
+    if (event.type === 'run.reasoning_delta') {
+      reasoningActive.value = true;
+      reasoningBuffer.enqueue(agentRunEventReasoningDelta(event));
       return;
     }
     if (
@@ -369,8 +386,11 @@ function createAiConversationController() {
       event.type === 'run.completed' ||
       event.type === 'run.failed' ||
       event.type === 'run.cancelled'
-    )
+    ) {
       streamBuffer.flush();
+      reasoningBuffer.flush();
+      reasoningActive.value = false;
+    }
     if (event.type === PAGE_CAPTURE_EVENT_REQUESTED) {
       const parsed = parsePageCaptureRequestEvent(event);
       if (parsed) {
@@ -727,6 +747,8 @@ function createAiConversationController() {
     confirmations,
     runDetail,
     displayStreamingText,
+    reasoningText,
+    reasoningActive,
     activeRunId,
     failedRunId,
     canRetryFailedRun,

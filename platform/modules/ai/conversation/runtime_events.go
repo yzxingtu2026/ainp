@@ -91,6 +91,14 @@ func (s *AgentRuntimeService) startDeltaStream(ctx context.Context, run *AgentRu
 }
 
 func (s *AgentRuntimeService) emitDelta(ctx context.Context, run *AgentRun, delta string) error {
+	return s.emitTextDelta(ctx, run, "run.delta", delta)
+}
+
+func (s *AgentRuntimeService) emitReasoningDelta(ctx context.Context, run *AgentRun, delta string) error {
+	return s.emitTextDelta(ctx, run, "run.reasoning_delta", delta)
+}
+
+func (s *AgentRuntimeService) emitTextDelta(ctx context.Context, run *AgentRun, kind, delta string) error {
 	if delta == "" {
 		return nil
 	}
@@ -114,7 +122,7 @@ func (s *AgentRuntimeService) emitDelta(ctx context.Context, run *AgentRun, delt
 	}
 	p.next++
 	body, _ := json.Marshal(map[string]any{"delta": delta})
-	event := AgentRunEvent{ID: uuid.NewString(), TenantID: run.TenantID, RunID: run.ID, Sequence: p.next, Type: "run.delta", Payload: body, CreatedAt: time.Now().UTC()}
+	event := AgentRunEvent{ID: uuid.NewString(), TenantID: run.TenantID, RunID: run.ID, Sequence: p.next, Type: kind, Payload: body, CreatedAt: time.Now().UTC()}
 	p.pending = append(p.pending, event)
 	p.publishLocked(event)
 	return nil

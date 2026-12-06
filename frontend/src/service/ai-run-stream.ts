@@ -9,6 +9,13 @@ export function agentRunEventDelta(event: Api.AI.AgentRunEvent): string {
   return '';
 }
 
+export function agentRunEventReasoningDelta(event: Api.AI.AgentRunEvent): string {
+  const payload = event.payload || {};
+  if (typeof payload.delta === 'string') return payload.delta;
+  if (typeof payload.text === 'string') return payload.text;
+  return '';
+}
+
 /** Canonical assistant messages replace matching streamed text once committed. */
 export function uncommittedRunText(streamed: string, messages: Api.AI.ConversationMessage[], runId?: string) {
   if (!runId) return streamed;
@@ -16,6 +23,17 @@ export function uncommittedRunText(streamed: string, messages: Api.AI.Conversati
     .filter(message => message.role === 'assistant' && message.run_id === runId)
     .flatMap(message => message.content || [])
     .filter(part => part.type === 'output_text')
+    .map(part => part.text || '')
+    .join('');
+  return committed && streamed.startsWith(committed) ? streamed.slice(committed.length) : streamed;
+}
+
+export function uncommittedRunReasoning(streamed: string, messages: Api.AI.ConversationMessage[], runId?: string) {
+  if (!runId) return streamed;
+  const committed = messages
+    .filter(message => message.role === 'assistant' && message.run_id === runId)
+    .flatMap(message => message.content || [])
+    .filter(part => part.type === 'reasoning_text')
     .map(part => part.text || '')
     .join('');
   return committed && streamed.startsWith(committed) ? streamed.slice(committed.length) : streamed;

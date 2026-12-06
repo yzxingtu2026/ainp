@@ -14,8 +14,10 @@ import {
 } from '@/service/api';
 import {
   agentRunEventDelta,
+  agentRunEventReasoningDelta,
   createAgentRunWatcher,
   createSmoothTextBuffer,
+  uncommittedRunReasoning,
   uncommittedRunText
 } from '@/service/ai-run-stream';
 import { createSmoothScrollFollower } from '@/service/ai-scroll';
@@ -80,12 +82,18 @@ export function useBuilderPreview(options: {
   const busy = ref(false);
   /** 流式助手正文（来自 run.delta，尚未落库消息时展示） */
   const streamingText = ref('');
+  const reasoningText = ref('');
+  const reasoningActive = ref(false);
   const streaming = ref(false);
   const currentStepType = ref('');
   const messageListEl = ref<HTMLElement | null>(null);
   const scrollFollower = createSmoothScrollFollower();
   const streamBuffer = createSmoothTextBuffer(delta => {
     streamingText.value += delta;
+    void scrollMessagesToBottom();
+  });
+  const reasoningBuffer = createSmoothTextBuffer(delta => {
+    reasoningText.value += delta;
     void scrollMessagesToBottom();
   });
 
@@ -147,6 +155,7 @@ export function useBuilderPreview(options: {
   });
 
   const displayStreamingText = computed(() => uncommittedRunText(streamingText.value, messages.value, run.value?.id));
+  const displayReasoningText = computed(() => uncommittedRunReasoning(reasoningText.value, messages.value, run.value?.id));
 
   async function scrollMessagesToBottom() {
     const follow = scrollFollower.shouldFollow(messageListEl.value);
@@ -155,6 +164,7 @@ export function useBuilderPreview(options: {
   }
 
   async function refreshMessages() {
+    reasoningBuffer.flush();
     streamBuffer.flush();
     const conversationId = conversation.value?.id;
     if (!conversationId) return;
@@ -172,7 +182,10 @@ export function useBuilderPreview(options: {
 
   function clearStreaming() {
     streamBuffer.clear();
+    reasoningBuffer.clear();
     streamingText.value = '';
+    reasoningText.value = '';
+    reasoningActive.value = false;
     streaming.value = false;
     currentStepType.value = '';
   }
@@ -301,6 +314,9 @@ export function useBuilderPreview(options: {
 
   function handleRunEvent(runId: string, event: Api.AI.AgentRunEvent) {
     error.value = '';
+    if (event.type !== 'run.reasoning_delta' && event.type !== 'run.queued' && event.type !== 'run.started') {
+      reasoningActive.value = false;
+    }
     if (typeof event.sequence === 'number') {
       eventCursor = Math.max(eventCursor, event.sequence);
     }
@@ -312,6 +328,7 @@ export function useBuilderPreview(options: {
         scheduleSnapshot(runId);
         break;
       case 'step.started': {
+        reasoningBuffer.flush();
         streamBuffer.flush();
         status.value = 'running';
         const stepType = typeof event.payload?.type === 'string' ? event.payload.type : '';
@@ -328,6 +345,7 @@ export function useBuilderPreview(options: {
         break;
       }
       case 'step.completed': {
+        reasoningBuffer.flush();
         streamBuffer.flush();
         const stepType = typeof event.payload?.type === 'string' ? String(event.payload.type) : currentStepType.value;
         currentStepType.value = stepType;
@@ -338,6 +356,7 @@ export function useBuilderPreview(options: {
       }
       case 'step.failed':
       case 'step.waiting':
+        reasoningBuffer.flush();
         streamBuffer.flush();
         currentStepType.value =
           typeof event.payload?.type === 'string' ? String(event.payload.type) : currentStepType.value;
@@ -345,7 +364,13 @@ export function useBuilderPreview(options: {
         scheduleSnapshot(runId, true);
         break;
       case 'run.delta':
+        reasoningBuffer.flush();
+        reasoningActive.value = false;
         appendStreamDelta(agentRunEventDelta(event));
+        break;
+      case 'run.reasoning_delta':
+        reasoningActive.value = true;
+        reasoningBuffer.enqueue(agentRunEventReasoningDelta(event));
         break;
       case PAGE_CAPTURE_EVENT_REQUESTED: {
         const parsed = parsePageCaptureRequestEvent(event);
@@ -354,6 +379,7 @@ export function useBuilderPreview(options: {
       }
       case 'run.waiting_confirmation':
       case 'run.paused':
+        reasoningBuffer.flush();
         streamBuffer.flush();
         if (event.type === 'run.paused' && event.payload?.reason === 'waiting_page_capture') {
           const requestId =
@@ -365,16 +391,19 @@ export function useBuilderPreview(options: {
         void applyRunSnapshot(runId, { refreshMsgs: true });
         break;
       case 'run.completed':
+        reasoningBuffer.flush();
         streamBuffer.flush();
         status.value = 'completed';
         void applyRunSnapshot(runId, { refreshMsgs: true });
         break;
       case 'run.failed':
+        reasoningBuffer.flush();
         streamBuffer.flush();
         status.value = 'failed';
         void applyRunSnapshot(runId, { refreshMsgs: true });
         break;
       case 'run.cancelled':
+        reasoningBuffer.flush();
         streamBuffer.flush();
         status.value = 'cancelled';
         void applyRunSnapshot(runId, { refreshMsgs: true });
@@ -536,6 +565,8 @@ export function useBuilderPreview(options: {
     canSend,
     runSummary,
     streamingText: displayStreamingText,
+    reasoningText: displayReasoningText,
+    reasoningActive,
     streaming,
     currentStepType,
     messageListEl,

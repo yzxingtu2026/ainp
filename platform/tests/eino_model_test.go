@@ -104,6 +104,60 @@ func TestEinoModelResponsesFakeGenerateAndStream(t *testing.T) {
 	}
 }
 
+func TestEinoResponsesReasoningSummaryStreamsBeforeAnswer(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"先\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"想\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"回答\"}\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+	base := newEinoTestModel(t, aimodel.ProtocolOpenAI, server.URL)
+	model, ok := base.(einoadapter.RuntimeModel)
+	if !ok {
+		t.Fatal("resolved model has no Eino bridge")
+	}
+	var order []string
+	var finalReasoning string
+	_, err := einoadapter.RunAgentTurn(context.Background(), model, einoTestRequest(), nil,
+		einoadapter.MiddlewareConfig{ContextWindowTokens: 100000}, einoadapter.TurnCallbacks{
+			AfterModelWithReasoning: func(_ context.Context, _ aimodelruntime.GenerateResponse, reasoning string) error {
+				finalReasoning = reasoning
+				return nil
+			},
+			ExecuteTool:      func(context.Context, aimodelruntime.OutputItem) error { return nil },
+			OnReasoningDelta: func(_ context.Context, delta string) error { order = append(order, "reasoning:"+delta); return nil },
+			OnDelta:          func(_ context.Context, delta string) error { order = append(order, "answer:"+delta); return nil },
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(order, ",") != "reasoning:先,reasoning:想,answer:回答" || finalReasoning != "先想" {
+		t.Fatalf("order=%v reasoning=%q", order, finalReasoning)
+	}
+}
+
+func TestCanonicalReasoningIsAssistantOnlyAndExcludedFromPrompt(t *testing.T) {
+	part := aimodelruntime.ContentPart{Type: aimodelruntime.PartReasoningText, Text: "private reasoning"}
+	if err := aimodelruntime.ValidateMessage(aimodelruntime.Message{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{part}}); err == nil {
+		t.Fatal("user must not submit reasoning_text")
+	}
+	base := newEinoTestModel(t, aimodel.ProtocolOpenAI, "http://localhost")
+	model := base.(einoadapter.RuntimeModel)
+	request := einoTestRequest()
+	request.Messages = append(request.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleAssistant, Content: []aimodelruntime.ContentPart{part, {Type: aimodelruntime.PartOutputText, Text: "public answer"}}})
+	input, err := model.EinoInput(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := input[len(input)-1]
+	if last.Content != "public answer" || last.ReasoningContent != "" {
+		t.Fatalf("reasoning leaked into model prompt: %+v", last)
+	}
+}
+
 func TestEinoModelResponsesToolCallAndResult(t *testing.T) {
 	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -410,7 +410,7 @@ func (s *AgentRuntimeService) Subscribe(ctx context.Context, r AgentRunEventsReq
 				if !ok {
 					return
 				}
-				if event.Type != "run.delta" || event.Sequence > cursor+1 {
+				if (event.Type != "run.delta" && event.Type != "run.reasoning_delta") || event.Sequence > cursor+1 {
 					_, terminal, replayErr := s.replayRunEvents(streamCtx, run.ID, cursor, send)
 					if replayErr != nil || terminal {
 						return
@@ -1022,7 +1022,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		// Each provider connection has its own timeout. The Run has no turn count
 		// or cumulative duration budget; cancellation remains authoritative.
 		request.TimeoutMS = 300000
-		response, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens)
+		response, reasoningText, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens)
 		if ctx.Err() != nil {
 			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
 				return false, err
@@ -1115,7 +1115,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				return false, s.fail(ctx, run, "model_empty_output")
 			}
 			_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output)}, "")
-			return false, s.commitFinalAnswer(ctx, run, text, startedAt, "")
+			return false, s.commitFinalAnswer(ctx, run, text, reasoningText, startedAt, "")
 		}
 		_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "output_items": len(response.Output)}, "")
 		return true, nil
@@ -1397,12 +1397,13 @@ func (s *AgentRuntimeService) recoverRefusalFinalization(ctx context.Context, ru
 	return true, s.terminalWithDecision(ctx, run, string(decision.Status), "", decision.CompletionReason, true, decision)
 }
 
-func (s *AgentRuntimeService) commitFinalAnswer(ctx context.Context, run *AgentRun, text string, startedAt time.Time, completionReason string) error {
+func (s *AgentRuntimeService) commitFinalAnswer(ctx context.Context, run *AgentRun, text, reasoning string, startedAt time.Time, completionReason string) error {
 	finalStep, stepErr := s.newStep(ctx, run, aiagentruntime.StepFinalize, map[string]any{"text_bytes": len(text), "completion_reason": completionReason})
 	if stepErr != nil {
 		return stepErr
 	}
-	message, err := s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "run-final:"+run.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}})
+	parts := assistantTextParts(text, reasoning)
+	message, err := s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "run-final:"+run.ID, parts)
 	if err != nil {
 		return s.fail(ctx, run, "finalize_failed")
 	}
@@ -2002,11 +2003,19 @@ func (s *AgentRuntimeService) appendRehydratedToolResult(ctx context.Context, ru
 	return false, errors.Join(messageErr, stepErr)
 }
 
-func (s *AgentRuntimeService) appendAssistantToolCalls(ctx context.Context, run *AgentRun, step *AgentStep, text string, toolCalls []aimodelruntime.OutputItem) error {
-	parts := make([]aimodelruntime.ContentPart, 0, len(toolCalls)+1)
+func assistantTextParts(text, reasoning string) []aimodelruntime.ContentPart {
+	parts := make([]aimodelruntime.ContentPart, 0, 2)
+	if reasoning != "" {
+		parts = append(parts, aimodelruntime.ContentPart{Type: aimodelruntime.PartReasoningText, Text: reasoning})
+	}
 	if strings.TrimSpace(text) != "" {
 		parts = append(parts, aimodelruntime.ContentPart{Type: aimodelruntime.PartOutputText, Text: text})
 	}
+	return parts
+}
+
+func (s *AgentRuntimeService) appendAssistantToolCalls(ctx context.Context, run *AgentRun, step *AgentStep, text, reasoning string, toolCalls []aimodelruntime.OutputItem) error {
+	parts := assistantTextParts(text, reasoning)
 	for _, call := range toolCalls {
 		args := call.Arguments
 		if len(args) == 0 || !json.Valid(args) {
