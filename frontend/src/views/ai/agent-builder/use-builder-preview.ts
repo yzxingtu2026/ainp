@@ -441,6 +441,7 @@ export function useBuilderPreview(options: {
 
   async function send() {
     if (!canSend.value) return;
+    const selection = runOptions.snapshot();
     const requestedModelOptions = runOptions.requestOptions();
     const text = input.value.trim();
     const selectedImages = [...images.value];
@@ -451,7 +452,7 @@ export function useBuilderPreview(options: {
     try {
       const versionId = await materializeIfNeeded();
       const conv = await ensureConversation(versionId);
-      runOptions.carryTo(conv.id);
+      runOptions.carryTo(conv.id, selection);
       const content: Api.AI.ConversationContentPart[] = [];
       if (text) content.push({ type: 'input_text', text });
       for (const image of selectedImages) {

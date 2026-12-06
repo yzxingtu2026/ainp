@@ -113,6 +113,28 @@ func TestDiscoveryNativeMetadataAndFallback(t *testing.T) {
 		t.Fatalf("requests=%d", calls)
 	}
 }
+func TestDiscoveryNativeMetadataForResponsesProtocolOnMaas(t *testing.T) {
+	a := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI)
+	a.Client = &http.Client{Transport: discoveryTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/compatible-mode/v1/models" {
+			return discoveryResponse(200, `{"data":[{"id":"qwen4-max"}]}`), nil
+		}
+		if r.URL.Path != "/api/v1/models" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		return discoveryResponse(200, `{"data":[{"id":"qwen4-max","model_info":{"context_window":262144,"max_output_tokens":65536},"capabilities":["TG","Reasoning"]}]}`), nil
+	})}
+	in := aimodel.DiscoveryRequest{BaseURL: "https://test.cn-beijing.maas.aliyuncs.com/compatible-mode", APIKey: "fixture-key"}
+	page, err := a.Discover(context.Background(), in)
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("discover: %v %+v", err, page)
+	}
+	v := page.Items[0]
+	if v.MetadataSource != aimodel.MetadataProviderAPI || v.SuggestedLimits.ContextWindow != 262144 || v.SuggestedLimits.MaxOutputTokens != 65536 {
+		t.Fatalf("Responses protocol on maas must use native limits, got %+v", v)
+	}
+}
+
 func TestDiscoveryBodyLimitAndUnsafeEndpoint(t *testing.T) {
 	a := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI)
 	a.Client = &http.Client{Transport: discoveryTransport(func(*http.Request) (*http.Response, error) {
