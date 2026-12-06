@@ -78,6 +78,7 @@ type ModelInvocation struct {
 	UsageReported            bool            `gorm:"not null;default:false" json:"usage_reported"`
 	FinishReason             string          `gorm:"size:32" json:"finish_reason,omitempty"`
 	ErrorCategory            string          `gorm:"size:64" json:"error_category,omitempty"`
+	SafeSummary              string          `gorm:"size:255;not null;default:''" json:"safe_summary,omitempty"`
 	ProviderRequestID        string          `gorm:"size:255" json:"provider_request_id,omitempty"`
 	RequestID                string          `gorm:"size:64;index" json:"request_id,omitempty"`
 	TraceID                  string          `gorm:"size:64;index" json:"trace_id,omitempty"`

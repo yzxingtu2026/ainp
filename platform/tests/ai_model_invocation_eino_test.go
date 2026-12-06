@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -109,5 +110,86 @@ func TestInvocationServiceUsesEinoForGenerateAndStreamPostgres(t *testing.T) {
 		if !row.UsageReported || row.TotalTokens == nil || *row.TotalTokens != 5 || row.FinishedAt == nil {
 			t.Fatalf("incomplete Eino invocation: %+v", row)
 		}
+	}
+}
+
+func TestInvocationServicePersistsResponsesFailureSummaryPostgres(t *testing.T) {
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("AINP_TEST_DATABASE_DSN is not set")
+	}
+	admin, err := database.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "responses_failure_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := admin.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = admin.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
+	db, err := database.Open(dsn + " search_path=" + schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&ai.ModelInvocation{}); err != nil {
+		t.Fatal(err)
+	}
+
+	const secret = "sk-private-fixture-token"
+	for i, tc := range []struct {
+		name   string
+		mode   string
+		status int
+	}{
+		{"generate SSE", "generate", http.StatusOK},
+		{"generate HTTP 400", "generate", http.StatusBadRequest},
+		{"stream SSE", "stream", http.StatusOK},
+		{"stream HTTP 400", "stream", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(tc.status)
+				if tc.status == http.StatusOK {
+					fmt.Fprintf(w, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"InvalidParameter\",\"message\":%q}}}\n\n", "Range of max_tokens should be [1, 131072]; key="+secret)
+				} else {
+					fmt.Fprintf(w, "{\"error\":{\"code\":\"InvalidParameter\",\"message\":%q}}", "Range of max_tokens should be [1, 131072]; key="+secret)
+				}
+			}))
+			defer server.Close()
+			tenantID := fmt.Sprintf("tenant-failure-%d", i)
+			ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: tenantID, PrincipalID: "user-a", Realm: auth.RealmTenant})
+			service := ai.NewInvocationService(db, einoInvocationResolver{baseURL: server.URL}, nil)
+			request := einoTestRequest()
+			var invokeErr error
+			if tc.mode == "generate" {
+				_, invokeErr = service.Generate(ctx, request)
+			} else {
+				var result any
+				result, invokeErr = service.Stream(ctx, request)
+				if invokeErr == nil {
+					_, invokeErr = aimodelruntime.CollectStream(result.(aimodelruntime.ResultStream), nil)
+				}
+			}
+			var runtimeErr *aimodelruntime.RuntimeError
+			if !errors.As(invokeErr, &runtimeErr) || runtimeErr.Category != aimodelruntime.ErrorInvalidRequest || runtimeErr.Retryable || runtimeErr.ProviderCode != "InvalidParameter" {
+				t.Fatalf("provider error: %#v (%v)", runtimeErr, invokeErr)
+			}
+			tdb, err := tenantdata.TenantDB(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows, err := tenantdata.TenantRaw[ai.ModelInvocation](tdb, "SELECT * FROM ai_model_invocations WHERE tenant_id=?")
+			if err != nil || len(rows) != 1 {
+				t.Fatalf("invocation rows=%d err=%v", len(rows), err)
+			}
+			row := rows[0]
+			if row.Mode != tc.mode || row.Status != "failed" || row.ErrorCategory != string(aimodelruntime.ErrorInvalidRequest) || row.SafeSummary != runtimeErr.Message || row.FinishedAt == nil {
+				t.Fatalf("invocation failed diagnostic: %+v", row)
+			}
+			if !strings.Contains(row.SafeSummary, "InvalidParameter") || !strings.Contains(row.SafeSummary, "max_tokens range [1, 131072]") || strings.Contains(row.SafeSummary, secret) {
+				t.Fatalf("unsafe or missing invocation summary: %q", row.SafeSummary)
+			}
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 
@@ -148,8 +149,13 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 		return nil, err
 	}
 	if resp.StatusCode/100 != 2 {
-		resp.Body.Close()
-		return nil, fmt.Errorf("Responses API returned HTTP %d", resp.StatusCode)
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
+		var failure struct {
+			Error responsesFailure `json:"error"`
+		}
+		_ = json.Unmarshal(body, &failure)
+		return nil, responsesRuntimeError(resp.StatusCode, failure.Error)
 	}
 	reader, writer := schema.Pipe[*schema.Message](8)
 	go func() {
@@ -174,7 +180,8 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 				Type     string `json:"type"`
 				Delta    string `json:"delta"`
 				Response struct {
-					Status string `json:"status"`
+					Status string           `json:"status"`
+					Error  responsesFailure `json:"error"`
 					Usage  struct {
 						InputTokens  int `json:"input_tokens"`
 						OutputTokens int `json:"output_tokens"`
@@ -202,7 +209,7 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 					writer.Send(schema.AssistantMessage("", []schema.ToolCall{{ID: event.Item.CallID, Type: "function", Function: schema.FunctionCall{Name: event.Item.Name, Arguments: event.Item.Arguments}}}), nil)
 				}
 			case "response.failed":
-				writer.Send(nil, fmt.Errorf("Responses API failed"))
+				writer.Send(nil, responsesRuntimeError(0, event.Response.Error))
 				return
 			case "response.completed":
 				completed = true

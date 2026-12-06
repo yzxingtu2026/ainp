@@ -49,6 +49,7 @@ type InvocationResult struct {
 	Usage             *aimodelruntime.Usage
 	FinishReason      aimodelruntime.FinishReason
 	ErrorCategory     aimodelruntime.ErrorCategory
+	SafeSummary       string
 	ProviderRequestID string
 	FirstTokenAt      *time.Time
 }

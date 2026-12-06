@@ -58,6 +58,7 @@ type invocationFinishedPayload struct {
 	UsageReported       bool   `json:"usage_reported"`
 	FinishReason        string `json:"finish_reason,omitempty"`
 	ErrorCategory       string `json:"error_category,omitempty"`
+	SafeSummary         string `json:"safe_summary,omitempty"`
 	EmbeddingPurpose    string `json:"embedding_purpose,omitempty"`
 	EmbeddingItemCount  int    `json:"embedding_item_count,omitempty"`
 	EmbeddingTextBytes  int64  `json:"embedding_text_bytes,omitempty"`
@@ -131,7 +132,7 @@ func (r *einoInvocationRecord) Finish(ctx context.Context, result einoadapter.In
 	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return r.service.finish(finishCtx, r.row, result.Usage, result.FinishReason, result.ErrorCategory, result.ProviderRequestID, status)
+	return r.service.finishWithSummary(finishCtx, r.row, result.Usage, result.FinishReason, result.ErrorCategory, result.ProviderRequestID, result.SafeSummary, status)
 }
 
 func (s *InvocationService) Generate(ctx context.Context, req aimodelruntime.GenerateRequest) (any, error) {
@@ -143,7 +144,7 @@ func (s *InvocationService) Generate(ctx context.Context, req aimodelruntime.Gen
 	resp, err := prepared.adapter.Generate(prepared.ctx, prepared.request)
 	prepared.cancel()
 	if err != nil {
-		_ = s.finish(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "")
+		_ = s.finishWithSummary(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "", runtimeErrorSummary(err))
 		return nil, err
 	}
 	if resp == nil {
@@ -173,7 +174,7 @@ func (s *InvocationService) Stream(ctx context.Context, req aimodelruntime.Gener
 	if err != nil {
 		prepared.cancel()
 		prepared.releaseImages()
-		_ = s.finish(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "")
+		_ = s.finishWithSummary(ctx, prepared.row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), "", runtimeErrorSummary(err))
 		return nil, err
 	}
 	events := make(chan aimodelruntime.StreamEvent, 16)
@@ -476,6 +477,10 @@ func (s *InvocationService) forwardStream(parent context.Context, p *preparedInv
 				finishReason = aimodelruntime.FinishCancelled
 			}
 			runtimeErr := &aimodelruntime.RuntimeError{Category: errorCategory, Message: "model stream failed"}
+			var providerErr *aimodelruntime.RuntimeError
+			if p.ctx.Err() == nil && errors.As(err, &providerErr) {
+				runtimeErr = providerErr
+			}
 			streamErr = runtimeErr
 			if p.ctx.Err() == nil {
 				lastSequence++
@@ -555,7 +560,7 @@ func (s *InvocationService) forwardStream(parent context.Context, p *preparedInv
 	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
 	defer cancel()
-	finishErr := s.finish(finishCtx, p.row, usage, finishReason, errorCategory, providerRequestID, status)
+	finishErr := s.finishWithSummary(finishCtx, p.row, usage, finishReason, errorCategory, providerRequestID, runtimeErrorSummary(streamErr), status)
 	result <- errors.Join(streamErr, finishErr)
 }
 
@@ -583,7 +588,21 @@ func runtimeErrorCategory(err error) aimodelruntime.ErrorCategory {
 	return aimodelruntime.ErrorProviderUnavailable
 }
 
+// RuntimeError.Message is the adapter's public, sanitized diagnostic. Never
+// persist Error(), Cause or the provider response body from an arbitrary error.
+func runtimeErrorSummary(err error) string {
+	var re *aimodelruntime.RuntimeError
+	if !errors.As(err, &re) || re == nil {
+		return ""
+	}
+	return re.Message
+}
+
 func (s *InvocationService) finish(ctx context.Context, row *ModelInvocation, usage *aimodelruntime.Usage, reason aimodelruntime.FinishReason, category aimodelruntime.ErrorCategory, providerRequestID string, statusOverride ...string) error {
+	return s.finishWithSummary(ctx, row, usage, reason, category, providerRequestID, "", statusOverride...)
+}
+
+func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInvocation, usage *aimodelruntime.Usage, reason aimodelruntime.FinishReason, category aimodelruntime.ErrorCategory, providerRequestID, safeSummary string, statusOverride ...string) error {
 	status := "completed"
 	if category != "" {
 		status = "failed"
@@ -593,7 +612,7 @@ func (s *InvocationService) finish(ctx context.Context, row *ModelInvocation, us
 	}
 	now := time.Now().UTC()
 	latency := now.Sub(row.StartedAt).Milliseconds()
-	updates := map[string]any{"status": status, "finished_at": now, "latency_ms": latency, "finish_reason": string(reason), "error_category": string(category), "provider_request_id": providerRequestID}
+	updates := map[string]any{"status": status, "finished_at": now, "latency_ms": latency, "finish_reason": string(reason), "error_category": string(category), "safe_summary": safeSummary, "provider_request_id": providerRequestID}
 	if row.FirstTokenAt != nil {
 		updates["first_token_at"] = row.FirstTokenAt
 		updates["first_token_latency_ms"] = row.FirstTokenLatencyMS
@@ -619,7 +638,7 @@ func (s *InvocationService) finish(ctx context.Context, row *ModelInvocation, us
 	}
 	payload := invocationFinishedPayload{
 		InvocationID: row.ID, Status: status, ModelAlias: row.ModelAlias, Mode: row.Mode, LatencyMS: latency,
-		FirstTokenLatencyMS: row.FirstTokenLatencyMS, FinishReason: string(reason), ErrorCategory: string(category),
+		FirstTokenLatencyMS: row.FirstTokenLatencyMS, FinishReason: string(reason), ErrorCategory: string(category), SafeSummary: safeSummary,
 		EmbeddingPurpose: row.EmbeddingPurpose, EmbeddingItemCount: row.EmbeddingItemCount, EmbeddingTextBytes: row.EmbeddingTextBytes,
 		EmbeddingDimensions: row.EmbeddingDimensions, EmbeddingSubBatches: row.EmbeddingSubBatches,
 	}

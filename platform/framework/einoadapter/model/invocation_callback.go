@@ -84,6 +84,10 @@ func (cb *invocationCallback) complete(ctx context.Context, err error, reason ai
 	if err != nil {
 		cb.result.FinishReason = aimodelruntime.FinishError
 		cb.result.ErrorCategory = callbackErrorCategory(err)
+		var runtimeErr *aimodelruntime.RuntimeError
+		if errors.As(err, &runtimeErr) {
+			cb.result.SafeSummary = runtimeErr.Message
+		}
 	} else if reason != "" {
 		cb.result.FinishReason = reason
 	} else if cb.result.FinishReason == "" {
