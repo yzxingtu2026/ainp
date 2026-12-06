@@ -228,4 +228,21 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
 
     expect(wrapper.get('.md-stub').attributes('data-streaming')).toBe('false');
   });
+
+  it('keeps reasoning attached to each tool turn and folds historical panels', () => {
+    const messages = [
+      { id: 'a', conversation_id: 'c', role: 'assistant' as const, status: 'committed' as const, sequence: 1, run_id: 'r', created_at: '', content: [{ type: 'reasoning_text', text: '第一轮思考' }, { type: 'output_text', text: '先查工具' }] },
+      { id: 'b', conversation_id: 'c', role: 'assistant' as const, status: 'committed' as const, sequence: 2, run_id: 'r', created_at: '', content: [{ type: 'reasoning_text', text: '第二轮思考' }, { type: 'output_text', text: '最终回答' }] }
+    ];
+    const wrapper = mount(ChatMessageList, {
+      props: { messages },
+      global: { stubs: { AiMascot: true, MarkdownRenderer: { props: ['content'], template: '<div class="md-stub">{{ content }}</div>' }, NSpin: true, SvgIcon: true } }
+    });
+    mounted.push(wrapper);
+    const panels = wrapper.findAll('section');
+    expect(panels).toHaveLength(2);
+    expect(wrapper.text()).not.toContain('第一轮思考');
+    expect(wrapper.text()).toContain('先查工具');
+    expect(wrapper.text()).toContain('最终回答');
+  });
 });

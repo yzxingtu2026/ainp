@@ -56,6 +56,7 @@ import AgentToolPickerModal from './modules/agent-tool-picker-modal.vue';
 import PreviewComposer from './modules/preview-composer.vue';
 import PreviewMarkdown from '@/components/ai/markdown-renderer.vue';
 import PreviewMessageImages from './modules/preview-message-images.vue';
+import ReasoningPanel from '@/components/ai/reasoning-panel.vue';
 import PreviewToolCallCard from './modules/preview-tool-call-card.vue';
 import { useBuilderPreview } from './use-builder-preview';
 import AgentRunStatus from '@/components/ai/agent-run-status.vue';
@@ -163,6 +164,8 @@ const {
   canSend: previewCanSend,
   runSummary: previewRunSummary,
   streamingText: previewStreamingText,
+  reasoningText: previewReasoningText,
+  reasoningActive: previewReasoningActive,
   streaming: previewStreaming,
   currentStepType: previewStepType,
   messageListEl: previewMessageListEl,
@@ -193,6 +196,7 @@ type PreviewTimelineEntry =
       key: string;
       role: Api.AI.ConversationMessage['role'];
       text: string;
+      reasoning: string;
       images: Api.AI.ConversationContentPart[];
     }
   | {
@@ -218,13 +222,18 @@ const previewTimeline = computed<PreviewTimelineEntry[]>(() => {
   const entries: PreviewTimelineEntry[] = [];
   for (const conversationMessage of previewMessages.value) {
     const text = previewMessageText(conversationMessage);
+    const reasoning = (conversationMessage.content || [])
+      .filter(part => part.type === 'reasoning_text')
+      .map(part => part.text || '')
+      .join('');
     const images = (conversationMessage.content || []).filter(part => part.type === 'input_image');
-    if (text || images.length > 0) {
+    if (text || reasoning || images.length > 0) {
       entries.push({
         kind: 'message',
         key: `message:${conversationMessage.id}`,
         role: conversationMessage.role,
         text,
+        reasoning,
         images
       });
     }
@@ -1180,6 +1189,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                   :class="item.role === 'user' ? 'bg-primary/10' : 'bg-gray-500/10'"
                 >
                   <div class="mb-4px text-12px text-gray-500">{{ item.role }}</div>
+                  <ReasoningPanel v-if="item.reasoning" :text="item.reasoning" />
                   <PreviewMarkdown v-if="item.role === 'assistant' && item.text" :content="item.text" />
                   <div v-else-if="item.text" class="whitespace-pre-wrap break-words">{{ item.text }}</div>
                   <PreviewMessageImages v-if="item.images.length" :parts="item.images" />
@@ -1195,7 +1205,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                 />
               </template>
               <div
-                v-if="previewStreaming || previewStreamingText"
+                v-if="previewStreaming || previewStreamingText || previewReasoningText"
                 class="mb-8px rounded-8px bg-gray-500/10 px-10px py-8px"
               >
                 <div class="mb-4px flex items-center gap-6px text-12px text-gray-500">
@@ -1204,6 +1214,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                     {{ previewStepType || 'streaming' }}
                   </NTag>
                 </div>
+                <ReasoningPanel v-if="previewReasoningText" :text="previewReasoningText" :live="previewReasoningActive" />
                 <PreviewMarkdown :content="previewStreamingText || '…'" />
                 <span v-if="previewStreaming" class="preview-caret">▍</span>
               </div>
@@ -1380,6 +1391,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                 :class="item.role === 'user' ? 'bg-primary/10' : 'bg-gray-500/10'"
               >
                 <div class="text-12px text-gray-500">{{ item.role }}</div>
+                <ReasoningPanel v-if="item.reasoning" :text="item.reasoning" />
                 <PreviewMarkdown v-if="item.role === 'assistant' && item.text" :content="item.text" />
                 <div v-else-if="item.text" class="whitespace-pre-wrap break-words">{{ item.text }}</div>
                 <PreviewMessageImages v-if="item.images.length" :parts="item.images" />
@@ -1395,10 +1407,11 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
               />
             </template>
             <div
-              v-if="previewStreaming || previewStreamingText"
+              v-if="previewStreaming || previewStreamingText || previewReasoningText"
               class="mb-8px rounded-8px bg-gray-500/10 px-10px py-8px"
             >
               <div class="mb-4px text-12px text-gray-500">assistant</div>
+              <ReasoningPanel v-if="previewReasoningText" :text="previewReasoningText" :live="previewReasoningActive" />
               <PreviewMarkdown :content="previewStreamingText || '…'" />
               <span v-if="previewStreaming" class="preview-caret">▍</span>
             </div>

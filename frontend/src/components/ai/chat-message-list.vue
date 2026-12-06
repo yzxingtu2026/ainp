@@ -11,6 +11,7 @@ import {
 } from '@/hooks/business/attachment';
 import { useAttachmentThumbStatusPolling } from '@/hooks/business/attachment-thumb-poll';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
+import ReasoningPanel from './reasoning-panel.vue';
 import { fetchAttachment } from '@/service/api';
 import { attachmentExtBadge, workspaceDocumentIcon } from '@/views/ai/workspace/modules/document-attachment';
 import { copyPlainText } from './clipboard';
@@ -40,6 +41,8 @@ const props = withDefaults(
     messages: Api.AI.ConversationMessage[];
     /** 流式输出中的增量文本（会被追加进活跃 run 分组） */
     streamingText?: string;
+    reasoningText?: string;
+    reasoningLive?: boolean;
     /** 运行中且尚无输出时展示思考占位 */
     thinking?: boolean;
     /** 步骤感知的思考占位提示（图标 + 文案 + 可选工具名） */
@@ -57,6 +60,8 @@ const props = withDefaults(
   }>(),
   {
     streamingText: '',
+    reasoningText: '',
+    reasoningLive: false,
     thinking: false,
     thinkingHint: () => ({ icon: 'mdi:brain-outline', text: '' }),
     activeRunId: '',
@@ -104,6 +109,7 @@ interface RenderedSystemItem {
 /** run 分组内的有序段：文本段或工具操作段，用于按会话位置穿插渲染 */
 type RunSegment =
   | { kind: 'text'; key: string; text: string }
+  | { kind: 'reasoning'; key: string; text: string }
   | { kind: 'operations'; key: string; operations: ToolOperation[] };
 interface RenderedRunItem {
   kind: 'run';
@@ -112,6 +118,7 @@ interface RenderedRunItem {
   segments: RunSegment[];
   live: boolean;
   fullText: string;
+  reasoning: string;
   lastTextKey: string;
   hasCanonicalRun: boolean;
 }
@@ -325,6 +332,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
         segments: [],
         live: runId === props.activeRunId,
         fullText: '',
+        reasoning: '',
         lastTextKey: '',
         hasCanonicalRun: Boolean(message.run_id)
       };
@@ -333,6 +341,14 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     // 按消息内顺序追加段：先文本段，再该消息的工具操作段
     const text = messageText(message);
+    const reasoning = (message.content || [])
+      .filter(part => part.type === 'reasoning_text')
+      .map(part => part.text || '')
+      .join('');
+    if (reasoning) {
+      group.reasoning += reasoning;
+      group.segments.push({ kind: 'reasoning', key: `${message.id}-reasoning`, text: reasoning });
+    }
     if (text) group.segments.push({ kind: 'text', key: `${message.id}-text`, text });
     const operations: ToolOperation[] = [];
     for (const part of message.content || []) {
@@ -365,6 +381,12 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     group.segments = group.segments.filter(segment => segment.kind !== 'operations' || segment.operations.length > 0);
     if (group.live) {
+      const pendingReasoning = props.reasoningText?.startsWith(group.reasoning)
+        ? props.reasoningText.slice(group.reasoning.length)
+        : '';
+      if (pendingReasoning) {
+        group.segments.push({ kind: 'reasoning', key: 'streaming-reasoning', text: pendingReasoning });
+      }
       if (props.streamingText) {
         const last = group.segments[group.segments.length - 1];
         if (last && last.kind === 'text') {
@@ -380,7 +402,11 @@ const renderedItems = computed<RenderedItem[]>(() => {
     const operations: ToolOperation[] = [];
     for (const segment of group.segments) {
       if (segment.kind === 'text') texts.push(segment.text);
-      else operations.push(...segment.operations);
+      else if (segment.kind === 'operations') operations.push(...segment.operations);
+    }
+    if (group.reasoning) {
+      finalizeRunGroupMeta(group);
+      continue;
     }
     const merged: RunSegment[] = [];
     if (texts.length > 0) merged.push({ kind: 'text', key: `${group.runId}-text`, text: texts.join('\n\n') });
@@ -395,9 +421,13 @@ const renderedItems = computed<RenderedItem[]>(() => {
       kind: 'run',
       key: props.activeRunId,
       runId: props.activeRunId,
-      segments: props.streamingText ? [{ kind: 'text', key: 'streaming', text: props.streamingText }] : [],
+      segments: [
+        ...(props.reasoningText ? [{ kind: 'reasoning' as const, key: 'streaming-reasoning', text: props.reasoningText }] : []),
+        ...(props.streamingText ? [{ kind: 'text' as const, key: 'streaming', text: props.streamingText }] : [])
+      ],
       live: true,
       fullText: props.streamingText || '',
+      reasoning: props.reasoningText || '',
       lastTextKey: props.streamingText ? 'streaming' : '',
       hasCanonicalRun: true
     };
@@ -637,8 +667,13 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
 
           <div class="assistant-panel__body">
             <template v-for="segment in item.segments" :key="segment.key">
+              <ReasoningPanel
+                v-if="segment.kind === 'reasoning'"
+                :text="segment.text"
+                :live="item.live && reasoningLive && segment.key === 'streaming-reasoning'"
+              />
               <MarkdownRenderer
-                v-if="segment.kind === 'text'"
+                v-else-if="segment.kind === 'text'"
                 :content="segment.text"
                 :streaming="item.live && Boolean(streamingText) && segment.key === item.lastTextKey"
               />

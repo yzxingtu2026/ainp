@@ -1157,6 +1157,7 @@ const local: App.I18n.Schema = {
   chat: {
     thinking: '思考中',
     thinkingThinking: '正在思考',
+    reasoningComplete: '已深度思考',
     thinkingContext: '正在整理对话上下文',
     thinkingToolSearch: '正在检索可用工具',
     thinkingToolLoad: '正在加载工具定义',

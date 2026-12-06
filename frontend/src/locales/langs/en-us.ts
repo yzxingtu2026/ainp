@@ -1179,6 +1179,7 @@ const local: App.I18n.Schema = {
   chat: {
     thinking: 'Thinking',
     thinkingThinking: 'Thinking',
+    reasoningComplete: 'Thought through',
     thinkingContext: 'Organizing conversation context',
     thinkingToolSearch: 'Searching available tools',
     thinkingToolLoad: 'Loading tool definitions',

@@ -24,7 +24,7 @@ HTTP Action / AI Workspace
 
 Eino Runner 的 assistant `MessageStream` 按 chunk 读取，文本增量经 `OnDelta → AgentRuntimeService.emitDelta` 立刻推给同进程订阅者；后台约每 100 ms 批量写入 `ai_agent_run_events`。模型轮次结束会刷完待写 delta，状态事件排在这些 delta 后。事件有单调 `sequence`，终态为 `run.completed`、`run.failed` 或 `run.cancelled`；工具和步骤仍使用既有 `step.*` 等契约。最终 assistant Message 经会话服务幂等写入 `ai_messages`，不能把 delta 当作完成消息。
 
-`POST /api/v1/ai/agent-runs/subscribe` 返回 `text/event-stream`，先注册实时订阅，再按 `after_sequence` 从持久化事件和未落库缓冲回放，按游标去重。客户端断线后带最后已处理序号重连；`POST /api/v1/ai/agent-runs/events` 提供分页回放。当前内存扇出要求 Agent Worker 与 SSE 入口位于同一服务进程；拆分进程前需增加共享事件总线。对应代码：`framework/einoadapter/runtime_turn.go`、`modules/ai/conversation/runtime_events.go`、`framework/httpserver/httpserver.go` 和 `frontend/src/service/ai-run-stream.ts`。
+`POST /api/v1/ai/agent-runs/subscribe` 返回 `text/event-stream`，先注册实时订阅，再按 `after_sequence` 从持久化事件和未落库缓冲回放，按游标去重。客户端断线后带最后已处理序号重连；`POST /api/v1/ai/agent-runs/events` 提供分页回放。独立 Agent Worker 写入的事件由 API 进程每 150ms 尾随数据库回放。`run.reasoning_delta` 与回答增量共用全局有序 sequence。对应代码：`framework/einoadapter/runtime_turn.go`、`modules/ai/conversation/runtime_events.go`、`framework/httpserver/httpserver.go` 和 `frontend/src/service/ai-run-stream.ts`。
 
 ## Session、摘要与记忆
 

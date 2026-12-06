@@ -76,18 +76,22 @@ func TestAgentRunSubscribeTailsEventsWrittenByAnotherProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	delta := ai.AgentRunEvent{ID: uuid.NewString(), TenantID: "tenant-a", RunID: run.ID, Sequence: 1, Type: "run.delta", Payload: json.RawMessage(`{"delta":"你好"}`), CreatedAt: time.Now().UTC()}
+	reasoning := ai.AgentRunEvent{ID: uuid.NewString(), TenantID: "tenant-a", RunID: run.ID, Sequence: 1, Type: "run.reasoning_delta", Payload: json.RawMessage(`{"delta":"先思考"}`), CreatedAt: time.Now().UTC()}
+	if err = eventDB.Create(&reasoning).Error; err != nil {
+		t.Fatal(err)
+	}
+	delta := ai.AgentRunEvent{ID: uuid.NewString(), TenantID: "tenant-a", RunID: run.ID, Sequence: 2, Type: "run.delta", Payload: json.RawMessage(`{"delta":"你好"}`), CreatedAt: time.Now().UTC()}
 	if err = eventDB.Create(&delta).Error; err != nil {
 		t.Fatal(err)
 	}
-	terminal := ai.AgentRunEvent{ID: uuid.NewString(), TenantID: "tenant-a", RunID: run.ID, Sequence: 2, Type: "run.completed", Payload: json.RawMessage(`{}`), CreatedAt: time.Now().UTC()}
+	terminal := ai.AgentRunEvent{ID: uuid.NewString(), TenantID: "tenant-a", RunID: run.ID, Sequence: 3, Type: "run.completed", Payload: json.RawMessage(`{}`), CreatedAt: time.Now().UTC()}
 	if err = eventDB.Create(&terminal).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	deadline := time.After(5 * time.Second)
 	var got []string
-	for len(got) < 2 {
+	for len(got) < 3 {
 		select {
 		case event, open := <-stream.Events:
 			if !open {
@@ -98,7 +102,7 @@ func TestAgentRunSubscribeTailsEventsWrittenByAnotherProcess(t *testing.T) {
 			t.Fatalf("timed out waiting for cross-process events, got %v", got)
 		}
 	}
-	if got[0] != "run.delta" || got[1] != "run.completed" {
+	if got[0] != "run.reasoning_delta" || got[1] != "run.delta" || got[2] != "run.completed" {
 		t.Fatalf("unexpected event order %v", got)
 	}
 	select {

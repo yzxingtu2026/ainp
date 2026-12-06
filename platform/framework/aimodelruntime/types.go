@@ -32,6 +32,7 @@ const (
 	PartInputText               PartType      = "input_text"
 	PartInputImage              PartType      = "input_image"
 	PartOutputText              PartType      = "output_text"
+	PartReasoningText           PartType      = "reasoning_text"
 	PartToolCall                PartType      = "tool_call"
 	PartToolResult              PartType      = "tool_result"
 	PartRefusal                 PartType      = "refusal"
@@ -404,7 +405,7 @@ func validatePart(role Role, p ContentPart) error {
 		if role != RoleUser {
 			return fmt.Errorf("input_file is only allowed for user messages")
 		}
-	case PartOutputText, PartRefusal:
+	case PartOutputText, PartReasoningText, PartRefusal:
 		if role != RoleAssistant || p.Text == "" {
 			return fmt.Errorf("%s is only allowed for assistant messages", p.Type)
 		}

@@ -30,7 +30,9 @@ Conversation 是租户内、供应商无关的会话事实边界。它固定一�
 
 ## Content Part 与敏感信息
 
-Message content 复用 `aimodelruntime.ContentPart`。数据库保存最终 canonical Content Parts；流式 delta 属于内部可重放传输事实，不能替代完成快照，也不能创建多个 assistant Message。
+Message content 复用 `aimodelruntime.ContentPart`。数据库保存最终 canonical Content Parts；流式 delta 属于内部可重放传输事实，不能替代完成快照，也不能创建多个 assistant Message。模型思考保存为 assistant 消息中的 `reasoning_text` part，按原轮次与回答、工具调用一起经过会话写入和读取治理；向模型重建历史时跳过该 part，避免把私有思考作为下一轮提示词。
+
+Anthropic 部署可在 `config.thinking_budget_tokens` 设置不少于 1024 的整数启用 Claude thinking；未设置时沿用供应商默认行为。模型仍须支持该能力并提供足够的输出预算。
 
 Runtime 为 deferred retry Tool Call 持久化 `retry_of_tool_call_id`，该字段只表达审计与恢复 lineage，不进入执行参数、授权或 Provider 私有字段。Canonical 历史完整保留原 Call/deferred Result 与 retry Call/最终 Result；ContextAssembler 和 Compactor 向模型提供业务视图时，仅在原 Result 确为 `deferred_for_confirmation`、原/retry Call 与 Result 唯一且 Tool/参数一致时，移除 retry Call/Result，并以原 Call ID 归一最终 Result。投影不得修改 canonical Message，字节预算可继续按 canonical 保守计算；孤立、重复、歧义或非法 Result 不折叠并 fail-closed，确保所有 Provider 始终获得合法的一一配对 Call/Result。
 
@@ -46,6 +48,6 @@ Eino Summarization 的 Snapshot 只保存摘要审计信息、消息数量与来
 
 ## 前端边界
 
-管理端工作台、全局助手和 Builder 预览共用 `frontend/src/service/ai-run-stream.ts` 的 POST + Bearer SSE 解析及 Run watcher。订阅用 `after_sequence` 续传，按 Run ID 与 sequence 去重；执行期间由事件触发状态及 canonical 消息刷新，不定时轮询。连接中断时按游标重连，并以低频 Run/消息快照兜底。终态或等待人工操作时停止订阅，组件卸载及会话切换时取消请求。`run.delta` 只用于当前气泡的临时展示；`step.completed` 和 Run 终态后重新读取 `messages/list`，以已提交消息为准，不能把 delta 当作 canonical Message。
+管理端工作台、全局助手和 Builder 预览共用 `frontend/src/service/ai-run-stream.ts` 的 POST + Bearer SSE 解析及 Run watcher。订阅用 `after_sequence` 续传，按 Run ID 与 sequence 去重；执行期间由事件触发状态及 canonical 消息刷新，不定时轮询。连接中断时按游标重连，并以低频 Run/消息快照兜底。终态或等待人工操作时停止订阅，组件卸载及会话切换时取消请求。`run.delta` 与 `run.reasoning_delta` 都只用于临时展示，后者 payload 为 `{"delta": "..."}`；两类事件共用 sequence、100ms 批量落库及跨进程 DB 尾随回放。`step.completed` 和 Run 终态后重新读取 `messages/list`，以已提交消息为准，不能把 delta 当作 canonical Message。
 
 流式显示统一经 `createSmoothTextBuffer` 入队，按动画帧自适应出队；sequence 去重仍由 watcher 完成。触发消息刷新或进入终态时先同步 flush，切换会话或取消时 clear，避免旧帧污染新 Run。工作台与 Builder 预览使用 `createSmoothScrollFollower` 跟随新增内容；距离底部超过 120px 或用户主动上滚时停止跟随。Markdown 渲染器复用 Marked 实例，流式文本按帧合并解析并继续经过 DOMPurify；代码块、表格、列表、引用等边界可能回溯影响前文，因此保持全量解析以确保与最终 canonical 渲染一致。

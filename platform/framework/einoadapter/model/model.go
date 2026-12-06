@@ -50,6 +50,13 @@ func (f Factory) New(ctx context.Context, config einoadapter.ChatModelConfig) (e
 	case aimodel.ProtocolAnthropic:
 		base := strings.TrimRight(m.BaseURL, "/")
 		cfg := &claude.Config{Model: m.RemoteModelID, APIKey: m.Credential, MaxTokens: 2048}
+		if raw, configured := m.Config["thinking_budget_tokens"]; configured {
+			budget, ok := raw.(float64)
+			if !ok || budget < 1024 || budget != float64(int(budget)) {
+				return nil, fmt.Errorf("invalid Anthropic thinking budget")
+			}
+			cfg.Thinking = &claude.Thinking{Enable: true, BudgetTokens: int(budget)}
+		}
 		if base != "" {
 			cfg.BaseURL = &base
 		}
@@ -359,6 +366,8 @@ func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []model
 			switch part.Type {
 			case aimodelruntime.PartInputText, aimodelruntime.PartOutputText, aimodelruntime.PartDerivedText:
 				v.Content += part.Text
+			case aimodelruntime.PartReasoningText:
+				// Canonical reasoning is retained for history but is not a prompt part.
 			case aimodelruntime.PartInputImage:
 				if part.ResolvedImage == nil {
 					return nil, nil, fmt.Errorf("model image must be resolved")

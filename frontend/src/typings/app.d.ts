@@ -1297,6 +1297,7 @@ declare namespace App {
       chat: {
         thinking: string;
         thinkingThinking: string;
+        reasoningComplete: string;
         thinkingContext: string;
         thinkingToolSearch: string;
         thinkingToolLoad: string;
