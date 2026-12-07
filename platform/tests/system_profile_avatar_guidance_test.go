@@ -1,0 +1,69 @@
+package tests
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/config"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
+	"github.com/yzxingtu2026/ainp/platform/modules/system"
+)
+
+// The assistant must be told to bind the avatar before updating the profile,
+// otherwise it retries profile_update against an unbound attachment forever.
+func TestProfileAvatarGuidanceReachesModelAndUser(t *testing.T) {
+	if err := i18n.LoadDir(filepath.Join("..", "i18n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{i18n.LangZhCN, i18n.LangEn} {
+		message := i18n.T(lang, "system.profile_avatar_not_bound")
+		if !strings.Contains(message, "system.attachment_bind") || !strings.Contains(message, "avatar") {
+			t.Fatalf("%s guidance must name the bind tool and field: %s", lang, message)
+		}
+	}
+
+	application := app.New(&config.Config{}, openOutboxTestDB(t), nil, nil)
+	attachStorage(t, application)
+	if err := system.Register(application); err != nil {
+		t.Fatal(err)
+	}
+	profileUpdate, ok := application.Actions.Get(system.ActionProfileUpdate)
+	if !ok || profileUpdate.Meta.AI == nil || !strings.Contains(profileUpdate.Meta.AI.Summary, "system.attachment_bind") {
+		t.Fatalf("profile_update must state the bind prerequisite: %#v", profileUpdate.Meta.AI)
+	}
+	bind, ok := application.Actions.Get(system.ActionAttachmentBind)
+	if !ok || bind.Meta.AI == nil {
+		t.Fatal("attachment bind is not exposed")
+	}
+	if !strings.Contains(bind.Meta.AI.Summary, "system.account_profile") || !strings.Contains(bind.Meta.AI.Summary, "system.profile_update") {
+		t.Fatalf("bind summary must show the avatar use case: %s", bind.Meta.AI.Summary)
+	}
+	var tagged bool
+	for _, tag := range bind.Meta.AI.Tags {
+		if tag == "头像" {
+			tagged = true
+		}
+	}
+	if !tagged {
+		t.Fatalf("bind must be searchable by avatar: %#v", bind.Meta.AI.Tags)
+	}
+	var schema struct {
+		Properties map[string]struct {
+			Description string `json:"description"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(bind.Meta.AI.InputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"attachment_id", "resource_type", "resource_id", "field"} {
+		if strings.TrimSpace(schema.Properties[field].Description) == "" {
+			t.Fatalf("bind field %s has no model-facing description", field)
+		}
+	}
+	if !strings.Contains(schema.Properties["resource_type"].Description, "system.account_profile") {
+		t.Fatalf("resource_type description must name the avatar resource: %s", schema.Properties["resource_type"].Description)
+	}
+}

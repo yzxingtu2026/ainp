@@ -136,6 +136,8 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	}
 	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Updated","avatar_attachment_id":"avatar-b"}`)); appErrorCode(err) != errs.CodeValidation {
 		t.Fatalf("other user's avatar must be rejected: %v", err)
+	} else if appErr, ok := errs.AsAppError(err); !ok || appErr.Key() != "system.profile_avatar_not_bound" {
+		t.Fatalf("unbound avatar must return the actionable key: %v", err)
 	}
 	if err := application.AttachmentPolicies.Allow(ctx("user-a"), system.AccountProfileAttachmentResourceType, "tenant-a", "user-a", "user-a", system.AccountProfileAvatarField); err != nil {
 		t.Fatalf("self avatar policy rejected owner: %v", err)

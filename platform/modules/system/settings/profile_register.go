@@ -43,7 +43,7 @@ func RegisterProfileActions(a *app.App, accounts *access.AccountService, prefs *
 		{ID: ActionProfileUpdate, Handler: action.JSON(func(ctx context.Context, req selfProfileUpdateRequest) (any, error) {
 			raw, _ := json.Marshal(req)
 			return accounts.UpdateSelfProfile(ctx, raw)
-		}), Meta: withAIMeta(authMeta(action.AccessAuthenticated, "更新个人资料", "action.system.profile_update", &auditOn, "POST", "/api/v1/system/profile/update"), writeAIMeta("更新当前登录用户的显示名称和头像", "更新个人资料", "更新当前登录用户的显示名称和头像", "个人资料已更新", "medium", action.InputSchemaFor[selfProfileUpdateRequest](), action.SchemaFor[access.AccountSelfProfileView](), "个人资料", "更新", "头像"))},
+		}), Meta: withAIMeta(authMeta(action.AccessAuthenticated, "更新个人资料", "action.system.profile_update", &auditOn, "POST", "/api/v1/system/profile/update"), writeAIMeta("更新当前登录用户的显示名称和头像。头像附件必须先调用 system.attachment_bind 绑定（resource_type=system.account_profile、resource_id=当前账号 ID、field=avatar），未绑定的附件会被拒绝", "更新个人资料", "更新当前登录用户的显示名称和头像；头像须先绑定到个人资料字段", "个人资料已更新", "medium", action.InputSchemaFor[selfProfileUpdateRequest](), action.SchemaFor[access.AccountSelfProfileView](), "个人资料", "更新", "头像"))},
 		{ID: ActionProfilePasswordUpdate, Handler: action.JSON(func(ctx context.Context, req selfPasswordUpdateRequest) (any, error) {
 			raw, _ := json.Marshal(req)
 			return accounts.UpdateSelfPassword(ctx, raw)

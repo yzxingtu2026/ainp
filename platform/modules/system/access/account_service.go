@@ -158,7 +158,7 @@ WHERE a.tenant_id = ? AND a.id = ? AND a.uploader_id = ? AND a.status = 'ready'
   AND l.resource_type = 'system.account_profile' AND l.resource_id = ? AND l.field = 'avatar'
 LIMIT 1`, *req.AvatarAttachmentID, accountID, accountID)
 		if queryErr != nil || len(rows) != 1 {
-			return nil, errs.ValidationKey("common.validation_failed", "avatar attachment must be a bound ready image uploaded by the current user")
+			return nil, errs.ValidationKey("system.profile_avatar_not_bound", "avatar attachment must be bound to the account profile avatar field first")
 		}
 	}
 	var updateErr error
