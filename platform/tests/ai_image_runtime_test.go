@@ -30,7 +30,7 @@ func imageAdapterInput(base string, references ...aimodelruntime.ImageReference)
 }
 
 func TestImageRequestValidationAndRegistry(t *testing.T) {
-	req := imageAdapterInput("https://example.com/api/v3").Request
+	req := imageAdapterInput("https://example.com/api").Request
 	req.Normalize()
 	if err := req.Validate(context.Background()); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestImageRequestValidationAndRegistry(t *testing.T) {
 
 func TestOpenAIImageJSONMappingAndBase64Response(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v3/images/generations" || r.Method != http.MethodPost {
+		if r.URL.Path != "/api/v1/images/generations" || r.Method != http.MethodPost {
 			t.Errorf("wrong endpoint: %s", r.URL.Path)
 		}
 		if r.Header.Get("Authorization") != "Bearer test-secret" {
@@ -81,7 +81,7 @@ func TestOpenAIImageJSONMappingAndBase64Response(t *testing.T) {
 	}))
 	defer server.Close()
 	adapter := aimodelruntime.NewOpenAICompatibleImageAdapter(server.Client())
-	response, err := adapter.Generate(context.Background(), imageAdapterInput(server.URL+"/api/v3", aimodelruntime.ImageReference{Data: testPNG, MediaType: "image/png"}))
+	response, err := adapter.Generate(context.Background(), imageAdapterInput(server.URL+"/api", aimodelruntime.ImageReference{Data: testPNG, MediaType: "image/png"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestOpenAIImageURLResponseAndFailures(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[{"url":"https://example.com/output.png"}]}`)), Request: req}, nil
 	})
 	adapter := aimodelruntime.NewOpenAICompatibleImageAdapter(client)
-	response, err := adapter.Generate(context.Background(), imageAdapterInput("https://example.com/api/v3"))
+	response, err := adapter.Generate(context.Background(), imageAdapterInput("https://example.com/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestOpenAIImageURLResponseAndFailures(t *testing.T) {
 	adapter.Client = imageHTTPClient(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(`{"error":"secret provider body"}`)), Request: req}, nil
 	})
-	_, err = adapter.Generate(context.Background(), imageAdapterInput("https://example.com/api/v3"))
+	_, err = adapter.Generate(context.Background(), imageAdapterInput("https://example.com/api"))
 	var runtimeErr *aimodelruntime.RuntimeError
 	if !errors.As(err, &runtimeErr) || runtimeErr.Category != aimodelruntime.ErrorInvalidRequest || runtimeErr.Retryable || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("unexpected error classification: %v", err)
@@ -133,7 +133,7 @@ func TestImageEditRequiresCompatibleProtocolAndSafeURL(t *testing.T) {
 	client := imageHTTPClient(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[{"url":"http://localhost/private.png"}]}`)), Request: req}, nil
 	})
-	_, err = aimodelruntime.NewOpenAICompatibleImageAdapter(client).Generate(context.Background(), imageAdapterInput("https://example.com/v1"))
+	_, err = aimodelruntime.NewOpenAICompatibleImageAdapter(client).Generate(context.Background(), imageAdapterInput("https://example.com"))
 	if !errors.As(err, &runtimeErr) || runtimeErr.Category != aimodelruntime.ErrorInvalidRequest || runtimeErr.Stage != "response" {
 		t.Fatalf("unsafe image URL was accepted: %v", err)
 	}

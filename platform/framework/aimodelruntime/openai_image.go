@@ -53,6 +53,14 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	if base == "" {
 		base = a.DefaultBaseURL
 	}
+	// Provider endpoints are versionless service roots; mirror the chat adapters' /v1 convention.
+	if in.Model.Protocol == aimodel.ProtocolOpenAICompatible {
+		if base != "" {
+			base += "/v1"
+		}
+	} else {
+		base = strings.TrimSuffix(base, "/v1") + "/v1"
+	}
 	if base == "" {
 		return nil, &RuntimeError{Category: ErrorInvalidRequest, Stage: "resolve", Message: "provider endpoint is required"}
 	}
