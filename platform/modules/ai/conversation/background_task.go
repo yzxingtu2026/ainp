@@ -47,8 +47,8 @@ type BackgroundTaskStart struct {
 }
 
 type BackgroundTaskListRequest struct {
-	ConversationID string `json:"conversation_id,omitempty"`
-	Status         string `json:"status,omitempty"`
+	ConversationID string `json:"conversation_id,omitempty" validate:"omitempty"`
+	Status         string `json:"status,omitempty" validate:"omitempty"`
 	Limit          int    `json:"limit,omitempty" validate:"omitempty,min=1,max=100"`
 }
 

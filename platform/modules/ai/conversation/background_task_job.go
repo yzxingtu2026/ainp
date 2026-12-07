@@ -52,7 +52,7 @@ func registerBackgroundTaskRuntime(a *app.App, runtime *AgentRuntimeService) err
 			return err
 		}
 		if err := a.Outbox.RegisterHandler(outbox.HandlerFunc{HandlerName: "ai.deliver_background_task", Types: []string{backgroundTaskTerminalEvent}, Fn: func(ctx context.Context, env outbox.Envelope) error {
-			return runtime.deliverDetachedTask(taskContextFromEnvelope(ctx, env), env.AggregateID)
+			return runtime.DeliverDetachedTask(taskContextFromEnvelope(ctx, env), env.AggregateID)
 		}}); err != nil {
 			return err
 		}

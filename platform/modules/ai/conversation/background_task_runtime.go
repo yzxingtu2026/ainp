@@ -285,7 +285,9 @@ func (s *AgentRuntimeService) settleBackgroundTask(ctx context.Context, task *Ba
 	})
 }
 
-func (s *AgentRuntimeService) deliverDetachedTask(ctx context.Context, taskID string) error {
+// DeliverDetachedTask consumes a terminal task event in a worker process.
+// Replaying the same event keeps the conversation message idempotent.
+func (s *AgentRuntimeService) DeliverDetachedTask(ctx context.Context, taskID string) error {
 	var task BackgroundTask
 	if err := s.db.WithContext(ctx).Where("id=? AND delivery_mode=?", taskID, TaskDeliveryDetached).First(&task).Error; err != nil {
 		return err
@@ -312,6 +314,17 @@ func (s *AgentRuntimeService) deliverDetachedTask(ctx context.Context, taskID st
 		return nil
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var locked BackgroundTask
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", task.ID).First(&locked).Error; err != nil {
+			return err
+		}
+		var existing int64
+		if err := tx.Model(&outbox.Event{}).Where("aggregate_type=? AND aggregate_id=? AND event_type=?", "ai_background_task", task.ID, "notification.requested.v1").Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			return nil
+		}
 		_, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: "notification.requested.v1", AggregateType: "ai_background_task", AggregateID: task.ID, AggregateVersion: 1,
 			Payload: map[string]any{"definition_key": "ai.background_task_finished", "recipients": []map[string]any{{"type": "user", "id": task.PrincipalID}}, "variables": map[string]any{"task_id": task.ID, "status": task.Status}, "locale": "zh-CN", "idempotency_key": "background-task:" + task.ID}})
 		return err
