@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import CodeTag from '@/components/common/code-tag.vue';
 import DateTimeText from '@/components/common/datetime-text.vue';
+import BackgroundTaskIndicator from '@/components/ai/background-task-indicator.vue';
 import { CODESET_KEYS } from '@/constants/codeset';
 import { useAppStore } from '@/store/modules/app';
 import { useAiAssistantStore } from '@/store/modules/ai-assistant';
@@ -107,6 +108,7 @@ function expandWorkspace() {
               {{ healthy ? $t('page.aiWorkspace.readyShort') : $t('page.aiWorkspace.unavailable') }}
             </div>
           </div>
+          <BackgroundTaskIndicator />
           <NTooltip>
             <template #trigger>
               <button

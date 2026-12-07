@@ -465,6 +465,18 @@ const local: App.I18n.Schema = {
       backgroundTask: '后台任务',
       viewTaskResult: '查看结果',
       taskStatus: { queued: '等待中', running: '进行中', completed: '已完成', failed: '失败', cancelled: '已取消', timed_out: '已超时' },
+      taskError: {
+        model_not_found: '模型不可用或未找到，请检查默认图像模型设置',
+        model_unavailable: '模型不可用或未找到，请检查默认图像模型设置',
+        provider_unavailable: '图像服务暂时不可用，自动重试未成功，请稍后再试',
+        attachment_unavailable: '参考图片不可用或已更新',
+        invalid_request: '生成请求参数无效',
+        capability_not_supported: '当前图像模型不支持该请求',
+        model_protocol_unsupported: '当前图像模型不支持该请求',
+        generation_failed: '图片生成失败，请稍后重试',
+        fallback: '任务失败，请稍后重试'
+      },
+      locateMessage: '定位到消息',
       runOptions: '本次对话模型选项',
       modelChoice: '模型',
       reasoningEffort: '推理强度',

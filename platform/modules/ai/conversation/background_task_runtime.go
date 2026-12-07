@@ -243,6 +243,47 @@ func (s *AgentRuntimeService) appendTaskOutputImage(ctx context.Context, run *Ag
 	return err
 }
 
+// detachedTaskUserText keeps the conversation notice human-readable Chinese;
+// the controlled English safe_summary stays on the task row for audit.
+func detachedTaskUserText(task *BackgroundTask) string {
+	label := "后台任务"
+	if task.TaskType == "ai.image_generation" {
+		label = "图片生成"
+	}
+	switch task.Status {
+	case TaskCompleted:
+		if task.TaskType == "ai.image_generation" {
+			return "图片生成完成，图片已作为附件保存。"
+		}
+		if task.SafeSummary != "" {
+			return label + "完成：" + task.SafeSummary
+		}
+		return label + "完成"
+	case TaskCancelled:
+		return label + "已取消"
+	case TaskTimedOut:
+		return label + "超时未完成，请稍后重试"
+	}
+	switch task.ErrorCategory {
+	case "model_not_found", "model_unavailable":
+		return label + "失败：模型不可用或未找到，请检查默认图像模型设置"
+	case "provider_unavailable":
+		return label + "失败：图像服务暂时不可用，自动重试未成功，请稍后再试"
+	case "attachment_unavailable":
+		return label + "失败：参考图片不可用或已更新"
+	case "invalid_request":
+		return label + "失败：生成请求参数无效"
+	case "capability_not_supported", "model_protocol_unsupported":
+		return label + "失败：当前图像模型不支持该请求"
+	case "generation_failed":
+		return label + "失败：图片生成失败，请稍后重试"
+	}
+	if task.SafeSummary != "" {
+		return label + "失败：" + task.SafeSummary
+	}
+	return label + "失败，请稍后重试"
+}
+
 func taskToolResult(task *BackgroundTask, status, ref, summary, category string) *aitool.Result {
 	if status == TaskCompleted {
 		result := &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusCompleted, Summary: summary, Data: map[string]any{"task_id": task.ID, "status": status, "result_ref": ref}}
@@ -342,14 +383,7 @@ func (s *AgentRuntimeService) DeliverDetachedTask(ctx context.Context, taskID st
 	if task.Status == TaskQueued || task.Status == TaskRunning {
 		return fmt.Errorf("task is not terminal")
 	}
-	text := task.SafeSummary
-	if text == "" {
-		text = "后台任务已结束"
-	}
-	text = fmt.Sprintf("后台任务 %s：%s", task.ID, text)
-	if task.ResultRef != "" {
-		text += "\n结果：" + task.ResultRef
-	}
+	text := detachedTaskUserText(&task)
 	parts := []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}}
 	if task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
 		part, err := s.taskOutputImage(ctx, &task)

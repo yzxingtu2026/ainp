@@ -1,13 +1,15 @@
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import {
   archiveAIConversation,
   cancelAIAgentRun,
+  cancelAIBackgroundTask,
   createAIConversationForSlot,
   createAIMessage,
   fetchAIAgentRun,
   fetchAIAgentRunEvents,
   fetchAIAgentRuns,
   fetchAIAgentSlot,
+  fetchAIBackgroundTasks,
   fetchAIConversations,
   fetchAIMessages,
   fetchAIToolConfirmations,
@@ -102,6 +104,7 @@ function createAiConversationController() {
     computed(() => slot.value?.agent_version?.model_alias || '')
   );
   const messages = ref<Api.AI.ConversationMessage[]>([]);
+  const backgroundTasks = ref<Api.AI.BackgroundTask[]>([]);
   const confirmations = ref<Api.AI.ToolConfirmation[]>([]);
   const runDetail = ref<Api.AI.AgentRunDetail | null>(null);
   const streamingText = ref('');
@@ -745,6 +748,53 @@ function createAiConversationController() {
     }
   }
 
+  async function refreshBackgroundTasks() {
+    const conversationId = conversation.value?.id;
+    if (!conversationId) {
+      backgroundTasks.value = [];
+      return;
+    }
+    const previous = new Map(backgroundTasks.value.map(task => [task.id, task.status]));
+    const { data } = await fetchAIBackgroundTasks(conversationId);
+    if (conversation.value?.id !== conversationId || !data) return;
+    backgroundTasks.value = data;
+    if (
+      data.some(
+        task =>
+          previous.has(task.id) &&
+          previous.get(task.id) !== task.status &&
+          !['queued', 'running'].includes(task.status)
+      )
+    ) {
+      void refreshMessages();
+    }
+  }
+
+  async function cancelBackgroundTask(id: string) {
+    const { error } = await cancelAIBackgroundTask(id);
+    if (!error) await refreshBackgroundTasks();
+  }
+
+  function locateRunMessage(runId: string) {
+    const target = messageListEl.value?.querySelector(`[data-run-id="${runId}"]`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  let taskPollTimer: ReturnType<typeof setInterval> | null = null;
+  function startTaskPolling() {
+    if (taskPollTimer) clearInterval(taskPollTimer);
+    taskPollTimer = setInterval(() => {
+      void refreshBackgroundTasks();
+    }, 4000);
+  }
+  startTaskPolling();
+  watch(
+    () => conversation.value?.id,
+    () => {
+      void refreshBackgroundTasks();
+    }
+  );
+
   function dispose() {
     runWatcher.stop();
     scrollFollower.stop();
@@ -752,6 +802,8 @@ function createAiConversationController() {
     activeCaptureRequestIds.clear();
     capturingPage.value = false;
     messageRefreshGate.invalidate();
+    if (taskPollTimer) clearInterval(taskPollTimer);
+    taskPollTimer = null;
   }
 
   function reset() {
@@ -776,6 +828,8 @@ function createAiConversationController() {
     busy.value = false;
     retrying.value = false;
     messageListEl.value = null;
+    backgroundTasks.value = [];
+    startTaskPolling();
     storeConversationId();
   }
 
@@ -788,6 +842,7 @@ function createAiConversationController() {
     archivedConversations,
     conversation,
     messages,
+    backgroundTasks,
     confirmations,
     runDetail,
     displayStreamingText,
@@ -821,6 +876,9 @@ function createAiConversationController() {
     restoreConversation,
     onConfirmationResolved,
     refreshMessages,
+    refreshBackgroundTasks,
+    cancelBackgroundTask,
+    locateRunMessage,
     dispose,
     reset
   };

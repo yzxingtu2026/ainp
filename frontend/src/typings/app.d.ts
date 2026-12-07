@@ -613,6 +613,19 @@ declare namespace App {
           backgroundTask: string;
           viewTaskResult: string;
           taskStatus: Record<'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out', string>;
+          taskError: Record<
+            | 'model_not_found'
+            | 'model_unavailable'
+            | 'provider_unavailable'
+            | 'attachment_unavailable'
+            | 'invalid_request'
+            | 'capability_not_supported'
+            | 'model_protocol_unsupported'
+            | 'generation_failed'
+            | 'fallback',
+            string
+          >;
+          locateMessage: string;
           runOptions: string;
           modelChoice: string;
           reasoningEffort: string;

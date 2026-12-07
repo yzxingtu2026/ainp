@@ -469,6 +469,18 @@ const local: App.I18n.Schema = {
       backgroundTask: 'Background task',
       viewTaskResult: 'View result',
       taskStatus: { queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', timed_out: 'Timed out' },
+      taskError: {
+        model_not_found: 'Model unavailable or not found; check the default image model setting',
+        model_unavailable: 'Model unavailable or not found; check the default image model setting',
+        provider_unavailable: 'Image service temporarily unavailable; automatic retries exhausted, try again later',
+        attachment_unavailable: 'Reference image unavailable or updated',
+        invalid_request: 'Invalid generation request parameters',
+        capability_not_supported: 'The current image model does not support this request',
+        model_protocol_unsupported: 'The current image model does not support this request',
+        generation_failed: 'Image generation failed; try again later',
+        fallback: 'Task failed; try again later'
+      },
+      locateMessage: 'Locate message',
       runOptions: 'Run model options',
       modelChoice: 'Model',
       reasoningEffort: 'Reasoning',

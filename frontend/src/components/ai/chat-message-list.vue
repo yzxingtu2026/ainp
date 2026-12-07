@@ -672,7 +672,7 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
         </div>
       </article>
 
-      <article v-else-if="item.segments.length > 0" class="message message--assistant">
+      <article v-else-if="item.segments.length > 0" class="message message--assistant" :data-run-id="item.runId">
         <span class="message__assistant-avatar" :class="{ 'message__assistant-avatar--live': item.live }">
           <AiMascot :state="item.live ? 'working' : 'idle'" :size="34" :breathe="false" />
         </span>
