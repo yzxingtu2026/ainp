@@ -5,6 +5,7 @@ import {
   formatToolPayload,
   toolResultDeferred,
   toolResultFailed,
+  toolResultRejected,
   toolResultRehydrated,
   toolResultSummary
 } from './tool-activity';
@@ -27,11 +28,12 @@ const props = defineProps<{
 
 const expanded = ref(false);
 
-type ToolCallStatus = 'running' | 'success' | 'failed' | 'waiting' | 'rehydrated' | 'deferred';
+type ToolCallStatus = 'running' | 'success' | 'failed' | 'waiting' | 'rehydrated' | 'deferred' | 'rejected';
 
 const status = computed<ToolCallStatus>(() => {
   if (props.hasResult) {
     if (toolResultDeferred(props.result)) return 'deferred';
+    if (toolResultRejected(props.result)) return 'rejected';
     if (toolResultFailed(props.result)) return 'failed';
     if (toolResultRehydrated(props.result)) return 'rehydrated';
     return 'success';
@@ -45,6 +47,7 @@ const statusIcon = computed(() => {
   if (status.value === 'waiting') return 'mdi:clock-outline';
   if (status.value === 'rehydrated') return 'mdi:restore';
   if (status.value === 'deferred') return 'mdi:clock-minus-outline';
+  if (status.value === 'rejected') return 'mdi:minus-circle-outline';
   return '';
 });
 
@@ -56,6 +59,7 @@ const statusText = computed(() => {
   if (status.value === 'failed') return $t('chat.toolFailed');
   if (status.value === 'rehydrated') return $t('chat.toolRehydrated');
   if (status.value === 'deferred') return $t('chat.toolDeferred');
+  if (status.value === 'rejected') return $t('chat.toolRejected');
   return $t('chat.toolWaiting');
 });
 
@@ -275,6 +279,11 @@ const displayName = computed(() => props.presentation?.title || props.toolName |
 
 :where(.dark) .tool-call--deferred .tool-call__status {
   color: #fbbf24;
+}
+
+.tool-call--rejected .tool-call__status {
+  background: rgba(127, 127, 127, 0.12);
+  color: rgba(127, 127, 127, 0.95);
 }
 
 .tool-call__status-text {

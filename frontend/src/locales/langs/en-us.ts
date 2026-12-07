@@ -1233,6 +1233,7 @@ const local: App.I18n.Schema = {
     toolWaiting: 'Waiting for result',
     toolArguments: 'Arguments',
     toolResult: 'Result',
+    toolRejected: 'Declined',
     toolTechnicalDetails: 'Technical details',
     toolIdentifier: 'Tool identifier',
     toolCallIdentifier: 'Call identifier',

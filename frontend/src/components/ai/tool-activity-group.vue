@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { $t } from '@/locales';
-import { toolResultDeferred, toolResultFailed, type ToolOperation } from './tool-activity';
+import { toolResultDeferred, toolResultFailed, toolResultRejected, type ToolOperation } from './tool-activity';
 
 defineOptions({ name: 'ToolActivityGroup' });
 
@@ -52,14 +52,16 @@ const pageCaptureRunning = computed(
 const statusCounts = computed(() => {
   let success = 0;
   let deferred = 0;
+  let rejected = 0;
   let failed = 0;
   for (const op of regularOperations.value) {
     if (!op.hasResult) continue;
     if (toolResultDeferred(op.result)) deferred += 1;
+    else if (toolResultRejected(op.result)) rejected += 1;
     else if (toolResultFailed(op.result)) failed += 1;
     else success += 1;
   }
-  return { success, deferred, failed };
+  return { success, deferred, rejected, failed };
 });
 
 // 运行结束后自动收起为汇总行
@@ -117,7 +119,7 @@ watch(
       <span class="tool-activity__summary-label">
         {{ $t('chat.toolProcessed', { count: regularOperations.length }) }}
       </span>
-      <span v-if="statusCounts.success || statusCounts.deferred || statusCounts.failed" class="tool-activity__badges">
+      <span v-if="statusCounts.success || statusCounts.deferred || statusCounts.rejected || statusCounts.failed" class="tool-activity__badges">
         <span
           v-if="statusCounts.success > 0"
           class="tool-activity__badge tool-activity__badge--success"
@@ -133,6 +135,14 @@ watch(
         >
           <i aria-hidden="true" />
           {{ statusCounts.deferred }}
+        </span>
+        <span
+          v-if="statusCounts.rejected > 0"
+          class="tool-activity__badge tool-activity__badge--rejected"
+          :title="$t('chat.toolRejected')"
+        >
+          <i aria-hidden="true" />
+          {{ statusCounts.rejected }}
         </span>
         <span
           v-if="statusCounts.failed > 0"
@@ -281,6 +291,14 @@ watch(
 
 .tool-activity__badge--deferred i {
   background: #f59e0b;
+}
+
+.tool-activity__badge--rejected {
+  color: rgba(127, 127, 127, 0.95);
+}
+
+.tool-activity__badge--rejected i {
+  background: rgba(127, 127, 127, 0.75);
 }
 
 .tool-activity__badge--failed {

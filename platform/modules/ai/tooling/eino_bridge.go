@@ -183,7 +183,7 @@ func (g *einoActionGateway) ResolveConfirmation(ctx context.Context, confirmatio
 			return nil, false, err
 		}
 		result := &aitool.Result{CallID: confirmation.ToolCallID, Status: aitool.ResultStatusFailed,
-			Summary: "tool call was not executed because confirmation expired", ErrorCategory: "confirmation_expired"}
+			Summary: ConfirmationResultSummary("confirmation_expired"), ErrorCategory: "confirmation_expired"}
 		expiredAt := time.Now().UTC()
 		err := g.service.finishConfirmedInvocation(ctx, &invocation, &confirmation, result, ToolInvocationFailed, result.ErrorCategory, ToolConfirmationExpired, expiredAt)
 		if err != nil {

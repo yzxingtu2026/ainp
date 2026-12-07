@@ -110,6 +110,21 @@ const (
 	ToolInvocationFailed              = "failed"
 )
 
+// ConfirmationResultSummary keeps the durable tool result useful to both the
+// model and the user without implying that the tool was executed.
+func ConfirmationResultSummary(category string) string {
+	switch category {
+	case "confirmation_rejected":
+		return "用户拒绝了本次执行，未调用该工具；如需完成目标，请提供替代方案或重新确认。"
+	case "confirmation_expired":
+		return "确认已过期，未调用该工具；如需完成目标，请重新发起确认或提供替代方案。"
+	case "confirmation_cancelled":
+		return "确认已取消，未调用该工具；如需完成目标，请提供替代方案或重新确认。"
+	default:
+		return "确认未完成，未调用该工具；如需完成目标，请提供替代方案或重新确认。"
+	}
+}
+
 type ToolClientFulfillmentPending struct {
 	InvocationID   string         `json:"invocation_id"`
 	ScopeID        string         `json:"scope_id"`

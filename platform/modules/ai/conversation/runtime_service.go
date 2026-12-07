@@ -2557,16 +2557,22 @@ func (s *AgentRuntimeService) resumeConfirmation(ctx context.Context, run *Agent
 		if c.ExpiresAt.After(s.now()) {
 			return false, s.waitForConfirmation(ctx, run, c.ID)
 		}
-		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_expired", "tool call was not executed because confirmation expired")
+		if s.tools == nil {
+			return false, s.fail(ctx, run, "confirmation_execution_unavailable")
+		}
+		if err := s.tools.ExpireConfirmation(ctx, &c, s.now()); err != nil {
+			return false, err
+		}
+		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_expired", tooling.ConfirmationResultSummary("confirmation_expired"))
 	}
 	if c.Status == tooling.ToolConfirmationRejected {
-		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_rejected", "tool call was not executed because confirmation was rejected")
+		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_rejected", tooling.ConfirmationResultSummary("confirmation_rejected"))
 	}
 	if c.Status == tooling.ToolConfirmationExpired {
-		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_expired", "tool call was not executed because confirmation expired")
+		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_expired", tooling.ConfirmationResultSummary("confirmation_expired"))
 	}
 	if c.Status == tooling.ToolConfirmationCancelled {
-		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_cancelled", "tool call was not executed because confirmation was cancelled")
+		return false, s.finishRejectedConfirmation(ctx, run, &step, call, "confirmation_cancelled", tooling.ConfirmationResultSummary("confirmation_cancelled"))
 	}
 	if c.Status != tooling.ToolConfirmationConsumed {
 		return false, s.fail(ctx, run, "confirmation_execution_unavailable")
@@ -2620,7 +2626,7 @@ func (s *AgentRuntimeService) finishRejectedConfirmation(ctx context.Context, ru
 	if err := errors.Join(messageErr, stepErr); err != nil {
 		return err
 	}
-	return s.fail(ctx, run, category)
+	return nil
 }
 
 func (s *AgentRuntimeService) currentConversationRevision(ctx context.Context, run *AgentRun) uint64 {
