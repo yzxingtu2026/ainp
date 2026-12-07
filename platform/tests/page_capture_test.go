@@ -591,8 +591,40 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 		t.Fatal("non-owner must not read ai.page_capture attachment")
 	}
 
-	// Step 2: Execute resumed Run -> consumes capture ToolResult, projects input_image to model, completes Run.
-	if err := runtimeSvc.Execute(ownerCtx, startedRun.ID, "worker-2"); err != nil {
+	// Recreate the worker-side runtime from persisted dependencies before resume.
+	workerConversations := ai.NewConversationService(db, attSvc)
+	workerToolRegistry := aitool.NewRegistry()
+	workerSigner, err := aitool.NewHandleSigner("0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerTools := ai.NewToolService(db, workerToolRegistry, workerSigner, nil)
+	workerInvocations := ai.NewInvocationService(db, resolver, nil)
+	workerInvocations.SetToolProjector(workerTools)
+	workerInvocations.SetAssetResolver(attSvc)
+	workerCompactions := ai.NewContextCompactionService(db, workerConversations, resolver)
+	workerRuntimeSvc := ai.NewAgentRuntimeService(db, workerConversations, workerInvocations, workerTools, workerCompactions, nil, staticAuthProvider{}, nil, stubRuntimeContextProvider{})
+	workerRuntimeSvc.SetModelRuntime(migratedRuntimeModelFactory{source: streamAdapter})
+	workerRuntimeSvc.SetAgentContracts(contracts)
+	workerRuntimeSvc.SetPageCaptureDependencies(attSvc, attSvc)
+	if err := tooling.RegisterBuiltins(workerToolRegistry,
+		navigation.New(menu.NewRegistry()),
+		navigation.NewHelp(menu.NewRegistry(), menu.NewHelpRegistry()),
+		pagecapture.New(resolver, workerRuntimeSvc.LookupRunModelAlias),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := workerToolRegistry.RegisterProvider(&aitool.StaticProvider{ProviderSource: aitool.SourceMeta, Definitions: metaDefs}, aitool.ExecuteFunc(func(context.Context, aitool.LoadedTool, json.RawMessage) (*aitool.Result, error) {
+		return &aitool.Result{Status: "completed", Summary: "ok"}, nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := workerToolRegistry.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Step 2: a fresh worker runtime consumes the capture and resumes the model turn.
+	if err := workerRuntimeSvc.Execute(ownerCtx, startedRun.ID, "worker-2"); err != nil {
 		t.Fatalf("resumed execute failed: %v", err)
 	}
 	finalRuns, err := tenantdata.TenantRaw[ai.AgentRun](tdbA, `SELECT * FROM ai_agent_runs WHERE tenant_id=? AND id=? LIMIT 1`, startedRun.ID)

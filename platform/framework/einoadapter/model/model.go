@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -556,7 +557,50 @@ func safeProviderError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCancelled, Message: "model provider request cancelled"}
 	}
+	if status, ok := providerHTTPStatus(err); ok {
+		category, retryable := providerStatusCategory(status)
+		return &aimodelruntime.RuntimeError{
+			Category:  category,
+			Message:   fmt.Sprintf("model provider returned HTTP %d", status),
+			Retryable: retryable,
+		}
+	}
 	return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorProviderUnavailable, Message: "model provider request failed", Retryable: true}
+}
+
+func providerHTTPStatus(err error) (int, bool) {
+	const marker = "status code: "
+	message := err.Error()
+	index := strings.Index(message, marker)
+	if index < 0 {
+		return 0, false
+	}
+	value := message[index+len(marker):]
+	end := strings.IndexFunc(value, func(r rune) bool { return r < '0' || r > '9' })
+	if end >= 0 {
+		value = value[:end]
+	}
+	status, parseErr := strconv.Atoi(value)
+	if parseErr != nil || status < 100 || status > 599 {
+		return 0, false
+	}
+	return status, true
+}
+
+func providerStatusCategory(status int) (aimodelruntime.ErrorCategory, bool) {
+	switch status {
+	case 401:
+		return aimodelruntime.ErrorAuthenticationFailed, false
+	case 403:
+		return aimodelruntime.ErrorPermissionDenied, false
+	case 429:
+		return aimodelruntime.ErrorRateLimited, true
+	default:
+		if status >= 400 && status < 500 {
+			return aimodelruntime.ErrorInvalidRequest, false
+		}
+		return aimodelruntime.ErrorProviderUnavailable, true
+	}
 }
 
 type eventStream struct {
