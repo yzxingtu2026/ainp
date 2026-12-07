@@ -771,8 +771,8 @@ function createAiConversationController() {
   }
 
   async function cancelBackgroundTask(id: string) {
-    const { error } = await cancelAIBackgroundTask(id);
-    if (!error) await refreshBackgroundTasks();
+    const { error: cancelError } = await cancelAIBackgroundTask(id);
+    if (!cancelError) await refreshBackgroundTasks();
   }
 
   function locateRunMessage(runId: string) {
