@@ -377,7 +377,7 @@ func TestConversationToolWorkingSetMigrationAndRuntimeContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	runtimeSource := string(runtimeBody)
-	for _, expected := range []string{"conversationToolRestoreLimit     = 4", "toolRehydrateLimitPerRun         = 3", "WorkingSetCandidates", "WorkingSetEntry", `Status: "rehydrated"`, "SchemaHash != activation.Definition.SchemaHash"} {
+	for _, expected := range []string{"conversationToolRestoreLimit     = 4", "WorkingSetCandidates", "ActivateIntoScope"} {
 		if !strings.Contains(runtimeSource, expected) {
 			t.Fatalf("agent runtime working set contract missing %q", expected)
 		}

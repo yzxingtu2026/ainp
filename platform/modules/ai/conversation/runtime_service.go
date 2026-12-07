@@ -44,7 +44,6 @@ const (
 	agentRunTerminalEvent            = AgentRunTerminalEvent
 	agentRunConfirmationTimeoutEvent = "ai.agent_run.confirmation_timeout.v1"
 	conversationToolRestoreLimit     = 4
-	toolRehydrateLimitPerRun         = 3
 )
 
 type AgentRuntimeService struct {
@@ -1959,31 +1958,20 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 		return toolWaitNone, appendErr
 	}
 	if !projectedInScope {
-		workingSet, workingSetErr := s.tools.WorkingSetEntry(ctx, run.ConversationID, toolID)
-		if errors.Is(workingSetErr, gorm.ErrRecordNotFound) {
-			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_not_loaded", summary: "tool is not loaded; call meta__tool_search with query select:<name> first", recoverable: true})
-			return toolWaitNone, appendErr
-		}
-		if workingSetErr != nil {
-			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, workingSetErr)
-			return toolWaitNone, appendErr
-		}
-		allowed, allowanceErr := s.allowToolRehydrate(ctx, run.ID, toolID)
-		if allowanceErr != nil {
-			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, allowanceErr)
-			return toolWaitNone, appendErr
-		}
-		if !allowed {
-			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_rehydrate_limit", summary: "tool restore limit reached; use tool.search with query select:<name> before retrying", recoverable: false})
-			return toolWaitNone, appendErr
-		}
-		activation, activateErr := s.tools.ActivateIntoScope(ctx, scopeID, toolID)
-		if activateErr != nil {
+		// Direct calls auto-activate registered tools; visibility and budget
+		// checks stay inside ActivateIntoScope, argument schema validation
+		// stays in Execute.
+		if _, activateErr := s.tools.ActivateIntoScope(ctx, scopeID, toolID); activateErr != nil {
+			var appErr *errs.AppError
+			if errors.As(activateErr, &appErr) && (appErr.Code == errs.CodeForbidden || appErr.Code == errs.CodeValidation) {
+				failure := &toolRuntimeError{category: "tool_unavailable", summary: "tool is unavailable; call meta__tool_search with a search query or select:<name> before retrying", recoverable: true}
+				if appErr.Code == errs.CodeValidation {
+					failure = &toolRuntimeError{category: "tool_scope_limit", summary: "tool scope budget is full; continue with the currently projected tools", recoverable: true}
+				}
+				_, appendErr := s.appendToolResult(ctx, run, step, call, nil, failure)
+				return toolWaitNone, appendErr
+			}
 			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, activateErr)
-			return toolWaitNone, appendErr
-		}
-		if workingSet.SchemaHash != activation.Definition.SchemaHash {
-			_, appendErr := s.appendRehydratedToolResult(ctx, run, step, call, toolID)
 			return toolWaitNone, appendErr
 		}
 	}
@@ -2103,31 +2091,6 @@ func resolveRegistryToolID(definitions []aitool.Definition, name string) string 
 		}
 	}
 	return resolved
-}
-
-func (s *AgentRuntimeService) allowToolRehydrate(ctx context.Context, runID, toolID string) (bool, error) {
-	var total int64
-	if err := s.db.WithContext(ctx).Model(&AgentStep{}).Where("run_id=? AND error_category=?", runID, "rehydrated").Count(&total).Error; err != nil {
-		return false, err
-	}
-	if total >= toolRehydrateLimitPerRun {
-		return false, nil
-	}
-	var repeated int64
-	if err := s.db.WithContext(ctx).Model(&AgentStep{}).
-		Where("run_id=? AND error_category=? AND output_summary->>'tool_id'=?", runID, "rehydrated", toolID).
-		Count(&repeated).Error; err != nil {
-		return false, err
-	}
-	return repeated == 0, nil
-}
-
-func (s *AgentRuntimeService) appendRehydratedToolResult(ctx context.Context, run *AgentRun, step *AgentStep, call aimodelruntime.OutputItem, toolID string) (bool, error) {
-	result := &aitool.Result{CallID: call.ToolCallID, Status: "rehydrated", Summary: "tool restored; retry after its current schema is projected"}
-	encoded, _ := json.Marshal(result)
-	_, messageErr := s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "tool", fmt.Sprintf("run:%s:tool-result:%s", run.ID, call.ToolCallID), []aimodelruntime.ContentPart{{Type: aimodelruntime.PartToolResult, ToolCallID: call.ToolCallID, Result: encoded}})
-	stepErr := s.finishStep(ctx, run, step, "completed", map[string]any{"tool_call_id": call.ToolCallID, "tool_id": toolID, "status": "rehydrated"}, "rehydrated")
-	return false, errors.Join(messageErr, stepErr)
 }
 
 func assistantTextParts(text, reasoning string) []aimodelruntime.ContentPart {

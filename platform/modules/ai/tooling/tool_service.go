@@ -554,14 +554,6 @@ func (s *ToolService) WorkingSetCandidates(ctx context.Context, conversationID s
 	return rows, err
 }
 
-func (s *ToolService) WorkingSetEntry(ctx context.Context, conversationID, toolID string) (*ConversationToolWorkingSet, error) {
-	var row ConversationToolWorkingSet
-	if err := s.db.WithContext(ctx).Where("conversation_id=? AND tool_id=?", conversationID, toolID).First(&row).Error; err != nil {
-		return nil, err
-	}
-	return &row, nil
-}
-
 func (s *ToolService) IsLoaded(ctx context.Context, scopeID, toolID string) (bool, error) {
 	ac, err := toolActor(ctx)
 	if err != nil {

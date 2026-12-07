@@ -128,7 +128,7 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 		Name: "ainp_runtime", Instruction: request.Instructions, Model: native,
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: projected, ExecuteSequentially: true,
 			// Unknown names must reach the governed fallback (tool_unavailable /
-			// rehydrate guidance) instead of killing the turn inside ToolsNode.
+			// auto-activation) instead of killing the turn inside ToolsNode.
 			UnknownToolsHandler: func(ctx context.Context, name, arguments string) (string, error) {
 				call := aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall,
 					ToolCallID: compose.GetToolCallID(ctx), ToolName: name, Arguments: json.RawMessage(arguments)}
