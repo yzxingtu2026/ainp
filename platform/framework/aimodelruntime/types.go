@@ -31,6 +31,7 @@ const (
 	RoleTool                      Role          = "tool"
 	PartInputText                 PartType      = "input_text"
 	PartInputImage                PartType      = "input_image"
+	PartOutputImage               PartType      = "output_image"
 	PartOutputText                PartType      = "output_text"
 	PartReasoningText             PartType      = "reasoning_text"
 	PartToolCall                  PartType      = "tool_call"
@@ -399,6 +400,13 @@ func validatePart(role Role, p ContentPart) error {
 		}
 		if p.ImageDetail != "" && p.ImageDetail != ImageDetailAuto && p.ImageDetail != ImageDetailLow && p.ImageDetail != ImageDetailHigh {
 			return fmt.Errorf("invalid image detail")
+		}
+	case PartOutputImage:
+		if role != RoleAssistant || p.ImageAttachmentID == "" || p.AttachmentRevision == "" {
+			return fmt.Errorf("output_image requires an assistant attachment id and revision")
+		}
+		if p.Text != "" || p.FileAttachmentID != "" || p.ImageDetail != "" || p.ToolCallID != "" || p.RetryOfToolCallID != "" || p.ToolName != "" || p.Presentation != nil || len(p.Arguments) > 0 || len(p.Result) > 0 || p.DerivedSource != nil {
+			return fmt.Errorf("output_image only accepts attachment reference and revision")
 		}
 	case PartInputFile:
 		if p.FileAttachmentID == "" || p.AttachmentRevision == "" {

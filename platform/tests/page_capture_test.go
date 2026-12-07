@@ -36,6 +36,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/storage"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/imagegeneration"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/navigation"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/pagecapture"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
@@ -368,6 +369,8 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 		navigation.New(menu.NewRegistry()),
 		navigation.NewHelp(menu.NewRegistry(), menu.NewHelpRegistry()),
 		pagecapture.New(resolver, runtimeSvc.LookupRunModelAlias),
+		imagegeneration.New(aitool.AsyncWait, nil, nil),
+		imagegeneration.New(aitool.AsyncDetached, nil, nil),
 	); err != nil {
 		t.Fatal(err)
 	}

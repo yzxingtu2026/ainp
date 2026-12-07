@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/diagnostic"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	einomodel "github.com/yzxingtu2026/ainp/platform/framework/einoadapter/model"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -277,7 +278,7 @@ func (s *Service) Discover(ctx context.Context, r DiscoverRequest) (any, error) 
 	}
 	page, err := adapter.Discover(ctx, aimodel.DiscoveryRequest{BaseURL: p.BaseURL, APIKey: key, ProviderCode: p.Code, Cursor: r.Cursor, Limit: r.Limit})
 	if err != nil {
-		return nil, err
+		return nil, discoveryError(err)
 	}
 	var imported []string
 	if err := s.db.WithContext(ctx).Model(&Deployment{}).Where("provider_id=?", p.ID).Pluck("remote_model_id", &imported).Error; err != nil {
@@ -291,6 +292,38 @@ func (s *Service) Discover(ctx context.Context, r DiscoverRequest) (any, error) 
 		page.Items[i].Imported = seen[page.Items[i].ID]
 	}
 	return page, nil
+}
+
+// discoveryError turns upstream diagnostics into an actionable message while
+// keeping the diagnostic cause so logs retain host, path and status.
+func discoveryError(err error) error {
+	meta := diagnostic.Describe(err, "ai.model_discovery")
+	key, fallback := "ai.provider_discovery.failed", "model discovery failed"
+	switch meta.Category {
+	case diagnostic.UpstreamDNS, diagnostic.UpstreamConnect, diagnostic.UpstreamTLS:
+		key, fallback = "ai.provider_discovery.unreachable", "provider endpoint is unreachable"
+	case diagnostic.UpstreamTimeout:
+		key, fallback = "ai.provider_discovery.timeout", "provider did not respond in time"
+	case diagnostic.RateLimited:
+		key, fallback = "ai.provider_discovery.rate_limited", "provider rate limit reached"
+	case diagnostic.UpstreamInvalidResponse:
+		key, fallback = "ai.provider_discovery.invalid_response", "provider model list is not readable"
+	case diagnostic.UpstreamHTTPStatus:
+		status, _ := meta.Attributes["upstream_status"].(int)
+		switch {
+		case status == 401 || status == 403:
+			key, fallback = "ai.provider_discovery.credential_rejected", "provider rejected the credential"
+		case status == 404:
+			key, fallback = "ai.provider_discovery.endpoint_not_found", "provider model list endpoint not found"
+		case status >= 500:
+			key, fallback = "ai.provider_discovery.upstream_error", "provider returned a server error"
+		default:
+			key, fallback = "ai.provider_discovery.rejected", "provider rejected the discovery request"
+		}
+	}
+	appErr := errs.NewKey(errs.CodeValidation, key, fallback)
+	appErr.Cause = err
+	return appErr
 }
 
 func (s *Service) validateDeployment(ctx context.Context, r DeploymentCreateRequest) error {

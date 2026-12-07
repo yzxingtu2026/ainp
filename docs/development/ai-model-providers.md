@@ -25,7 +25,7 @@ Provider 按 AuthContext 的 `tenant_id` 隔离。管理员提交的供应商凭
 
 每次加密使用随机 nonce，并以 `tenant_id + provider_id` 作为 AAD，密文不能跨 Provider 搬用。API 只返回 `credential_configured`；不返回明文或密文。编辑 Provider 时凭证留空表示保留，填写表示重新加密。解密后的凭证只能存在于单次服务端发现/解析请求内存中，禁止进入 API、日志、审计或普通租户设置。
 
-自定义 Endpoint 填写服务根地址且结尾不带 `/v1`，例如 `https://api.example.com`；发现 Adapter 统一追加 `/v1/models`。Endpoint 仅接受无 userinfo 的 HTTPS 公网地址；localhost、环回、私网、链路本地和不安全重定向均拒绝。发现请求固定超时、分页上限、响应体上限，错误只返回脱敏摘要。
+自定义 Endpoint 按业界通用方式填写带版本段的完整地址，例如 `https://api.openai.com/v1`、`https://ark.cn-beijing.volces.com/api/v3`。`framework/aimodel.NormalizeEndpoint` 保留已有版本段（`/v1`、`/api/v3` 等），历史仅填服务根域名（如 `https://api.example.com`）时自动补 `/v1`；Chat、图像、Embedding 与发现 Adapter 共用这一归一化，发现路径为 `{endpoint}/models`。Anthropic SDK 自行追加 `v1/messages`，`AnthropicEndpoint` 因此去掉末尾版本段，填 `https://api.anthropic.com` 或 `https://api.anthropic.com/v1` 均可。Endpoint 仅接受无 userinfo 的 HTTPS 公网地址；localhost、环回、私网、链路本地和不安全重定向均拒绝。发现请求固定超时、分页上限、响应体上限，错误只返回脱敏摘要。
 
 `openrouter_image` 是独立图像协议：Endpoint 留空时使用 `https://openrouter.ai/api/v1`；自定义地址填写完整 API 版本根路径。其发现走 `/images/models`，把结构化 `supported_parameters` 保存为建议 `limits.image_parameters`。其他 Provider 的图像模型也可按 ID 从此全球目录取得建议，再按既有 LiteLLM 快照链降级。OpenRouter `endpoints` 字段只说明其自身路由，不用于推断上游供应商协议。管理员导入后已有的人工字段不随发现刷新而覆盖；启用 OpenRouter 图像 Deployment 必须有可用的图像参数元数据。
 

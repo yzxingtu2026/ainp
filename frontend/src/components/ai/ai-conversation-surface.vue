@@ -6,8 +6,6 @@ import { $t } from '@/locales';
 import { useAssistantPersonalization } from '@/composables/use-assistant-personalization';
 import WorkspaceComposer from '@/views/ai/workspace/modules/workspace-composer.vue';
 import { useAiConversationController } from '@/views/ai/workspace/use-workspace';
-import { cancelAIBackgroundTask, fetchAIBackgroundTasks } from '@/service/api/ai';
-import BackgroundTaskCard from './background-task-card.vue';
 
 defineOptions({ name: 'AiConversationSurface' });
 
@@ -19,25 +17,6 @@ const controller = useAiConversationController();
 let detachSurface: (() => void) | null = null;
 const online = useOnline();
 const personalization = useAssistantPersonalization();
-const backgroundTasks = ref<Api.AI.BackgroundTask[]>([]);
-let taskPollTimer: ReturnType<typeof setInterval> | null = null;
-
-async function refreshBackgroundTasks() {
-  const conversationId = controller.conversation.value?.id;
-  if (!conversationId) { backgroundTasks.value = []; return; }
-  const previous = new Map(backgroundTasks.value.map(task => [task.id, task.status]));
-  const { data } = await fetchAIBackgroundTasks(conversationId);
-  if (controller.conversation.value?.id !== conversationId || !data) return;
-  backgroundTasks.value = data;
-  if (data.some(task => previous.has(task.id) && previous.get(task.id) !== task.status && !['queued', 'running'].includes(task.status))) {
-    void controller.refreshMessages();
-  }
-}
-
-async function cancelBackgroundTask(id: string) {
-  const { error } = await cancelAIBackgroundTask(id);
-  if (!error) await refreshBackgroundTasks();
-}
 const runActive = computed(
   () =>
     controller.status.value === 'running' ||
@@ -160,7 +139,6 @@ function handleRetryRun(runId: string) {
 watch([controller.input, controller.conversation], ([input, conversation]) => {
   if (input || conversation) personalization.freeze();
 });
-watch(() => controller.conversation.value?.id, () => { void refreshBackgroundTasks(); });
 watch(
   [() => controller.messages.value.length, controller.displayStreamingText, () => controller.conversation.value?.id],
   () => {
@@ -174,11 +152,8 @@ onMounted(() => {
   const pendingPrompt = personalization.consumePrompt();
   if (pendingPrompt && !controller.conversation.value) controller.input.value = pendingPrompt;
   void nextTick(updateScrollState);
-  taskPollTimer = setInterval(() => { void refreshBackgroundTasks(); }, 4000);
 });
 onBeforeUnmount(() => {
-	if (taskPollTimer) clearInterval(taskPollTimer);
-	taskPollTimer = null;
   detachSurface?.();
   detachSurface = null;
   if (controller.messageListEl.value === surfaceElement) controller.messageListEl.value = null;
@@ -250,12 +225,6 @@ onBeforeUnmount(() => {
           @confirmation-resolved="controller.onConfirmationResolved"
           @open-run="handleOpenRun"
           @retry-run="handleRetryRun"
-        />
-        <BackgroundTaskCard
-          v-for="task in backgroundTasks"
-          :key="task.id"
-          :task="task"
-          @cancel="cancelBackgroundTask"
         />
       </section>
 

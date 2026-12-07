@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
@@ -194,13 +195,28 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 		return false, err
 	}
 	if step.Status != "waiting" {
+		if task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
+			return false, s.appendTaskOutputImage(ctx, run, &task)
+		}
 		return false, nil
 	}
 	if task.Status == TaskQueued || task.Status == TaskRunning {
 		return false, s.finalizeBackgroundTaskWait(ctx, run)
 	}
-	if s.currentConversationRevision(ctx, run) != run.ConversationRevision {
-		return false, s.fail(ctx, run, "conversation_revision_changed")
+	currentRevision := s.currentConversationRevision(ctx, run)
+	if currentRevision != run.ConversationRevision {
+		// A prior attempt may have committed the tool result and image before
+		// marking the step complete. Only those exact idempotent writes are safe.
+		var ownMessages int64
+		if task.TaskType == "ai.image_generation" && task.Status == TaskCompleted {
+			keys := []string{"run:" + run.ID + ":tool-result:" + task.ToolCallID, "generated-image:" + task.ID}
+			if err := s.db.WithContext(ctx).Model(&ConversationMessage{}).Where("conversation_id=? AND idempotency_key IN ?", run.ConversationID, keys).Count(&ownMessages).Error; err != nil {
+				return false, err
+			}
+		}
+		if ownMessages == 0 || currentRevision != run.ConversationRevision+uint64(ownMessages) {
+			return false, s.fail(ctx, run, "conversation_revision_changed")
+		}
 	}
 	var invocation tooling.ToolInvocation
 	if err := s.db.WithContext(ctx).Where("id=? AND status IN ?", *task.InvocationID, []string{tooling.ToolInvocationCompleted, tooling.ToolInvocationFailed}).First(&invocation).Error; err != nil {
@@ -212,7 +228,67 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 	}
 	call := aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall, ToolCallID: task.ToolCallID, ToolName: tooling.ModelToolName(invocation.ToolID)}
 	_, err = s.appendToolResult(ctx, run, &step, call, &result, nil)
+	if err == nil && task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
+		err = s.appendTaskOutputImage(ctx, run, &task)
+	}
 	return err == nil, err
+}
+
+func (s *AgentRuntimeService) appendTaskOutputImage(ctx context.Context, run *AgentRun, task *BackgroundTask) error {
+	part, err := s.taskOutputImage(ctx, task)
+	if err != nil {
+		return err
+	}
+	_, err = s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "generated-image:"+task.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: "生成的图片已作为附件保存。"}, part})
+	return err
+}
+
+// detachedTaskUserText keeps the conversation notice human-readable Chinese;
+// the controlled English safe_summary stays on the task row for audit.
+func detachedTaskUserText(task *BackgroundTask) string {
+	label := "后台任务"
+	if task.TaskType == "ai.image_generation" {
+		label = "图片生成"
+	}
+	switch task.Status {
+	case TaskCompleted:
+		if task.TaskType == "ai.image_generation" {
+			return "图片生成完成，图片已作为附件保存。"
+		}
+		if task.SafeSummary != "" {
+			return label + "完成：" + task.SafeSummary
+		}
+		return label + "完成"
+	case TaskCancelled:
+		return label + "已取消"
+	case TaskTimedOut:
+		return label + "超时未完成，请稍后重试"
+	}
+	switch task.ErrorCategory {
+	case "model_not_found", "model_unavailable":
+		return label + "失败：模型不可用或未找到，请检查默认图像模型设置"
+	case "provider_unavailable":
+		return label + "失败：图像服务暂时不可用，自动重试未成功，请稍后再试"
+	case "attachment_unavailable":
+		return label + "失败：参考图片不可用或已更新"
+	case "invalid_request":
+		return label + "失败：生成请求参数无效"
+	case "capability_not_supported", "model_protocol_unsupported":
+		var payload struct {
+			References []json.RawMessage `json:"references"`
+		}
+		_ = json.Unmarshal(task.PayloadJSON, &payload)
+		if len(payload.References) > 0 {
+			return label + "失败：当前默认图像模型不支持参考图（图生图），请去掉参考图重试或更换支持图生图的图像模型"
+		}
+		return label + "失败：当前图像模型不支持该请求"
+	case "generation_failed":
+		return label + "失败：图片生成失败，请稍后重试"
+	}
+	if task.SafeSummary != "" {
+		return label + "失败：" + task.SafeSummary
+	}
+	return label + "失败，请稍后重试"
 }
 
 func taskToolResult(task *BackgroundTask, status, ref, summary, category string) *aitool.Result {
@@ -220,10 +296,26 @@ func taskToolResult(task *BackgroundTask, status, ref, summary, category string)
 		result := &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusCompleted, Summary: summary, Data: map[string]any{"task_id": task.ID, "status": status, "result_ref": ref}}
 		if ref != "" {
 			result.ResourceRefs = []string{ref}
+			if task.TaskType == "ai.image_generation" && strings.HasPrefix(ref, "attachment:") {
+				result.Data = map[string]any{"task_id": task.ID, "status": status, "result_ref": ref, "attachment_id": strings.TrimPrefix(ref, "attachment:")}
+			}
 		}
 		return result
 	}
 	return &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusFailed, Summary: summary, ErrorCategory: category, Data: map[string]any{"task_id": task.ID, "status": status}}
+}
+
+func (s *AgentRuntimeService) taskOutputImage(ctx context.Context, task *BackgroundTask) (aimodelruntime.ContentPart, error) {
+	id := strings.TrimPrefix(task.ResultRef, "attachment:")
+	if id == "" || id == task.ResultRef || s.captureAssets == nil {
+		return aimodelruntime.ContentPart{}, errs.New(errs.CodeNotFound, "generated image unavailable")
+	}
+	asset, err := s.captureAssets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: id, Purpose: "model_input"})
+	if err != nil {
+		return aimodelruntime.ContentPart{}, err
+	}
+	clear(asset.Data)
+	return aimodelruntime.ContentPart{Type: aimodelruntime.PartOutputImage, ImageAttachmentID: id, AttachmentRevision: asset.Revision}, nil
 }
 
 func (s *AgentRuntimeService) settleBackgroundTask(ctx context.Context, task *BackgroundTask, status, ref, summary, category string) error {
@@ -298,15 +390,16 @@ func (s *AgentRuntimeService) DeliverDetachedTask(ctx context.Context, taskID st
 	if task.Status == TaskQueued || task.Status == TaskRunning {
 		return fmt.Errorf("task is not terminal")
 	}
-	text := task.SafeSummary
-	if text == "" {
-		text = "后台任务已结束"
+	text := detachedTaskUserText(&task)
+	parts := []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}}
+	if task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
+		part, err := s.taskOutputImage(ctx, &task)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, part)
 	}
-	text = fmt.Sprintf("后台任务 %s：%s", task.ID, text)
-	if task.ResultRef != "" {
-		text += "\n结果：" + task.ResultRef
-	}
-	_, err := s.conversations.AppendRuntimeMessage(ctx, *task.ConversationID, *task.RunID, "assistant", "background-task:"+task.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}})
+	_, err := s.conversations.AppendRuntimeMessage(ctx, *task.ConversationID, *task.RunID, "assistant", "background-task:"+task.ID, parts)
 	if err != nil {
 		return err
 	}

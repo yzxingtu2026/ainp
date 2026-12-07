@@ -43,6 +43,12 @@ func RegisterExampleSettings(a *app.App) error {
 	if err := registerToolSearchSetting(a); err != nil {
 		return err
 	}
+	if err := registerDefaultImageModelSetting(a); err != nil {
+		return err
+	}
+	if err := registerImageRequestTimeoutSetting(a); err != nil {
+		return err
+	}
 	if err := registerToolResultSetting(a); err != nil {
 		return err
 	}
@@ -98,6 +104,15 @@ func registerBrandSetting(a *app.App) error {
 
 func registerToolSearchSetting(a *app.App) error {
 	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeySearch, CategoryKey: "ai", Title: "工具语义检索", TitleKey: "setting.definition.ai.tool_search.title", Description: "配置工具目录和查询使用的 Embedding Model Alias；留空时降级为词法检索", DescriptionKey: "setting.definition.ai.tool_search.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 20, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldModelAlias, Type: setting.FieldRemoteSelect, Label: "Embedding 模型 Alias", LabelKey: "setting.field.ai.tool_search.embedding_model_alias.label", Default: "", RemoteSource: aliasRemoteSource("embedding")}}})
+}
+
+func registerDefaultImageModelSetting(a *app.App) error {
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.default_image_model", CategoryKey: "ai", Title: "默认图像模型", Description: "助手生成图片时使用的图像模型别名", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 22, SchemaVersion: 1, Fields: []setting.Field{{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "图像模型 Alias", Default: "", RemoteSource: aliasRemoteSource("image")}}})
+}
+
+func registerImageRequestTimeoutSetting(a *app.App) error {
+	minSeconds, maxSeconds, step := float64(30), float64(290), float64(10)
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.image_request_timeout_seconds", CategoryKey: "ai", Title: "图像请求超时", Description: "单次图像生成请求的供应商调用超时（秒）；图生图渲染较慢可适当调大，须小于 300 秒任务上限", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 23, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "图像请求超时（秒）", Default: float64(240), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
 }
 
 func registerToolResultSetting(a *app.App) error {

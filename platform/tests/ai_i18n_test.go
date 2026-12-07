@@ -28,6 +28,10 @@ func TestAIRegistrationTranslationKeysExist(t *testing.T) {
 		"action.ai.conversation_create_for_slot.name", "action.ai.conversation_create_for_slot.description",
 		"ai.model.streaming_not_supported", "ai.model.vision_not_supported", "ai.model.capability_not_supported",
 		"model.context_budget_invalid",
+		"ai.provider_discovery.credential_rejected", "ai.provider_discovery.endpoint_not_found",
+		"ai.provider_discovery.unreachable", "ai.provider_discovery.timeout", "ai.provider_discovery.rate_limited",
+		"ai.provider_discovery.invalid_response", "ai.provider_discovery.upstream_error",
+		"ai.provider_discovery.rejected", "ai.provider_discovery.failed",
 	}
 	actions := []string{
 		"provider_type_list", "provider_list", "provider_get", "provider_create", "provider_update",

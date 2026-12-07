@@ -110,6 +110,7 @@ interface RenderedSystemItem {
 type RunSegment =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'reasoning'; key: string; text: string }
+  | { kind: 'image'; key: string; image: AttachmentRef }
   | { kind: 'operations'; key: string; operations: ToolOperation[] };
 interface RenderedRunItem {
   kind: 'run';
@@ -177,7 +178,7 @@ watch(
   () =>
     props.messages.flatMap(message =>
       (message.content || []).flatMap(part => {
-        if (part.type === 'input_image') {
+        if (part.type === 'input_image' || part.type === 'output_image') {
           return [`${part.image_attachment_id || ''}\u0000${part.attachment_revision || ''}`];
         }
         if (part.type === 'input_file') {
@@ -350,6 +351,20 @@ const renderedItems = computed<RenderedItem[]>(() => {
       group.segments.push({ kind: 'reasoning', key: `${message.id}-reasoning`, text: reasoning });
     }
     if (text) group.segments.push({ kind: 'text', key: `${message.id}-text`, text });
+    for (const [index, part] of (message.content || []).entries()) {
+      if (part.type !== 'output_image') continue;
+      const attachmentId = part.image_attachment_id || '';
+      const revision = part.attachment_revision || '';
+      group.segments.push({
+        kind: 'image',
+        key: `${message.id}-image-${index}`,
+        image: {
+          key: attachmentId && revision ? attachmentKey(attachmentId, revision) : `missing-img-${message.id}-${index}`,
+          attachmentId,
+          revision
+        }
+      });
+    }
     const operations: ToolOperation[] = [];
     for (const part of message.content || []) {
       if (part.type !== 'tool_call') continue;
@@ -400,9 +415,11 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     const texts: string[] = [];
     const operations: ToolOperation[] = [];
+    const images: RunSegment[] = [];
     for (const segment of group.segments) {
       if (segment.kind === 'text') texts.push(segment.text);
       else if (segment.kind === 'operations') operations.push(...segment.operations);
+      else if (segment.kind === 'image') images.push(segment);
     }
     if (group.reasoning) {
       finalizeRunGroupMeta(group);
@@ -410,6 +427,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     const merged: RunSegment[] = [];
     if (texts.length > 0) merged.push({ kind: 'text', key: `${group.runId}-text`, text: texts.join('\n\n') });
+    merged.push(...images);
     if (operations.length > 0) merged.push({ kind: 'operations', key: `${group.runId}-ops`, operations });
     group.segments = merged;
     finalizeRunGroupMeta(group);
@@ -654,7 +672,7 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
         </div>
       </article>
 
-      <article v-else-if="item.segments.length > 0" class="message message--assistant">
+      <article v-else-if="item.segments.length > 0" class="message message--assistant" :data-run-id="item.runId">
         <span class="message__assistant-avatar" :class="{ 'message__assistant-avatar--live': item.live }">
           <AiMascot :state="item.live ? 'working' : 'idle'" :size="34" :breathe="false" />
         </span>
@@ -679,6 +697,44 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                 :content="segment.text"
                 :streaming="item.live && Boolean(streamingText) && segment.key === item.lastTextKey"
               />
+              <div v-else-if="segment.kind === 'image'" class="user-attachments user-attachments--images">
+                <button
+                  v-if="canOpenPreview(attachmentMeta[segment.image.key])"
+                  type="button"
+                  class="user-image-card"
+                  :aria-label="`${$t('page.aiWorkspace.previewAttachment')}：${imageItemFor(attachmentMeta[segment.image.key])?.original_name || $t('chat.imageAttachment')}`"
+                  @click="openAttachmentPreview(attachmentMeta[segment.image.key])"
+                >
+                  <img
+                    v-if="
+                      imageItemFor(attachmentMeta[segment.image.key]) &&
+                      thumbs.urls[imageItemFor(attachmentMeta[segment.image.key])!.id]
+                    "
+                    :src="thumbs.urls[imageItemFor(attachmentMeta[segment.image.key])!.id]"
+                    :alt="imageItemFor(attachmentMeta[segment.image.key])?.original_name || $t('chat.imageAttachment')"
+                    class="user-image-card__img"
+                  />
+                  <span v-else class="user-image-card__placeholder">
+                    <NSpin
+                      v-if="imageItemFor(attachmentMeta[segment.image.key])?.thumb_status === 'pending'"
+                      :size="16"
+                    />
+                    <SvgIcon v-else icon="mdi:image-outline" class="text-20px" />
+                  </span>
+                </button>
+                <div
+                  v-else-if="
+                    !attachmentMeta[segment.image.key] || attachmentMeta[segment.image.key]?.state === 'loading'
+                  "
+                  class="user-image-card user-image-card--loading"
+                >
+                  <NSpin :size="16" />
+                </div>
+                <div v-else class="user-image-card user-image-card--unavailable">
+                  <SvgIcon icon="mdi:image-off-outline" class="text-18px" />
+                  <span class="user-image-card__unavailable-text">{{ $t('page.aiWorkspace.imageUnavailable') }}</span>
+                </div>
+              </div>
               <ToolActivityGroup v-else :operations="segment.operations" :active="item.live" />
             </template>
           </div>

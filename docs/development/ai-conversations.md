@@ -30,6 +30,8 @@ Conversation 是租户内、供应商无关的会话事实边界。它固定一�
 
 ## Content Part 与敏感信息
 
+助手生成图片以 assistant `output_image` Content Part 持久化，字段为 `image_attachment_id` 与精确 `attachment_revision`。投影复用 `input_image` 的附件授权、revision 校验、四张原生图工作集和附件引用清单；工作集外只给模型引用说明。前端消息列表复用通用附件缩略图轮询与预览，附件不可用时只显示安全占位，不显示附件 ID。
+
 Message content 复用 `aimodelruntime.ContentPart`。数据库保存最终 canonical Content Parts；流式 delta 属于内部可重放传输事实，不能替代完成快照，也不能创建多个 assistant Message。模型思考保存为 assistant 消息中的 `reasoning_text` part，按原轮次与回答、工具调用一起经过会话写入和读取治理；向模型重建历史时跳过该 part，避免把私有思考作为下一轮提示词。
 
 Anthropic 部署可在 `config.thinking_budget_tokens` 设置不少于 1024 的整数启用 Claude thinking；未设置时沿用供应商默认行为。模型仍须支持该能力并提供足够的输出预算。

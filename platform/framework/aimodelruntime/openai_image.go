@@ -49,7 +49,7 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	if in.Request.OutputFormat == "svg" {
 		return nil, &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "request", Message: "SVG output requires a model supporting the OpenRouter Image API"}
 	}
-	base := strings.TrimRight(strings.TrimSpace(in.Model.BaseURL), "/")
+	base := aimodel.NormalizeEndpoint(in.Model.BaseURL)
 	if base == "" {
 		base = a.DefaultBaseURL
 	}
@@ -59,19 +59,29 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	if _, err := url.ParseRequestURI(base); err != nil {
 		return nil, &RuntimeError{Category: ErrorInvalidRequest, Stage: "resolve", Message: "provider endpoint is invalid"}
 	}
-	payload := map[string]any{"model": in.Model.RemoteModelID, "prompt": in.Request.Prompt, "n": in.Request.N, "response_format": "b64_json"}
-	if in.Request.Size != "" {
-		payload["size"] = in.Request.Size
+	intent, err := applyImageProfile(in.Request, detectImageProfile(in.Model))
+	if err != nil {
+		return nil, err
 	}
-	if in.Request.AspectRatio != "" {
-		payload["aspect_ratio"] = in.Request.AspectRatio
+	payload := map[string]any{"model": in.Model.RemoteModelID, "prompt": intent.Prompt, "response_format": "b64_json"}
+	if intent.N > 0 {
+		payload["n"] = intent.N
 	}
-	if in.Request.OutputFormat != "" {
-		payload["output_format"] = in.Request.OutputFormat
+	if intent.Size != "" {
+		payload["size"] = intent.Size
 	}
-	if len(in.Request.References) > 0 {
-		refs := make([]string, 0, len(in.Request.References))
-		for _, ref := range in.Request.References {
+	if intent.OutputFormat != "" {
+		payload["output_format"] = intent.OutputFormat
+	}
+	if intent.Background != "" {
+		payload["background"] = intent.Background
+	}
+	if intent.Watermark != nil {
+		payload["watermark"] = *intent.Watermark
+	}
+	if len(intent.References) > 0 {
+		refs := make([]string, 0, len(intent.References))
+		for _, ref := range intent.References {
 			data, mediaType, err := decodeImageReference(ref)
 			if err != nil {
 				return nil, err

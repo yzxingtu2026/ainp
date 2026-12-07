@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
@@ -35,8 +36,66 @@ const (
 )
 
 // TaskExecutor is registered at startup in both API and worker processes.
-// The result reference must identify a governed resource, never raw bytes.
-type TaskExecutor func(context.Context, json.RawMessage, job.Reporter) (resultRef, safeSummary string, err error)
+type TaskExecutor = job.TaskExecutor
+
+// ValidateConversationImageReference limits image generation inputs to media
+// already present in the current conversation's canonical messages.
+func (s *AgentRuntimeService) ValidateConversationImageReference(ctx context.Context, scopeID, attachmentID, revision string) bool {
+	ac := action.NormalizeActor(auth.MustFromContext(ctx))
+	if scopeID == "" || attachmentID == "" || revision == "" || !ac.Authenticated {
+		return false
+	}
+	var scope tooling.ToolScope
+	if s.db.WithContext(ctx).Where("id=? AND principal_id=?", scopeID, ac.PrincipalID).First(&scope).Error != nil || scope.ConversationID == nil || scope.AgentRunID == nil {
+		return false
+	}
+	var messages []ConversationMessage
+	if s.db.WithContext(ctx).Where("conversation_id=?", *scope.ConversationID).Select("content").Find(&messages).Error != nil {
+		return false
+	}
+	for _, message := range messages {
+		var parts []aimodelruntime.ContentPart
+		if json.Unmarshal(message.Content, &parts) != nil {
+			return false
+		}
+		for _, part := range parts {
+			if (part.Type == aimodelruntime.PartInputImage || part.Type == aimodelruntime.PartOutputImage) && part.ImageAttachmentID == attachmentID && part.AttachmentRevision == revision {
+				return true
+			}
+			if id, rev, ok := extractPageCaptureImagePart(part); ok && id == attachmentID && rev == revision {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RegisterLocalTaskExecutor binds an executor to one API/worker app instance.
+func (s *AgentRuntimeService) RegisterLocalTaskExecutor(taskType string, executor TaskExecutor) error {
+	if strings.TrimSpace(taskType) == "" || len(taskType) > 128 || executor == nil {
+		return fmt.Errorf("invalid background task executor")
+	}
+	s.taskExecutorsMu.Lock()
+	defer s.taskExecutorsMu.Unlock()
+	if s.localTaskExecutors == nil {
+		s.localTaskExecutors = make(map[string]TaskExecutor)
+	}
+	if s.localTaskExecutors[taskType] != nil {
+		return fmt.Errorf("duplicate background task executor %s", taskType)
+	}
+	s.localTaskExecutors[taskType] = executor
+	return nil
+}
+
+func (s *AgentRuntimeService) taskExecutor(taskType string) TaskExecutor {
+	s.taskExecutorsMu.RLock()
+	executor := s.localTaskExecutors[taskType]
+	s.taskExecutorsMu.RUnlock()
+	if executor != nil {
+		return executor
+	}
+	return lookupTaskExecutor(taskType)
+}
 
 type BackgroundTaskStart struct {
 	TaskType                                        string
@@ -101,7 +160,7 @@ func (s *AgentRuntimeService) StartBackgroundTask(ctx context.Context, input Bac
 		return nil, err
 	}
 	ac = action.NormalizeActor(ac)
-	if lookupTaskExecutor(input.TaskType) == nil {
+	if s.taskExecutor(input.TaskType) == nil {
 		return nil, errs.Validation("unknown background task type")
 	}
 	if input.DeliveryMode != TaskDeliveryWait && input.DeliveryMode != TaskDeliveryDetached {
@@ -281,7 +340,7 @@ func (s *AgentRuntimeService) executeBackgroundTask(ctx context.Context, taskID 
 		}
 		return job.ClassifiedPermanent("unsupported_kind", "execute", "Unsupported task kind", nil)
 	}
-	executor := lookupTaskExecutor(task.TaskType)
+	executor := s.taskExecutor(task.TaskType)
 	if executor == nil {
 		if err := s.settleBackgroundTask(ctx, &task, TaskFailed, "", "Task executor unavailable", "executor_unavailable"); err != nil {
 			return job.Retryable(err)
@@ -343,7 +402,7 @@ func (s *AgentRuntimeService) executeBackgroundTask(ctx context.Context, taskID 
 			}
 		}
 	}()
-	ref, summary, execErr := executor(workCtx, task.PayloadJSON, backgroundTaskReporter{service: s, taskID: task.ID, base: reporter})
+	ref, summary, execErr := executor(job.WithTaskID(workCtx, task.ID), task.PayloadJSON, backgroundTaskReporter{service: s, taskID: task.ID, base: reporter})
 	close(stop)
 	status, category, fallback, retry := taskFailure(execErr)
 	if retry && task.Attempt < 3 {

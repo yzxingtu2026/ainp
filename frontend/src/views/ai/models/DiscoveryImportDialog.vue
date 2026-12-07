@@ -20,6 +20,8 @@ const emit = defineEmits<{
 }>();
 const show = defineModel<boolean>('show', { required: true });
 const discoveryLoading = ref(false);
+const discoveryError = ref('');
+const discoveryRetry = ref(0);
 const importing = ref(false);
 let discoveryRequest = 0;
 const remoteModels = ref<Api.AI.RemoteModel[]>([]);
@@ -147,7 +149,7 @@ function invalidStructuredOutputConfig(features: string[], strategies: string[])
   return features.includes('structured_output') !== strategies.length > 0;
 }
 watch(
-  [show, () => props.providerId],
+  [show, () => props.providerId, discoveryRetry],
   async ([visible, providerId]) => {
     const requestId = ++discoveryRequest;
     if (!visible || !providerId) return;
@@ -156,11 +158,12 @@ watch(
     selectedRemote.value = [];
     advancedOverride.value = false;
     remoteKeyword.value = '';
+    discoveryError.value = '';
     if (props.initialModelId) remoteKeyword.value = props.initialModelId;
     discoveryLoading.value = true;
     try {
       const models = await loadDiscoveredModels(providerId);
-      if (requestId === discoveryRequest && models) {
+      if (requestId === discoveryRequest) {
         remoteModels.value = models;
         if (props.configureModelIds?.length) {
           const queued = props.configureModelIds
@@ -171,7 +174,7 @@ watch(
       }
     } catch (cause) {
       if (requestId === discoveryRequest) {
-        window.$message?.warning(cause instanceof Error ? cause.message : '模型发现未完成');
+        discoveryError.value = cause instanceof Error ? cause.message : '模型发现未完成';
       }
     } finally {
       if (requestId === discoveryRequest) discoveryLoading.value = false;
@@ -265,6 +268,15 @@ async function importSelected() {
 
 <template>
   <NModal v-model:show="show" preset="card" title="发现并导入模型" class="w-900px max-w-90vw">
+    <NAlert v-if="discoveryError" type="error" :bordered="false" class="mb-12px" title="模型发现失败">
+      <div class="flex-col gap-8px">
+        <span class="text-12px">{{ discoveryError }}</span>
+        <NButton size="tiny" class="self-start" :loading="discoveryLoading" @click="discoveryRetry += 1">重试</NButton>
+      </div>
+    </NAlert>
+    <div v-else-if="!discoveryLoading && remoteModels.length === 0" class="mb-12px text-12px text-gray-500">
+      供应商返回了空模型列表。请确认该 Endpoint 提供 /models 接口，或改用手动添加模型。
+    </div>
     <NInput v-model:value="remoteKeyword" class="mb-12px" :disabled="discoveryLoading" placeholder="搜索模型 ID" />
     <NCheckboxGroup v-model:value="capabilityFilters" class="mb-12px">
       <NSpace>

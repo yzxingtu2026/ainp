@@ -9,9 +9,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/status"
 	"github.com/yzxingtu2026/ainp/platform/framework/storage"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments/jobs"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments/model"
 	"gorm.io/gorm"
 )
@@ -43,6 +46,9 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 	}
 	now := time.Now().UTC()
 	thumb := status.AttachmentThumbSkipped
+	if s.outbox != nil && attachment.IsThumbMediaMIME(contentType) {
+		thumb = status.AttachmentThumbPending
+	}
 	row := model.Attachment{
 		ID: id, Provider: info.Provider, ObjectKey: key,
 		OriginalName: name, ContentType: contentType, Size: info.Size,
@@ -51,7 +57,21 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 		ClientSurface: actor.ClientSurface, Audience: actor.Audience,
 		ThumbStatus: &thumb, ThumbUpdatedAt: &now,
 	}
-	err = repos.attachments.Create(&row)
+	if thumb == status.AttachmentThumbPending {
+		err = outbox.WithinTx(ctx, s.db, s.outbox, func(tx *gorm.DB, writer outbox.Writer) error {
+			txRepos, repoErr := newAttachmentRepositories(ctx, tx)
+			if repoErr != nil {
+				return repoErr
+			}
+			if createErr := txRepos.attachments.Create(&row); createErr != nil {
+				return createErr
+			}
+			_, appendErr := writer.Append(ctx, tx, outbox.AppendInput{EventType: jobs.EventAttachmentReadyV1, AggregateType: "attachment", AggregateID: row.ID, Payload: jobs.GenerateThumbPayload{AttachmentID: row.ID, ContentType: contentType}})
+			return appendErr
+		})
+	} else {
+		err = repos.attachments.Create(&row)
+	}
 	if err != nil {
 		_ = s.store.Delete(ctx, key)
 		return AttachmentView{}, err

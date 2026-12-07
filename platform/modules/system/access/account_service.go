@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
@@ -20,6 +21,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/status"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/access/model"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
@@ -30,10 +32,17 @@ type AccountService struct {
 	db           *gorm.DB
 	auth         *AuthService
 	outboxWriter outbox.Writer
+	links        attachment.ResourceLinker
 }
 
 func NewAccountService(db *gorm.DB, authService *AuthService) *AccountService {
 	return &AccountService{db: db, auth: authService}
+}
+
+// SetAttachmentLinker injects the transactional binder used to attach an avatar
+// in the same transaction as the profile write.
+func (s *AccountService) SetAttachmentLinker(linker attachment.ResourceLinker) {
+	s.links = linker
 }
 
 // SetOutboxWriter injects the outbox writer for reliable notification dispatch.
@@ -145,36 +154,51 @@ func (s *AccountService) UpdateSelfProfile(ctx context.Context, input json.RawMe
 		return nil, errs.ValidationKey("common.validation_failed", "display_name is required")
 	}
 	setAccountAudit(ctx, accountID, "self profile updated")
-	tdb, err := tenant.TenantDB(ctx, s.db)
-	if err != nil {
-		return nil, err
+	avatarID := ""
+	if req.AvatarAttachmentID != nil {
+		avatarID = *req.AvatarAttachmentID
 	}
-	if req.AvatarAttachmentID != nil && *req.AvatarAttachmentID != "" {
-		rows, queryErr := tenant.TenantRaw[struct{ ID string }](tdb, `SELECT a.id
-FROM attachments a
-JOIN attachment_links l ON l.tenant_id = a.tenant_id AND l.attachment_id = a.id
-WHERE a.tenant_id = ? AND a.id = ? AND a.uploader_id = ? AND a.status = 'ready'
-  AND a.content_type LIKE 'image/%'
-  AND l.resource_type = 'system.account_profile' AND l.resource_id = ? AND l.field = 'avatar'
-LIMIT 1`, *req.AvatarAttachmentID, accountID, accountID)
-		if queryErr != nil || len(rows) != 1 {
-			return nil, errs.ValidationKey("common.validation_failed", "avatar attachment must be a bound ready image uploaded by the current user")
+	if avatarID != "" && s.links == nil {
+		return nil, errs.ValidationKey("system.profile_avatar_unavailable", "avatar binding service is unavailable")
+	}
+	if avatarID != "" {
+		setAccountAudit(ctx, accountID, "self profile updated; avatar bound")
+	}
+	// The avatar link and the account row commit together, so a single tool call
+	// suffices and a failed write never leaves a half-bound avatar.
+	updateErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tdb, terr := tenant.TenantDB(ctx, tx)
+		if terr != nil {
+			return terr
 		}
-	}
-	var updateErr error
-	if req.AvatarAttachmentID == nil {
-		updateErr = tenant.TenantExec(tdb, `WITH scoped_account AS (
+		if avatarID != "" {
+			rows, queryErr := tenant.TenantRaw[struct{ ContentType string }](tdb, `SELECT content_type FROM attachments WHERE tenant_id = ? AND id = ?`, avatarID)
+			if queryErr != nil || len(rows) != 1 || !strings.HasPrefix(rows[0].ContentType, "image/") {
+				return errs.ValidationKey("system.profile_avatar_not_image", "avatar attachment must be an image uploaded by the current user")
+			}
+			linked, linkErr := tenant.TenantRaw[struct{ ID string }](tdb, `SELECT id FROM attachment_links WHERE tenant_id = ? AND attachment_id = ? AND resource_type = ? AND resource_id = ? AND field = ?`, avatarID, attachments.AccountProfileAttachmentResourceType, accountID, attachments.AccountProfileAvatarField)
+			if linkErr != nil {
+				return linkErr
+			}
+			if len(linked) == 0 {
+				if _, bindErr := s.links.BindResource(ctx, tx, attachment.ResourceLinkRequest{AttachmentID: avatarID, ResourceType: attachments.AccountProfileAttachmentResourceType, ResourceID: accountID, Field: attachments.AccountProfileAvatarField}); bindErr != nil {
+					return bindErr
+				}
+			}
+		}
+		if req.AvatarAttachmentID == nil {
+			return tenant.TenantExec(tdb, `WITH scoped_account AS (
   SELECT id FROM tenant_accounts WHERE tenant_id = ? AND id = ?
 )
 UPDATE tenant_accounts SET display_name = ?, updated_at = ?
 WHERE id IN (SELECT id FROM scoped_account)`, accountID, req.DisplayName, time.Now().UTC())
-	} else {
-		updateErr = tenant.TenantExec(tdb, `WITH scoped_account AS (
+		}
+		return tenant.TenantExec(tdb, `WITH scoped_account AS (
   SELECT id FROM tenant_accounts WHERE tenant_id = ? AND id = ?
 )
 UPDATE tenant_accounts SET display_name = ?, avatar_attachment_id = NULLIF(?, ''), updated_at = ?
-WHERE id IN (SELECT id FROM scoped_account)`, accountID, req.DisplayName, *req.AvatarAttachmentID, time.Now().UTC())
-	}
+WHERE id IN (SELECT id FROM scoped_account)`, accountID, req.DisplayName, avatarID, time.Now().UTC())
+	})
 	if updateErr != nil {
 		return nil, normalizeAccountError(updateErr, "update self profile failed")
 	}

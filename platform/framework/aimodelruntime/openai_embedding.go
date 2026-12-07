@@ -6,6 +6,8 @@ import (
 	"math"
 	"net/http"
 	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 )
 
 // OpenAIEmbeddingAdapter implements /v1/embeddings for OpenAI and OpenAI-compatible providers.
@@ -39,9 +41,9 @@ func (a *OpenAIEmbeddingAdapter) Embed(ctx context.Context, in EmbeddingAdapterR
 	if strings.TrimSpace(in.Model.Credential) == "" {
 		return nil, &RuntimeError{Category: ErrorAuthenticationFailed, Message: "provider credential is required"}
 	}
-	base := strings.TrimSpace(in.Model.BaseURL)
+	base := aimodel.NormalizeEndpoint(in.Model.BaseURL)
 	if base == "" {
-		base = a.DefaultBaseURL
+		base = aimodel.NormalizeEndpoint(a.DefaultBaseURL)
 	}
 	if base == "" {
 		return nil, &RuntimeError{Category: ErrorInvalidRequest, Message: "provider endpoint is required"}
@@ -52,7 +54,7 @@ func (a *OpenAIEmbeddingAdapter) Embed(ctx context.Context, in EmbeddingAdapterR
 	}
 	// Custom OpenAI-compatible endpoints commonly cap input arrays at 10 items.
 	// Keep official OpenAI throughput while using the conservative interoperable limit for proxies.
-	if a.DefaultBaseURL == "" || !strings.EqualFold(strings.TrimRight(base, "/"), strings.TrimRight(a.DefaultBaseURL, "/")) {
+	if a.DefaultBaseURL == "" || !strings.EqualFold(base, aimodel.NormalizeEndpoint(a.DefaultBaseURL)) {
 		if batchSize > OpenAICompatibleBatchItems {
 			batchSize = OpenAICompatibleBatchItems
 		}
@@ -113,7 +115,7 @@ func (a *OpenAIEmbeddingAdapter) embedBatch(ctx context.Context, in EmbeddingAda
 	if in.Request.Dimensions != nil {
 		payload["dimensions"] = *in.Request.Dimensions
 	}
-	resp, err := postJSON(ctx, a.Client, endpoint(base, "/v1/embeddings"), map[string]string{"Authorization": "Bearer " + in.Model.Credential}, payload)
+	resp, err := postJSON(ctx, a.Client, endpoint(base, "/embeddings"), map[string]string{"Authorization": "Bearer " + in.Model.Credential}, payload)
 	if err != nil {
 		return nil, err
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 )
 
 // ResponsesPoCModel bridges the Responses API, which eino-ext's OpenAI
@@ -128,12 +129,11 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 	if err != nil {
 		return nil, err
 	}
-	base := strings.TrimRight(m.BaseURL, "/")
+	base := aimodel.NormalizeEndpoint(m.BaseURL)
 	if base == "" {
-		base = "https://api.openai.com"
+		base = "https://api.openai.com/v1"
 	}
-	base = strings.TrimSuffix(base, "/v1")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/responses", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/responses", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

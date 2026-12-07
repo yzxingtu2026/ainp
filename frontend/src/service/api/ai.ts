@@ -11,11 +11,15 @@ export const updateAIProvider = (data: Record<string, unknown>) => post<Api.AI.P
 export const updateAIProviderStatus = (id: string, status: Api.AI.Status) =>
   post<Api.AI.Provider>('providers/status/update', { id, status });
 export const discoverAIModels = (providerId: string, cursor = '') =>
-  post<{ items: Api.AI.RemoteModel[]; next_cursor?: string }>('providers/discover-models', {
-    provider_id: providerId,
-    limit: 100,
-    cursor
-  });
+  post<{ items: Api.AI.RemoteModel[]; next_cursor?: string }>(
+    'providers/discover-models',
+    {
+      provider_id: providerId,
+      limit: 100,
+      cursor
+    },
+    { errorMode: 'inline' }
+  );
 export const fetchAIDeployments = (params: Record<string, unknown>) =>
   post<Api.AI.Page<Api.AI.Deployment>>('deployments/list', params);
 export const createAIDeployment = (data: Record<string, unknown>) =>

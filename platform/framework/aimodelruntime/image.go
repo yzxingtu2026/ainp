@@ -12,7 +12,7 @@ import (
 const (
 	MaxImageReferences    = 16
 	MaxImageBytes         = 20 << 20
-	DefaultImageTimeoutMS = 120000
+	DefaultImageTimeoutMS = 240000
 )
 
 // ImageReference accepts either raw image bytes or a data URL. The media type
@@ -31,6 +31,8 @@ type ImageGenerateRequest struct {
 	AspectRatio  string            `json:"aspect_ratio,omitempty"`
 	N            int               `json:"n,omitempty"`
 	OutputFormat string            `json:"output_format,omitempty"`
+	Background   string            `json:"background,omitempty"`
+	Watermark    *bool             `json:"watermark,omitempty"`
 	TimeoutMS    int64             `json:"timeout_ms,omitempty"`
 	Metadata     map[string]string `json:"metadata,omitempty"`
 }
@@ -115,6 +117,9 @@ func (r ImageGenerateRequest) Validate(context.Context) error {
 	}
 	if r.OutputFormat != "" && r.OutputFormat != "png" && r.OutputFormat != "jpeg" && r.OutputFormat != "webp" && r.OutputFormat != "svg" {
 		return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "unsupported output format"}
+	}
+	if r.Background != "" && r.Background != "auto" && r.Background != "transparent" && r.Background != "opaque" {
+		return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "unsupported background mode"}
 	}
 	if len(r.Size) > 32 || len(r.AspectRatio) > 32 {
 		return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "image size or aspect ratio is invalid"}

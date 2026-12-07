@@ -88,6 +88,7 @@ type App struct {
 	AIModelRuntime           aimodelruntime.GenerationRuntime
 	EmbeddingRuntime         aimodelruntime.EmbeddingRuntime
 	ImageRuntime             aimodelruntime.ImageRuntime
+	CreateGeneratedImage     func(context.Context, string, string, string, []byte) (string, string, error)
 	ToolRegistry             *aitool.Registry
 	Storage                  storage.ObjectStore
 	AttachmentPolicies       *attachment.PolicyRegistry

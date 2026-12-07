@@ -86,10 +86,10 @@ type attachmentDownloadPrepareRequest struct {
 }
 
 type attachmentBindRequest struct {
-	AttachmentID string `json:"attachment_id" validate:"required"`
-	ResourceType string `json:"resource_type" validate:"required"`
-	ResourceID   string `json:"resource_id" validate:"required"`
-	Field        string `json:"field,omitempty" validate:"omitempty"`
+	AttachmentID string `json:"attachment_id" validate:"required" description:"Ready attachment ID uploaded by the current user"`
+	ResourceType string `json:"resource_type" validate:"required" description:"Business resource type, e.g. system.account_profile for the profile avatar"`
+	ResourceID   string `json:"resource_id" validate:"required" description:"Business resource ID; for the profile avatar this is the current account ID"`
+	Field        string `json:"field,omitempty" validate:"omitempty" description:"Resource field; the profile avatar field is avatar"`
 }
 
 type attachmentListRequest struct {

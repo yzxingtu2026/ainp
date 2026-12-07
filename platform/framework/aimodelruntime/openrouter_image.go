@@ -96,7 +96,7 @@ func (a *OpenRouterImageAdapter) Generate(ctx context.Context, in ImageAdapterRe
 			return nil, err
 		}
 	}
-	base := strings.TrimRight(strings.TrimSpace(in.Model.BaseURL), "/")
+	base := aimodel.NormalizeEndpoint(in.Model.BaseURL)
 	if base == "" {
 		base = "https://openrouter.ai/api/v1"
 	}
