@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { collapseRetriedToolOperations, toolResultDeferred, toolResultFailed } from './tool-activity';
+import { collapseRetriedToolOperations, toolResultDeferred, toolResultFailed, toolResultRejected } from './tool-activity';
 
 test('deferred confirmation result is a distinct settled state', () => {
   const result = {
@@ -12,6 +12,14 @@ test('deferred confirmation result is a distinct settled state', () => {
   assert.equal(toolResultDeferred(result), true);
   assert.equal(toolResultFailed(result), true);
   assert.equal(toolResultDeferred({ status: 'failed', error_category: 'execution_failed' }), false);
+});
+
+test('confirmation outcomes are neutral rather than failed', () => {
+  for (const category of ['confirmation_rejected', 'confirmation_expired', 'confirmation_cancelled']) {
+    const result = { status: 'failed', error_category: category };
+    assert.equal(toolResultRejected(result), true);
+    assert.equal(toolResultFailed(result), false);
+  }
 });
 
 test('retry updates the deferred business operation without increasing count', () => {

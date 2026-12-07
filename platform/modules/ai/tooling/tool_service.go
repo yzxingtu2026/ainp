@@ -760,7 +760,7 @@ func (s *ToolService) Reject(ctx context.Context, r ToolConfirmationRequest) (an
 	if err := s.db.WithContext(ctx).Where("id=?", c.InvocationID).First(&inv).Error; err != nil {
 		return nil, err
 	}
-	rejectedResult := &aitool.Result{CallID: c.ToolCallID, Status: "failed", Summary: "tool call was not executed because confirmation was rejected", ErrorCategory: "confirmation_rejected"}
+	rejectedResult := &aitool.Result{CallID: c.ToolCallID, Status: "failed", Summary: ConfirmationResultSummary("confirmation_rejected"), ErrorCategory: "confirmation_rejected"}
 	if err := s.finishConfirmedInvocation(ctx, &inv, &c, rejectedResult, ToolInvocationFailed, "confirmation_rejected", ToolConfirmationRejected, now); err != nil {
 		return nil, err
 	}
@@ -772,6 +772,30 @@ func (s *ToolService) Reject(ctx context.Context, r ToolConfirmationRequest) (an
 		}
 	}
 	return map[string]any{"id": r.ID, "status": "rejected"}, nil
+}
+
+// ExpireConfirmation records an expired confirmation and its failed
+// invocation. It is idempotent so a timeout worker can safely race a resume.
+func (s *ToolService) ExpireConfirmation(ctx context.Context, confirmation *ToolConfirmation, decidedAt time.Time) error {
+	if confirmation == nil || confirmation.Status != ToolConfirmationPending {
+		return nil
+	}
+	var invocation ToolInvocation
+	if err := s.db.WithContext(ctx).Where("id=? AND principal_id=?", confirmation.InvocationID, confirmation.PrincipalID).First(&invocation).Error; err != nil {
+		return err
+	}
+	result := &aitool.Result{
+		CallID:        confirmation.ToolCallID,
+		Status:        aitool.ResultStatusFailed,
+		Summary:       ConfirmationResultSummary("confirmation_expired"),
+		ErrorCategory: "confirmation_expired",
+	}
+	if err := s.finishConfirmedInvocation(ctx, &invocation, confirmation, result, ToolInvocationFailed, result.ErrorCategory, ToolConfirmationExpired, decidedAt); err != nil {
+		return err
+	}
+	confirmation.Status = ToolConfirmationExpired
+	confirmation.DecidedAt = &decidedAt
+	return nil
 }
 
 func confirmationDecisionConflict(_ string) error {

@@ -86,6 +86,15 @@ func TestModelSearchErrorProjectionPreservesFailure(t *testing.T) {
 	}
 }
 
+func TestConfirmationResultSummariesPreserveOutcomeAndGuidance(t *testing.T) {
+	for _, category := range []string{"confirmation_rejected", "confirmation_expired", "confirmation_cancelled"} {
+		summary := tooling.ConfirmationResultSummary(category)
+		if !strings.Contains(summary, "未调用该工具") || !strings.Contains(summary, "替代方案") {
+			t.Fatalf("summary for %s lacks outcome guidance: %s", category, summary)
+		}
+	}
+}
+
 type resultBudgetStore struct{ values map[string]map[string]any }
 
 func (s resultBudgetStore) Get(_ context.Context, tenantID, _ string) (*setting.StoredValue, error) {

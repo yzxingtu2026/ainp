@@ -1210,6 +1210,7 @@ const local: App.I18n.Schema = {
     toolWaiting: '等待结果',
     toolArguments: '调用参数',
     toolResult: '执行结果',
+    toolRejected: '已拒绝',
     toolTechnicalDetails: '技术详情',
     toolIdentifier: '工具标识',
     toolCallIdentifier: '调用标识',

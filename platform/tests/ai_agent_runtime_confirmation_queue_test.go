@@ -98,6 +98,11 @@ func TestBuildDeferredConfirmationQueueStopsAfterExecutionFailure(t *testing.T) 
 		},
 		{
 			confirmationQueueMessage("assistant", confirmationQueueCall("call-a"), confirmationQueueCall("call-b")),
+			confirmationQueueMessage("tool", confirmationQueueResult("call-a", "failed", "confirmation_rejected")),
+			confirmationQueueMessage("tool", confirmationQueueResult("call-b", "failed", "deferred_for_confirmation")),
+		},
+		{
+			confirmationQueueMessage("assistant", confirmationQueueCall("call-a"), confirmationQueueCall("call-b")),
 			confirmationQueueMessage("tool", confirmationQueueResult("call-a", "completed", "")),
 			confirmationQueueMessage("tool", confirmationQueueResult("call-b", "failed", "deferred_for_confirmation")),
 			confirmationQueueMessage("assistant", aimodelruntime.ContentPart{Type: aimodelruntime.PartToolCall, ToolCallID: retry, RetryOfToolCallID: "call-b", ToolName: "action__demo_write", Arguments: json.RawMessage(`{"id":"call-b"}`)}),

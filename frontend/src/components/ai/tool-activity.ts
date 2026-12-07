@@ -81,10 +81,18 @@ export function toolResultSummary(result: unknown): string {
   return typeof summary === 'string' ? summary : '';
 }
 
-/** 结果是否标记失败（aitool.Result.status === 'failed'，其余结构默认成功） */
+/** 结果是否是需要用户关注的执行失败；确认拒绝类结果保持中性。 */
 export function toolResultFailed(result: unknown): boolean {
   if (!result || typeof result !== 'object') return false;
-  return (result as Record<string, unknown>).status === 'failed';
+  const value = result as Record<string, unknown>;
+  return value.status === 'failed' && !toolResultRejected(value);
+}
+
+export function toolResultRejected(result: unknown): boolean {
+  if (!result || typeof result !== 'object') return false;
+  return ['confirmation_rejected', 'confirmation_expired', 'confirmation_cancelled'].includes(
+    (result as Record<string, unknown>).error_category as string
+  );
 }
 
 export function toolResultRehydrated(result: unknown): boolean {

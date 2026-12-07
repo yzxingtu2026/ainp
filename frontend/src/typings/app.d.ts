@@ -1346,6 +1346,7 @@ declare namespace App {
         toolSuccess: string;
         toolSuccessAfterDeferral: string;
         toolFailed: string;
+        toolRejected: string;
         toolRehydrated: string;
         toolDeferred: string;
         toolWaiting: string;
