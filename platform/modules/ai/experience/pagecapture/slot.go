@@ -3,6 +3,7 @@ package pagecapture
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -10,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 )
 
 const (
@@ -100,29 +102,30 @@ func (s *Slot) Project(ctx context.Context, scope aitool.RuntimeScope, definitio
 	if surface != auth.TenantConsoleSurface || ac.ClientSurface != auth.TenantConsoleSurface {
 		return definition, false, nil
 	}
-	if !s.supportsVision(ctx, scope) {
+	if alias, err := s.visionModel(ctx, scope); err != nil {
+		logging.Warn(ctx, "page capture projection rejected: model vision unavailable", "model_alias", alias, "reason", err, "scope_id", scope.ID, "run_id", scope.AgentRunID)
 		return definition, false, nil
 	}
 	return definition, true, nil
 }
 
-func (s *Slot) supportsVision(ctx context.Context, scope aitool.RuntimeScope) bool {
-	if s.models == nil {
-		return false
-	}
+func (s *Slot) visionModel(ctx context.Context, scope aitool.RuntimeScope) (string, error) {
 	alias := aimodelruntime.ModelAliasFromContext(ctx)
+	if s.models == nil {
+		return alias, errors.New("model resolver is unavailable")
+	}
 	if alias == "" && scope.AgentRunID != "" && s.lookupAlias != nil {
 		resolvedAlias, err := s.lookupAlias(ctx, scope.AgentRunID)
 		if err != nil {
-			return false
+			return alias, err
 		}
 		alias = strings.TrimSpace(resolvedAlias)
 	}
 	if alias == "" {
-		return false
+		return alias, errors.New("model alias is unavailable")
 	}
 	_, err := s.models.Resolve(ctx, alias, VisionModelRequirements())
-	return err == nil
+	return alias, err
 }
 
 func VisionModelRequirements() aimodel.CapabilityRequirements {
