@@ -2106,7 +2106,7 @@ func assistantTextParts(text, reasoning string) []aimodelruntime.ContentPart {
 	return parts
 }
 
-func (s *AgentRuntimeService) appendAssistantToolCalls(ctx context.Context, run *AgentRun, step *AgentStep, text, reasoning string, toolCalls []aimodelruntime.OutputItem) error {
+func (s *AgentRuntimeService) appendAssistantToolCalls(ctx context.Context, run *AgentRun, step *AgentStep, text, reasoning string, toolCalls []aimodelruntime.OutputItem, turnSeq int) error {
 	parts := assistantTextParts(text, reasoning)
 	for _, call := range toolCalls {
 		args := call.Arguments
@@ -2135,7 +2135,7 @@ func (s *AgentRuntimeService) appendAssistantToolCalls(ctx context.Context, run 
 		run.ConversationID,
 		run.ID,
 		"assistant",
-		fmt.Sprintf("run:%s:assistant-tools:%s", run.ID, step.ID),
+		fmt.Sprintf("run:%s:assistant-tools:%s:%d", run.ID, step.ID, turnSeq),
 		parts,
 	)
 	return err
