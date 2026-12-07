@@ -38,9 +38,11 @@ type Reference struct {
 type Input struct {
 	Prompt       string      `json:"prompt" validate:"required,max=16000" description:"Describe the image to create"`
 	References   []Reference `json:"references,omitempty" description:"Optional reference images, including exact revisions"`
-	Size         string      `json:"size,omitempty" description:"Optional provider-supported size"`
-	AspectRatio  string      `json:"aspect_ratio,omitempty" description:"Optional provider-supported aspect ratio"`
-	OutputFormat string      `json:"output_format,omitempty" description:"png, jpeg, or webp"`
+	Size         string      `json:"size,omitempty" description:"Optional size as WIDTHxHEIGHT, for example 1328x1328; prefer this over aspect_ratio"`
+	AspectRatio  string      `json:"aspect_ratio,omitempty" description:"Optional aspect ratio; only the OpenRouter image protocol accepts it"`
+	OutputFormat string      `json:"output_format,omitempty" description:"png, jpeg, or webp; the provider decides when unsupported"`
+	Background   string      `json:"background,omitempty" description:"auto, transparent, or opaque; only some providers accept it"`
+	Watermark    *bool       `json:"watermark,omitempty" description:"Add an AI-generated watermark; defaults to false"`
 }
 
 type Slot struct {
@@ -100,7 +102,7 @@ func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.
 		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("model_unavailable", 0), ErrorCategory: "model_unavailable"}, nil
 	}
 	var input Input
-	if err := json.Unmarshal(arguments, &input); err != nil || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 16000 || len(input.References) > 4 || len(input.Size) > 32 || len(input.AspectRatio) > 32 || (input.OutputFormat != "" && input.OutputFormat != "png" && input.OutputFormat != "jpeg" && input.OutputFormat != "webp") {
+	if err := json.Unmarshal(arguments, &input); err != nil || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 16000 || len(input.References) > 4 || len(input.Size) > 32 || len(input.AspectRatio) > 32 || (input.OutputFormat != "" && input.OutputFormat != "png" && input.OutputFormat != "jpeg" && input.OutputFormat != "webp") || (input.Background != "" && input.Background != "auto" && input.Background != "transparent" && input.Background != "opaque") {
 		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("invalid_request", len(input.References)), ErrorCategory: "invalid_request"}, nil
 	}
 	for _, ref := range input.References {
@@ -197,7 +199,7 @@ func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, r
 				return "attachment:" + id, "图片已生成，可用 attachment_id 引用", nil
 			}
 		}
-		request := aimodelruntime.ImageGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Size: input.Size, AspectRatio: input.AspectRatio, OutputFormat: input.OutputFormat, N: 1, TimeoutMS: timeoutMS}
+		request := aimodelruntime.ImageGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Size: input.Size, AspectRatio: input.AspectRatio, OutputFormat: input.OutputFormat, Background: input.Background, Watermark: input.Watermark, N: 1, TimeoutMS: timeoutMS}
 		for _, ref := range input.References {
 			if assets == nil {
 				return "", "", job.Permanent(fmt.Errorf("reference image resolver unavailable"))

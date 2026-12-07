@@ -52,7 +52,8 @@ const form = reactive({
   context_window: null as number | null,
   max_output_tokens: null as number | null,
   max_input_images: null as number | null,
-  image_parameters_json: ''
+  image_parameters_json: '',
+  image_profile: ''
 });
 const isOpenRouterImage = computed(
   () =>
@@ -141,7 +142,8 @@ function openEditor(row?: Api.AI.Deployment) {
           context_window: row.limits_json.context_window || null,
           max_output_tokens: row.limits_json.max_output_tokens || null,
           max_input_images: row.limits_json.max_input_images || null,
-          image_parameters_json: JSON.stringify(row.limits_json.image_parameters || {}, null, 2)
+          image_parameters_json: JSON.stringify(row.limits_json.image_parameters || {}, null, 2),
+          image_profile: typeof row.config_json.image_profile === 'string' ? row.config_json.image_profile : ''
         }
       : {
           provider_id: '',
@@ -156,7 +158,8 @@ function openEditor(row?: Api.AI.Deployment) {
           context_window: null,
           max_output_tokens: null,
           max_input_images: null,
-          image_parameters_json: ''
+          image_parameters_json: '',
+          image_profile: ''
         }
   );
   visible.value = true;
@@ -182,7 +185,8 @@ function configureDiscoveredModel(model: Api.AI.RemoteModel) {
     context_window: model.suggested_limits.context_window || null,
     max_output_tokens: model.suggested_limits.max_output_tokens || null,
     max_input_images: model.suggested_limits.max_input_images || null,
-    image_parameters_json: JSON.stringify(model.suggested_limits.image_parameters || {}, null, 2)
+    image_parameters_json: JSON.stringify(model.suggested_limits.image_parameters || {}, null, 2),
+    image_profile: ''
   });
   discoveryVisible.value = false;
   visible.value = true;
@@ -238,7 +242,7 @@ async function save() {
           }
         : {})
     },
-    config: { metadata_source: 'manual' }
+    config: { metadata_source: 'manual', ...(form.image_profile ? { image_profile: form.image_profile } : {}) }
   };
   const result = editing.value
     ? await updateAIDeployment({ id: editing.value.id, ...common })
@@ -505,6 +509,22 @@ watch(
         </NFormItem>
         <NFormItem v-if="form.model_type === 'chat'" :label="$t('aiModel.availableInputTokens')">
           <NText>{{ formContextBudget.availableInputTokens?.toLocaleString() ?? '-' }}</NText>
+        </NFormItem>
+        <NFormItem v-if="form.model_type === 'image'" label="参数契约">
+          <div class="w-full">
+            <AppSelect
+              v-model:value="form.image_profile"
+              :options="[
+                { label: '按 Endpoint 自动识别', value: '' },
+                { label: 'OpenAI 公共集', value: 'openai' },
+                { label: '火山方舟 Ark', value: 'ark' },
+                { label: '阿里云百炼', value: 'bailian' }
+              ]"
+            />
+            <div class="mt-4px text-12px text-gray-500">
+              中转站代理已知供应商时在此显式指定，避免发送对方不接受的参数；水印默认关闭。
+            </div>
+          </div>
         </NFormItem>
         <template v-if="isOpenRouterImage">
           <NAlert type="info" class="mb-12px" :bordered="false">

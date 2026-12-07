@@ -20,6 +20,23 @@
 
 `openrouter_image` 适配器发 JSON `POST {base_url}/images`，默认根路径 `https://openrouter.ai/api/v1`。请求 `Size` 映射为 `resolution`，参考图映射为 `input_references: [{"type":"image_url","image_url":{"url":"data:..."}}]`；`AspectRatio`、`N`、`OutputFormat` 映射到同名参数。部署须保存发现所得的 `limits.image_parameters`（枚举或数值范围）；缺失的能力、超范围的值和参考图数量会在请求前失败，并提示改用受支持的值或模型。`provider.options`、聊天生图和流式预览均未接入。
 
+## 意图—契约—线映射
+
+图像请求只表达跨供应商意图：`Prompt`、`References`、`Size`、`AspectRatio`、`N`、`OutputFormat`、`Background`（`auto`/`transparent`/`opaque`）、`Watermark`（`*bool`）。供应商私有开关（`prompt_extend`、`enable_thinking`、`negative_prompt`、`seed`、`sequential_image_generation`、`layer_decomposition`）不进意图层。
+
+generations 系适配器（`openai`、`openai_compatible`）在发请求前按 `imageProfile` 过滤意图，profile 由 Endpoint 识别：host 以 `.volces.com` 结尾 → `ark`；host 以 `.aliyuncs.com` 结尾且 path 含 `/compatible-mode`（覆盖 dashscope 与 workspace maas 两种域名）→ `bailian`；其余 → `openai` 公共集。中转站代理已知供应商时，Deployment `config.image_profile` 可显式钉住（`openai`/`ark`/`bailian`），模型目录表单提供该选择。
+
+| 意图 | openai（默认） | ark | bailian |
+| --- | --- | --- | --- |
+| `N` | 发 | 不发（>1 拒绝） | 发 |
+| `Size` | 发，`*` 归一为 `x` | 同左 | 同左 |
+| `AspectRatio` | 不发（仅 OpenRouter 图像协议使用） | 不发 | 不发 |
+| `OutputFormat` | png/jpeg/webp | png/jpeg，webp 拒绝 | 固定 png：请求 png 时不发，其他值拒绝 |
+| `Background` | 发 | 发 | 不发（非 auto 拒绝） |
+| `Watermark` | 不发 | **显式发，默认 false** | **显式发，默认 false** |
+
+规则：profile 未声明的可选意图静默丢弃，让供应商用自身默认；调用方显式给出且与契约冲突的值返回 `capability_not_supported`，由业务侧转成中文恢复引导。新增供应商 = 注册适配器 + 一份 profile 表，业务层与工具层不改。
+
 OpenRouter 专用目录取 `GET /api/v1/images/models` 的 `supported_parameters`、输入/输出模态及参考图上限。目录来源标记为 `openrouter`；缺少有效结构化元数据时按现有 LiteLLM 快照链降级，仍缺失则只给编辑引导。非 OpenRouter Provider 的图像模型也可通过同一全球目录匹配获得能力建议。导入只创建新 Deployment，刷新发现不会覆盖已有人工字段。OpenRouter 启用 Deployment 前必须补齐 `image_parameters`。目录 `endpoints` 仅描述 OpenRouter 自身的供应路由，不用于建议上游协议。
 
 `RuntimeError` 提供 `Category`、`Stage`、`Retryable`。请求、能力、协议、认证与无效响应为永久错误；超时、429 与 5xx 等临时故障可重试。业务遵守 `Retryable`，不要重试确定性 4xx。
