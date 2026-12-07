@@ -153,6 +153,13 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
+				// eino's sequential runner does not halt on a prior tool error,
+				// so once a call waits for confirmation/page capture, every later
+				// call in the batch must short-circuit to a deferred result instead
+				// of executing and spawning parallel confirmations.
+				if waitMode != toolWaitNone {
+					return errEinoToolWait
+				}
 				if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil {
 					return err
 				} else if cancelled {
