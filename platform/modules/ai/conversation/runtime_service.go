@@ -2615,6 +2615,18 @@ func (s *AgentRuntimeService) resumeConfirmation(ctx context.Context, run *Agent
 }
 
 func (s *AgentRuntimeService) finishRejectedConfirmation(ctx context.Context, run *AgentRun, step *AgentStep, call aimodelruntime.OutputItem, category, summary string) error {
+	// The decision already finalized the invocation. Keep the waiting step
+	// linked to that durable audit fact before releasing the model loop.
+	if step.ToolInvocationID == nil && step.ConfirmationID != nil {
+		var confirmation tooling.ToolConfirmation
+		if err := s.db.WithContext(ctx).Select("invocation_id").Where("id=?", *step.ConfirmationID).First(&confirmation).Error; err != nil {
+			return err
+		}
+		if err := s.db.WithContext(ctx).Model(step).Where("id=?", step.ID).Update("tool_invocation_id", confirmation.InvocationID).Error; err != nil {
+			return err
+		}
+		step.ToolInvocationID = &confirmation.InvocationID
+	}
 	messageErr := s.appendSyntheticToolFailure(ctx, run, call, category, summary)
 	stepErr := s.finishStep(ctx, run, step, "failed", map[string]any{"tool_call_id": call.ToolCallID, "reason": category}, category)
 	if step.ParentStepID != nil {
