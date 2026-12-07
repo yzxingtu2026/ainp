@@ -18,6 +18,7 @@ type Risk string
 type SideEffect string
 type BindingMode string
 type LoadingMode string
+type AsyncMode string
 
 const (
 	SettingKeySearch                                  = "ai.tool_search"
@@ -48,10 +49,14 @@ const (
 	LoadingDirect                         LoadingMode = "direct"
 	LoadingConditional                    LoadingMode = "conditional"
 	LoadingProgressive                    LoadingMode = "progressive"
+	AsyncNone                             AsyncMode   = ""
+	AsyncWait                             AsyncMode   = "wait"
+	AsyncDetached                         AsyncMode   = "detached"
 	ResultStatusCompleted                             = "completed"
 	ResultStatusFailed                                = "failed"
 	ResultStatusConfirmationRequired                  = "confirmation_required"
 	ResultStatusClientFulfillmentRequired             = "client_fulfillment_required"
+	ResultStatusBackgroundTaskRequested               = "background_task_requested"
 )
 
 var toolIDPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*:[a-z][a-z0-9_.-]*$`)
@@ -76,6 +81,7 @@ type Definition struct {
 	RequiresConfirmation bool                 `json:"requires_confirmation"`
 	BindingMode          BindingMode          `json:"binding_mode"`
 	LoadingMode          LoadingMode          `json:"loading_mode"`
+	AsyncMode            AsyncMode            `json:"async_mode,omitempty"`
 	BindingGroup         string               `json:"binding_group,omitempty"`
 	PermissionRefs       []string             `json:"permission_refs,omitempty"`
 	Realm                auth.Realm           `json:"-"`
@@ -115,6 +121,9 @@ func (d Definition) Validate() error {
 	}
 	if !slices.Contains([]BindingMode{BindingForbidden, BindingOptional}, d.BindingMode) || !slices.Contains([]LoadingMode{LoadingDirect, LoadingConditional, LoadingProgressive}, d.LoadingMode) {
 		return fmt.Errorf("invalid binding or loading mode")
+	}
+	if !slices.Contains([]AsyncMode{AsyncNone, AsyncWait, AsyncDetached}, d.AsyncMode) {
+		return fmt.Errorf("invalid async mode")
 	}
 	if d.BindingGroup != "" && !observationFieldPattern.MatchString(d.BindingGroup) {
 		return fmt.Errorf("invalid binding group")
@@ -201,6 +210,14 @@ type Result struct {
 	Truncation    *Truncation       `json:"truncation,omitempty"`
 	ErrorCategory string            `json:"error_category,omitempty"`
 	ErrorDetails  *errs.SafeDetails `json:"error_details,omitempty"`
+}
+
+// BackgroundTaskRequest is an executor-only result. ToolService never exposes
+// its payload to the model; AgentRuntime persists it as a task instead.
+type BackgroundTaskRequest struct {
+	TaskType       string          `json:"task_type"`
+	Payload        json.RawMessage `json:"payload"`
+	TimeoutSeconds int             `json:"timeout_seconds"`
 }
 
 type Truncation struct {

@@ -120,6 +120,14 @@ type ToolClientFulfillmentPending struct {
 	TimeoutSeconds int            `json:"timeout_seconds"`
 }
 
+type ToolBackgroundTaskPending struct {
+	InvocationID string
+	ToolID       string
+	ToolCallID   string
+	Request      aitool.BackgroundTaskRequest
+	Mode         aitool.AsyncMode
+}
+
 type ToolConfirmation struct {
 	ID                   string                           `gorm:"primaryKey;size:64" json:"id"`
 	TenantID             string                           `gorm:"size:64;not null;index" json:"-"`

@@ -462,6 +462,9 @@ const local: App.I18n.Schema = {
     },
     aiWorkspace: {
       title: 'AI 工作台',
+      backgroundTask: '后台任务',
+      viewTaskResult: '查看结果',
+      taskStatus: { queued: '等待中', running: '进行中', completed: '已完成', failed: '失败', cancelled: '已取消', timed_out: '已超时' },
       runOptions: '本次对话模型选项',
       modelChoice: '模型',
       reasoningEffort: '推理强度',

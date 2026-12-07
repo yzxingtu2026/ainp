@@ -9,15 +9,18 @@ import (
 )
 
 const (
-	ActionAgentRunStart     = "ai.agent_run_start"
-	ActionAgentRunGet       = "ai.agent_run_get"
-	ActionAgentRunList      = "ai.agent_run_list"
-	ActionAgentRunCancel    = "ai.agent_run_cancel"
-	ActionAgentRunResume    = "ai.agent_run_resume"
-	ActionAgentRunRetry     = "ai.agent_run_retry"
-	ActionAgentRunEvents    = "ai.agent_run_events"
-	ActionAgentRunSubscribe = "ai.agent_run_subscribe"
-	ActionPageCaptureSubmit = "ai.page_capture_submit"
+	ActionAgentRunStart        = "ai.agent_run_start"
+	ActionAgentRunGet          = "ai.agent_run_get"
+	ActionAgentRunList         = "ai.agent_run_list"
+	ActionAgentRunCancel       = "ai.agent_run_cancel"
+	ActionAgentRunResume       = "ai.agent_run_resume"
+	ActionAgentRunRetry        = "ai.agent_run_retry"
+	ActionAgentRunEvents       = "ai.agent_run_events"
+	ActionAgentRunSubscribe    = "ai.agent_run_subscribe"
+	ActionPageCaptureSubmit    = "ai.page_capture_submit"
+	ActionBackgroundTaskList   = "ai.background_task_list"
+	ActionBackgroundTaskGet    = "ai.background_task_get"
+	ActionBackgroundTaskCancel = "ai.background_task_cancel"
 
 	PageCaptureAttachmentResourceType = "ai.page_capture"
 	PageCaptureAttachmentField        = "capture"

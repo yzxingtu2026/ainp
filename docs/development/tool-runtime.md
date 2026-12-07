@@ -1,5 +1,9 @@
 # 统一 Tool Runtime
 
+## 后台任务声明
+
+Definition 的 `AsyncMode` 可选 `wait` 或 `detached`，Action 通过 `AIMeta.AsyncMode` 投影。执行器仅在 ToolService 已完成 Scope、Handle、权限与确认校验后返回 `aitool.BackgroundTaskRequest`；普通 Result 仍走同步结果路径。`wait` 保持 Invocation 为 running，直到后台任务终态后提交配对 Tool Result 并恢复 Run；`detached` 先提交带任务 ID 的立即结果，完成后由任务框架追加会话消息与站内通知。两种模式均不可由模型参数指定 Job Type 或绕过注册的 TaskExecutor。确认后的异步工具须沿原 Invocation ID 消费确认，恢复时不能把仍在执行的任务误判为确认失败。详见 [`background-jobs.md`](background-jobs.md)。
+
 新增工具的代码示例、风险选择、测试模板和交付检查清单见 [AI 工具开发指南](./ai-tool-development.md)。
 
 ## 渐进式披露

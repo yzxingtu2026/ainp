@@ -55,16 +55,17 @@ type referenceEvidence struct {
 }
 
 type ToolService struct {
-	db                    tenantdata.GuardedDatabase
-	registry              *aitool.Registry
-	signer                *aitool.HandleSigner
-	writer                outbox.Writer
-	embeddings            aimodelruntime.EmbeddingRuntime
-	settings              *setting.Provider
-	catalogProjectionSync bool
-	onConfirmationPending func(context.Context, *gorm.DB, *ToolConfirmation) error
-	onConfirmationApprove func(context.Context, *ToolConfirmation) error
-	onConfirmationDecided func(context.Context, *ToolConfirmation) error
+	db                        tenantdata.GuardedDatabase
+	registry                  *aitool.Registry
+	signer                    *aitool.HandleSigner
+	writer                    outbox.Writer
+	embeddings                aimodelruntime.EmbeddingRuntime
+	settings                  *setting.Provider
+	catalogProjectionSync     bool
+	onConfirmationPending     func(context.Context, *gorm.DB, *ToolConfirmation) error
+	onConfirmationApprove     func(context.Context, *ToolConfirmation) error
+	onBackgroundTaskRequested func(context.Context, ToolBackgroundTaskPending, *ToolConfirmation) (*aitool.Result, error)
+	onConfirmationDecided     func(context.Context, *ToolConfirmation) error
 }
 
 func NewToolService(db *gorm.DB, r *aitool.Registry, signer *aitool.HandleSigner, w outbox.Writer) *ToolService {
@@ -87,6 +88,9 @@ func (s *ToolService) SetConfirmationHooks(pending func(context.Context, *gorm.D
 }
 func (s *ToolService) SetConfirmationApproveHook(approve func(context.Context, *ToolConfirmation) error) {
 	s.onConfirmationApprove = approve
+}
+func (s *ToolService) SetBackgroundTaskHook(hook func(context.Context, ToolBackgroundTaskPending, *ToolConfirmation) (*aitool.Result, error)) {
+	s.onBackgroundTaskRequested = hook
 }
 
 func (s *ToolService) ProjectModelTools(ctx context.Context, scopeID string) (string, []aimodelruntime.ToolDefinition, error) {
@@ -668,6 +672,16 @@ func (s *ToolService) Approve(ctx context.Context, r ToolConfirmationRequest) (a
 	if err != nil {
 		return nil, err
 	}
+	if pendingResult, ok := result.(*aitool.Result); ok && pendingResult.Status == aitool.ResultStatusBackgroundTaskRequested {
+		pending, valid := pendingResult.Data.(ToolBackgroundTaskPending)
+		if !valid || s.onBackgroundTaskRequested == nil {
+			return nil, fmt.Errorf("background task hook is unavailable")
+		}
+		result, err = s.onBackgroundTaskRequested(ctx, pending, &c)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if s.onConfirmationDecided != nil {
 		var latest ToolConfirmation
 		if s.db.WithContext(ctx).Where("id=?", c.ID).First(&latest).Error == nil {
@@ -837,6 +851,17 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 			}
 			return nil, execErr
 		}
+	}
+	if execErr == nil && result != nil && result.Status == aitool.ResultStatusBackgroundTaskRequested {
+		request, ok := result.Data.(aitool.BackgroundTaskRequest)
+		if !ok || d.AsyncMode == aitool.AsyncNone || scope.AgentRunID == nil || request.TaskType == "" || !json.Valid(request.Payload) || request.TimeoutSeconds < 1 || request.TimeoutSeconds > 86400 {
+			failed := &aitool.Result{CallID: callID, Status: aitool.ResultStatusFailed, Summary: "invalid background task request", ErrorCategory: "execution_failed"}
+			if err := s.finishExecution(ctx, &inv, approved, failed, "failed", failed.ErrorCategory); err != nil {
+				return nil, err
+			}
+			return failed, nil
+		}
+		return &aitool.Result{CallID: callID, Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "background task requested", Data: ToolBackgroundTaskPending{InvocationID: inv.ID, ToolID: d.ID, ToolCallID: callID, Request: request, Mode: d.AsyncMode}}, nil
 	}
 	if execErr == nil && result != nil && result.Status == aitool.ResultStatusClientFulfillmentRequired {
 		metadata, isSlot := s.registry.SlotMetadata(d.ID)

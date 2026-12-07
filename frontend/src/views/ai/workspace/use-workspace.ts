@@ -251,13 +251,14 @@ function createAiConversationController() {
   }
 
   function applyRunStatus(run: Api.AI.AgentRun) {
-    if (run.status === 'paused' && capturingPage.value) status.value = 'running';
+    if (run.status === 'paused' && (capturingPage.value || runDetail.value?.waiting_background_task)) status.value = 'running';
     else if (run.status === 'waiting_confirmation' || run.status === 'paused') status.value = 'waiting_confirmation';
     else if (run.status === 'completed') status.value = 'completed';
     else if (run.status === 'failed') status.value = 'failed';
     else if (run.status === 'cancelled') status.value = 'cancelled';
     else status.value = 'running';
   }
+  function isWaitingBackgroundTask() { return Boolean(runDetail.value?.waiting_background_task); }
 
   async function fulfillPageCapture(runId: string, captureRequestId: string) {
     if (
@@ -368,7 +369,7 @@ function createAiConversationController() {
     }
     if (data.run.status === 'failed' || data.run.status === 'cancelled') error.value = runFailureMessage(data);
     else if (isRunTerminal(data.run.status)) error.value = '';
-    if (data.run.status === 'waiting_confirmation' || (data.run.status === 'paused' && !capturingPage.value)) {
+    if (data.run.status === 'waiting_confirmation' || (data.run.status === 'paused' && !capturingPage.value && !data.waiting_background_task)) {
       await refreshConfirmations();
     }
     if (refreshContent || isRunTerminal(data.run.status)) {
@@ -463,7 +464,7 @@ function createAiConversationController() {
     async onSnapshot(runId, signal) {
       const run = await refreshRun(runId, true, signal);
       return Boolean(
-        run && (isRunTerminal(run.status) || run.status === 'waiting_confirmation' || run.status === 'paused')
+        run && (isRunTerminal(run.status) || run.status === 'waiting_confirmation' || (run.status === 'paused' && !runDetail.value?.waiting_background_task))
       );
     },
     onReconnect(cause) {
@@ -484,7 +485,7 @@ function createAiConversationController() {
     visibleSurfaces += 1;
     if (wasHidden && initialized) {
       const run = runDetail.value?.run;
-      if (run && !isRunTerminal(run.status) && run.status !== 'waiting_confirmation' && run.status !== 'paused') {
+      if (run && !isRunTerminal(run.status) && run.status !== 'waiting_confirmation' && (run.status !== 'paused' || runDetail.value?.waiting_background_task)) {
         void watchRun(run.id, eventCursor);
       }
     }
@@ -524,7 +525,7 @@ function createAiConversationController() {
     const latest = data?.items?.[0];
     if (latest) {
       await refreshRun(latest.id);
-      if (latest.status === 'paused') {
+      if (latest.status === 'paused' && !isWaitingBackgroundTask()) {
         await inspectPendingCaptureEvents(latest.id);
       } else if (!isRunTerminal(latest.status) && latest.status !== 'waiting_confirmation') {
         void watchRun(latest.id);
@@ -820,6 +821,7 @@ function createAiConversationController() {
     archiveConversation,
     restoreConversation,
     onConfirmationResolved,
+    refreshMessages,
     dispose,
     reset
   };

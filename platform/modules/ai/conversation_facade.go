@@ -24,6 +24,11 @@ type (
 	AgentStep                        = conversation.AgentStep
 	AgentRunEvent                    = conversation.AgentRunEvent
 	PageCaptureRequest               = conversation.PageCaptureRequest
+	BackgroundTask                   = conversation.BackgroundTask
+	BackgroundTaskStart              = conversation.BackgroundTaskStart
+	BackgroundTaskIDRequest          = conversation.BackgroundTaskIDRequest
+	BackgroundTaskListRequest        = conversation.BackgroundTaskListRequest
+	TaskExecutor                     = conversation.TaskExecutor
 	ConversationService              = conversation.ConversationService
 	SessionService                   = conversation.SessionService
 	Session                          = conversation.Session
@@ -84,6 +89,9 @@ func ResolveModelContextBudget(limits aimodel.Limits) (ModelContextBudget, error
 	return conversation.ResolveModelContextBudget(limits)
 }
 func AgentRunJobDefinition() job.Definition { return conversation.AgentRunJobDefinition() }
+func RegisterTaskExecutor(taskType string, executor TaskExecutor) error {
+	return conversation.RegisterTaskExecutor(taskType, executor)
+}
 func RegisterAgentRuntime(a *app.App, service *AgentRuntimeService) error {
 	return conversation.RegisterAgentRuntime(a, service)
 }

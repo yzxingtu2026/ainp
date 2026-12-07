@@ -141,3 +141,39 @@ type PageCaptureRequest struct {
 }
 
 func (PageCaptureRequest) TableName() string { return "ai_page_capture_requests" }
+
+// BackgroundTask is the durable user-facing fact for a Job. Payload is never
+// exposed by the API; only a registered executor may interpret it.
+type BackgroundTask struct {
+	ID             string          `gorm:"primaryKey;size:64" json:"id"`
+	TenantID       string          `gorm:"size:64;not null" json:"-"`
+	PrincipalID    string          `gorm:"size:64;not null" json:"-"`
+	PrincipalKind  string          `gorm:"size:128;not null" json:"-"`
+	ClientSurface  string          `gorm:"size:128;not null" json:"-"`
+	Audience       string          `gorm:"size:255;not null" json:"-"`
+	SessionID      string          `gorm:"size:64;not null" json:"-"`
+	AuthVersion    uint64          `gorm:"not null" json:"-"`
+	ConversationID *string         `gorm:"size:64" json:"conversation_id,omitempty"`
+	RunID          *string         `gorm:"size:64" json:"run_id,omitempty"`
+	InvocationID   *string         `gorm:"size:64" json:"invocation_id,omitempty"`
+	ToolCallID     string          `gorm:"size:128;not null" json:"-"`
+	Kind           string          `gorm:"size:24;not null" json:"kind"`
+	TaskType       string          `gorm:"size:128;not null" json:"task_type"`
+	DeliveryMode   string          `gorm:"size:16;not null" json:"delivery_mode"`
+	Status         string          `gorm:"size:24;not null" json:"status"`
+	Progress       int             `gorm:"not null" json:"progress"`
+	Attempt        int             `gorm:"not null" json:"attempt"`
+	LeaseOwner     string          `gorm:"size:64;not null" json:"-"`
+	LeaseExpiresAt *time.Time      `json:"-"`
+	ResultRef      string          `gorm:"size:255;not null" json:"result_ref,omitempty"`
+	SafeSummary    string          `gorm:"size:255;not null" json:"safe_summary,omitempty"`
+	ErrorCategory  string          `gorm:"size:64;not null" json:"error_category,omitempty"`
+	PayloadJSON    json.RawMessage `gorm:"column:payload_json;type:jsonb;not null" json:"-"`
+	DeadlineAt     time.Time       `gorm:"not null" json:"deadline_at"`
+	StartedAt      *time.Time      `json:"started_at,omitempty"`
+	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+}
+
+func (BackgroundTask) TableName() string { return "ai_background_tasks" }

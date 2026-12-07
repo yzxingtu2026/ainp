@@ -258,6 +258,24 @@ declare namespace Api.AI {
     run: AgentRun;
     steps: AgentStep[];
     context_used_tokens?: number;
+    waiting_background_task?: boolean;
+  }
+  interface BackgroundTask {
+    id: string;
+    conversation_id?: string;
+    run_id?: string;
+    kind: 'executed';
+    task_type: string;
+    delivery_mode: 'wait' | 'detached';
+    status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out';
+    progress: number;
+    result_ref?: string;
+    safe_summary?: string;
+    error_category?: string;
+    deadline_at: string;
+    created_at: string;
+    updated_at: string;
+    finished_at?: string;
   }
   interface AgentRunEvent {
     id: string;

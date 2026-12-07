@@ -33,6 +33,14 @@ pending enqueue、trusted load 和已 claim Run 状态更新属于 AuthContext �
 
 大型结果用 `result_ref`，不写大 JSON。
 
+## AI 助手后台任务（Issue #67）
+
+`ai_background_tasks` 是面向用户的持久化任务事实，独立于 `job_runs`。`kind=executed` 表示首期可执行任务；`task_type` 只能匹配启动时注册的 `TaskExecutor`，未注册的类型拒绝创建。声明式待办可沿 `kind` 扩展，但当前不接受也不执行。任务记录租户、主体、可选会话/Run/Tool Invocation、进度、截止时间、取消状态和受控 `result_ref`。Payload 不进入列表、详情、事件或通知。
+
+可信 Tool Executor 返回 `BackgroundTaskRequest{TaskType, Payload, TimeoutSeconds}`，Tool Definition 声明 `AsyncMode=wait|detached`。Runtime 在同一事务写任务与 `ai.background_task.requested.v1`；Outbox 入队 `ai.background_task.execute`，API 和独立 Worker 均须注册相同 executor。Worker 从 JobRun 恢复身份，重验授权，以任务 lease、attempt 和截止时间决定执行/恢复；executor 应响应 `ctx.Done()`，通过 Reporter 报进度，只返回有权限治理的资源引用和安全摘要。运行错误用 Job 分类错误，用户取消和超时写任务终态；重试和重复事件不得重复执行已完成任务。
+
+`wait` 将 Run/Step 持久化为等待并释放 Agent Worker；任务终态在同一事务完成 Tool Invocation 和恢复 Run 的 Outbox。`detached` 立即向模型返回任务 ID，Run 可正常收口；终态事件幂等地向原会话追加消息并请求站内通知。用户通过 `ai.background_task_list/get/cancel` 管理本人任务。任务结果若引用附件，必须沿附件下载准备与 AccessPolicy 校验，不得直接展示对象存储路径或裸 URL。生产部署使用独立 `ainp-worker` 消费 `ai` 队列；验证应覆盖 API 与 Worker 不同进程、Worker 重启后的 lease 恢复。
+
 ## 配置
 
 ```yaml

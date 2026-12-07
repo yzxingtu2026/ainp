@@ -39,6 +39,9 @@ func RegisterAgentRuntime(a *app.App, runtime *AgentRuntimeService) error {
 		{ID: ActionAgentRunEvents, Handler: action.JSON(runtime.Events), Meta: runActionMeta(ActionAgentRunEvents, "Agent Run 事件", "/api/v1/ai/agent-runs/events", &auditOn)},
 		{ID: ActionAgentRunSubscribe, Handler: action.JSON(runtime.Subscribe), Meta: runActionMeta(ActionAgentRunSubscribe, "订阅 Agent Run", "/api/v1/ai/agent-runs/subscribe", &auditOn)},
 		{ID: ActionPageCaptureSubmit, Handler: action.JSON(runtime.SubmitPageCapture), Meta: runActionMeta(ActionPageCaptureSubmit, "提交页面捕获结果", "/api/v1/ai/page-captures/submit", &auditOn)},
+		{ID: ActionBackgroundTaskList, Handler: action.JSON(runtime.ListBackgroundTasks), Meta: backgroundTaskActionMeta(ActionBackgroundTaskList, "我的后台任务", "/api/v1/ai/background-tasks/list", false)},
+		{ID: ActionBackgroundTaskGet, Handler: action.JSON(runtime.GetBackgroundTask), Meta: backgroundTaskActionMeta(ActionBackgroundTaskGet, "后台任务详情", "/api/v1/ai/background-tasks/get", false)},
+		{ID: ActionBackgroundTaskCancel, Handler: action.JSON(runtime.CancelBackgroundTask), Meta: backgroundTaskActionMeta(ActionBackgroundTaskCancel, "取消后台任务", "/api/v1/ai/background-tasks/cancel", true)},
 	}
 	for _, item := range actions {
 		if err := a.RegisterAction(item); err != nil {
@@ -143,7 +146,7 @@ func RegisterAgentRuntime(a *app.App, runtime *AgentRuntimeService) error {
 			return err
 		}
 	}
-	return nil
+	return registerBackgroundTaskRuntime(a, runtime)
 }
 
 func runActionMeta(id, name, path string, audit *bool) action.Metadata {
