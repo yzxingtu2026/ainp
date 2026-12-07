@@ -33,6 +33,9 @@ import (
 	"gorm.io/gorm"
 )
 
+const staleInvocationCutoff = 10 * time.Minute // greater than the 300s model request limit
+const staleInvocationRecoveryInterval = time.Minute
+
 const (
 	ActionProviderList                 = "ai.provider_list"
 	ActionProviderGet                  = "ai.provider_get"
@@ -192,9 +195,11 @@ func Register(a *app.App) error {
 	}
 	a.EmbeddingRuntime = invocations
 	a.ImageRuntime = modelruntime.ImageRuntime{Invocations: invocations}
-	if err := invocations.RecoverStale(context.Background(), 10*time.Minute); err != nil {
+	if err := invocations.RecoverStale(context.Background(), staleInvocationCutoff); err != nil {
 		return err
 	}
+	a.RecoverStaleInvocations = func(ctx context.Context) error { return invocations.RecoverStale(ctx, staleInvocationCutoff) }
+	a.InvocationRecoveryInterval = staleInvocationRecoveryInterval
 	toolRegistry := a.ToolRegistry
 	if toolRegistry == nil {
 		return fmt.Errorf("tool registry is required")

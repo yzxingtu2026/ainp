@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
@@ -48,6 +49,11 @@ func NewSettingService(db *gorm.DB, registry *setting.Registry, ciphers ...setti
 
 func (s *SettingService) Provider() *setting.Provider                       { return s.provider }
 func (s *SettingService) SetChangeRegistry(changes *setting.ChangeRegistry) { s.changes = changes }
+func (s *SettingService) SetOutboxWriter(writer outbox.Writer) {
+	if store, ok := s.store.(*settingValueStore); ok {
+		store.writer = writer
+	}
+}
 func (s *SettingService) SetValidatorRegistry(validators *setting.ValidatorRegistry) {
 	s.validators = validators
 }

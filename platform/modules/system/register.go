@@ -18,12 +18,14 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/mcpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/access"
 	accesshelp "github.com/yzxingtu2026/ainp/platform/modules/system/access/help"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments"
 	attachmentshelp "github.com/yzxingtu2026/ainp/platform/modules/system/attachments/help"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/jobs"
 	notificationshelp "github.com/yzxingtu2026/ainp/platform/modules/system/notifications/help"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	settingshelp "github.com/yzxingtu2026/ainp/platform/modules/system/settings/help"
 )
 
@@ -145,6 +147,13 @@ func Register(a *app.App) error {
 		return err
 	}
 	settingSvc := NewSettingService(a.DB, a.Settings, a.CredentialCipher)
+	if a.Outbox != nil {
+		if err := a.Outbox.RegisterDefinition(outbox.Definition{EventType: settings.SettingChangedEvent, SchemaVersion: 1}); err != nil {
+			return err
+		}
+		settingSvc.SetOutboxWriter(a.Outbox.Writer)
+		a.SettingChangeWatcher = settings.NewChangeWatcher(a.DB, settingSvc.Provider())
+	}
 	settingSvc.SetChangeRegistry(a.SettingChanges)
 	settingSvc.SetValidatorRegistry(a.SettingValidators)
 	a.SettingValues = settingSvc.Provider()

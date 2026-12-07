@@ -57,6 +57,10 @@ func (h *WorkerHost) Run(ctx context.Context) error {
 	if h.Platform.App.Outbox != nil {
 		h.Platform.App.Outbox.Start(ctx)
 	}
+	if h.Platform.App.SettingChangeWatcher != nil {
+		h.Platform.App.SettingChangeWatcher.Start(ctx)
+	}
+	h.Platform.App.StartInvocationRecovery(ctx)
 	if h.Platform.App.Jobs != nil {
 		h.Platform.App.Jobs.StartRecovery(ctx, h.Platform.Config.Jobs.RecoveryIntervalDuration())
 	}

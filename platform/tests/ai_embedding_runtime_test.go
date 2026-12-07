@@ -493,9 +493,24 @@ VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, "stale-t1", "t1", "u1", "s1", "embed-default"
 	if err = invocations.RecoverStale(context.Background(), 10*time.Minute); err != nil {
 		t.Fatal(err)
 	}
+	if err = invocations.RecoverStale(context.Background(), 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
 	staleRows, staleErr := tenantdata.TenantRaw[ai.ModelInvocation](tdb, "SELECT * FROM ai_model_invocations WHERE tenant_id=? AND id=? LIMIT 1", "stale-t1")
 	if staleErr != nil || len(staleRows) != 1 || staleRows[0].Status != "unknown" {
 		t.Fatalf("stale invocation was not recovered: %#v %v", staleRows, staleErr)
+	}
+	if err = db.Exec(`INSERT INTO ai_model_invocations
+(id,tenant_id,user_id,session_id,model_alias,provider_id,deployment_id,remote_model_id,mode,status,started_at,input_modalities_json)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`, "fresh-t1", "t1", "u1", "s1", "embed-default", provider.ID, deployment.ID, "text-embedding-3-small", "embedding", "running", time.Now().UTC(), json.RawMessage(`[]`)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = invocations.RecoverStale(context.Background(), 10*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	freshRows, freshErr := tenantdata.TenantRaw[ai.ModelInvocation](tdb, "SELECT * FROM ai_model_invocations WHERE tenant_id=? AND id=? LIMIT 1", "fresh-t1")
+	if freshErr != nil || len(freshRows) != 1 || freshRows[0].Status != "running" {
+		t.Fatalf("fresh invocation was recovered early: %#v %v", freshRows, freshErr)
 	}
 	ctx2 := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t2", PrincipalID: "u2", SessionID: "s2", Realm: auth.RealmTenant})
 	if _, err = invocations.Embed(ctx2, aimodelruntime.EmbeddingRequest{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/revision"
 )
@@ -45,14 +46,24 @@ type Provider struct {
 	store    ValueStore
 	cipher   SecretCipher
 	mu       sync.RWMutex
-	cache    map[string]*Effective // key: tenantID + "\x00" + settingKey
+	cache    map[string]cacheEntry // key: tenantID + "\x00" + settingKey
+	version  map[string]uint64
+}
+
+// CacheTTL bounds stale reads when cross-process invalidation is delayed.
+const CacheTTL = 3 * time.Second
+
+type cacheEntry struct {
+	value     *Effective
+	expiresAt time.Time
 }
 
 func NewProvider(registry *Registry, store ValueStore, ciphers ...SecretCipher) *Provider {
 	provider := &Provider{
 		registry: registry,
 		store:    store,
-		cache:    make(map[string]*Effective),
+		cache:    make(map[string]cacheEntry),
+		version:  make(map[string]uint64),
 	}
 	if len(ciphers) > 0 {
 		provider.cipher = ciphers[0]
@@ -67,7 +78,9 @@ func cacheKey(tenantID, settingKey string) string {
 func (p *Provider) Invalidate(tenantID, settingKey string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	delete(p.cache, cacheKey(tenantID, settingKey))
+	key := cacheKey(tenantID, settingKey)
+	delete(p.cache, key)
+	p.version[key]++
 }
 
 func (p *Provider) SecretCipher() SecretCipher { return p.cipher }
@@ -83,10 +96,12 @@ func (p *Provider) Get(ctx context.Context, tenantID, settingKey string) (*Effec
 	if def.Scope != ScopeTenant {
 		return nil, fmt.Errorf("setting scope %q is not supported by tenant provider: %s", def.Scope, settingKey)
 	}
+	key := cacheKey(tenantID, settingKey)
 	p.mu.RLock()
-	if cached, ok := p.cache[cacheKey(tenantID, settingKey)]; ok {
-		cp := *cached
-		cp.Values = cloneMap(cached.Values)
+	version := p.version[key]
+	if cached, ok := p.cache[key]; ok && time.Now().Before(cached.expiresAt) {
+		cp := *cached.value
+		cp.Values = cloneMap(cached.value.Values)
 		p.mu.RUnlock()
 		return &cp, nil
 	}
@@ -129,9 +144,11 @@ func (p *Provider) Get(ctx context.Context, tenantID, settingKey string) (*Effec
 		eff.Source = "tenant"
 	}
 	p.mu.Lock()
-	p.cache[cacheKey(tenantID, settingKey)] = &Effective{
-		Definition: def, Values: cloneMap(eff.Values), Revision: eff.Revision,
-		SchemaVersion: eff.SchemaVersion, Source: eff.Source,
+	if p.version[key] == version {
+		p.cache[key] = cacheEntry{value: &Effective{
+			Definition: def, Values: cloneMap(eff.Values), Revision: eff.Revision,
+			SchemaVersion: eff.SchemaVersion, Source: eff.Source,
+		}, expiresAt: time.Now().Add(CacheTTL)}
 	}
 	p.mu.Unlock()
 	return eff, nil
