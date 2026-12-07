@@ -23,10 +23,10 @@ AINP_TEST_DATABASE_DSN='host=127.0.0.1 user=ainp password=ainp dbname=ainp port=
 
 | 环境变量 | 内容 | 来源 |
 | --- | --- | --- |
-| `AINP_TEST_LLM_BASE_URL` | OpenAI 兼容 API 根地址（HTTPS，不含凭据，**不带 `/v1`**，框架 Adapter 自动拼接 `/v1/chat/completions` 等路径） | Gitea Actions Variables |
+| `AINP_TEST_LLM_BASE_URL` | OpenAI 兼容 API 根地址（HTTPS，不含凭据，**带版本段**，如 `…/v1`、火山方舟 `…/api/v3`；仅填服务根域名时框架自动补 `/v1`） | Gitea Actions Variables |
 | `AINP_TEST_LLM_MODEL` | 测试用模型名称 | Gitea Actions Variables |
 | `AINP_TEST_LLM_API_KEY` | 供应商密钥 | Gitea Actions Secrets |
-| `AINP_TEST_LLM_RESPONSES_BASE_URL` | **Anthropic 协议** `/v1/messages` 的 API 根地址（`RESPONSES` 是历史命名） | Gitea Actions Variables |
+| `AINP_TEST_LLM_RESPONSES_BASE_URL` | **Anthropic 协议** API 根地址（`RESPONSES` 是历史命名；填 `https://api.anthropic.com` 或带 `/v1` 均可，框架去掉末尾版本段后由 SDK 拼 `v1/messages`） | Gitea Actions Variables |
 | `AINP_TEST_LLM_RESPONSES_MODEL` | Anthropic 协议测试模型名称 | Gitea Actions Variables |
 | `AINP_TEST_LLM_RESPONSES_API_KEY` | Anthropic 协议供应商密钥 | Gitea Actions Secrets |
 

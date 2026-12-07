@@ -4,8 +4,8 @@
 
 - 业务只提交 `model_alias`，不得直接指定 Provider、Deployment、远端模型 ID、Endpoint 或凭证。`ModelResolver` 按租户、启用状态及所需能力解析 Deployment。
 - Chat 统一由 `framework/einoadapter/model.Factory` 构建 Eino 模型：OpenAI 使用 Responses API，Anthropic 使用 Messages API，OpenAI Compatible 使用 Chat Completions。未知协议直接失败。原 `framework/aimodelruntime` 手写 Chat HTTP Adapter 和协议注册表已移除。
-- Embedding 仍走 `EmbeddingRuntime.Embed` 与 `EmbeddingAdapterRegistry`，支持 OpenAI 和 OpenAI Compatible `/v1/embeddings`；详见 `ai-embedding-runtime.md`。
-- 自定义 Endpoint 配置为不带 `/v1` 的服务根地址。调用前仍须验证 Deployment 的上下文窗口和输出预留；非法 Limits 以 `model.context_budget_invalid` 失败。
+- Embedding 仍走 `EmbeddingRuntime.Embed` 与 `EmbeddingAdapterRegistry`，支持 OpenAI 和 OpenAI Compatible `{endpoint}/embeddings`；详见 `ai-embedding-runtime.md`。
+- 自定义 Endpoint 按业界通用方式填写带版本段的完整地址（如 `…/v1`、火山方舟 `…/api/v3`）；历史仅填服务根域名时框架自动补 `/v1`，见 `ai-model-providers.md`。调用前仍须验证 Deployment 的上下文窗口和输出预留；非法 Limits 以 `model.context_budget_invalid` 失败。
 
 ## Agent Run 模型选项
 
