@@ -37,4 +37,4 @@ Response-only function 是模型内部的输出约束，不注册 Tool、Scope�
 
 ## 测试
 
-协议测试集中在 `platform/tests`。使用三协议 Eino fixture 验证请求/响应映射、工具配对、结构化输出、真实流式事件、取消与敏感字段；用 PG 集成测试验证 Invocation 终态和租户隔离。真实模型测试仅通过 `AINP_TEST_LLM_*` 显式启用，环境变量缺失时跳过。
+协议测试集中在 `platform/tests`。使用三协议 Eino fixture 验证请求/响应映射、工具配对、结构化输出、真实流式事件、取消与敏感字段；用 PG 集成测试验证 Invocation 终态和租户隔离。真实模型测试仅通过 `AINP_TEST_LLM_*` 显式启用，环境变量缺失时跳过；两组变量与协议的对应关系（`AINP_TEST_LLM_RESPONSES_*` 实为 anthropic）见根 README「测试与验收」节与 `platform/tests/README.md` 的环境契约表。

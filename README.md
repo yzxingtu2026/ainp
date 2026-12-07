@@ -106,6 +106,21 @@ app.RegisterMenu(Menu{ /* directory | menu | button，见 docs */ })
 - 工作流节点
 - 审计日志与可观测信息
 
+## 测试与验收
+
+### 真实 LLM 测试环境契约（已注入审查/测试工作流，可直接使用）
+
+审查/测试容器已注入以下环境变量，实施与审查时按此契约编写和运行真实 LLM 测试；**环境变量缺失时用例必须优雅跳过**，不得失败：
+
+| 协议 | 环境变量 |
+| --- | --- |
+| openai_compatible（chat/completions） | `AINP_TEST_LLM_BASE_URL` / `AINP_TEST_LLM_MODEL` / `AINP_TEST_LLM_API_KEY` |
+| anthropic（/v1/messages） | `AINP_TEST_LLM_RESPONSES_BASE_URL` / `AINP_TEST_LLM_RESPONSES_MODEL` / `AINP_TEST_LLM_RESPONSES_API_KEY` |
+
+注意：第二组变量名带 `RESPONSES` 但**实为 anthropic 协议**（历史命名），勿按名猜协议；OpenAI Responses 协议由 fake/SSE 用例覆盖。变量语义、注入位置（Gitea Actions Variables/Secrets）与数据库夹具变量详见 `platform/tests/README.md`。
+
+实施工单与审查验收按本契约执行：工单正文引用本节或 `platform/tests/README.md` 即可，无需重复粘贴全表；智能体相关验收须覆盖**分进程拓扑**（API + 独立 worker），不得只测同进程 embedded worker。
+
 ## 整体架构
 
 ```text

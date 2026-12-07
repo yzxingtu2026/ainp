@@ -2,6 +2,7 @@
 
 - [AI 模型供应商与模型目录](./ai-model-providers.md)：Provider Type、Secret、Discovery、Deployment 能力、Alias 与 Resolver 边界。
 - [AI 模型统一调用协议](./ai-model-runtime.md)：Generate/Stream、Adapter、调用账本与安全边界。
+- [真实 LLM 测试环境契约](../../platform/tests/README.md)：审查/测试容器注入的两协议环境变量、缺变量优雅跳过与数据库夹具变量；根 README「测试与验收」节为摘要入口。
 - [AI Conversation 与上下文装配](./ai-conversations.md)：固定 Agent Version、追加式消息、幂等、预算装配与 Snapshot 边界。
 - [AI 上下文压缩](./ai-context-compaction.md)：模型感知预算、确定性缩减、结构化摘要、质量校验与版本化 Snapshot。
 - [AI Agent Runtime](./ai-agent-runtime.md)：Run/Step 状态机、lease、Outbox→Job、工具确认暂停与可靠恢复。
