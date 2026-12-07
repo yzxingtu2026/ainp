@@ -21,7 +21,7 @@ type imageCatalogModel struct {
 }
 
 func imageModelsURL(base string) string {
-	base = strings.TrimRight(base, "/")
+	base = NormalizeEndpoint(base)
 	if base == "" {
 		base = "https://openrouter.ai/api/v1"
 	}

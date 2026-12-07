@@ -16,7 +16,7 @@
 
 模型别名必须在当前租户解析到 enabled 的 `model_type=image` Deployment，并具备 `image_generation` 特性和 `image` 输出模态。Provider 协议注册 `openai`、`openai_compatible`、`openrouter_image`；其他协议 fail-closed。Provider/Deployment 变更与 Alias 重指向后，调用方无需改代码。
 
-`openai` 和 `openai_compatible` 适配器发 JSON `POST {base}/v1/images/generations`，请求 `response_format=b64_json`；兼容 URL 响应时用受限 HTTP 下载并校验图像签名。Endpoint 遵循 Provider 统一契约（不带 `/v1` 的服务根，见 ai-model-providers.md）：`openai_compatible` 追加 `/v1`，`openai` 先去除结尾 `/v1` 再追加，与聊天适配器保持一致；官方 OpenAI 未设置 Endpoint 时默认 `https://api.openai.com/v1`。图生图采用 SeedEdit 的同一 generations 端点 `image` 字段；单张为 data URL 字符串，多张为数组。官方 `/images/edits` multipart 与其他私有协议尚未注册；使用这些形态应返回可操作的配置/协议错误，不会自动重试或裁剪请求。
+`openai` 和 `openai_compatible` 适配器发 JSON `POST {endpoint}/images/generations`，请求 `response_format=b64_json`；兼容 URL 响应时用受限 HTTP 下载并校验图像签名。Endpoint 遵循 Provider 统一契约（带版本段的完整地址，见 ai-model-providers.md）：`aimodel.NormalizeEndpoint` 保留已有版本段（`/v1`、火山方舟 `/api/v3` 等），历史仅填服务根域名时自动补 `/v1`，与聊天适配器保持一致；官方 OpenAI 未设置 Endpoint 时默认 `https://api.openai.com/v1`。图生图采用 SeedEdit 的同一 generations 端点 `image` 字段；单张为 data URL 字符串，多张为数组。官方 `/images/edits` multipart 与其他私有协议尚未注册；使用这些形态应返回可操作的配置/协议错误，不会自动重试或裁剪请求。
 
 `openrouter_image` 适配器发 JSON `POST {base_url}/images`，默认根路径 `https://openrouter.ai/api/v1`。请求 `Size` 映射为 `resolution`，参考图映射为 `input_references: [{"type":"image_url","image_url":{"url":"data:..."}}]`；`AspectRatio`、`N`、`OutputFormat` 映射到同名参数。部署须保存发现所得的 `limits.image_parameters`（枚举或数值范围）；缺失的能力、超范围的值和参考图数量会在请求前失败，并提示改用受支持的值或模型。`provider.options`、聊天生图和流式预览均未接入。
 

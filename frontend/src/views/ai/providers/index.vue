@@ -34,12 +34,22 @@ const form = reactive({
   credential: '',
   status: 'enabled' as Api.AI.Status
 });
-const endpointPlaceholder = computed(() =>
-  form.protocol === 'openrouter_image'
-    ? '留空使用 OpenRouter Image API；自定义须包含 /api/v1'
-    : form.protocol === 'openai_compatible'
-      ? '例如：https://api.example.com（结尾不带 /v1）'
-      : '留空使用官方地址；自定义示例：https://api.example.com（不带 /v1）'
+const endpointPlaceholder = computed(() => {
+  switch (form.protocol) {
+    case 'openrouter_image':
+      return 'https://openrouter.ai/api/v1（留空使用官方地址）';
+    case 'openai_compatible':
+      return 'https://api.example.com/v1';
+    case 'anthropic':
+      return 'https://api.anthropic.com/v1（留空使用官方地址）';
+    default:
+      return 'https://api.openai.com/v1（留空使用官方地址）';
+  }
+});
+const endpointHint = computed(() =>
+  form.protocol === 'openai_compatible'
+    ? '填写带版本段的完整地址：通用 /v1，火山方舟 /api/v3。仅填域名会自动补 /v1。'
+    : '填写带版本段的完整地址（如 /v1）。留空使用官方默认地址；仅填域名会自动补 /v1。'
 );
 const discoveryProvider = ref('');
 const discoveryVisible = ref(false);
@@ -233,7 +243,10 @@ onMounted(async () => {
           />
         </NFormItem>
         <NFormItem label="Endpoint">
-          <NInput v-model:value="form.base_url" :placeholder="endpointPlaceholder" />
+          <div class="w-full">
+            <NInput v-model:value="form.base_url" :placeholder="endpointPlaceholder" />
+            <div v-if="!form.base_url" class="mt-4px text-12px text-gray-500">{{ endpointHint }}</div>
+          </div>
         </NFormItem>
         <NFormItem
           label="凭证"

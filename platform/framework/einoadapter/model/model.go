@@ -51,7 +51,7 @@ func (f Factory) New(ctx context.Context, config einoadapter.ChatModelConfig) (e
 	case aimodel.ProtocolOpenAI:
 		native = einoadapter.NewResponsesModel(m.BaseURL, m.RemoteModelID, m.Credential)
 	case aimodel.ProtocolAnthropic:
-		base := strings.TrimRight(m.BaseURL, "/")
+		base := aimodel.AnthropicEndpoint(m.BaseURL)
 		cfg := &claude.Config{Model: m.RemoteModelID, APIKey: m.Credential, MaxTokens: 2048}
 		if raw, configured := m.Config["thinking_budget_tokens"]; configured {
 			budget, ok := raw.(float64)
@@ -69,10 +69,7 @@ func (f Factory) New(ctx context.Context, config einoadapter.ChatModelConfig) (e
 		}
 		native = v
 	case aimodel.ProtocolOpenAICompatible:
-		base := strings.TrimRight(m.BaseURL, "/")
-		if base != "" {
-			base += "/v1"
-		}
+		base := aimodel.NormalizeEndpoint(m.BaseURL)
 		v, err := openai.NewChatModel(ctx, &openai.ChatModelConfig{BaseURL: base, Model: m.RemoteModelID, APIKey: m.Credential})
 		if err != nil {
 			return nil, safeProviderError(err)

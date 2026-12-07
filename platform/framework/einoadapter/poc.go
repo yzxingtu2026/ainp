@@ -18,6 +18,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 )
 
 // PoCModelConfig is intentionally separate from the production model resolver.
@@ -30,15 +31,13 @@ func NewPoCModel(ctx context.Context, c PoCModelConfig) (model.BaseChatModel, er
 	}
 	switch c.Protocol {
 	case "openai_compatible":
-		// The test contract supplies an origin without /v1. The eino-ext
-		// OpenAI client appends /chat/completions to the configured BaseURL.
-		base := strings.TrimRight(c.BaseURL, "/")
-		if !strings.HasSuffix(base, "/v1") {
-			base += "/v1"
-		}
+		// The eino-ext OpenAI client appends /chat/completions to BaseURL, so the
+		// endpoint must carry its version segment (/v1, or a provider's /api/v3).
+		base := aimodel.NormalizeEndpoint(c.BaseURL)
 		return openai.NewChatModel(ctx, &openai.ChatModelConfig{BaseURL: base, Model: c.Model, APIKey: c.APIKey})
 	case "anthropic":
-		return claude.NewChatModel(ctx, &claude.Config{BaseURL: &c.BaseURL, Model: c.Model, APIKey: c.APIKey, MaxTokens: 1024})
+		base := aimodel.AnthropicEndpoint(c.BaseURL)
+		return claude.NewChatModel(ctx, &claude.Config{BaseURL: &base, Model: c.Model, APIKey: c.APIKey, MaxTokens: 1024})
 	default:
 		return nil, fmt.Errorf("unsupported PoC protocol %q", c.Protocol)
 	}

@@ -65,11 +65,11 @@ func (a *HTTPDiscoveryAdapter) Discover(ctx context.Context, in DiscoveryRequest
 			base = "https://api.openai.com"
 		}
 	}
-	u, err := SafeEndpoint(base)
+	u, err := SafeEndpoint(NormalizeEndpoint(base))
 	if err != nil {
 		return RemoteModelPage{}, err
 	}
-	u.Path = strings.TrimRight(u.Path, "/") + "/v1/models"
+	u.Path = strings.TrimRight(u.Path, "/") + "/models"
 	q := u.Query()
 	if in.Cursor != "" {
 		if a.Protocol == ProtocolAnthropic {
