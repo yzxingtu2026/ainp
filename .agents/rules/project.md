@@ -46,6 +46,7 @@
 - `ai-live-testing`：真实大模型测试经 `AINP_TEST_LLM_BASE_URL/API_KEY/MODEL` 环境变量显式启用，未设置必须 skip；地址/模型放 Gitea Actions Variables、密钥放 Secrets 并经工作流 env 注入，禁止写入仓库/日志，与编码代理自身的 `OPENAI_*` 变量严格区分 → `platform/tests/README.md`
 - `ai-model-providers`：业务只引用 Alias；Provider Type/能力交集/Secret/Discovery 均 fail-closed → `docs/development/ai-model-providers.md`
 - `ai-model-runtime`：统一 Generate/Stream、Adapter Registry、Invocation 与敏感信息边界 → `docs/development/ai-model-runtime.md`
+- `ai-image-runtime`：图像生成统一 ImageRuntime、OpenAI 兼容适配、Invocation 与下游注入 → `docs/development/ai-image-runtime.md`
 - `ai-embedding-runtime`：统一 Embed、批量向量协议、Invocation 与禁止旁路供应商 → `docs/development/ai-embedding-runtime.md`
 - `ai-multimodal`：Content Parts、附件安全解析、媒体预算与不可信派生文本 → `docs/development/ai-multimodal.md`
 - 会话历史附件：按 Run 构造有界原生媒体工作集和确定性 ID/revision Manifest；未选历史媒体不读取、不发送 Provider，历史文档只按需查看，canonical 附件事实不得改写 → `docs/development/ai-conversations.md`

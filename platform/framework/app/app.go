@@ -87,6 +87,7 @@ type App struct {
 	AIDocumentResolver       aimodelruntime.DocumentResolver
 	AIModelRuntime           aimodelruntime.GenerationRuntime
 	EmbeddingRuntime         aimodelruntime.EmbeddingRuntime
+	ImageRuntime             aimodelruntime.ImageRuntime
 	ToolRegistry             *aitool.Registry
 	Storage                  storage.ObjectStore
 	AttachmentPolicies       *attachment.PolicyRegistry

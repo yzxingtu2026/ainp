@@ -474,6 +474,7 @@ type GenerateResponse struct {
 }
 type RuntimeError struct {
 	Category     ErrorCategory `json:"category"`
+	Stage        string        `json:"stage,omitempty"`
 	Message      string        `json:"message"`
 	Retryable    bool          `json:"retryable"`
 	ProviderCode string        `json:"-"`

@@ -30,6 +30,7 @@ type InvocationService struct {
 	trustedRecoveryDB *gorm.DB
 	resolver          aimodel.Resolver
 	embeddingAdapters *aimodelruntime.EmbeddingAdapterRegistry
+	imageAdapters     *aimodelruntime.ImageAdapterRegistry
 	writer            outbox.Writer
 	tools             ToolProjector
 	assets            aimodelruntime.AssetResolver
@@ -43,6 +44,9 @@ func (s *InvocationService) SetToolProjector(v ToolProjector)                { s
 func (s *InvocationService) SetAssetResolver(v aimodelruntime.AssetResolver) { s.assets = v }
 func (s *InvocationService) SetEmbeddingAdapters(v *aimodelruntime.EmbeddingAdapterRegistry) {
 	s.embeddingAdapters = v
+}
+func (s *InvocationService) SetImageAdapters(v *aimodelruntime.ImageAdapterRegistry) {
+	s.imageAdapters = v
 }
 
 type invocationFinishedPayload struct {
