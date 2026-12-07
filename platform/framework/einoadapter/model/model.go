@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -161,7 +162,10 @@ func (m *ChatModel) EinoInput(request aimodelruntime.GenerateRequest) ([]*schema
 		return nil, err
 	}
 	input, _, err := prepare(request)
-	return input, err
+	if err != nil {
+		return nil, err
+	}
+	return m.compatibleInput(input), nil
 }
 
 func (m *ChatModel) Generate(ctx context.Context, request aimodelruntime.GenerateRequest) (*aimodelruntime.GenerateResponse, error) {
@@ -320,6 +324,7 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	if err != nil {
 		return nil, nil, "", err
 	}
+	input = m.compatibleInput(input)
 	reasoningOptions, err := m.ReasoningOptions(request)
 	if err != nil {
 		return nil, nil, "", err
@@ -377,6 +382,28 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 		}
 	}
 	return input, opts, strategy, nil
+}
+
+// Chat Completions compatible endpoints do not consistently accept the
+// developer role or instruction messages interleaved with tool history. Keep
+// trusted instructions ahead of the conversation without changing the
+// canonical messages used by Responses and Anthropic.
+func (m *ChatModel) compatibleInput(input []*schema.Message) []*schema.Message {
+	if m.resolved.Protocol != aimodel.ProtocolOpenAICompatible {
+		return input
+	}
+	instructions := make([]*schema.Message, 0, len(input))
+	conversation := make([]*schema.Message, 0, len(input))
+	for _, message := range input {
+		if message.Role == schema.System || message.Role == schema.RoleType("developer") {
+			copy := *message
+			copy.Role = schema.System
+			instructions = append(instructions, &copy)
+			continue
+		}
+		conversation = append(conversation, message)
+	}
+	return append(instructions, conversation...)
 }
 
 func (m *ChatModel) validateImageLimits(request aimodelruntime.GenerateRequest) error {
@@ -556,7 +583,51 @@ func safeProviderError(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCancelled, Message: "model provider request cancelled"}
 	}
+	if status, ok := providerHTTPStatus(err); ok {
+		category, retryable := providerStatusCategory(status)
+		return &aimodelruntime.RuntimeError{
+			Category:     category,
+			Message:      fmt.Sprintf("model provider returned HTTP %d", status),
+			Retryable:    retryable,
+			ProviderCode: fmt.Sprintf("http_%d", status),
+		}
+	}
 	return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorProviderUnavailable, Message: "model provider request failed", Retryable: true}
+}
+
+func providerHTTPStatus(err error) (int, bool) {
+	const marker = "status code: "
+	message := err.Error()
+	index := strings.Index(message, marker)
+	if index < 0 {
+		return 0, false
+	}
+	value := message[index+len(marker):]
+	end := strings.IndexFunc(value, func(r rune) bool { return r < '0' || r > '9' })
+	if end >= 0 {
+		value = value[:end]
+	}
+	status, parseErr := strconv.Atoi(value)
+	if parseErr != nil || status < 100 || status > 599 {
+		return 0, false
+	}
+	return status, true
+}
+
+func providerStatusCategory(status int) (aimodelruntime.ErrorCategory, bool) {
+	switch status {
+	case 401:
+		return aimodelruntime.ErrorAuthenticationFailed, false
+	case 403:
+		return aimodelruntime.ErrorPermissionDenied, false
+	case 429:
+		return aimodelruntime.ErrorRateLimited, true
+	default:
+		if status >= 400 && status < 500 {
+			return aimodelruntime.ErrorInvalidRequest, false
+		}
+		return aimodelruntime.ErrorProviderUnavailable, true
+	}
 }
 
 type eventStream struct {
