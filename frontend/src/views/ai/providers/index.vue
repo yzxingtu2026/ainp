@@ -101,10 +101,10 @@ async function discover(row: Api.AI.Provider) {
   discoveryProvider.value = row.id;
   discoveryVisible.value = true;
 }
-async function configureDiscoveredModel(model: Api.AI.RemoteModel) {
+async function configureDiscoveredModel(model: Api.AI.RemoteModel, queuedModelIds: string[]) {
   await router.push({
     name: 'ai_models',
-    query: { discovery_provider: discoveryProvider.value, configure_model: model.id }
+    query: { discovery_provider: discoveryProvider.value, configure_model: [model.id, ...queuedModelIds] }
   });
 }
 const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [

@@ -8,8 +8,16 @@ import { importAIDeployments } from '@/service/api';
 import { loadDiscoveredModels } from './model-discovery';
 import { resolveModelContextBudget, type ContextBudgetFieldError } from './model-context-budget';
 
-const props = defineProps<{ providerId: string; canImport?: boolean; initialModelId?: string }>();
-const emit = defineEmits<{ imported: []; configure: [model: Api.AI.RemoteModel] }>();
+const props = defineProps<{
+  providerId: string;
+  canImport?: boolean;
+  initialModelId?: string;
+  configureModelIds?: string[];
+}>();
+const emit = defineEmits<{
+  imported: [];
+  configure: [model: Api.AI.RemoteModel, queuedModelIds: string[]];
+}>();
 const show = defineModel<boolean>('show', { required: true });
 const discoveryLoading = ref(false);
 const importing = ref(false);
@@ -115,7 +123,12 @@ const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
 ];
 function configureNextManualModel() {
   const model = manualQueue.value.shift();
-  if (model) emit('configure', model);
+  if (model)
+    emit(
+      'configure',
+      model,
+      manualQueue.value.map(item => item.id)
+    );
 }
 function queueManualModels(models: Api.AI.RemoteModel[]) {
   manualQueue.value = models;
@@ -128,27 +141,39 @@ function invalidVisionConfig(input: string[], features: string[]) {
 function invalidStructuredOutputConfig(features: string[], strategies: string[]) {
   return features.includes('structured_output') !== strategies.length > 0;
 }
-watch([show, () => props.providerId], async ([visible, providerId]) => {
-  const requestId = ++discoveryRequest;
-  if (!visible || !providerId) return;
-  remoteModels.value = [];
-  manualQueue.value = [];
-  selectedRemote.value = [];
-  advancedOverride.value = false;
-  remoteKeyword.value = '';
-  if (props.initialModelId) remoteKeyword.value = props.initialModelId;
-  discoveryLoading.value = true;
-  try {
-    const models = await loadDiscoveredModels(providerId);
-    if (requestId === discoveryRequest && models) remoteModels.value = models;
-  } catch (cause) {
-    if (requestId === discoveryRequest) {
-      window.$message?.warning(cause instanceof Error ? cause.message : '模型发现未完成');
+watch(
+  [show, () => props.providerId],
+  async ([visible, providerId]) => {
+    const requestId = ++discoveryRequest;
+    if (!visible || !providerId) return;
+    remoteModels.value = [];
+    manualQueue.value = [];
+    selectedRemote.value = [];
+    advancedOverride.value = false;
+    remoteKeyword.value = '';
+    if (props.initialModelId) remoteKeyword.value = props.initialModelId;
+    discoveryLoading.value = true;
+    try {
+      const models = await loadDiscoveredModels(providerId);
+      if (requestId === discoveryRequest && models) {
+        remoteModels.value = models;
+        if (props.configureModelIds?.length) {
+          const queued = props.configureModelIds
+            .map(id => models.find(model => model.id === id))
+            .filter((model): model is Api.AI.RemoteModel => Boolean(model));
+          queueManualModels(queued);
+        }
+      }
+    } catch (cause) {
+      if (requestId === discoveryRequest) {
+        window.$message?.warning(cause instanceof Error ? cause.message : '模型发现未完成');
+      }
+    } finally {
+      if (requestId === discoveryRequest) discoveryLoading.value = false;
     }
-  } finally {
-    if (requestId === discoveryRequest) discoveryLoading.value = false;
-  }
-});
+  },
+  { immediate: true }
+);
 function deploymentCode(id: string) {
   const normalized = id
     .toLowerCase()

@@ -336,15 +336,19 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
       })
   }
 ]);
-const configureModelID = ref('');
+const configureModelIDs = ref<string[]>([]);
 onMounted(load);
 watch(
   () => [route.query.discovery_provider, route.query.configure_model],
-  ([provider, model]) => {
+  ([provider, models]) => {
     if (typeof provider !== 'string') return;
     discoveryProvider.value = provider;
     discoveryVisible.value = true;
-    if (typeof model === 'string') configureModelID.value = model;
+    configureModelIDs.value = Array.isArray(models)
+      ? models.filter((model): model is string => typeof model === 'string')
+      : typeof models === 'string'
+        ? [models]
+        : [];
   },
   { immediate: true }
 );
@@ -464,7 +468,8 @@ watch(
       ref="discoveryDialog"
       v-model:show="discoveryVisible"
       :provider-id="discoveryProvider"
-      :initial-model-id="configureModelID"
+      :initial-model-id="configureModelIDs[0] || ''"
+      :configure-model-ids="configureModelIDs"
       :can-import="can(AI_ACTIONS.deploymentImport)"
       @imported="load"
       @configure="configureDiscoveredModel"

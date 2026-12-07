@@ -116,8 +116,58 @@ describe('shared discovery import dialog', () => {
       .find(button => button.text() === '导入所选')
       ?.trigger('click');
     await flushPromises();
-    expect(wrapper.emitted('configure')).toEqual([[uncatalogued]]);
+    expect(wrapper.emitted('configure')).toEqual([[uncatalogued, []]]);
     expect(importAIDeployments).not.toHaveBeenCalled();
+  });
+
+  it('preserves the remaining manual queue when handing off to another page', async () => {
+    const first = { ...candidate, id: 'private-one', metadata_source: '' } as Api.AI.RemoteModel;
+    const second = { ...candidate, id: 'private-two', metadata_source: '' } as Api.AI.RemoteModel;
+    vi.mocked(loadDiscoveredModels).mockResolvedValue([first, second]);
+    const wrapper = openDialog();
+    await wrapper.setProps({ show: true });
+    await flushPromises();
+    wrapper.getComponent(Table).vm.$emit('update:checked-row-keys', [first.id, second.id]);
+    await nextTick();
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === '导入所选')
+      ?.trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('configure')).toEqual([[first, [second.id]]]);
+  });
+
+  it('opens route-provided manual models in order and continues the queue', async () => {
+    const first = { ...candidate, id: 'private-one', metadata_source: '' } as Api.AI.RemoteModel;
+    const second = { ...candidate, id: 'private-two', metadata_source: '' } as Api.AI.RemoteModel;
+    vi.mocked(loadDiscoveredModels).mockResolvedValue([first, second]);
+    const wrapper = mount(DiscoveryImportDialog, {
+      props: {
+        show: true,
+        providerId: 'provider-1',
+        configureModelIds: [first.id, second.id]
+      },
+      global: {
+        stubs: {
+          NModal: Modal,
+          NDataTable: Table,
+          NButton: Button,
+          NInput: true,
+          NCollapse: { template: '<div><slot /></div>' },
+          NCollapseItem: { template: '<div />' },
+          NSpace: { template: '<div><slot /></div>' },
+          AppSelect: true
+        }
+      }
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+    expect(wrapper.emitted('configure')).toEqual([[first, [second.id]]]);
+    wrapper.vm.configureNextManualModel();
+    expect(wrapper.emitted('configure')).toEqual([
+      [first, [second.id]],
+      [second, []]
+    ]);
   });
 
   it('keeps import unavailable without deployment import permission', async () => {
