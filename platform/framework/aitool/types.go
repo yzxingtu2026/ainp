@@ -189,6 +189,7 @@ type Candidate struct {
 	Risk          Risk               `json:"risk"`
 	SideEffect    SideEffect         `json:"side_effect"`
 	InputHints    []string           `json:"input_hints"`
+	InputSchema   json.RawMessage    `json:"input_schema,omitempty"`
 	BindingMode   BindingMode        `json:"binding_mode"`
 	LoadingMode   LoadingMode        `json:"loading_mode"`
 	BindingGroup  string             `json:"binding_group,omitempty"`

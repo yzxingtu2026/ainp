@@ -105,7 +105,10 @@ func (s *ToolService) ProjectModelTools(ctx context.Context, scopeID string) (st
 	if err != nil {
 		return "", nil, err
 	}
-	ids := append(decodeStrings(scope.AllowedToolsJSON), decodeStrings(scope.LoadedToolsJSON)...)
+	// Only always-on tools are projected natively; every other registered tool
+	// stays callable by name through the governed fallback, with tool.search
+	// as the on-demand usage manual.
+	ids := decodeStrings(scope.AllowedToolsJSON)
 	out := make([]aimodelruntime.ToolDefinition, 0, len(ids))
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -314,7 +317,7 @@ func (s *ToolService) ModelSearch(ctx context.Context, r ToolSearchRequest) (Mod
 		}
 	}
 	if len(search.Items) > 3 || len(result.ActivationFailures) > 0 {
-		result.Hint = "Use tool.search with query select:<name1>,<name2> to activate remaining candidates (maximum 3)."
+		result.Hint = "Remaining candidates can be called directly by name; use tool.search with query select:<name1>,<name2> to fetch their usage (maximum 3)."
 	}
 	return result, nil
 }
@@ -351,6 +354,11 @@ func (s *ToolService) selectModelTools(ctx context.Context, r ToolSearchRequest)
 	for _, id := range ids {
 		if err := result.activate(ctx, s, id); err != nil {
 			return ModelToolSearchResponse{}, err
+		}
+	}
+	for _, id := range append(append([]string{}, result.NewlyLoadedToolIDs...), result.AlreadyLoadedToolIDs...) {
+		if d, ok := s.registry.Get(id); ok {
+			result.Items = append(result.Items, aitool.NewCandidate(d, 1))
 		}
 	}
 	return result, nil
@@ -499,13 +507,7 @@ func (s *ToolService) activateIntoScope(ctx context.Context, ac *auth.Context, s
 	if contains(loaded, toolID) {
 		return ToolActivationResult{Definition: d}, nil
 	}
-	if len(loaded) >= 8 {
-		return ToolActivationResult{}, errs.Validation("tool scope limit exceeded")
-	}
 	bytes := scope.SchemaBytes + len(d.InputSchema) + len(d.OutputSchema)
-	if bytes > 32<<10 {
-		return ToolActivationResult{}, errs.Validation("tool schema budget exceeded")
-	}
 	loaded = append(loaded, toolID)
 	if err := s.db.WithContext(ctx).Model(&ToolScope{}).Where("id=? AND principal_id=?", scope.ID, ac.PrincipalID).Updates(map[string]any{"loaded_tools_json": jsonBytes(loaded), "schema_bytes": bytes}).Error; err != nil {
 		return ToolActivationResult{}, err
@@ -542,6 +544,44 @@ func (s *ToolService) recordWorkingSetActivation(ctx context.Context, scope *Too
 		}
 		return tx.Where("conversation_id=? AND id IN ?", *scope.ConversationID, ids).Delete(&ConversationToolWorkingSet{}).Error
 	})
+}
+
+type ToolCapabilitySummary struct {
+	Capability string `json:"capability"`
+	Tools      int    `json:"tools"`
+}
+
+// CapabilityCatalog summarizes the searchable catalog by capability domain for
+// the runtime prompt; it never carries tool names or schemas.
+func (s *ToolService) CapabilityCatalog(ctx context.Context, scopeID string) ([]ToolCapabilitySummary, error) {
+	if err := s.registry.Refresh(ctx); err != nil {
+		return nil, err
+	}
+	ac, err := toolActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := s.scope(ctx, ac, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	for _, definition := range s.registry.List() {
+		_, visible, err := s.project(ctx, scope, definition)
+		if err != nil {
+			return nil, err
+		}
+		if !visible || definition.Capability == "" {
+			continue
+		}
+		counts[definition.Capability]++
+	}
+	out := make([]ToolCapabilitySummary, 0, len(counts))
+	for capability, count := range counts {
+		out = append(out, ToolCapabilitySummary{Capability: capability, Tools: count})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Capability < out[j].Capability })
+	return out, nil
 }
 
 func (s *ToolService) WorkingSetCandidates(ctx context.Context, conversationID string, limit int) ([]ConversationToolWorkingSet, error) {
@@ -1459,6 +1499,5 @@ func redactArguments(v json.RawMessage) json.RawMessage {
 	return jsonBytes(out)
 }
 func modelToolName(id string) string {
-	r := strings.NewReplacer(":", "__", ".", "_", "-", "_")
-	return r.Replace(id)
+	return aitool.ModelToolName(id)
 }

@@ -531,8 +531,8 @@ func Register(a *app.App) error {
 func NewBuiltinAgentContractRegistry() (*aiagent.Registry, error) {
 	const promptKey = "agent/system-operations"
 	metadata, ok := prompt.MetadataFor(promptKey)
-	if !ok || metadata.Version != "2.3.0" {
-		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.3.0", promptKey)
+	if !ok || metadata.Version != "2.4.0" {
+		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.4.0", promptKey)
 	}
 	contracts := aiagent.NewRegistry()
 	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}

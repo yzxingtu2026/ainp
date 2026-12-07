@@ -46,9 +46,9 @@ func RenderValue(value any) (string, error) {
 	return RenderResultJSON(encoded)
 }
 
-// RenderModelSearchJSON keeps discovery results small for the model. Newly
-// activated tools are projected as native tool schemas on the next turn, so
-// repeating their full definitions in a tool message wastes context.
+// RenderModelSearchJSON projects discovery results for the model. Candidates
+// carry their input schema so the model can construct arguments without the
+// tools being projected natively; handles never leave the server.
 func RenderModelSearchJSON(raw json.RawMessage) (string, error) {
 	var source struct {
 		Status               string      `json:"status"`
@@ -73,8 +73,10 @@ func RenderModelSearchJSON(raw json.RawMessage) (string, error) {
 	if len(source.Items) > 0 {
 		lines = append(lines, "candidates:")
 		for _, item := range source.Items {
-			line := cell(item.ID) + " | " + cell(item.Summary) + " | risk=" + cell(item.Risk) + " | side_effect=" + cell(item.SideEffect)
-			if len(item.InputHints) > 0 {
+			line := cell(ModelToolName(item.ID)) + " (" + cell(item.ID) + ") | " + cell(item.Summary) + " | risk=" + cell(item.Risk) + " | side_effect=" + cell(item.SideEffect)
+			if len(item.InputSchema) > 0 {
+				line += " | input_schema=" + cell(string(item.InputSchema))
+			} else if len(item.InputHints) > 0 {
 				line += " | input_hints=" + cell(item.InputHints)
 			}
 			if len(item.Prerequisites) > 0 {
@@ -85,7 +87,9 @@ func RenderModelSearchJSON(raw json.RawMessage) (string, error) {
 	}
 	if len(source.NewlyLoadedToolIDs) > 0 {
 		lines = append(lines, "newly_loaded_tool_ids: "+strings.Join(source.NewlyLoadedToolIDs, ", "))
-		lines = append(lines, "Newly loaded tools are available in the next model turn's native tool list.")
+	}
+	if len(source.Items) > 0 {
+		lines = append(lines, "Call any candidate directly by its model tool name; construct arguments from its input_schema.")
 	}
 	if len(source.AlreadyLoadedToolIDs) > 0 {
 		lines = append(lines, "already_loaded_tool_ids: "+strings.Join(source.AlreadyLoadedToolIDs, ", "))

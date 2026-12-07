@@ -1109,6 +1109,13 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				}
 			}
 		}
+		if catalog, catalogErr := s.tools.CapabilityCatalog(ctx, scopeID); catalogErr == nil && len(catalog) > 0 {
+			domains := make([]string, 0, len(catalog))
+			for _, entry := range catalog {
+				domains = append(domains, fmt.Sprintf("%s（%d 个工具）", entry.Capability, entry.Tools))
+			}
+			instructions += "\n\n" + prompt.Render("ai/tool-catalog", map[string]any{"Payload": strings.Join(domains, "、")})
+		}
 		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ReasoningEffort: run.ReasoningEffort, ToolScopeID: scopeID, EnableTools: true, Instructions: instructions, Messages: messages, Metadata: metadata}
 		estimatedInput, estimateErr := s.estimateRuntimeRequest(ctx, request)
 		if estimateErr != nil {
@@ -1958,17 +1965,12 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 		return toolWaitNone, appendErr
 	}
 	if !projectedInScope {
-		// Direct calls auto-activate registered tools; visibility and budget
-		// checks stay inside ActivateIntoScope, argument schema validation
-		// stays in Execute.
+		// Direct calls auto-activate registered tools; visibility checks stay
+		// inside ActivateIntoScope, argument schema validation stays in Execute.
 		if _, activateErr := s.tools.ActivateIntoScope(ctx, scopeID, toolID); activateErr != nil {
 			var appErr *errs.AppError
-			if errors.As(activateErr, &appErr) && (appErr.Code == errs.CodeForbidden || appErr.Code == errs.CodeValidation) {
-				failure := &toolRuntimeError{category: "tool_unavailable", summary: "tool is unavailable; call meta__tool_search with a search query or select:<name> before retrying", recoverable: true}
-				if appErr.Code == errs.CodeValidation {
-					failure = &toolRuntimeError{category: "tool_scope_limit", summary: "tool scope budget is full; continue with the currently projected tools", recoverable: true}
-				}
-				_, appendErr := s.appendToolResult(ctx, run, step, call, nil, failure)
+			if errors.As(activateErr, &appErr) && appErr.Code == errs.CodeForbidden {
+				_, appendErr := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_unavailable", summary: "tool is unavailable; call meta__tool_search with a search query or select:<name> before retrying", recoverable: true})
 				return toolWaitNone, appendErr
 			}
 			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, activateErr)

@@ -217,7 +217,7 @@ func TestSystemOperationsContractUsesProgressiveActionScope(t *testing.T) {
 	if !ok {
 		t.Fatal("system.operations contract is not registered")
 	}
-	if contract.BaseInstructionsVersion != "2.3.0" {
+	if contract.BaseInstructionsVersion != "2.4.0" {
 		t.Fatalf("unexpected base instructions version: %s", contract.BaseInstructionsVersion)
 	}
 	compatibilityContract, ok := registry.Get("system.operations", "2.2.0")
@@ -249,7 +249,7 @@ func TestSystemOperationsContractRejectsPromptVersionDrift(t *testing.T) {
 			t.Errorf("restore prompt registry: %v", err)
 		}
 	})
-	if _, err := ai.NewBuiltinAgentContractRegistry(); err == nil || !strings.Contains(err.Error(), "requires prompt agent/system-operations@2.3.0") {
+	if _, err := ai.NewBuiltinAgentContractRegistry(); err == nil || !strings.Contains(err.Error(), "requires prompt agent/system-operations@2.4.0") {
 		t.Fatalf("expected prompt version mismatch, got %v", err)
 	}
 }
