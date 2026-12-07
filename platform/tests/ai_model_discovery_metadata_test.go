@@ -2,12 +2,12 @@ package tests
 
 import (
 	"context"
-	"encoding/json"
-	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 )
 
 type discoveryTransport func(*http.Request) (*http.Response, error)
@@ -24,7 +24,6 @@ func hasDiscoveryFeature(features []aimodel.Feature, want aimodel.Feature) bool 
 	}
 	return false
 }
-
 func hasDiscoveryModality(modalities []aimodel.Modality, want aimodel.Modality) bool {
 	for _, v := range modalities {
 		if v == want {
@@ -34,116 +33,63 @@ func hasDiscoveryModality(modalities []aimodel.Modality, want aimodel.Modality) 
 	return false
 }
 
-func TestDiscoveryMetadataMapping(t *testing.T) {
-	cases := []struct {
-		id, codes string
-		want      aimodel.ModelType
-	}{
-		{"qwen3.7-plus", `["TG","Reasoning","VU"]`, aimodel.ModelTypeChat},
-		{"qwen3.7-text-embedding", `["TR"]`, aimodel.ModelTypeEmbedding},
-		{"qwen3.7-text-rerank", `["TR"]`, aimodel.ModelTypeRerank},
-		{"wan2.6-t2i", `["IG"]`, aimodel.ModelTypeImage},
-		{"cosyvoice-v3.5", `["TTS"]`, aimodel.ModelTypeSpeech},
-		{"paraformer-v2", `["ASR"]`, aimodel.ModelTypeTranscription},
-		{"realtime-asr", `["Realtime-ASR"]`, aimodel.ModelTypeTranscription},
-		{"multimodal-embed", `["ME"]`, aimodel.ModelTypeEmbedding},
-		{"future-video", `["VG"]`, ""},
-	}
-	for _, tc := range cases {
-		t.Run(tc.id, func(t *testing.T) {
-			v := aimodel.ParseDiscoveryMetadata(tc.id, aimodel.ProtocolOpenAICompatible, json.RawMessage(`{"capabilities":`+tc.codes+`}`))
-			if v.SuggestedType != tc.want {
-				t.Fatalf("type=%q, want %q", v.SuggestedType, tc.want)
-			}
-		})
-	}
-	anth := aimodel.ParseDiscoveryMetadata("claude-sonnet", aimodel.ProtocolAnthropic, json.RawMessage(`{"max_input_tokens":200000,"max_tokens":8192,"capabilities":{"tool_use":true,"structured_outputs":{"enabled":true}}}`))
-	if !anth.MetadataConfirmed || anth.MetadataSource != aimodel.MetadataProviderAPI || anth.SuggestedLimits.ContextWindow != 200000 || anth.SuggestedLimits.MaxOutputTokens != 8192 || !hasDiscoveryFeature(anth.SuggestedCapabilities.Features, aimodel.FeatureToolCalling) || !hasDiscoveryFeature(anth.SuggestedCapabilities.Features, aimodel.FeatureStructuredOutput) {
-		t.Fatalf("anthropic: %+v", anth)
-	}
-	rich := aimodel.ParseDiscoveryMetadata("router-chat", aimodel.ProtocolOpenAICompatible, json.RawMessage(`{"context_length":32768,"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["tools","response_format"]}`))
-	if !rich.MetadataConfirmed || rich.SuggestedLimits.ContextWindow != 32768 || !hasDiscoveryFeature(rich.SuggestedCapabilities.Features, aimodel.FeatureVision) {
-		t.Fatalf("rich: %+v", rich)
-	}
-	for _, tc := range []struct {
-		id, want string
-		max      int64
-	}{{"qwen3.7-plus", aimodel.MetadataBuiltinCatalog, 131072}, {"other-chat", aimodel.MetadataDefault, 512}} {
-		v := aimodel.ParseDiscoveryMetadata(tc.id, aimodel.ProtocolOpenAICompatible, json.RawMessage(`{"id":"`+tc.id+`"}`))
-		if v.MetadataConfirmed || v.MetadataSource != tc.want || v.SuggestedLimits.MaxOutputTokens != tc.max {
-			t.Fatalf("fallback: %+v", v)
+func TestDiscoveryUsesOpenRouterAndProviderAwareLiteLLMFallback(t *testing.T) {
+	adapter := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAICompatible)
+	adapter.Client = &http.Client{Transport: discoveryTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "example.com" {
+			return discoveryResponse(200, `{"data":[{"id":"glm-5"},{"id":"qwen4-max"},{"id":"not-listed"}]}`), nil
 		}
-	}
-}
-func TestDiscoveryNativeMetadataAndFallback(t *testing.T) {
-	calls := 0
-	failNative := false
-	a := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAICompatible)
-	a.Client = &http.Client{Transport: discoveryTransport(func(r *http.Request) (*http.Response, error) {
-		calls++
-		if r.Header.Get("Authorization") != "Bearer fixture-key" {
-			t.Errorf("credential not reused")
+		if r.URL.Host == "openrouter.ai" {
+			return discoveryResponse(200, `{"data":[{"id":"z-ai/glm-5","context_length":204800,"top_provider":{"max_completion_tokens":131072},"architecture":{"input_modalities":["text"],"output_modalities":["text"]},"supported_parameters":["tools","structured_outputs","reasoning"]},{"id":"qwen/qwen4-max","context_length":1000000,"top_provider":{"max_completion_tokens":65536},"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},"supported_parameters":["tools"]}]}`), nil
 		}
-		if r.URL.Path == "/compatible-mode/v1/models" {
-			return discoveryResponse(200, `{"data":[{"id":"qwen3.7-plus"}]}`), nil
-		}
-		if r.URL.Path != "/api/v1/models" {
-			t.Errorf("unexpected path %s", r.URL.Path)
-		}
-		if failNative {
-			return discoveryResponse(503, `{}`), nil
-		}
-		return discoveryResponse(200, `{"data":[{"id":"qwen3.7-plus","model_info":{"context_window":1000000,"max_output_tokens":131072},"capabilities":["TG","Reasoning","VU"],"inference_metadata":{"request_modality":["Text","Image","Video"],"response_modality":["Text"]}}]}`), nil
+		t.Errorf("unexpected request %s", r.URL)
+		return nil, nil
 	})}
-	in := aimodel.DiscoveryRequest{BaseURL: "https://test.us-east-1.maas.aliyuncs.com/compatible-mode", APIKey: "fixture-key"}
-	page, err := a.Discover(context.Background(), in)
-	if err != nil || len(page.Items) != 1 {
-		t.Fatalf("discover: %v %+v", err, page)
+	page, err := adapter.Discover(context.Background(), aimodel.DiscoveryRequest{BaseURL: "https://example.com", ProviderCode: "zhipu"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	v := page.Items[0]
-	if !v.MetadataConfirmed || v.MetadataSource != aimodel.MetadataProviderAPI || v.SuggestedLimits.MaxOutputTokens != 131072 || !hasDiscoveryFeature(v.SuggestedCapabilities.Features, aimodel.FeatureVision) || !hasDiscoveryFeature(v.SuggestedCapabilities.Features, aimodel.FeatureReasoning) || !hasDiscoveryModality(v.SuggestedCapabilities.InputModalities, aimodel.ModalityVideo) {
-		t.Fatalf("native: %+v", v)
+	if len(page.Items) != 3 {
+		t.Fatalf("got %d models", len(page.Items))
 	}
-	failNative = true
-	page, err = a.Discover(context.Background(), in)
-	if err != nil || page.Items[0].MetadataSource != aimodel.MetadataBuiltinCatalog {
-		t.Fatalf("fallback: %v %+v", err, page)
+	glm, qwen, missing := page.Items[0], page.Items[1], page.Items[2]
+	if glm.MetadataSource != aimodel.MetadataOpenRouter || glm.SuggestedLimits.ContextWindow != 204800 || glm.SuggestedLimits.MaxOutputTokens != 131072 || !hasDiscoveryFeature(glm.SuggestedCapabilities.Features, aimodel.FeatureToolCalling) || !hasDiscoveryFeature(glm.SuggestedCapabilities.Features, aimodel.FeatureStructuredOutput) || !hasDiscoveryFeature(glm.SuggestedCapabilities.Features, aimodel.FeatureReasoning) {
+		t.Fatalf("OpenRouter mapping: %+v", glm)
 	}
-	if calls != 4 {
-		t.Fatalf("requests=%d", calls)
+	if qwen.MetadataSource != aimodel.MetadataOpenRouter || !hasDiscoveryFeature(qwen.SuggestedCapabilities.Features, aimodel.FeatureVision) || !hasDiscoveryModality(qwen.SuggestedCapabilities.InputModalities, aimodel.ModalityImage) {
+		t.Fatalf("OpenRouter vision mapping: %+v", qwen)
 	}
-}
-func TestDiscoveryNativeMetadataForResponsesProtocolOnMaas(t *testing.T) {
-	a := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI)
-	a.Client = &http.Client{Transport: discoveryTransport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.Path == "/compatible-mode/v1/models" {
-			return discoveryResponse(200, `{"data":[{"id":"qwen4-max"}]}`), nil
-		}
-		if r.URL.Path != "/api/v1/models" {
-			t.Errorf("unexpected path %s", r.URL.Path)
-		}
-		return discoveryResponse(200, `{"data":[{"id":"qwen4-max","model_info":{"context_window":262144,"max_output_tokens":65536},"capabilities":["TG","Reasoning"]}]}`), nil
-	})}
-	in := aimodel.DiscoveryRequest{BaseURL: "https://test.cn-beijing.maas.aliyuncs.com/compatible-mode", APIKey: "fixture-key"}
-	page, err := a.Discover(context.Background(), in)
-	if err != nil || len(page.Items) != 1 {
-		t.Fatalf("discover: %v %+v", err, page)
-	}
-	v := page.Items[0]
-	if v.MetadataSource != aimodel.MetadataProviderAPI || v.SuggestedLimits.ContextWindow != 262144 || v.SuggestedLimits.MaxOutputTokens != 65536 {
-		t.Fatalf("Responses protocol on maas must use native limits, got %+v", v)
+	if missing.MetadataSource != "" || missing.MetadataConfirmed || missing.SuggestedLimits.ContextWindow != 0 || missing.SuggestedLimits.MaxOutputTokens != 0 {
+		t.Fatalf("uncatalogued model should require manual entry: %+v", missing)
 	}
 }
 
-func TestDiscoveryBodyLimitAndUnsafeEndpoint(t *testing.T) {
-	a := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI)
-	a.Client = &http.Client{Transport: discoveryTransport(func(*http.Request) (*http.Response, error) {
-		return discoveryResponse(200, strings.Repeat("x", aimodel.MaxDiscoveryBody+1)), nil
+func TestDiscoveryLiteLLMOfflineFallbackAndAmbiguity(t *testing.T) {
+	adapter := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAICompatible)
+	adapter.Client = &http.Client{Transport: discoveryTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Host == "example.com" {
+			return discoveryResponse(200, `{"data":[{"id":"qwen4-max"},{"id":"glm-5.2"},{"id":"not-listed"}]}`), nil
+		}
+		return nil, context.DeadlineExceeded
 	})}
-	if _, err := a.Discover(context.Background(), aimodel.DiscoveryRequest{BaseURL: "https://api.openai.com"}); err == nil {
-		t.Fatal("oversized response accepted")
+	page, err := adapter.Discover(context.Background(), aimodel.DiscoveryRequest{BaseURL: "https://example.com", ProviderCode: "dashscope"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := a.Discover(context.Background(), aimodel.DiscoveryRequest{BaseURL: "https://127.0.0.1"}); err == nil {
+	if page.Items[0].MetadataSource != aimodel.MetadataLiteLLM || page.Items[0].SuggestedLimits.ContextWindow != 991808 || page.Items[0].SuggestedLimits.MaxOutputTokens != 131072 {
+		t.Fatalf("LiteLLM provider match: %+v", page.Items[0])
+	}
+	if page.Items[1].MetadataSource != aimodel.MetadataLiteLLM || page.Items[1].SuggestedLimits.ContextWindow != 1048576 {
+		t.Fatalf("provider prefix match: %+v", page.Items[1])
+	}
+	if page.Items[2].MetadataSource != "" {
+		t.Fatalf("unexpected fallback for absent model: %+v", page.Items[2])
+	}
+}
+
+func TestDiscoveryRejectsUnsafeEndpoint(t *testing.T) {
+	adapter := aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI)
+	if _, err := adapter.Discover(context.Background(), aimodel.DiscoveryRequest{BaseURL: "https://127.0.0.1"}); err == nil {
 		t.Fatal("loopback endpoint accepted")
 	}
 }

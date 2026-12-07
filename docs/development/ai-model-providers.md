@@ -79,6 +79,6 @@ resolved, err := app.ModelResolver.Resolve(ctx, "general-chat", aimodel.Capabili
 
 Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`suggested_limits`、`metadata_source`。优先读取供应商返回的字段；百炼 workspace 的 compatible API 列表只给 ID 时，再以同一密钥请求该 workspace 的原生 `/api/v1/models`。原生请求仍执行 `SafeEndpoint` 校验，限制响应体为 2 MiB，失败则继续使用列表及后续回退。
 
-供应商没有提供可用字段时，按版本化的内置家族目录，再按保守默认值回退。目录版本由 `aimodel.CatalogVersion` 标记；新增型号时要核实 limits，避免把供应商上限推测为事实。`metadata_confirmed` 仅表示供应商提供了可解析的元数据，来源分别标为 `provider_api`、`builtin_catalog`、`default`、`manual`。用户通过高级覆盖修改后，部署的 `config_json.metadata_source` 记录为 `manual`；普通导入保留候选的来源。Chat 部署仍须通过统一上下文预算校验。
+发现结果按 OpenRouter 公共目录实时查询，再按 provider 前缀与模型后缀匹配仓库内 LiteLLM 快照。OpenRouter 请求失败时继续使用快照；两处均无唯一匹配时不伪造类型能力或 token 限制，导入操作打开模型编辑表单供管理员补齐，取消则跳过。匹配采用规范化模型后缀；存在多个候选时优先按供应商族消歧，仍有歧义就视为未收录。LiteLLM 快照附 MIT 来源说明，可用 `platform/framework/aimodel/catalog/refresh.py` 手动刷新。来源标为 `openrouter`、`litellm` 或 `manual`；管理员手动保存后部署来源记录为 `manual`，自动目录导入保留目录来源。Chat 部署仍须通过统一上下文预算校验。
 
-模型目录和供应商页共用发现导入对话框：按游标取完候选页、按模型 ID 去重后展示类型、能力、limits 和来源；管理员勾选候选即按建议元数据导入。人工调整统一放在「高级覆盖」，缺少可用类型或 Chat 预算时必须补齐后才能导入。
+模型目录和供应商页共用发现导入对话框：按游标取完候选页、按模型 ID 去重后展示类型、能力、limits 和来源，并支持按视觉、工具调用、思考、结构化输出和嵌入能力筛选。管理员勾选有目录元数据的候选可直接导入；未收录候选进入模型目录的现有编辑表单，逐个补齐并保存，取消则跳过。人工调整统一放在「高级覆盖」，缺少 Chat 预算时必须补齐后才能导入。

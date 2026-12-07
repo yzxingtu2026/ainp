@@ -342,7 +342,7 @@ declare namespace Api.AI {
       structured_output_strategies?: string[];
     };
     suggested_limits: { context_window?: number; max_output_tokens?: number };
-    metadata_source: 'provider_api' | 'builtin_catalog' | 'default' | 'manual';
+    metadata_source: 'openrouter' | 'litellm' | 'manual' | '';
     metadata_confirmed: boolean;
     imported: boolean;
   }

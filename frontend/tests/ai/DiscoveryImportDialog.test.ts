@@ -59,7 +59,7 @@ const candidate = {
   suggested_type: 'chat',
   suggested_capabilities: { input_modalities: ['text'], output_modalities: ['text'], features: [] },
   suggested_limits: { context_window: 1000000, max_output_tokens: 131072 },
-  metadata_source: 'provider_api',
+  metadata_source: 'openrouter',
   metadata_confirmed: true,
   imported: false
 } as Api.AI.RemoteModel;
@@ -89,10 +89,85 @@ describe('shared discovery import dialog', () => {
         model_type: 'chat',
         limits: candidate.suggested_limits,
         capabilities: candidate.suggested_capabilities,
-        config: { metadata_source: 'provider_api' }
+        config: { metadata_source: 'openrouter' }
       })
     ]);
     expect(wrapper.emitted('imported')).toHaveLength(1);
+  });
+
+  it('routes an uncatalogued selection to the manual configuration form without importing it', async () => {
+    const uncatalogued = {
+      ...candidate,
+      id: 'vendor/private-model',
+      suggested_type: 'chat',
+      suggested_capabilities: { input_modalities: [], output_modalities: [], features: [] },
+      suggested_limits: {},
+      metadata_source: '',
+      metadata_confirmed: false
+    } as Api.AI.RemoteModel;
+    vi.mocked(loadDiscoveredModels).mockResolvedValue([uncatalogued]);
+    const wrapper = openDialog();
+    await wrapper.setProps({ show: true });
+    await flushPromises();
+    wrapper.getComponent(Table).vm.$emit('update:checked-row-keys', [uncatalogued.id]);
+    await nextTick();
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === '导入所选')
+      ?.trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('configure')).toEqual([[uncatalogued, []]]);
+    expect(importAIDeployments).not.toHaveBeenCalled();
+  });
+
+  it('preserves the remaining manual queue when handing off to another page', async () => {
+    const first = { ...candidate, id: 'private-one', metadata_source: '' } as Api.AI.RemoteModel;
+    const second = { ...candidate, id: 'private-two', metadata_source: '' } as Api.AI.RemoteModel;
+    vi.mocked(loadDiscoveredModels).mockResolvedValue([first, second]);
+    const wrapper = openDialog();
+    await wrapper.setProps({ show: true });
+    await flushPromises();
+    wrapper.getComponent(Table).vm.$emit('update:checked-row-keys', [first.id, second.id]);
+    await nextTick();
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === '导入所选')
+      ?.trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('configure')).toEqual([[first, [second.id]]]);
+  });
+
+  it('opens route-provided manual models in order and continues the queue', async () => {
+    const first = { ...candidate, id: 'private-one', metadata_source: '' } as Api.AI.RemoteModel;
+    const second = { ...candidate, id: 'private-two', metadata_source: '' } as Api.AI.RemoteModel;
+    vi.mocked(loadDiscoveredModels).mockResolvedValue([first, second]);
+    const wrapper = mount(DiscoveryImportDialog, {
+      props: {
+        show: true,
+        providerId: 'provider-1',
+        configureModelIds: [first.id, second.id]
+      },
+      global: {
+        stubs: {
+          NModal: Modal,
+          NDataTable: Table,
+          NButton: Button,
+          NInput: true,
+          NCollapse: { template: '<div><slot /></div>' },
+          NCollapseItem: { template: '<div />' },
+          NSpace: { template: '<div><slot /></div>' },
+          AppSelect: true
+        }
+      }
+    });
+    mounted.push(wrapper);
+    await flushPromises();
+    expect(wrapper.emitted('configure')).toEqual([[first, [second.id]]]);
+    wrapper.vm.configureNextManualModel();
+    expect(wrapper.emitted('configure')).toEqual([
+      [first, [second.id]],
+      [second, []]
+    ]);
   });
 
   it('keeps import unavailable without deployment import permission', async () => {

@@ -8,15 +8,25 @@ import { importAIDeployments } from '@/service/api';
 import { loadDiscoveredModels } from './model-discovery';
 import { resolveModelContextBudget, type ContextBudgetFieldError } from './model-context-budget';
 
-const props = defineProps<{ providerId: string; canImport?: boolean }>();
-const emit = defineEmits<{ imported: [] }>();
+const props = defineProps<{
+  providerId: string;
+  canImport?: boolean;
+  initialModelId?: string;
+  configureModelIds?: string[];
+}>();
+const emit = defineEmits<{
+  imported: [];
+  configure: [model: Api.AI.RemoteModel, queuedModelIds: string[]];
+}>();
 const show = defineModel<boolean>('show', { required: true });
 const discoveryLoading = ref(false);
 const importing = ref(false);
 let discoveryRequest = 0;
 const remoteModels = ref<Api.AI.RemoteModel[]>([]);
+const manualQueue = ref<Api.AI.RemoteModel[]>([]);
 const selectedRemote = ref<Array<string | number>>([]);
 const remoteKeyword = ref('');
+const capabilityFilters = ref<string[]>([]);
 const advancedOverride = ref(false);
 const importType = ref('chat');
 const importInputModalities = ref<string[]>(['text']);
@@ -43,18 +53,20 @@ const importCandidates = computed(() => {
     .filter(
       x =>
         !x.imported &&
-        (!keyword || x.id.toLowerCase().includes(keyword) || x.display_name.toLowerCase().includes(keyword))
+        (!keyword || x.id.toLowerCase().includes(keyword) || x.display_name.toLowerCase().includes(keyword)) &&
+        capabilityFilters.value.every(filter =>
+          filter === 'vision'
+            ? x.suggested_capabilities.input_modalities.includes('image')
+            : x.suggested_capabilities.features.includes(filter)
+        )
     )
     .sort((a, b) => (a.suggested_type || 'zz').localeCompare(b.suggested_type || 'zz') || a.id.localeCompare(b.id));
 });
 function metadataSourceLabel(source: string) {
+  if (!source) return '未收录';
   return (
-    (
-      { provider_api: '供应商 API', builtin_catalog: '内置目录', default: '保守默认', manual: '人工覆盖' } as Record<
-        string,
-        string
-      >
-    )[source] || source
+    ({ openrouter: 'OpenRouter', litellm: 'LiteLLM 快照', manual: '人工覆盖' } as Record<string, string>)[source] ||
+    source
   );
 }
 function featureLabel(feature: string) {
@@ -79,7 +91,11 @@ function modelRowKey(model: Api.AI.RemoteModel) {
 const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
   { type: 'selection' },
   { title: '模型 ID', key: 'id' },
-  { title: '类型', key: 'suggested_type', render: model => model.suggested_type || '需人工选择' },
+  {
+    title: '类型',
+    key: 'suggested_type',
+    render: model => (model.metadata_source ? model.suggested_type : '需人工选择')
+  },
   { title: '能力', key: 'suggested_capabilities', render: capabilitySummary },
   {
     title: '来源',
@@ -87,7 +103,10 @@ const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
     render: model =>
       h(
         NTag,
-        { size: 'small', type: model.metadata_confirmed ? 'success' : 'info' },
+        {
+          size: 'small',
+          type: model.metadata_source === 'openrouter' ? 'success' : model.metadata_source ? 'warning' : 'default'
+        },
         {
           default: () => metadataSourceLabel(model.metadata_source)
         }
@@ -102,31 +121,59 @@ const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
         : '-'
   }
 ];
+function configureNextManualModel() {
+  const model = manualQueue.value.shift();
+  if (model)
+    emit(
+      'configure',
+      model,
+      manualQueue.value.map(item => item.id)
+    );
+}
+function queueManualModels(models: Api.AI.RemoteModel[]) {
+  manualQueue.value = models;
+  configureNextManualModel();
+}
+defineExpose({ configureNextManualModel });
 function invalidVisionConfig(input: string[], features: string[]) {
   return features.includes('vision') && !input.includes('image');
 }
 function invalidStructuredOutputConfig(features: string[], strategies: string[]) {
   return features.includes('structured_output') !== strategies.length > 0;
 }
-watch([show, () => props.providerId], async ([visible, providerId]) => {
-  const requestId = ++discoveryRequest;
-  if (!visible || !providerId) return;
-  remoteModels.value = [];
-  selectedRemote.value = [];
-  advancedOverride.value = false;
-  remoteKeyword.value = '';
-  discoveryLoading.value = true;
-  try {
-    const models = await loadDiscoveredModels(providerId);
-    if (requestId === discoveryRequest && models) remoteModels.value = models;
-  } catch (cause) {
-    if (requestId === discoveryRequest) {
-      window.$message?.warning(cause instanceof Error ? cause.message : '模型发现未完成');
+watch(
+  [show, () => props.providerId],
+  async ([visible, providerId]) => {
+    const requestId = ++discoveryRequest;
+    if (!visible || !providerId) return;
+    remoteModels.value = [];
+    manualQueue.value = [];
+    selectedRemote.value = [];
+    advancedOverride.value = false;
+    remoteKeyword.value = '';
+    if (props.initialModelId) remoteKeyword.value = props.initialModelId;
+    discoveryLoading.value = true;
+    try {
+      const models = await loadDiscoveredModels(providerId);
+      if (requestId === discoveryRequest && models) {
+        remoteModels.value = models;
+        if (props.configureModelIds?.length) {
+          const queued = props.configureModelIds
+            .map(id => models.find(model => model.id === id))
+            .filter((model): model is Api.AI.RemoteModel => Boolean(model));
+          queueManualModels(queued);
+        }
+      }
+    } catch (cause) {
+      if (requestId === discoveryRequest) {
+        window.$message?.warning(cause instanceof Error ? cause.message : '模型发现未完成');
+      }
+    } finally {
+      if (requestId === discoveryRequest) discoveryLoading.value = false;
     }
-  } finally {
-    if (requestId === discoveryRequest) discoveryLoading.value = false;
-  }
-});
+  },
+  { immediate: true }
+);
 function deploymentCode(id: string) {
   const normalized = id
     .toLowerCase()
@@ -138,7 +185,14 @@ async function importSelected() {
   const selected = new Set(selectedRemote.value.map(String));
   const models = remoteModels.value.filter(x => selected.has(x.id));
   if (!models.length) return;
-  const items = models.map(x => {
+  const missing = models.filter(x => !x.metadata_source);
+  const known = models.filter(x => x.metadata_source);
+  selectedRemote.value = selectedRemote.value.filter(id => !models.some(model => model.id === String(id)));
+  if (!known.length) {
+    queueManualModels(missing);
+    return;
+  }
+  const items = known.map(x => {
     const modelType = advancedOverride.value ? importType.value : x.suggested_type;
     const capabilities = advancedOverride.value
       ? {
@@ -190,6 +244,7 @@ async function importSelected() {
     if (!error) {
       show.value = false;
       emit('imported');
+      if (missing.length) queueManualModels(missing);
     }
   } finally {
     importing.value = false;
@@ -200,6 +255,15 @@ async function importSelected() {
 <template>
   <NModal v-model:show="show" preset="card" title="发现并导入模型" class="w-900px max-w-90vw">
     <NInput v-model:value="remoteKeyword" class="mb-12px" :disabled="discoveryLoading" placeholder="搜索模型 ID" />
+    <NCheckboxGroup v-model:value="capabilityFilters" class="mb-12px">
+      <NSpace>
+        <NCheckbox value="vision" label="视觉" />
+        <NCheckbox value="tool_calling" :label="featureLabel('tool_calling')" />
+        <NCheckbox value="reasoning" :label="featureLabel('reasoning')" />
+        <NCheckbox value="structured_output" :label="featureLabel('structured_output')" />
+        <NCheckbox value="embeddings" :label="featureLabel('embeddings')" />
+      </NSpace>
+    </NCheckboxGroup>
     <NDataTable
       v-model:checked-row-keys="selectedRemote"
       :loading="discoveryLoading"
@@ -261,6 +325,9 @@ async function importSelected() {
     </NCollapse>
     <template #footer>
       <NSpace justify="end">
+        <NText v-if="importCandidates.some(model => !model.metadata_source)" depth="3">
+          目录未收录的模型需手动配置后保存；取消可跳过。
+        </NText>
         <NButton @click="show = false">取消</NButton>
         <NButton
           v-if="canImport"
