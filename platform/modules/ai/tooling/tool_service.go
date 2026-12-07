@@ -77,7 +77,7 @@ func NewToolService(db *gorm.DB, r *aitool.Registry, signer *aitool.HandleSigner
 
 func (s *ToolService) Registry() *aitool.Registry { return s.registry }
 
-func ModelToolName(id string) string                                         { return modelToolName(id) }
+func ModelToolName(id string) string { return modelToolName(id) }
 
 // ActionCallToolID is the always-projected dispatcher that executes any catalog
 // action by id, so models that only call tools present in the native tool list

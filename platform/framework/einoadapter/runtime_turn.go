@@ -137,7 +137,7 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 				}
 				return `{"status":"completed"}`, nil
 			}}, ReturnDirectly: returnDirectly},
-		Handlers:    handlers,
+		Handlers: handlers,
 		Middlewares: []adk.AgentMiddleware{{AfterChatModel: func(ctx context.Context, state *adk.ChatModelAgentState) error {
 			if len(state.Messages) == 0 {
 				return fmt.Errorf("agent model returned no message")

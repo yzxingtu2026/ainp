@@ -327,6 +327,7 @@ func SearchDocumentText(definition Definition) string {
 	}
 	return strings.Join(terms, " ")
 }
+
 // ModelToolName is the callable name projected to models for a registry ID.
 func ModelToolName(id string) string {
 	r := strings.NewReplacer(":", "__", ".", "_", "-", "_")
