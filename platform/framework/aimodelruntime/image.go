@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	MaxImageReferences    = 4
+	MaxImageReferences    = 16
 	MaxImageBytes         = 20 << 20
 	DefaultImageTimeoutMS = 120000
 )
@@ -107,13 +107,13 @@ func (r ImageGenerateRequest) Validate(context.Context) error {
 	if strings.TrimSpace(r.ModelAlias) == "" || strings.TrimSpace(r.Prompt) == "" {
 		return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "model_alias and prompt are required"}
 	}
-	if len(r.Prompt) > 16000 || r.N < 1 || r.N > 4 || r.TimeoutMS < 1000 || r.TimeoutMS > 300000 {
+	if len(r.Prompt) > 16000 || r.N < 1 || r.N > 16 || r.TimeoutMS < 1000 || r.TimeoutMS > 300000 {
 		return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "image request exceeds supported limits"}
 	}
 	if len(r.References) > MaxImageReferences {
 		return &RuntimeError{Category: ErrorInputTooLarge, Stage: "request", Message: "too many reference images"}
 	}
-	if r.OutputFormat != "" && r.OutputFormat != "png" && r.OutputFormat != "jpeg" && r.OutputFormat != "webp" {
+	if r.OutputFormat != "" && r.OutputFormat != "png" && r.OutputFormat != "jpeg" && r.OutputFormat != "webp" && r.OutputFormat != "svg" {
 		return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "unsupported output format"}
 	}
 	if len(r.Size) > 32 || len(r.AspectRatio) > 32 {

@@ -35,6 +35,7 @@
 - `0076_model_invocation_safe_summary.sql` 为模型调用账本增加受控错误摘要；只写适配器安全摘要，不保存供应商原始错误或响应体。
 - `0077_agent_run_model_options.sql` 为 Agent Run 增加可选的模型 Alias 覆盖和推理强度；独立 worker 从 Run 事实读取，旧 Run 均保留空值。
 - `0078_image_model_invocation_mode.sql` 扩展模型调用账本 mode 约束，支持 embedding 与 image 调用。
+- `0079_image_invocation_cost.sql` 为图像调用账本增加精确十进制 USD 成本字段；只接收供应商明确报告的 `usage.cost`。
 - 如需再次重置，使用标准库脚本 `python scripts/reset_ai_dev_data.py --execute`；脚本调用跨平台 PostgreSQL `psql`，连接由 `PGHOST`、`PGPORT`、`PGDATABASE`、`PGUSER` 等环境变量提供，且要求明确设置 `PGDATABASE` 与 `PGUSER`。默认不传 `--execute` 时只显示复用的迁移 SQL 路径；重复执行安全。
 - `0066_account_identity_binding.sql` 为公开 Account Identity Binding 契约增加租户、账号、Provider 唯一约束；历史重复绑定会 fail-closed，需先审查数据再重试迁移。
 - `0068_fix_websocket_handshake_grant_unique_index.sql` 将 `0067` 的自动命名 `secret_hash` UNIQUE 约束收敛为与 GORM 模型一致的显式唯一索引，保证版本化迁移后启动 AutoMigrate 幂等。

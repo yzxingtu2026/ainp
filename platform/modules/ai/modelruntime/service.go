@@ -44,7 +44,7 @@ func NewService(db *gorm.DB, types *aimodel.ProviderTypeRegistry, credentials ai
 	if err := registerModelCatalogTenantModels(); err != nil {
 		panic(err)
 	}
-	return &Service{db: tenantdata.GuardedDB(db), types: types, credentials: credentials, adapters: map[string]aimodel.ModelDiscoveryProvider{aimodel.ProtocolOpenAI: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI), aimodel.ProtocolAnthropic: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolAnthropic), aimodel.ProtocolOpenAICompatible: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAICompatible)}}
+	return &Service{db: tenantdata.GuardedDB(db), types: types, credentials: credentials, adapters: map[string]aimodel.ModelDiscoveryProvider{aimodel.ProtocolOpenAI: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAI), aimodel.ProtocolAnthropic: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolAnthropic), aimodel.ProtocolOpenAICompatible: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenAICompatible), aimodel.ProtocolOpenRouterImage: aimodel.NewHTTPDiscoveryAdapter(aimodel.ProtocolOpenRouterImage)}}
 }
 
 // SetEinoInvocationRecorder connects the new ChatModel path to the existing
@@ -327,8 +327,11 @@ func (s *Service) validateDeployment(ctx context.Context, r DeploymentCreateRequ
 			return errs.Validation("image provider is unavailable")
 		}
 		pt, supported := s.types.Get(provider.Protocol)
-		if !supported || (provider.Protocol != aimodel.ProtocolOpenAI && provider.Protocol != aimodel.ProtocolOpenAICompatible) || !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.ImageRequirements(false)) {
+		if !supported || (provider.Protocol != aimodel.ProtocolOpenAI && provider.Protocol != aimodel.ProtocolOpenAICompatible && provider.Protocol != aimodel.ProtocolOpenRouterImage) || !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.ImageRequirements(false)) {
 			return errs.Validation("image deployment requires an available image generation protocol and capabilities")
+		}
+		if provider.Protocol == aimodel.ProtocolOpenRouterImage && len(r.Limits.ImageParameters) == 0 {
+			return errs.Validation("OpenRouter image deployment requires discovered or manually entered image_parameters")
 		}
 	}
 	if r.Status == "" {

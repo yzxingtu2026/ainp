@@ -50,24 +50,25 @@ func (s *InvocationService) SetImageAdapters(v *aimodelruntime.ImageAdapterRegis
 }
 
 type invocationFinishedPayload struct {
-	InvocationID        string `json:"invocation_id"`
-	Status              string `json:"status"`
-	ModelAlias          string `json:"model_alias"`
-	Mode                string `json:"mode"`
-	LatencyMS           int64  `json:"latency_ms"`
-	FirstTokenLatencyMS *int64 `json:"first_token_latency_ms,omitempty"`
-	InputTokens         *int64 `json:"input_tokens,omitempty"`
-	OutputTokens        *int64 `json:"output_tokens,omitempty"`
-	TotalTokens         *int64 `json:"total_tokens,omitempty"`
-	UsageReported       bool   `json:"usage_reported"`
-	FinishReason        string `json:"finish_reason,omitempty"`
-	ErrorCategory       string `json:"error_category,omitempty"`
-	SafeSummary         string `json:"safe_summary,omitempty"`
-	EmbeddingPurpose    string `json:"embedding_purpose,omitempty"`
-	EmbeddingItemCount  int    `json:"embedding_item_count,omitempty"`
-	EmbeddingTextBytes  int64  `json:"embedding_text_bytes,omitempty"`
-	EmbeddingDimensions *int   `json:"embedding_dimensions,omitempty"`
-	EmbeddingSubBatches *int   `json:"embedding_sub_batches,omitempty"`
+	InvocationID        string  `json:"invocation_id"`
+	Status              string  `json:"status"`
+	ModelAlias          string  `json:"model_alias"`
+	Mode                string  `json:"mode"`
+	LatencyMS           int64   `json:"latency_ms"`
+	FirstTokenLatencyMS *int64  `json:"first_token_latency_ms,omitempty"`
+	InputTokens         *int64  `json:"input_tokens,omitempty"`
+	OutputTokens        *int64  `json:"output_tokens,omitempty"`
+	TotalTokens         *int64  `json:"total_tokens,omitempty"`
+	UsageReported       bool    `json:"usage_reported"`
+	CostUSD             *string `json:"cost_usd,omitempty"`
+	FinishReason        string  `json:"finish_reason,omitempty"`
+	ErrorCategory       string  `json:"error_category,omitempty"`
+	SafeSummary         string  `json:"safe_summary,omitempty"`
+	EmbeddingPurpose    string  `json:"embedding_purpose,omitempty"`
+	EmbeddingItemCount  int     `json:"embedding_item_count,omitempty"`
+	EmbeddingTextBytes  int64   `json:"embedding_text_bytes,omitempty"`
+	EmbeddingDimensions *int    `json:"embedding_dimensions,omitempty"`
+	EmbeddingSubBatches *int    `json:"embedding_sub_batches,omitempty"`
 }
 
 func NewInvocationService(db *gorm.DB, resolver aimodel.Resolver, writer outbox.Writer) *InvocationService {
@@ -628,6 +629,7 @@ func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInv
 		updates["cached_input_tokens"] = usage.CachedInputTokens
 		updates["reasoning_tokens"] = usage.ReasoningTokens
 		updates["usage_reported"] = usage.Reported
+		updates["cost_usd"] = usage.CostUSD
 	}
 	if row.Mode == "embedding" {
 		updates["embedding_purpose"] = row.EmbeddingPurpose
@@ -651,6 +653,7 @@ func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInv
 		payload.OutputTokens = usage.OutputTokens
 		payload.TotalTokens = usage.TotalTokens
 		payload.UsageReported = usage.Reported
+		payload.CostUSD = usage.CostUSD
 	}
 	if s.writer == nil {
 		return s.db.WithContext(ctx).Model(&ModelInvocation{}).Where("id = ? AND status = 'running'", row.ID).Updates(updates).Error

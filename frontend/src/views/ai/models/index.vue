@@ -50,8 +50,15 @@ const form = reactive({
   features: [] as string[],
   structured_output_strategies: [] as string[],
   context_window: null as number | null,
-  max_output_tokens: null as number | null
+  max_output_tokens: null as number | null,
+  max_input_images: null as number | null,
+  image_parameters_json: ''
 });
+const isOpenRouterImage = computed(
+  () =>
+    form.model_type === 'image' &&
+    providers.value.find(provider => provider.id === form.provider_id)?.protocol === 'openrouter_image'
+);
 const can = (p: string) => auth.userInfo.buttons.includes(p) || auth.userInfo.buttons.includes('*');
 const discoveryVisible = ref(false);
 const discoveryProvider = ref('');
@@ -71,8 +78,13 @@ watch(
 );
 function metadataSourceLabel(source: string) {
   return (
-    ({ openrouter: 'OpenRouter', litellm: 'LiteLLM 快照', manual: '人工覆盖' } as Record<string, string>)[source] ||
-    source
+    (
+      {
+        openrouter: 'OpenRouter',
+        litellm: 'LiteLLM 快照',
+        manual: '人工覆盖'
+      } as Record<string, string>
+    )[source] || source
   );
 }
 function featureLabel(feature: string) {
@@ -127,7 +139,9 @@ function openEditor(row?: Api.AI.Deployment) {
           features: [...(row.capabilities_json.features || [])],
           structured_output_strategies: [...(row.capabilities_json.structured_output_strategies || [])],
           context_window: row.limits_json.context_window || null,
-          max_output_tokens: row.limits_json.max_output_tokens || null
+          max_output_tokens: row.limits_json.max_output_tokens || null,
+          max_input_images: row.limits_json.max_input_images || null,
+          image_parameters_json: JSON.stringify(row.limits_json.image_parameters || {}, null, 2)
         }
       : {
           provider_id: '',
@@ -140,7 +154,9 @@ function openEditor(row?: Api.AI.Deployment) {
           features: [],
           structured_output_strategies: [],
           context_window: null,
-          max_output_tokens: null
+          max_output_tokens: null,
+          max_input_images: null,
+          image_parameters_json: ''
         }
   );
   visible.value = true;
@@ -164,7 +180,9 @@ function configureDiscoveredModel(model: Api.AI.RemoteModel) {
     features: [...(model.suggested_capabilities.features || [])],
     structured_output_strategies: [...(model.suggested_capabilities.structured_output_strategies || [])],
     context_window: model.suggested_limits.context_window || null,
-    max_output_tokens: model.suggested_limits.max_output_tokens || null
+    max_output_tokens: model.suggested_limits.max_output_tokens || null,
+    max_input_images: model.suggested_limits.max_input_images || null,
+    image_parameters_json: JSON.stringify(model.suggested_limits.image_parameters || {}, null, 2)
   });
   discoveryVisible.value = false;
   visible.value = true;
@@ -176,6 +194,18 @@ watch(visible, (opened, wasOpened) => {
   }
 });
 async function save() {
+  let imageParameters: Record<string, Api.AI.ImageParameter> | undefined;
+  if (isOpenRouterImage.value) {
+    try {
+      const parsed: unknown = JSON.parse(form.image_parameters_json);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !Object.keys(parsed).length)
+        throw new Error('empty');
+      imageParameters = parsed as Record<string, Api.AI.ImageParameter>;
+    } catch {
+      window.$message?.warning('请填写 OpenRouter 图像参数能力 JSON（可从模型目录复制）');
+      return;
+    }
+  }
   if (!formContextBudget.value.valid) {
     window.$message?.warning($t('aiModel.contextBudgetInvalid'));
     return;
@@ -197,7 +227,17 @@ async function save() {
       features: form.features,
       structured_output_strategies: form.structured_output_strategies
     },
-    limits: { context_window: form.context_window || 0, max_output_tokens: form.max_output_tokens || 0 },
+    limits: {
+      ...editing.value?.limits_json,
+      context_window: form.context_window || 0,
+      max_output_tokens: form.max_output_tokens || 0,
+      ...(isOpenRouterImage.value
+        ? {
+            max_input_images: form.max_input_images || 0,
+            image_parameters: imageParameters
+          }
+        : {})
+    },
     config: { metadata_source: 'manual' }
   };
   const result = editing.value
@@ -287,7 +327,10 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
               .map(a =>
                 h(
                   NTag,
-                  { closable: can(AI_ACTIONS.aliasDelete), onClose: () => removeAlias(a.code) },
+                  {
+                    closable: can(AI_ACTIONS.aliasDelete),
+                    onClose: () => removeAlias(a.code)
+                  },
                   { default: () => a.code }
                 )
               )
@@ -319,7 +362,9 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
               ? h(
                   NButton,
                   { size: 'small', onClick: () => toggle(r) },
-                  { default: () => $t(`aiModel.${r.status === 'enabled' ? 'disabled' : 'enabled'}`) }
+                  {
+                    default: () => $t(`aiModel.${r.status === 'enabled' ? 'disabled' : 'enabled'}`)
+                  }
                 )
               : null,
             can(AI_ACTIONS.deploymentDelete)
@@ -425,7 +470,12 @@ watch(
           <AppSelect
             v-model:value="form.structured_output_strategies"
             multiple
-            :options="STRUCTURED_OUTPUT_STRATEGIES.map(x => ({ label: strategyLabel(x), value: x }))"
+            :options="
+              STRUCTURED_OUTPUT_STRATEGIES.map(x => ({
+                label: strategyLabel(x),
+                value: x
+              }))
+            "
           />
         </NFormItem>
         <NAlert
@@ -456,6 +506,22 @@ watch(
         <NFormItem v-if="form.model_type === 'chat'" :label="$t('aiModel.availableInputTokens')">
           <NText>{{ formContextBudget.availableInputTokens?.toLocaleString() ?? '-' }}</NText>
         </NFormItem>
+        <template v-if="isOpenRouterImage">
+          <NAlert type="info" class="mb-12px" :bordered="false">
+            填写图像目录的
+            supported_parameters（resolution、aspect_ratio、n、input_references、output_format）。未知参数会被拒绝。
+          </NAlert>
+          <NFormItem label="参考图上限">
+            <NInputNumber v-model:value="form.max_input_images" :min="0" :max="16" :precision="0" />
+          </NFormItem>
+          <NFormItem label="图像参数 JSON" required>
+            <NInput
+              v-model:value="form.image_parameters_json"
+              type="textarea"
+              :autosize="{ minRows: 5, maxRows: 12 }"
+            />
+          </NFormItem>
+        </template>
       </NForm>
       <template #footer>
         <NSpace justify="end">

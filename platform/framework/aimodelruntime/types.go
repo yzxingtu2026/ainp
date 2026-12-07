@@ -441,12 +441,13 @@ func validatePart(role Role, p ContentPart) error {
 }
 
 type Usage struct {
-	InputTokens       *int64 `json:"input_tokens"`
-	OutputTokens      *int64 `json:"output_tokens"`
-	TotalTokens       *int64 `json:"total_tokens"`
-	CachedInputTokens *int64 `json:"cached_input_tokens"`
-	ReasoningTokens   *int64 `json:"reasoning_tokens"`
-	Reported          bool   `json:"reported"`
+	CostUSD           *string `json:"cost_usd,omitempty"`
+	InputTokens       *int64  `json:"input_tokens"`
+	OutputTokens      *int64  `json:"output_tokens"`
+	TotalTokens       *int64  `json:"total_tokens"`
+	CachedInputTokens *int64  `json:"cached_input_tokens"`
+	ReasoningTokens   *int64  `json:"reasoning_tokens"`
+	Reported          bool    `json:"reported"`
 }
 type OutputItem struct {
 	ID         string          `json:"id"`

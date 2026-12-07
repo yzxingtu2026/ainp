@@ -35,9 +35,11 @@ const form = reactive({
   status: 'enabled' as Api.AI.Status
 });
 const endpointPlaceholder = computed(() =>
-  form.protocol === 'openai_compatible'
-    ? '例如：https://api.example.com（结尾不带 /v1）'
-    : '留空使用官方地址；自定义示例：https://api.example.com（不带 /v1）'
+  form.protocol === 'openrouter_image'
+    ? '留空使用 OpenRouter Image API；自定义须包含 /api/v1'
+    : form.protocol === 'openai_compatible'
+      ? '例如：https://api.example.com（结尾不带 /v1）'
+      : '留空使用官方地址；自定义示例：https://api.example.com（不带 /v1）'
 );
 const discoveryProvider = ref('');
 const discoveryVisible = ref(false);
@@ -67,7 +69,14 @@ function edit(row?: Api.AI.Provider) {
           credential: '',
           status: row.status
         }
-      : { code: '', name: '', protocol: 'openai', base_url: '', credential: '', status: 'enabled' }
+      : {
+          code: '',
+          name: '',
+          protocol: 'openai',
+          base_url: '',
+          credential: '',
+          status: 'enabled'
+        }
   );
   visible.value = true;
 }
@@ -104,14 +113,22 @@ async function discover(row: Api.AI.Provider) {
 async function configureDiscoveredModel(model: Api.AI.RemoteModel, queuedModelIds: string[]) {
   await router.push({
     name: 'ai_models',
-    query: { discovery_provider: discoveryProvider.value, configure_model: [model.id, ...queuedModelIds] }
+    query: {
+      discovery_provider: discoveryProvider.value,
+      configure_model: [model.id, ...queuedModelIds]
+    }
   });
 }
 const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
   { title: '代码', key: 'code', minWidth: 130 },
   { title: '名称', key: 'name', minWidth: 140 },
   { title: '协议', key: 'protocol', width: 150 },
-  { title: 'Endpoint', key: 'base_url', minWidth: 220, ellipsis: { tooltip: true } },
+  {
+    title: 'Endpoint',
+    key: 'base_url',
+    minWidth: 220,
+    ellipsis: { tooltip: true }
+  },
   {
     title: '凭证',
     key: 'credential_configured',
@@ -148,14 +165,22 @@ const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
             can(AI_ACTIONS.providerDiscover)
               ? h(
                   NButton,
-                  { size: 'small', disabled: r.status !== 'enabled', onClick: () => discover(r) },
+                  {
+                    size: 'small',
+                    disabled: r.status !== 'enabled',
+                    onClick: () => discover(r)
+                  },
                   { default: () => '获取模型' }
                 )
               : null,
             can(AI_ACTIONS.providerStatus)
               ? h(
                   NButton,
-                  { size: 'small', type: r.status === 'enabled' ? 'warning' : 'success', onClick: () => toggle(r) },
+                  {
+                    size: 'small',
+                    type: r.status === 'enabled' ? 'warning' : 'success',
+                    onClick: () => toggle(r)
+                  },
                   { default: () => (r.status === 'enabled' ? '停用' : '启用') }
                 )
               : null
