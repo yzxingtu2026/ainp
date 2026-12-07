@@ -52,3 +52,16 @@ test('keeps historical terminal runs readable without backend terminal fields', 
   assert.equal(runTerminalNotice(run({ error_category: 'document_too_large' })), 'contextUnavailable');
   assert.equal(runTerminalNotice(run({ error_category: 'model.context_budget_invalid' })), 'modelUnavailable');
 });
+
+test('surfaces model protocol capability mismatch as an actionable notice', () => {
+  assert.equal(
+    runTerminalNotice(
+      run({
+        error_category: 'model_protocol_unsupported',
+        user_message_key: 'ai.run.terminal.model_protocol_unsupported'
+      })
+    ),
+    'modelProtocolUnsupported'
+  );
+  assert.equal(runTerminalNotice(run({ error_category: 'model_protocol_unsupported' })), 'modelProtocolUnsupported');
+});

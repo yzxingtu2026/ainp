@@ -34,6 +34,11 @@ func responsesRuntimeError(status int, failure responsesFailure) *aimodelruntime
 		code = ""
 	}
 	category, retryable := classifyResponsesFailure(status, code)
+	// Bailian rejects models without Responses agent capabilities (e.g. glm-5);
+	// the intent is a model/protocol mismatch, not a retryable provider fault.
+	if strings.Contains(strings.ToLower(failure.Message), "agent capabilities are not enabled") {
+		category, retryable = aimodelruntime.ErrorModelProtocolUnsupported, false
+	}
 	summary := "Responses API failed"
 	if status != 0 {
 		summary = fmt.Sprintf("Responses API HTTP %d", status)
