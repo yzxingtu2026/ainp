@@ -36,16 +36,7 @@ const (
 )
 
 // TaskExecutor is registered at startup in both API and worker processes.
-// The result reference must identify a governed resource, never raw bytes.
-type TaskExecutor func(context.Context, json.RawMessage, job.Reporter) (resultRef, safeSummary string, err error)
-
-type backgroundTaskIDContextKey struct{}
-
-// BackgroundTaskIDFromContext gives an executor a stable key for idempotent output.
-func BackgroundTaskIDFromContext(ctx context.Context) string {
-	id, _ := ctx.Value(backgroundTaskIDContextKey{}).(string)
-	return id
-}
+type TaskExecutor = job.TaskExecutor
 
 // ValidateConversationImageReference limits image generation inputs to media
 // already present in the current conversation's canonical messages.
@@ -411,7 +402,7 @@ func (s *AgentRuntimeService) executeBackgroundTask(ctx context.Context, taskID 
 			}
 		}
 	}()
-	ref, summary, execErr := executor(context.WithValue(workCtx, backgroundTaskIDContextKey{}, task.ID), task.PayloadJSON, backgroundTaskReporter{service: s, taskID: task.ID, base: reporter})
+	ref, summary, execErr := executor(job.WithTaskID(workCtx, task.ID), task.PayloadJSON, backgroundTaskReporter{service: s, taskID: task.ID, base: reporter})
 	close(stop)
 	status, category, fallback, retry := taskFailure(execErr)
 	if retry && task.Attempt < 3 {

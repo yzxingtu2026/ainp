@@ -18,7 +18,6 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
-	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
 	_ "golang.org/x/image/webp"
 )
 
@@ -165,8 +164,8 @@ func FailureSummary(category string, references int) string {
 
 type SaveImage func(context.Context, string, string, string, []byte) (string, string, error)
 
-func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, runtime aimodelruntime.ImageRuntime, save SaveImage, taskIDLookup ...func(context.Context) string) conversation.TaskExecutor {
-	lookup := conversation.BackgroundTaskIDFromContext
+func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, runtime aimodelruntime.ImageRuntime, save SaveImage, taskIDLookup ...func(context.Context) string) job.TaskExecutor {
+	lookup := job.TaskIDFromContext
 	if len(taskIDLookup) > 0 && taskIDLookup[0] != nil {
 		lookup = taskIDLookup[0]
 	}

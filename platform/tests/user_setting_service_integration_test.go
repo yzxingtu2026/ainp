@@ -141,7 +141,7 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 		t.Fatalf("other user's avatar must be rejected: %v", err)
 	}
 	// One call binds and writes atomically: no pre-existing link is required.
-	updatedProfile, err = userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Atomic","avatar_attachment_id":"avatar-c"}`))
+	updatedProfile, err = userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Updated","avatar_attachment_id":"avatar-c"}`))
 	if err != nil {
 		t.Fatalf("unbound own image must succeed in one call: %v", err)
 	}
@@ -160,7 +160,7 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	if err := fixtureDB().Raw("SELECT * FROM tenant_accounts WHERE tenant_id = ? AND id = ?", "tenant-a", "user-a").Scan(&rolledBack).Error; err != nil {
 		t.Fatal(err)
 	}
-	if rolledBack.DisplayName != "Alice Atomic" {
+	if rolledBack.DisplayName != "Alice Updated" {
 		t.Fatalf("failed avatar write must roll back display_name: %s", rolledBack.DisplayName)
 	}
 	var docLinks int64
