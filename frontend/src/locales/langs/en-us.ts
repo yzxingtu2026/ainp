@@ -466,6 +466,9 @@ const local: App.I18n.Schema = {
     },
     aiWorkspace: {
       title: 'AI Workspace',
+      backgroundTask: 'Background task',
+      viewTaskResult: 'View result',
+      taskStatus: { queued: 'Queued', running: 'Running', completed: 'Completed', failed: 'Failed', cancelled: 'Cancelled', timed_out: 'Timed out' },
       runOptions: 'Run model options',
       modelChoice: 'Model',
       reasoningEffort: 'Reasoning',

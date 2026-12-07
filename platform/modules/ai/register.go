@@ -107,6 +107,9 @@ const (
 	ActionAgentRunEvents               = "ai.agent_run_events"
 	ActionAgentRunSubscribe            = "ai.agent_run_subscribe"
 	ActionPageCaptureSubmit            = "ai.page_capture_submit"
+	ActionBackgroundTaskList           = "ai.background_task_list"
+	ActionBackgroundTaskGet            = "ai.background_task_get"
+	ActionBackgroundTaskCancel         = "ai.background_task_cancel"
 )
 
 func isAuthenticatedAssistantAction(id string) bool {
@@ -302,6 +305,7 @@ func Register(a *app.App) error {
 	agentRuntime.SetPageCaptureDependencies(a.AIAssetResolver, a.AttachmentResourceLinker)
 	tools.SetConfirmationHooks(agentRuntime.OnConfirmationPending, agentRuntime.OnConfirmationDecided)
 	tools.SetConfirmationApproveHook(agentRuntime.OnConfirmationApprove)
+	tools.SetBackgroundTaskHook(agentRuntime.OnApprovedBackgroundTask)
 	if err := RegisterAgentRuntime(a, agentRuntime); err != nil {
 		return err
 	}

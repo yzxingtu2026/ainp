@@ -116,6 +116,9 @@ export const startAIAgentRun = (data: Record<string, unknown>, idempotencyKey: s
 export const fetchAIAgentRun = (id: string) => post<Api.AI.AgentRunDetail>('agent-runs/get', { id });
 export const fetchAIAgentRuns = (params: Record<string, unknown> = {}) =>
   post<Api.AI.Page<Api.AI.AgentRun>>('agent-runs/list', params);
+export const fetchAIBackgroundTasks = (conversationId: string) =>
+  post<Api.AI.BackgroundTask[]>('background-tasks/list', { conversation_id: conversationId, limit: 20 });
+export const cancelAIBackgroundTask = (id: string) => post<Api.AI.BackgroundTask>('background-tasks/cancel', { id });
 export const cancelAIAgentRun = (id: string, revision: number) =>
   post<Api.AI.AgentRunDetail>('agent-runs/cancel', { id, revision });
 export const resumeAIAgentRun = (id: string, revision: number) =>

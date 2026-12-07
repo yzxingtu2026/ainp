@@ -56,6 +56,7 @@ type AIMeta struct {
 	ResultSummary        string
 	InputSchema          json.RawMessage
 	OutputSchema         json.RawMessage
+	AsyncMode            string
 	DynamicReferences    []DynamicReference
 }
 

@@ -511,6 +511,8 @@ notification.system.notification_test.name: "Test Notification"
 notification.system.notification_test.description: "Test notification to verify notification system connectivity"
 notification.system.export_ready.name: "Export ready"
 notification.system.export_ready.description: "An exported file is ready to download"
+notification.ai.background_task_finished.name: "Background task finished"
+notification.ai.background_task_finished.description: "An assistant background task completed, failed, or was cancelled"
 
 # ── AI Model Governance ──
 capability.ai.name: "AI Center"

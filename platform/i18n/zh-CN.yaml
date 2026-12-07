@@ -511,6 +511,8 @@ notification.system.notification_test.name: "测试通知"
 notification.system.notification_test.description: "验证通知系统连通性的测试通知"
 notification.system.export_ready.name: "导出完成"
 notification.system.export_ready.description: "导出文件已生成，可在站内通知中下载"
+notification.ai.background_task_finished.name: "后台任务已结束"
+notification.ai.background_task_finished.description: "助手后台任务已完成、失败或取消"
 
 # ── AI 模型治理 ──
 capability.ai.name: "AI 中心"

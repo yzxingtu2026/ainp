@@ -610,6 +610,9 @@ declare namespace App {
           status: Record<'draft' | 'enabled' | 'disabled', string>;
         };
         aiWorkspace: {
+          backgroundTask: string;
+          viewTaskResult: string;
+          taskStatus: Record<'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'timed_out', string>;
           runOptions: string;
           modelChoice: string;
           reasoningEffort: string;

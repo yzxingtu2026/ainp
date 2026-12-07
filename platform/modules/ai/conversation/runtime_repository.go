@@ -13,7 +13,7 @@ var agentRuntimeModelRegistration struct {
 
 func registerAgentRuntimeTenantModels() error {
 	agentRuntimeModelRegistration.Do(func() {
-		for _, model := range []any{AgentRun{}, AgentStep{}, AgentRunEvent{}, PageCaptureRequest{}} {
+		for _, model := range []any{AgentRun{}, AgentStep{}, AgentRunEvent{}, PageCaptureRequest{}, BackgroundTask{}} {
 			if err := tenantdata.DefaultRegistry.Register(model, tenantdata.ModelOptions{Kind: tenantdata.TenantOwned, InjectOnCreate: true, SystemAccess: true}); err != nil {
 				agentRuntimeModelRegistration.err = err
 				return

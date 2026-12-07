@@ -122,6 +122,7 @@ const (
 	toolWaitNone toolWaitMode = iota
 	toolWaitConfirmation
 	toolWaitPageCapture
+	toolWaitBackgroundTask
 )
 
 type AgentRunStartRequest struct {
@@ -357,7 +358,13 @@ func (s *AgentRuntimeService) Get(ctx context.Context, r AgentRunIDRequest) (any
 			contextTokens = *payload.AfterEstimatedTokens
 		}
 	}
-	return map[string]any{"run": run, "steps": steps, "context_used_tokens": contextTokens, "page_context": safePageContextProjection(run.PageContextJSON)}, nil
+	var waitingTask int64
+	if run.Status == string(aiagentruntime.RunPaused) {
+		if err := s.db.WithContext(ctx).Model(&BackgroundTask{}).Where("run_id=? AND delivery_mode=? AND status IN ?", run.ID, TaskDeliveryWait, []string{TaskQueued, TaskRunning}).Count(&waitingTask).Error; err != nil {
+			return nil, err
+		}
+	}
+	return map[string]any{"run": run, "steps": steps, "context_used_tokens": contextTokens, "page_context": safePageContextProjection(run.PageContextJSON), "waiting_background_task": waitingTask > 0}, nil
 }
 
 func safePageContextProjection(raw json.RawMessage) any {
@@ -579,6 +586,21 @@ func (s *AgentRuntimeService) cancelRunInTx(ctx context.Context, tx *gorm.DB, ru
 				"status":             PageCaptureCancelled,
 				"error_category":     "capture_cancelled",
 			}); e != nil {
+				return e
+			}
+		}
+	}
+	var pendingTasks []BackgroundTask
+	if e := tx.Where("run_id=? AND delivery_mode=? AND status IN ?", run.ID, TaskDeliveryWait, []string{TaskQueued, TaskRunning}).Find(&pendingTasks).Error; e != nil {
+		return e
+	}
+	for index := range pendingTasks {
+		task := &pendingTasks[index]
+		if e := tx.Model(task).Where("status IN ?", []string{TaskQueued, TaskRunning}).Updates(map[string]any{"status": TaskCancelled, "safe_summary": "Task cancelled with Agent Run", "error_category": "cancelled", "finished_at": now, "lease_owner": "", "lease_expires_at": nil}).Error; e != nil {
+			return e
+		}
+		if task.InvocationID != nil {
+			if e := s.tools.CompleteClientFulfillment(ctx, tx, *task.InvocationID, taskToolResult(task, TaskCancelled, "", "Task cancelled with Agent Run", "cancelled")); e != nil {
 				return e
 			}
 		}
@@ -1034,6 +1056,13 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if run.Status != "running" {
 		return nil
 	}
+	resumedTask, err := s.resumeBackgroundTask(ctx, run)
+	if err != nil {
+		return err
+	}
+	if run.Status != "running" {
+		return nil
+	}
 	waiting, queuedToolResultsPending, queueErr := s.continueDeferredConfirmationQueue(ctx, run, scopeID)
 	if queueErr != nil {
 		return s.fail(ctx, run, "deferred_confirmation_queue_failed")
@@ -1043,6 +1072,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	}
 	_ = resumedConfirmation
 	_ = resumedPageCapture
+	_ = resumedTask
 	_ = queuedToolResultsPending
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
@@ -1116,6 +1146,12 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			if waitMode == toolWaitPageCapture {
 				if err := s.finalizePageCaptureWait(ctx, run); err != nil {
 					return false, s.fail(ctx, run, "capture_wait_persist_failed")
+				}
+				return false, nil
+			}
+			if waitMode == toolWaitBackgroundTask {
+				if err := s.finalizeBackgroundTaskWait(ctx, run); err != nil {
+					return false, s.fail(ctx, run, "background_task_wait_persist_failed")
 				}
 				return false, nil
 			}
@@ -1963,6 +1999,25 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 		return toolWaitNone, appendErr
 	}
 	result := value.(*aitool.Result)
+	if result.Status == aitool.ResultStatusBackgroundTaskRequested {
+		pending, ok := result.Data.(tooling.ToolBackgroundTaskPending)
+		if !ok {
+			return toolWaitNone, fmt.Errorf("invalid background task request")
+		}
+		task, err := s.beginBackgroundTask(ctx, run, step, pending)
+		if err != nil {
+			return toolWaitNone, err
+		}
+		if pending.Mode == aitool.AsyncWait {
+			return toolWaitBackgroundTask, nil
+		}
+		ack := &aitool.Result{CallID: call.ToolCallID, Status: aitool.ResultStatusCompleted, Summary: "background task started", Data: map[string]any{"task_id": task.ID, "status": task.Status}}
+		if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return s.tools.CompleteClientFulfillment(ctx, tx, pending.InvocationID, ack) }); err != nil {
+			return toolWaitNone, err
+		}
+		_, err = s.appendToolResult(ctx, run, step, call, ack, nil)
+		return toolWaitNone, err
+	}
 	if result.Status == aitool.ResultStatusClientFulfillmentRequired {
 		pending, ok := result.Data.(tooling.ToolClientFulfillmentPending)
 		if !ok {
@@ -2434,6 +2489,9 @@ func (s *AgentRuntimeService) continueDeferredConfirmationQueue(ctx context.Cont
 		if waitMode == toolWaitPageCapture {
 			return true, toolResultsPending, s.finalizePageCaptureWait(ctx, run)
 		}
+		if waitMode == toolWaitBackgroundTask {
+			return true, toolResultsPending, s.finalizeBackgroundTaskWait(ctx, run)
+		}
 		if waitMode == toolWaitConfirmation {
 			return true, toolResultsPending, s.finalizeConfirmationWait(ctx, run)
 		}
@@ -2533,6 +2591,18 @@ func (s *AgentRuntimeService) resumeConfirmation(ctx context.Context, run *Agent
 	}
 	if c.Status != tooling.ToolConfirmationConsumed {
 		return false, s.fail(ctx, run, "confirmation_execution_unavailable")
+	}
+	// An approved wait-mode tool keeps its invocation open until the background
+	// task settles. Let resumeBackgroundTask release the worker lease while it
+	// is pending; once settled, the normal confirmation path below commits the
+	// tool result and completes both the confirmation and parent steps.
+	var backgroundTask BackgroundTask
+	if err := s.db.WithContext(ctx).Where("invocation_id=? AND run_id=? AND delivery_mode=?", c.InvocationID, run.ID, TaskDeliveryWait).First(&backgroundTask).Error; err == nil {
+		if backgroundTask.Status == TaskQueued || backgroundTask.Status == TaskRunning {
+			return false, nil
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, err
 	}
 	if s.currentConversationRevision(ctx, run) != run.ConversationRevision {
 		return false, s.fail(ctx, run, "conversation_revision_changed")
