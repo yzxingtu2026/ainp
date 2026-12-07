@@ -40,3 +40,5 @@ AINP_TEST_DATABASE_DSN='host=127.0.0.1 user=ainp password=ainp dbname=ainp port=
 - 这个契约与编码代理（Codex）自身的 `OPENAI_API_BASE` / `OPENAI_API_KEY` / `OPENAI_MODEL` 严格区分：前者驱动本仓库被测应用，后者驱动编码代理，不得混用。
 - 密钥禁止写入仓库、提交历史、日志或测试输出；测试断言与报错信息不得回显密钥。
 - 新增依赖真实模型的测试时，沿用 `AINP_TEST_DATABASE_DSN` 的 skip 模式，并在测试内只从环境变量读取供应商配置。
+
+图像真实端点测试使用 `AINP_TEST_IMAGE_BASE_URL` / `AINP_TEST_IMAGE_MODEL` / `AINP_TEST_IMAGE_API_KEY`，可选 `AINP_TEST_IMAGE_EDIT_MODEL` 测图生图；缺失时跳过。密钥只放 Gitea Actions Secrets，其余放 Variables。

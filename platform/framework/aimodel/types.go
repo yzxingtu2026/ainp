@@ -74,7 +74,8 @@ type Limits struct {
 	// Dimensions is the declared default/native embedding output size.
 	Dimensions int64 `json:"dimensions,omitempty"`
 	// MaxDimensions caps optional request-time dimensions overrides.
-	MaxDimensions int64 `json:"max_dimensions,omitempty"`
+	MaxDimensions  int64 `json:"max_dimensions,omitempty"`
+	MaxInputImages int64 `json:"max_input_images,omitempty"`
 }
 
 const ContextBudgetInvalid = "model.context_budget_invalid"
@@ -120,7 +121,7 @@ func (c Capabilities) Validate() error {
 	return nil
 }
 func (l Limits) Validate() error {
-	if l.ContextWindow < 0 || l.MaxOutputTokens < 0 || l.Dimensions < 0 || l.MaxDimensions < 0 {
+	if l.ContextWindow < 0 || l.MaxOutputTokens < 0 || l.Dimensions < 0 || l.MaxDimensions < 0 || l.MaxInputImages < 0 {
 		return fmt.Errorf("limits must be non-negative")
 	}
 	if l.MaxDimensions > 0 && l.Dimensions > l.MaxDimensions {
@@ -181,6 +182,14 @@ func Satisfies(have Capabilities, req CapabilityRequirements) bool {
 
 func EmbeddingRequirements() CapabilityRequirements {
 	return CapabilityRequirements{ModelType: ModelTypeEmbedding, InputModalities: []Modality{ModalityText}, Features: []Feature{FeatureEmbeddings}}
+}
+
+func ImageRequirements(withReferences bool) CapabilityRequirements {
+	inputs := []Modality{ModalityText}
+	if withReferences {
+		inputs = append(inputs, ModalityImage)
+	}
+	return CapabilityRequirements{ModelType: ModelTypeImage, InputModalities: inputs, OutputModalities: []Modality{ModalityImage}, Features: []Feature{FeatureImageGeneration}}
 }
 
 func ValidateEmbeddingDeployment(modelType ModelType, capabilities Capabilities, limits Limits, adapterSupported bool) error {

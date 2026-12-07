@@ -27,6 +27,7 @@ import (
 	aihelp "github.com/yzxingtu2026/ainp/platform/modules/ai/help"
 	knowledgepkg "github.com/yzxingtu2026/ainp/platform/modules/ai/knowledge"
 	memorypkg "github.com/yzxingtu2026/ainp/platform/modules/ai/memory"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"gorm.io/gorm"
 )
@@ -147,6 +148,13 @@ func Register(a *app.App) error {
 	if err := embeddingAdapters.Register(aimodel.ProtocolOpenAICompatible, aimodelruntime.NewOpenAICompatibleEmbeddingAdapter(nil)); err != nil {
 		return err
 	}
+	imageAdapters := aimodelruntime.NewImageAdapterRegistry()
+	if err := imageAdapters.Register(aimodel.ProtocolOpenAI, aimodelruntime.NewOpenAIImageAdapter(nil)); err != nil {
+		return err
+	}
+	if err := imageAdapters.Register(aimodel.ProtocolOpenAICompatible, aimodelruntime.NewOpenAICompatibleImageAdapter(nil)); err != nil {
+		return err
+	}
 	var writer outbox.Writer
 	if a.Outbox != nil {
 		if err := a.Outbox.RegisterDefinition(outbox.Definition{EventType: invocationFinishedEvent, SchemaVersion: 1}); err != nil {
@@ -162,6 +170,7 @@ func Register(a *app.App) error {
 	invocations := NewInvocationService(a.DB, svc, writer)
 	svc.SetEinoInvocationRecorder(invocations)
 	invocations.SetEmbeddingAdapters(embeddingAdapters)
+	invocations.SetImageAdapters(imageAdapters)
 	invocations.SetAssetResolver(a.AIAssetResolver)
 	a.AIModelRuntime = invocations
 	personalization := NewPersonalizationService(a.DB, a.SettingValues, writer, invocations)
@@ -175,6 +184,7 @@ func Register(a *app.App) error {
 		return err
 	}
 	a.EmbeddingRuntime = invocations
+	a.ImageRuntime = modelruntime.ImageRuntime{Invocations: invocations}
 	if err := invocations.RecoverStale(context.Background(), 10*time.Minute); err != nil {
 		return err
 	}
