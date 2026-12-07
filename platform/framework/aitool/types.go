@@ -333,6 +333,12 @@ type MetaLoadInput struct {
 	ToolIDs []string `json:"tool_ids" validate:"required,min=1,max=3"`
 }
 
+// ActionCallInput is the projected dispatcher: execute any catalog action by id.
+type ActionCallInput struct {
+	ToolID    string          `json:"tool_id" validate:"required,max=255" description:"The tool id from tool.search candidates, e.g. action:system.role_delete."`
+	Arguments json.RawMessage `json:"arguments" description:"Arguments object matching the tool's input_schema from tool.search."`
+}
+
 type KnowledgeSearchInput struct {
 	Query            string   `json:"query" validate:"required,max=4096"`
 	KnowledgeBaseIDs []string `json:"knowledge_base_ids,omitempty" validate:"omitempty,max=16"`

@@ -1929,6 +1929,17 @@ func (s *AgentRuntimeService) ensureToolScope(ctx context.Context, run *AgentRun
 }
 
 func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun, scopeID string, call aimodelruntime.OutputItem) (toolWaitMode, error) {
+	if realID, innerArgs, dispatched := tooling.UnwrapActionCall(call.ToolName, call.Arguments); dispatched {
+		if realID == "" {
+			step, stepErr := s.newStep(ctx, run, aiagentruntime.StepToolExecute, map[string]any{"tool_name": call.ToolName, "tool_call_id": call.ToolCallID})
+			if stepErr != nil {
+				return toolWaitNone, stepErr
+			}
+			_, appendErr := s.appendToolResult(ctx, run, step, call, nil, errs.Validation("invalid tool arguments"))
+			return toolWaitNone, appendErr
+		}
+		call = aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall, ToolCallID: call.ToolCallID, ToolName: realID, Arguments: innerArgs}
+	}
 	stepType := aiagentruntime.StepToolExecute
 	toolID := s.registryToolID(call.ToolName)
 	if toolID == "meta:tool.search" {
@@ -2105,6 +2116,11 @@ func assistantTextParts(text, reasoning string) []aimodelruntime.ContentPart {
 func (s *AgentRuntimeService) appendAssistantToolCalls(ctx context.Context, run *AgentRun, step *AgentStep, text, reasoning string, toolCalls []aimodelruntime.OutputItem, turnSeq int) error {
 	parts := assistantTextParts(text, reasoning)
 	for _, call := range toolCalls {
+		// Persist the dispatcher's real target so cards and history show the
+		// actual action, not the generic call wrapper.
+		if realID, innerArgs, dispatched := tooling.UnwrapActionCall(call.ToolName, call.Arguments); dispatched && realID != "" {
+			call = aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall, ToolCallID: call.ToolCallID, ToolName: tooling.ModelToolName(realID), Arguments: innerArgs}
+		}
 		args := call.Arguments
 		if len(args) == 0 || !json.Valid(args) {
 			args = json.RawMessage(`{}`)

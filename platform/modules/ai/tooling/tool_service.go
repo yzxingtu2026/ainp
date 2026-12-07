@@ -78,6 +78,25 @@ func NewToolService(db *gorm.DB, r *aitool.Registry, signer *aitool.HandleSigner
 func (s *ToolService) Registry() *aitool.Registry { return s.registry }
 
 func ModelToolName(id string) string                                         { return modelToolName(id) }
+
+// ActionCallToolID is the always-projected dispatcher that executes any catalog
+// action by id, so models that only call tools present in the native tool list
+// can still reach every action.
+const ActionCallToolID = "meta:action.call"
+
+// UnwrapActionCall reports whether callName is the dispatcher and, when its
+// arguments are valid, returns the real target tool id and inner arguments.
+// dispatched=true with an empty realID means the dispatcher input was invalid.
+func UnwrapActionCall(callName string, args json.RawMessage) (realID string, innerArgs json.RawMessage, dispatched bool) {
+	if callName != ActionCallToolID && callName != modelToolName(ActionCallToolID) {
+		return "", nil, false
+	}
+	var input aitool.ActionCallInput
+	if json.Unmarshal(args, &input) != nil || strings.TrimSpace(input.ToolID) == "" {
+		return "", nil, true
+	}
+	return input.ToolID, input.Arguments, true
+}
 func (s *ToolService) SetEmbeddingRuntime(v aimodelruntime.EmbeddingRuntime) { s.embeddings = v }
 func (s *ToolService) SetSettingProvider(v *setting.Provider)                { s.settings = v }
 func (s *ToolService) SetCatalogProjectionSynchronous(enabled bool) {
