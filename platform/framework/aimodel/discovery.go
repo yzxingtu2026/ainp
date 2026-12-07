@@ -41,17 +41,22 @@ type ModelDiscoveryProvider interface {
 }
 
 type HTTPDiscoveryAdapter struct {
-	Protocol  string
-	Client    *http.Client
-	catalogMu sync.Mutex
-	catalogAt time.Time
-	catalog   []catalogModel
+	Protocol       string
+	Client         *http.Client
+	catalogMu      sync.Mutex
+	catalogAt      time.Time
+	catalog        []catalogModel
+	imageCatalogAt time.Time
+	imageCatalog   []imageCatalogModel
 }
 
 func NewHTTPDiscoveryAdapter(protocol string) *HTTPDiscoveryAdapter {
 	return &HTTPDiscoveryAdapter{Protocol: protocol, Client: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 func (a *HTTPDiscoveryAdapter) Discover(ctx context.Context, in DiscoveryRequest) (RemoteModelPage, error) {
+	if a.Protocol == ProtocolOpenRouterImage {
+		return a.discoverOpenRouterImages(ctx, in)
+	}
 	base := in.BaseURL
 	if base == "" {
 		if a.Protocol == ProtocolAnthropic {
@@ -122,6 +127,7 @@ func (a *HTTPDiscoveryAdapter) Discover(ctx context.Context, in DiscoveryRequest
 	}
 	out := RemoteModelPage{Items: make([]RemoteModel, 0, len(raw.Data))}
 	live := a.openRouterCatalog(ctx)
+	images := a.openRouterImageCatalog(ctx)
 	snapshot := liteLLMSnapshot()
 	for _, v := range raw.Data {
 		var entry struct {
@@ -129,6 +135,13 @@ func (a *HTTPDiscoveryAdapter) Discover(ctx context.Context, in DiscoveryRequest
 		}
 		if json.Unmarshal(v, &entry) != nil || strings.TrimSpace(entry.ID) == "" {
 			continue
+		}
+		if image, ok := selectOpenRouterImage(entry.ID, providerFamilies(in.ProviderCode, in.BaseURL), images); ok {
+			metadata := fromOpenRouterImage(entry.ID, image)
+			if metadata.MetadataConfirmed && usableMetadata(metadata) {
+				out.Items = append(out.Items, metadata)
+				continue
+			}
 		}
 		out.Items = append(out.Items, resolveCatalogModel(entry.ID, a.Protocol, in.ProviderCode, in.BaseURL, live, snapshot))
 	}

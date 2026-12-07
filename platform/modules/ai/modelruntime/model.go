@@ -75,6 +75,7 @@ type ModelInvocation struct {
 	TotalTokens              *int64          `json:"total_tokens,omitempty"`
 	CachedInputTokens        *int64          `json:"cached_input_tokens,omitempty"`
 	ReasoningTokens          *int64          `json:"reasoning_tokens,omitempty"`
+	CostUSD                  *string         `gorm:"type:numeric" json:"cost_usd,omitempty"`
 	UsageReported            bool            `gorm:"not null;default:false" json:"usage_reported"`
 	FinishReason             string          `gorm:"size:32" json:"finish_reason,omitempty"`
 	ErrorCategory            string          `gorm:"size:64" json:"error_category,omitempty"`

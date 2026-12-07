@@ -27,6 +27,8 @@ Provider 按 AuthContext 的 `tenant_id` 隔离。管理员提交的供应商凭
 
 自定义 Endpoint 填写服务根地址且结尾不带 `/v1`，例如 `https://api.example.com`；发现 Adapter 统一追加 `/v1/models`。Endpoint 仅接受无 userinfo 的 HTTPS 公网地址；localhost、环回、私网、链路本地和不安全重定向均拒绝。发现请求固定超时、分页上限、响应体上限，错误只返回脱敏摘要。
 
+`openrouter_image` 是独立图像协议：Endpoint 留空时使用 `https://openrouter.ai/api/v1`；自定义地址填写完整 API 版本根路径。其发现走 `/images/models`，把结构化 `supported_parameters` 保存为建议 `limits.image_parameters`。其他 Provider 的图像模型也可按 ID 从此全球目录取得建议，再按既有 LiteLLM 快照链降级。OpenRouter `endpoints` 字段只说明其自身路由，不用于推断上游供应商协议。管理员导入后已有的人工字段不随发现刷新而覆盖；启用 OpenRouter 图像 Deployment 必须有可用的图像参数元数据。
+
 ## Deployment 与能力
 
 Deployment 是管理员确认后的本地模型资产。远端发现结果只是候选，不得自动创建或启用 Deployment；远端缺少类型/能力时 UI 必须要求管理员确认。手工模型同样必须声明类型、能力和限制。

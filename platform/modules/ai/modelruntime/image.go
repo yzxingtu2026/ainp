@@ -43,6 +43,12 @@ func (s *InvocationService) GenerateImage(ctx context.Context, req aimodelruntim
 	if resolved.Limits.MaxInputImages > 0 && int64(len(req.References)) > resolved.Limits.MaxInputImages {
 		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInputTooLarge, Stage: "resolve", Message: "reference count exceeds deployment max_input_images"}
 	}
+	if resolved.Protocol != aimodel.ProtocolOpenRouterImage && len(req.References) > 4 {
+		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInputTooLarge, Stage: "resolve", Message: "reference count exceeds protocol limit of 4"}
+	}
+	if resolved.Protocol != aimodel.ProtocolOpenRouterImage && req.N > 4 {
+		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Stage: "resolve", Message: "image count exceeds protocol limit of 4"}
+	}
 	adapter, ok := s.imageAdapters.Get(resolved.Protocol)
 	if !ok {
 		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorModelProtocolUnsupported, Stage: "resolve", Message: "image provider protocol is not supported"}

@@ -76,6 +76,15 @@ type Limits struct {
 	// MaxDimensions caps optional request-time dimensions overrides.
 	MaxDimensions  int64 `json:"max_dimensions,omitempty"`
 	MaxInputImages int64 `json:"max_input_images,omitempty"`
+	// ImageParameters is the model-specific OpenRouter Image API contract.
+	ImageParameters map[string]ImageParameter `json:"image_parameters,omitempty"`
+}
+
+type ImageParameter struct {
+	Type   string   `json:"type"`
+	Values []string `json:"values,omitempty"`
+	Min    *int64   `json:"min,omitempty"`
+	Max    *int64   `json:"max,omitempty"`
 }
 
 const ContextBudgetInvalid = "model.context_budget_invalid"
@@ -126,6 +135,20 @@ func (l Limits) Validate() error {
 	}
 	if l.MaxDimensions > 0 && l.Dimensions > l.MaxDimensions {
 		return fmt.Errorf("dimensions cannot exceed max_dimensions")
+	}
+	for key, p := range l.ImageParameters {
+		if key != "resolution" && key != "aspect_ratio" && key != "n" && key != "input_references" && key != "output_format" {
+			return fmt.Errorf("unsupported image parameter: %s", key)
+		}
+		if p.Type != "enum" && p.Type != "range" && p.Type != "integer" {
+			return fmt.Errorf("invalid image parameter type: %s", key)
+		}
+		if p.Min != nil && *p.Min < 0 || p.Max != nil && *p.Max < 0 || p.Min != nil && p.Max != nil && *p.Min > *p.Max {
+			return fmt.Errorf("invalid image parameter range: %s", key)
+		}
+		if p.Type == "enum" && len(p.Values) == 0 {
+			return fmt.Errorf("empty image parameter values: %s", key)
+		}
 	}
 	return nil
 }

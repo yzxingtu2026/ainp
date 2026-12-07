@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/xml"
 	"io"
 	"net/http"
 	"net/url"
@@ -44,6 +45,9 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	}
 	if len(in.Request.References) > 0 && in.Model.Protocol == aimodel.ProtocolOpenAI {
 		return nil, &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "request", Message: "OpenAI multipart /images/edits is unsupported; configure a SeedEdit-compatible generations endpoint"}
+	}
+	if in.Request.OutputFormat == "svg" {
+		return nil, &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "request", Message: "SVG output requires a model supporting the OpenRouter Image API"}
 	}
 	base := strings.TrimRight(strings.TrimSpace(in.Model.BaseURL), "/")
 	if base == "" {
@@ -236,6 +240,25 @@ func decodeImageReference(ref ImageReference) ([]byte, string, error) {
 }
 
 func imageMediaType(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	// SVG has no binary signature. Accept only a well-formed SVG root.
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte("<")) {
+		decoder := xml.NewDecoder(bytes.NewReader(data))
+		for {
+			token, err := decoder.Token()
+			if err != nil {
+				break
+			}
+			if start, ok := token.(xml.StartElement); ok {
+				if start.Name.Local == "svg" {
+					return "image/svg+xml"
+				}
+				break
+			}
+		}
+	}
 	if len(data) < 12 {
 		return ""
 	}

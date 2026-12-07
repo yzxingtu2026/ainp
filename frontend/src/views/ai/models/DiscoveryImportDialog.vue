@@ -65,8 +65,13 @@ const importCandidates = computed(() => {
 function metadataSourceLabel(source: string) {
   if (!source) return '未收录';
   return (
-    ({ openrouter: 'OpenRouter', litellm: 'LiteLLM 快照', manual: '人工覆盖' } as Record<string, string>)[source] ||
-    source
+    (
+      {
+        openrouter: 'OpenRouter',
+        litellm: 'LiteLLM 快照',
+        manual: '人工覆盖'
+      } as Record<string, string>
+    )[source] || source
   );
 }
 function featureLabel(feature: string) {
@@ -203,7 +208,11 @@ async function importSelected() {
         }
       : x.suggested_capabilities;
     const limits = advancedOverride.value
-      ? { context_window: importContextWindow.value || 0, max_output_tokens: importMaxOutputTokens.value || 0 }
+      ? {
+          ...x.suggested_limits,
+          context_window: importContextWindow.value || 0,
+          max_output_tokens: importMaxOutputTokens.value || 0
+        }
       : x.suggested_limits;
     return {
       provider_id: props.providerId,
@@ -214,7 +223,9 @@ async function importSelected() {
       capabilities,
       limits,
       status: 'enabled',
-      config: { metadata_source: advancedOverride.value ? 'manual' : x.metadata_source }
+      config: {
+        metadata_source: advancedOverride.value ? 'manual' : x.metadata_source
+      }
     };
   });
   if (
@@ -300,7 +311,12 @@ async function importSelected() {
             v-model:value="importStructuredOutputStrategies"
             multiple
             class="mb-12px"
-            :options="STRUCTURED_OUTPUT_STRATEGIES.map(x => ({ label: strategyLabel(x), value: x }))"
+            :options="
+              STRUCTURED_OUTPUT_STRATEGIES.map(x => ({
+                label: strategyLabel(x),
+                value: x
+              }))
+            "
           />
           <NSpace v-if="importType === 'chat'" align="start">
             <NFormItem

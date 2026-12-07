@@ -158,6 +158,9 @@ func Register(a *app.App) error {
 	if err := imageAdapters.Register(aimodel.ProtocolOpenAICompatible, aimodelruntime.NewOpenAICompatibleImageAdapter(nil)); err != nil {
 		return err
 	}
+	if err := imageAdapters.Register(aimodel.ProtocolOpenRouterImage, aimodelruntime.NewOpenRouterImageAdapter(nil)); err != nil {
+		return err
+	}
 	var writer outbox.Writer
 	if a.Outbox != nil {
 		if err := a.Outbox.RegisterDefinition(outbox.Definition{EventType: invocationFinishedEvent, SchemaVersion: 1}); err != nil {

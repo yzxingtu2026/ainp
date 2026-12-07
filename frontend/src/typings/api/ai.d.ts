@@ -194,7 +194,11 @@ declare namespace Api.AI {
     ui_state?: Record<string, string | number | boolean | null | Array<string | number | boolean | null>>;
     title?: string;
     summary?: string;
-    tool_hints?: { capabilities?: string[]; tags?: string[]; queries?: string[] };
+    tool_hints?: {
+      capabilities?: string[];
+      tags?: string[];
+      queries?: string[];
+    };
   }
   interface AgentRun {
     id: string;
@@ -329,7 +333,12 @@ declare namespace Api.AI {
       features: string[];
       structured_output_strategies?: string[];
     };
-    limits_json: { context_window?: number; max_output_tokens?: number };
+    limits_json: {
+      context_window?: number;
+      max_output_tokens?: number;
+      max_input_images?: number;
+      image_parameters?: Record<string, ImageParameter>;
+    };
     config_json: { metadata_source?: string; [key: string]: unknown };
     status: Status;
     created_at: string;
@@ -359,10 +368,21 @@ declare namespace Api.AI {
       features: string[];
       structured_output_strategies?: string[];
     };
-    suggested_limits: { context_window?: number; max_output_tokens?: number };
+    suggested_limits: {
+      context_window?: number;
+      max_output_tokens?: number;
+      max_input_images?: number;
+      image_parameters?: Record<string, ImageParameter>;
+    };
     metadata_source: 'openrouter' | 'litellm' | 'manual' | '';
     metadata_confirmed: boolean;
     imported: boolean;
+  }
+  interface ImageParameter {
+    type: 'enum' | 'range' | 'integer';
+    values?: string[];
+    min?: number;
+    max?: number;
   }
   interface ToolCandidate {
     id: string;

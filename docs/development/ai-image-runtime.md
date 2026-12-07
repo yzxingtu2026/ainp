@@ -2,15 +2,19 @@
 
 ## 公开调用契约
 
-下游业务只使用 `framework/aimodelruntime.ImageRuntime.Generate(ctx, ImageGenerateRequest)`。请求给出 `ModelAlias`、`Prompt`、可选参考图、`Size`、`AspectRatio`、`N`、`OutputFormat`、`TimeoutMS`；不传 Provider、远端模型 ID、API Key。响应 `Images` 包含字节与按文件签名识别的 `MediaType`（PNG、JPEG、WebP），不要根据扩展名猜类型。`Usage` 仅反映 Provider 明确返回的 token 计量，未报告时保持空值。
+下游业务只使用 `framework/aimodelruntime.ImageRuntime.Generate(ctx, ImageGenerateRequest)`。请求给出 `ModelAlias`、`Prompt`、可选参考图、`Size`、`AspectRatio`、`N`、`OutputFormat`、`TimeoutMS`；不传 Provider、远端模型 ID、API Key。响应 `Images` 包含字节与按内容识别的 `MediaType`（PNG、JPEG、WebP、SVG），并校验 OpenRouter 返回的 `media_type`；不要根据扩展名猜类型。`Usage` 仅反映 Provider 明确返回的计量，未报告时保持空值；OpenRouter 的 `usage.cost` 以十进制 USD 字符串返回并落库。
 
-参考图可用 `ImageReference{Data: bytes, MediaType: "image/png"}` 或 base64 data URL。首期上限为 4 张、总计 20 MiB；Deployment 的 `limits.max_input_images` 可进一步收紧，0 表示使用平台上限。引用图片需要 Deployment 声明 `image` 输入模态；文生图仅要求 `text` 输入。响应图像仅在内存中返回，调用方自行按业务的附件或对象存储契约持久化。
+参考图可用 `ImageReference{Data: bytes, MediaType: "image/png"}` 或 base64 data URL。OpenRouter 全局上限 16 张，其他协议仍为 4 张；总计 20 MiB。Deployment 的 `limits.max_input_images` 可进一步收紧；OpenRouter 还必须满足模型目录 `input_references` 范围。引用图片需要 Deployment 声明 `image` 输入模态；文生图仅要求 `text` 输入。响应图像仅在内存中返回，调用方自行按业务的附件或对象存储契约持久化。
 
 ## 配置与协议
 
-模型别名必须在当前租户解析到 enabled 的 `model_type=image` Deployment，并具备 `image_generation` 特性和 `image` 输出模态。Provider 协议仅注册 `openai`、`openai_compatible`，其他协议 fail-closed。Provider/Deployment 变更与 Alias 重指向后，调用方无需改代码。
+模型别名必须在当前租户解析到 enabled 的 `model_type=image` Deployment，并具备 `image_generation` 特性和 `image` 输出模态。Provider 协议注册 `openai`、`openai_compatible`、`openrouter_image`；其他协议 fail-closed。Provider/Deployment 变更与 Alias 重指向后，调用方无需改代码。
 
-适配器发 JSON `POST {base_url}/images/generations`，请求 `response_format=b64_json`；兼容 URL 响应时用受限 HTTP 下载并校验图像签名。官方 OpenAI 未设置 Endpoint 时默认 `https://api.openai.com/v1`。兼容端点须把 `base_url` 设置为实际 API 版本根路径，例如方舟 `/api/v3`。图生图采用 SeedEdit 的同一 generations 端点 `image` 字段；单张为 data URL 字符串，多张为数组。官方 `/images/edits` multipart、OpenRouter 统一 Image API 与其他私有协议尚未注册；使用这些形态应返回可操作的配置/协议错误，不会自动重试或裁剪请求。
+`openai` 和 `openai_compatible` 适配器发 JSON `POST {base_url}/images/generations`，请求 `response_format=b64_json`；兼容 URL 响应时用受限 HTTP 下载并校验图像签名。官方 OpenAI 未设置 Endpoint 时默认 `https://api.openai.com/v1`。兼容端点须把 `base_url` 设置为实际 API 版本根路径，例如方舟 `/api/v3`。图生图采用 SeedEdit 的同一 generations 端点 `image` 字段；单张为 data URL 字符串，多张为数组。官方 `/images/edits` multipart 与其他私有协议尚未注册；使用这些形态应返回可操作的配置/协议错误，不会自动重试或裁剪请求。
+
+`openrouter_image` 适配器发 JSON `POST {base_url}/images`，默认根路径 `https://openrouter.ai/api/v1`。请求 `Size` 映射为 `resolution`，参考图映射为 `input_references: [{"type":"image_url","image_url":{"url":"data:..."}}]`；`AspectRatio`、`N`、`OutputFormat` 映射到同名参数。部署须保存发现所得的 `limits.image_parameters`（枚举或数值范围）；缺失的能力、超范围的值和参考图数量会在请求前失败，并提示改用受支持的值或模型。`provider.options`、聊天生图和流式预览均未接入。
+
+OpenRouter 专用目录取 `GET /api/v1/images/models` 的 `supported_parameters`、输入/输出模态及参考图上限。目录来源标记为 `openrouter`；缺少有效结构化元数据时按现有 LiteLLM 快照链降级，仍缺失则只给编辑引导。非 OpenRouter Provider 的图像模型也可通过同一全球目录匹配获得能力建议。导入只创建新 Deployment，刷新发现不会覆盖已有人工字段。OpenRouter 启用 Deployment 前必须补齐 `image_parameters`。目录 `endpoints` 仅描述 OpenRouter 自身的供应路由，不用于建议上游协议。
 
 `RuntimeError` 提供 `Category`、`Stage`、`Retryable`。请求、能力、协议、认证与无效响应为永久错误；超时、429 与 5xx 等临时故障可重试。业务遵守 `Retryable`，不要重试确定性 4xx。
 
@@ -35,4 +39,4 @@ func (s *Service) GenerateProductImage(ctx context.Context, alias, prompt string
 
 ## 调用事实与测试
 
-Provider 调用前建立 `ai_model_invocations` 的 `running` 行，`mode=image`。终态和 `ai.model_invocation.finished.v1` 通过同一事务写入，只存模型标识、安全分类、状态、时延、输入图片数量/字节和 Provider 报告的 Usage；禁止保存 Prompt、图片、凭证或原始响应。默认协议夹具与下游契约测试在 `platform/tests`。真实端点测试使用 `AINP_TEST_IMAGE_BASE_URL`、`AINP_TEST_IMAGE_MODEL`、`AINP_TEST_IMAGE_API_KEY`；可选 `AINP_TEST_IMAGE_EDIT_MODEL` 测图生图，变量未设置时跳过。密钥放 Gitea Actions Secrets，其他变量放 Variables，由 PM/运维注入审查工作流。
+Provider 调用前建立 `ai_model_invocations` 的 `running` 行，`mode=image`。终态和 `ai.model_invocation.finished.v1` 通过同一事务写入，只存模型标识、安全分类、状态、时延、输入图片数量/字节和 Provider 报告的 Usage；`cost_usd` 使用 PostgreSQL `numeric` 保留 OpenRouter 精确值。禁止保存 Prompt、图片、凭证或原始响应。默认协议夹具与下游契约测试在 `platform/tests`。真实兼容端点测试使用 `AINP_TEST_IMAGE_BASE_URL`、`AINP_TEST_IMAGE_MODEL`、`AINP_TEST_IMAGE_API_KEY`；可选 `AINP_TEST_IMAGE_EDIT_MODEL` 测图生图。OpenRouter 测试使用 `AINP_TEST_OPENROUTER_API_KEY`、`AINP_TEST_OPENROUTER_IMAGE_MODEL`，模型支持参考图时再测图生图。变量未设置时跳过。密钥放 Gitea Actions Secrets，其他变量放 Variables，由 PM/运维注入审查工作流。

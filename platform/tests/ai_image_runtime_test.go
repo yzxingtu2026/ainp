@@ -35,7 +35,7 @@ func TestImageRequestValidationAndRegistry(t *testing.T) {
 	if err := req.Validate(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	req.References = make([]aimodelruntime.ImageReference, 5)
+	req.References = make([]aimodelruntime.ImageReference, aimodelruntime.MaxImageReferences+1)
 	if err := req.Validate(context.Background()); err == nil {
 		t.Fatal("reference ceiling was not enforced")
 	}
