@@ -93,22 +93,22 @@ func (s *Slot) Project(ctx context.Context, scope aitool.RuntimeScope, definitio
 func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.RawMessage) (*aitool.Result, error) {
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" || ac.ClientSurface != auth.TenantConsoleSurface || aitool.ScopeIDFromContext(ctx) == "" {
-		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "image generation requires an active tenant conversation", ErrorCategory: "invalid_request"}, nil
+		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "生图需要在活跃的租户会话中进行", ErrorCategory: "invalid_request"}, nil
 	}
 	if !s.configured(ctx, ac.TenantID) {
-		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "default image model is not configured", ErrorCategory: "model_unavailable"}, nil
+		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("model_unavailable", 0), ErrorCategory: "model_unavailable"}, nil
 	}
 	var input Input
 	if err := json.Unmarshal(arguments, &input); err != nil || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 16000 || len(input.References) > 4 || len(input.Size) > 32 || len(input.AspectRatio) > 32 || (input.OutputFormat != "" && input.OutputFormat != "png" && input.OutputFormat != "jpeg" && input.OutputFormat != "webp") {
-		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "invalid image request", ErrorCategory: "invalid_request"}, nil
+		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("invalid_request", len(input.References)), ErrorCategory: "invalid_request"}, nil
 	}
 	for _, ref := range input.References {
 		if s.assets == nil || s.checkReference == nil || !s.checkReference(ctx, aitool.ScopeIDFromContext(ctx), ref.AttachmentID, ref.Revision) {
-			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "reference image unavailable", ErrorCategory: "attachment_unavailable"}, nil
+			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("attachment_unavailable", len(input.References)), ErrorCategory: "attachment_unavailable"}, nil
 		}
 		asset, err := s.assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "model_input"})
 		if err != nil || asset.Revision != ref.Revision {
-			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "reference image unavailable or revision changed", ErrorCategory: "attachment_unavailable"}, nil
+			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("attachment_unavailable", len(input.References)), ErrorCategory: "attachment_unavailable"}, nil
 		}
 		clear(asset.Data)
 	}
@@ -117,6 +117,28 @@ func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.
 		return nil, err
 	}
 	return &aitool.Result{Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "image generation requested", Data: aitool.BackgroundTaskRequest{TaskType: TaskType, Payload: payload, TimeoutSeconds: 300}}, nil
+}
+
+// FailureSummary maps a runtime error category to actionable Chinese guidance.
+// Reference-image capability rejections tell the model/user how to recover
+// (drop references or switch to an edit-capable model) instead of a generic failure.
+func FailureSummary(category string, references int) string {
+	switch category {
+	case "capability_not_supported", "model_protocol_unsupported":
+		if references > 0 {
+			return "当前默认图像模型不支持参考图（图生图）。请去掉参考图重试，或在设置中更换支持图生图的图像模型。"
+		}
+		return "当前图像模型不支持该请求，请更换模型或调整参数后重试。"
+	case "model_not_found", "model_unavailable":
+		return "图像模型不可用或未找到，请检查设置中的默认图像模型。"
+	case "provider_unavailable":
+		return "图像服务暂时不可用，自动重试未成功，请稍后再试。"
+	case "attachment_unavailable":
+		return "参考图片不可用或已更新，请重新选择参考图。"
+	case "invalid_request":
+		return "生成请求参数无效，请调整提示词或尺寸后重试。"
+	}
+	return "图片生成失败，请稍后重试。"
 }
 
 type SaveImage func(context.Context, string, string, string, []byte) (string, string, error)
@@ -174,12 +196,13 @@ func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, r
 		if err != nil {
 			var runtimeErr *aimodelruntime.RuntimeError
 			if errors.As(err, &runtimeErr) {
+				summary := FailureSummary(string(runtimeErr.Category), len(input.References))
 				if runtimeErr.Retryable {
-					return "", "", job.ClassifiedRetryable(string(runtimeErr.Category), runtimeErr.Stage, "Image generation failed", errors.New("image runtime error"))
+					return "", "", job.ClassifiedRetryable(string(runtimeErr.Category), runtimeErr.Stage, summary, errors.New("image runtime error"))
 				}
-				return "", "", job.ClassifiedPermanent(string(runtimeErr.Category), runtimeErr.Stage, "Image generation failed", errors.New("image runtime error"))
+				return "", "", job.ClassifiedPermanent(string(runtimeErr.Category), runtimeErr.Stage, summary, errors.New("image runtime error"))
 			}
-			return "", "", job.ClassifiedRetryable("generation_failed", "execute", "Image generation failed", errors.New("image runtime error"))
+			return "", "", job.ClassifiedRetryable("generation_failed", "execute", FailureSummary("generation_failed", len(input.References)), errors.New("image runtime error"))
 		}
 		if response == nil || len(response.Images) != 1 {
 			return "", "", job.Permanent(fmt.Errorf("image response is empty"))

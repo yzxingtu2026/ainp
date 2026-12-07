@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
@@ -161,5 +162,19 @@ func TestAssistantImageTaskUsesCurrentAliasAndIdempotentAttachmentForMockBusines
 	result, err = slot.Execute(toolCtx, aitool.LoadedTool{}, wrongRevision)
 	if err != nil || result.Status != aitool.ResultStatusFailed {
 		t.Fatalf("stale reference accepted: %#v %v", result, err)
+	}
+}
+
+func TestImageFailureSummaryGivesReferenceRecoveryGuidance(t *testing.T) {
+	withRefs := imagegeneration.FailureSummary("capability_not_supported", 1)
+	if !strings.Contains(withRefs, "参考图") || !strings.Contains(withRefs, "更换") {
+		t.Fatalf("capability rejection with references must give recovery guidance: %s", withRefs)
+	}
+	noRefs := imagegeneration.FailureSummary("capability_not_supported", 0)
+	if strings.Contains(noRefs, "去掉参考图") {
+		t.Fatalf("text-only capability rejection must not advise dropping references: %s", noRefs)
+	}
+	if imagegeneration.FailureSummary("provider_unavailable", 0) == "Image generation failed" {
+		t.Fatal("failure summary must not remain generic English")
 	}
 }

@@ -274,6 +274,13 @@ func detachedTaskUserText(task *BackgroundTask) string {
 	case "invalid_request":
 		return label + "失败：生成请求参数无效"
 	case "capability_not_supported", "model_protocol_unsupported":
+		var payload struct {
+			References []json.RawMessage `json:"references"`
+		}
+		_ = json.Unmarshal(task.PayloadJSON, &payload)
+		if len(payload.References) > 0 {
+			return label + "失败：当前默认图像模型不支持参考图（图生图），请去掉参考图重试或更换支持图生图的图像模型"
+		}
 		return label + "失败：当前图像模型不支持该请求"
 	case "generation_failed":
 		return label + "失败：图片生成失败，请稍后重试"
