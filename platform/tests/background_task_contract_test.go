@@ -487,12 +487,13 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", manualTask.ID).Update("status", "completed").Error; err != nil {
+	if err := fresh().Model(&ai.BackgroundTask{}).Where("id=?", manualTask.ID).Update("status", "completed").Error; err != nil {
 		t.Fatal(err)
 	}
-	manualActive := manualSource
-	manualActive.ID, manualActive.IdempotencyKey, manualActive.Status = "run-manual-new", "manual-new", "running"
-	if err := fixture.Create(&manualActive).Error; err != nil {
+	// Keep this fixture insert explicit, like newRun above: copying a partial
+	// AgentRun into GORM Create can panic while setting its schema fields.
+	if err := fixture.Exec(`INSERT INTO ai_agent_runs (id,tenant_id,user_id,principal_kind,conversation_id,conversation_revision,trigger_message_id,agent_version_id,session_id,auth_version,status,budget_json,idempotency_key,revision,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,now(),now())`,
+		"run-manual-new", manualSource.TenantID, manualSource.UserID, manualSource.PrincipalKind, manualConv.ID, manualSource.ConversationRevision, manualSource.TriggerMessageID, manualSource.AgentVersionID, manualSource.SessionID, manualSource.AuthVersion, "running", manualSource.BudgetJSON, "manual-new", 1).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := api.DeliverDetachedTask(ctx, manualTask.ID); err != nil {
@@ -507,10 +508,10 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", archivedTask.ID).Update("status", "completed").Error; err != nil {
+	if err := fresh().Model(&ai.BackgroundTask{}).Where("id=?", archivedTask.ID).Update("status", "completed").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.Model(&conversationpkg.Conversation{}).Where("id=?", archivedConv.ID).Update("status", "archived").Error; err != nil {
+	if err := fresh().Model(&conversationpkg.Conversation{}).Where("id=?", archivedConv.ID).Update("status", "archived").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := api.DeliverDetachedTask(ctx, archivedTask.ID); err != nil {
@@ -525,10 +526,10 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", disabledTask.ID).Update("status", "completed").Error; err != nil {
+	if err := fresh().Model(&ai.BackgroundTask{}).Where("id=?", disabledTask.ID).Update("status", "completed").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.Model(&agentpkg.Agent{}).Where("id=?", disabledConv.AgentID).Update("status", "disabled").Error; err != nil {
+	if err := fresh().Model(&agentpkg.Agent{}).Where("id=?", disabledConv.AgentID).Update("status", "disabled").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := api.DeliverDetachedTask(ctx, disabledTask.ID); err != nil {
@@ -537,7 +538,7 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", disabledConv.ID, "background-task-followup:"+disabledTask.ID).Count(&messageCount).Error; err != nil || messageCount != 0 {
 		t.Fatalf("disabled agent started follow-up: count=%d err=%v", messageCount, err)
 	}
-	if err := fixture.Model(&agentpkg.Agent{}).Where("id=?", disabledConv.AgentID).Update("status", "enabled").Error; err != nil {
+	if err := fresh().Model(&agentpkg.Agent{}).Where("id=?", disabledConv.AgentID).Update("status", "enabled").Error; err != nil {
 		t.Fatal(err)
 	}
 	degradedConv, degradedRun := newRun("degraded", "completed")
@@ -545,7 +546,7 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", degradedTask.ID).Update("status", "failed").Error; err != nil {
+	if err := fresh().Model(&ai.BackgroundTask{}).Where("id=?", degradedTask.ID).Update("status", "failed").Error; err != nil {
 		t.Fatal(err)
 	}
 	limitedDefinitions := outbox.NewDefinitionRegistry()
