@@ -200,6 +200,7 @@ func Register(a *app.App) error {
 	a.AIAssetResolver = attachSvc
 	a.AIDocumentResolver = attachSvc
 	a.AttachmentResourceLinker = attachSvc
+	accountSvc.SetAttachmentLinker(attachSvc)
 	a.AgentAvatarValidator = attachments.NewAvatarValidator(a.DB)
 	a.KnowledgeSourceFactory = func(knowledge aiknowledge.Service) aiknowledge.DocumentSourceResolver {
 		return attachments.NewKnowledgeSourceResolver(a.DB, a.Storage, knowledge)

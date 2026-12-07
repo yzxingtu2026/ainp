@@ -12,16 +12,19 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/system"
 )
 
-// The assistant must be told to bind the avatar before updating the profile,
-// otherwise it retries profile_update against an unbound attachment forever.
+// The assistant must learn that one profile_update call binds the avatar itself,
+// and rejections must say what to do next instead of a bare English string.
 func TestProfileAvatarGuidanceReachesModelAndUser(t *testing.T) {
 	if err := i18n.LoadDir(filepath.Join("..", "i18n")); err != nil {
 		t.Fatal(err)
 	}
 	for _, lang := range []string{i18n.LangZhCN, i18n.LangEn} {
-		message := i18n.T(lang, "system.profile_avatar_not_bound")
-		if !strings.Contains(message, "system.attachment_bind") || !strings.Contains(message, "avatar") {
-			t.Fatalf("%s guidance must name the bind tool and field: %s", lang, message)
+		message := i18n.T(lang, "system.profile_avatar_not_image")
+		if !strings.Contains(message, "image") {
+			t.Fatalf("%s avatar rejection must explain the image requirement: %s", lang, message)
+		}
+		if translated := i18n.T(lang, "system.profile_avatar_unavailable"); translated == "" || translated == "system.profile_avatar_unavailable" {
+			t.Fatalf("%s missing avatar unavailable translation", lang)
 		}
 	}
 
@@ -31,15 +34,15 @@ func TestProfileAvatarGuidanceReachesModelAndUser(t *testing.T) {
 		t.Fatal(err)
 	}
 	profileUpdate, ok := application.Actions.Get(system.ActionProfileUpdate)
-	if !ok || profileUpdate.Meta.AI == nil || !strings.Contains(profileUpdate.Meta.AI.Summary, "system.attachment_bind") {
-		t.Fatalf("profile_update must state the bind prerequisite: %#v", profileUpdate.Meta.AI)
+	if !ok || profileUpdate.Meta.AI == nil || !strings.Contains(profileUpdate.Meta.AI.Summary, "自动绑定") {
+		t.Fatalf("profile_update must state that one call binds the avatar: %#v", profileUpdate.Meta.AI)
 	}
 	bind, ok := application.Actions.Get(system.ActionAttachmentBind)
 	if !ok || bind.Meta.AI == nil {
 		t.Fatal("attachment bind is not exposed")
 	}
-	if !strings.Contains(bind.Meta.AI.Summary, "system.account_profile") || !strings.Contains(bind.Meta.AI.Summary, "system.profile_update") {
-		t.Fatalf("bind summary must show the avatar use case: %s", bind.Meta.AI.Summary)
+	if !strings.Contains(bind.Meta.AI.Summary, "system.profile_update") {
+		t.Fatalf("bind summary must point the avatar case at profile_update: %s", bind.Meta.AI.Summary)
 	}
 	var tagged bool
 	for _, tag := range bind.Meta.AI.Tags {

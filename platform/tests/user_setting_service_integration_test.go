@@ -58,8 +58,10 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 		}
 	}
 	for _, item := range []model.Attachment{
-		{ID: "avatar-a", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-a", OriginalName: "avatar.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a"},
-		{ID: "avatar-b", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-b", OriginalName: "other.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-b"},
+		{ID: "avatar-a", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-a", OriginalName: "avatar.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)},
+		{ID: "avatar-b", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-b", OriginalName: "other.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-b", UploaderKind: string(auth.PrincipalKindAccount)},
+		{ID: "avatar-c", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-c", OriginalName: "generated.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)},
+		{ID: "avatar-doc", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-doc", OriginalName: "notes.pdf", ContentType: "application/pdf", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)},
 	} {
 		if err := fixtureDB().Create(&item).Error; err != nil {
 			t.Fatal(err)
@@ -116,6 +118,7 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	}
 
 	userService := system.NewAccountService(testDB, system.NewAuthService(testDB))
+	userService.SetAttachmentLinker(application.AttachmentResourceLinker)
 	updatedProfile, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Updated"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -134,10 +137,35 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	if avatarID == nil || *avatarID != "avatar-a" {
 		t.Fatalf("avatar was not saved: %#v", updatedProfile)
 	}
-	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Updated","avatar_attachment_id":"avatar-b"}`)); appErrorCode(err) != errs.CodeValidation {
+	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Updated","avatar_attachment_id":"avatar-b"}`)); appErrorCode(err) != errs.CodeNotFound {
 		t.Fatalf("other user's avatar must be rejected: %v", err)
-	} else if appErr, ok := errs.AsAppError(err); !ok || appErr.Key() != "system.profile_avatar_not_bound" {
-		t.Fatalf("unbound avatar must return the actionable key: %v", err)
+	}
+	// One call binds and writes atomically: no pre-existing link is required.
+	updatedProfile, err = userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Atomic","avatar_attachment_id":"avatar-c"}`))
+	if err != nil {
+		t.Fatalf("unbound own image must succeed in one call: %v", err)
+	}
+	if avatarID := updatedProfile.(system.AccountSelfProfileView).AvatarAttachmentID; avatarID == nil || *avatarID != "avatar-c" {
+		t.Fatalf("avatar was not saved atomically: %#v", updatedProfile)
+	}
+	var atomicLinks int64
+	if err := fixtureDB().Table("attachment_links").Where("tenant_id = ? AND attachment_id = ? AND resource_type = ? AND resource_id = ? AND field = ?", "tenant-a", "avatar-c", system.AccountProfileAttachmentResourceType, "user-a", system.AccountProfileAvatarField).Count(&atomicLinks).Error; err != nil || atomicLinks != 1 {
+		t.Fatalf("atomic bind did not commit exactly one link: count=%d err=%v", atomicLinks, err)
+	}
+	// A non-image must roll back the whole write, leaving no half-bound state.
+	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Rolled Back","avatar_attachment_id":"avatar-doc"}`)); appErrorCode(err) != errs.CodeValidation {
+		t.Fatalf("non-image avatar must be rejected: %v", err)
+	}
+	var rolledBack model.TenantAccount
+	if err := fixtureDB().Raw("SELECT * FROM tenant_accounts WHERE tenant_id = ? AND id = ?", "tenant-a", "user-a").Scan(&rolledBack).Error; err != nil {
+		t.Fatal(err)
+	}
+	if rolledBack.DisplayName != "Alice Atomic" {
+		t.Fatalf("failed avatar write must roll back display_name: %s", rolledBack.DisplayName)
+	}
+	var docLinks int64
+	if err := fixtureDB().Table("attachment_links").Where("tenant_id = ? AND attachment_id = ?", "tenant-a", "avatar-doc").Count(&docLinks).Error; err != nil || docLinks != 0 {
+		t.Fatalf("rejected avatar left a link behind: count=%d err=%v", docLinks, err)
 	}
 	if err := application.AttachmentPolicies.Allow(ctx("user-a"), system.AccountProfileAttachmentResourceType, "tenant-a", "user-a", "user-a", system.AccountProfileAvatarField); err != nil {
 		t.Fatalf("self avatar policy rejected owner: %v", err)
