@@ -73,7 +73,7 @@ func RenderModelSearchJSON(raw json.RawMessage) (string, error) {
 	if len(source.Items) > 0 {
 		lines = append(lines, "candidates:")
 		for _, item := range source.Items {
-			line := cell(ModelToolName(item.ID)) + " (" + cell(item.ID) + ") | " + cell(item.Summary) + " | risk=" + cell(item.Risk) + " | side_effect=" + cell(item.SideEffect)
+			line := cell(item.ID) + " | " + cell(item.Summary) + " | risk=" + cell(item.Risk) + " | side_effect=" + cell(item.SideEffect)
 			if len(item.InputSchema) > 0 {
 				line += " | input_schema=" + cell(string(item.InputSchema))
 			} else if len(item.InputHints) > 0 {
@@ -89,7 +89,7 @@ func RenderModelSearchJSON(raw json.RawMessage) (string, error) {
 		lines = append(lines, "newly_loaded_tool_ids: "+strings.Join(source.NewlyLoadedToolIDs, ", "))
 	}
 	if len(source.Items) > 0 {
-		lines = append(lines, "Call any candidate directly by its model tool name; construct arguments from its input_schema.")
+		lines = append(lines, "Call any candidate directly by its tool id; construct arguments from its input_schema.")
 	}
 	if len(source.AlreadyLoadedToolIDs) > 0 {
 		lines = append(lines, "already_loaded_tool_ids: "+strings.Join(source.AlreadyLoadedToolIDs, ", "))

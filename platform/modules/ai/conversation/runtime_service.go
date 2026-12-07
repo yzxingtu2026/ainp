@@ -1941,10 +1941,6 @@ func (s *AgentRuntimeService) executeToolCall(ctx context.Context, run *AgentRun
 	if stepErr != nil {
 		return toolWaitNone, stepErr
 	}
-	if toolID != "" && call.ToolName == toolID {
-		_, err := s.appendToolResult(ctx, run, step, call, nil, &toolRuntimeError{category: "tool_name_invalid", summary: fmt.Sprintf("tool name uses a registry ID; load it first and call the projected model tool name %s", tooling.ModelToolName(toolID)), recoverable: true})
-		return toolWaitNone, err
-	}
 	if toolID == "meta:tool.search" {
 		var input aitool.MetaSearchInput
 		if json.Unmarshal(call.Arguments, &input) != nil {

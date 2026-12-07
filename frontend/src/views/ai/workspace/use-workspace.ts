@@ -669,9 +669,8 @@ function createAiConversationController() {
     activeConversations.value.unshift(data);
   }
 
-  async function onConfirmationResolved(_status?: 'approved' | 'rejected', result?: Api.AI.ToolResult) {
+  async function onConfirmationResolved(_status?: 'approved' | 'rejected', _result?: Api.AI.ToolResult) {
     await refreshConfirmations();
-    if (result?.status === 'failed') error.value = result.summary;
     const run = runDetail.value?.run;
     if (run) void watchRun(run.id, eventCursor);
   }
