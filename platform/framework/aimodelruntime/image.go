@@ -12,7 +12,7 @@ import (
 const (
 	MaxImageReferences    = 16
 	MaxImageBytes         = 20 << 20
-	DefaultImageTimeoutMS = 120000
+	DefaultImageTimeoutMS = 240000
 )
 
 // ImageReference accepts either raw image bytes or a data URL. The media type

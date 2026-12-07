@@ -23,10 +23,11 @@ import (
 )
 
 const (
-	TaskType       = "ai.image_generation"
-	SettingKey     = "ai.default_image_model"
-	ToolID         = "builtin:image.generate"
-	DetachedToolID = "builtin:image.generate_background"
+	TaskType          = "ai.image_generation"
+	SettingKey        = "ai.default_image_model"
+	ToolID            = "builtin:image.generate"
+	DetachedToolID    = "builtin:image.generate_background"
+	TimeoutSettingKey = "ai.image_request_timeout_seconds"
 )
 
 type Reference struct {
@@ -119,6 +120,25 @@ func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.
 	return &aitool.Result{Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "image generation requested", Data: aitool.BackgroundTaskRequest{TaskType: TaskType, Payload: payload, TimeoutSeconds: 300}}, nil
 }
 
+// Image request timeout bounds keep the provider call inside the 300s task deadline.
+const (
+	MinImageTimeoutSeconds = 30
+	MaxImageTimeoutSeconds = 290
+)
+
+func imageTimeoutMS(ctx context.Context, settings *setting.Provider, tenant string) int64 {
+	if settings != nil && tenant != "" {
+		if effective, err := settings.Get(ctx, tenant, TimeoutSettingKey); err == nil {
+			if seconds, ok := effective.Values["timeout_seconds"].(float64); ok {
+				if seconds >= MinImageTimeoutSeconds && seconds <= MaxImageTimeoutSeconds {
+					return int64(seconds * 1000)
+				}
+			}
+		}
+	}
+	return aimodelruntime.DefaultImageTimeoutMS
+}
+
 // FailureSummary maps a runtime error category to actionable Chinese guidance.
 // Reference-image capability rejections tell the model/user how to recover
 // (drop references or switch to an edit-capable model) instead of a generic failure.
@@ -165,6 +185,7 @@ func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, r
 		if strings.TrimSpace(alias) == "" {
 			return "", "", job.Permanent(fmt.Errorf("default image model is not configured"))
 		}
+		timeoutMS := imageTimeoutMS(ctx, settings, ac.TenantID)
 		taskID := lookup(ctx)
 		if taskID == "" {
 			return "", "", job.Permanent(fmt.Errorf("task id unavailable"))
@@ -176,7 +197,7 @@ func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, r
 				return "attachment:" + id, "图片已生成，可用 attachment_id 引用", nil
 			}
 		}
-		request := aimodelruntime.ImageGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Size: input.Size, AspectRatio: input.AspectRatio, OutputFormat: input.OutputFormat, N: 1}
+		request := aimodelruntime.ImageGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Size: input.Size, AspectRatio: input.AspectRatio, OutputFormat: input.OutputFormat, N: 1, TimeoutMS: timeoutMS}
 		for _, ref := range input.References {
 			if assets == nil {
 				return "", "", job.Permanent(fmt.Errorf("reference image resolver unavailable"))
