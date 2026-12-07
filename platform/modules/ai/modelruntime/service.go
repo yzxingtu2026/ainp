@@ -275,7 +275,7 @@ func (s *Service) Discover(ctx context.Context, r DiscoverRequest) (any, error) 
 	if adapter == nil {
 		return nil, errs.New(errs.CodeValidation, "model discovery adapter is unavailable")
 	}
-	page, err := adapter.Discover(ctx, aimodel.DiscoveryRequest{BaseURL: p.BaseURL, APIKey: key, Cursor: r.Cursor, Limit: r.Limit})
+	page, err := adapter.Discover(ctx, aimodel.DiscoveryRequest{BaseURL: p.BaseURL, APIKey: key, ProviderCode: p.Code, Cursor: r.Cursor, Limit: r.Limit})
 	if err != nil {
 		return nil, err
 	}
@@ -358,7 +358,7 @@ func (s *Service) createDeployment(ctx context.Context, tid string, r Deployment
 		r.Config["metadata_source"] = aimodel.MetadataManual
 	}
 	source, ok := r.Config["metadata_source"].(string)
-	if !ok || (source != aimodel.MetadataManual && source != aimodel.MetadataDefault && source != aimodel.MetadataBuiltinCatalog && source != aimodel.MetadataProviderAPI) {
+	if !ok || (source != aimodel.MetadataManual && source != aimodel.MetadataOpenRouter && source != aimodel.MetadataLiteLLM) {
 		return Deployment{}, errs.Validation("invalid metadata source")
 	}
 	v := Deployment{ID: uuid.NewString(), TenantID: tid, ProviderID: r.ProviderID, Code: r.Code, RemoteModelID: r.RemoteModelID, DisplayName: r.DisplayName, ModelType: string(r.ModelType), CapabilitiesJSON: marshal(r.Capabilities), LimitsJSON: marshal(r.Limits), Status: r.Status, ConfigJSON: marshal(r.Config)}

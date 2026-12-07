@@ -1,5 +1,6 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import type { DataTableColumns, FormInst } from 'naive-ui';
 import { NButton, NSpace, NTag } from 'naive-ui';
 import { AI_ACTIONS } from '@/constants/ai';
@@ -15,6 +16,7 @@ import DiscoveryImportDialog from '../models/DiscoveryImportDialog.vue';
 
 defineOptions({ name: 'AIProviders' });
 const auth = useAuthStore();
+const router = useRouter();
 const loading = ref(false);
 const saving = ref(false);
 const rows = ref<Api.AI.Provider[]>([]);
@@ -98,6 +100,12 @@ async function toggle(row: Api.AI.Provider) {
 async function discover(row: Api.AI.Provider) {
   discoveryProvider.value = row.id;
   discoveryVisible.value = true;
+}
+async function configureDiscoveredModel(model: Api.AI.RemoteModel) {
+  await router.push({
+    name: 'ai_models',
+    query: { discovery_provider: discoveryProvider.value, configure_model: model.id }
+  });
 }
 const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
   { title: '代码', key: 'code', minWidth: 130 },
@@ -226,6 +234,7 @@ onMounted(async () => {
       v-model:show="discoveryVisible"
       :provider-id="discoveryProvider"
       :can-import="can(AI_ACTIONS.deploymentImport)"
+      @configure="configureDiscoveredModel"
     />
   </div>
 </template>

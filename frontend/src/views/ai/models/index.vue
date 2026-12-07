@@ -1,5 +1,6 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import type { DataTableColumns } from 'naive-ui';
 import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
 import { $t } from '@/locales';
@@ -26,6 +27,7 @@ import DiscoveryImportDialog from './DiscoveryImportDialog.vue';
 import { resolveModelContextBudget, type ContextBudgetFieldError } from './model-context-budget';
 defineOptions({ name: 'AIModels' });
 const auth = useAuthStore();
+const route = useRoute();
 const rows = ref<Api.AI.Deployment[]>([]);
 const aliases = ref<Api.AI.Alias[]>([]);
 const providers = ref<Api.AI.Provider[]>([]);
@@ -53,6 +55,8 @@ const form = reactive({
 const can = (p: string) => auth.userInfo.buttons.includes(p) || auth.userInfo.buttons.includes('*');
 const discoveryVisible = ref(false);
 const discoveryProvider = ref('');
+const discoveryDialog = ref<InstanceType<typeof DiscoveryImportDialog> | null>(null);
+const configuringDiscoveredModel = ref(false);
 const formContextBudget = computed(() =>
   resolveModelContextBudget(form.model_type, form.context_window, form.max_output_tokens)
 );
@@ -67,12 +71,8 @@ watch(
 );
 function metadataSourceLabel(source: string) {
   return (
-    (
-      { provider_api: '供应商 API', builtin_catalog: '内置目录', default: '保守默认', manual: '人工覆盖' } as Record<
-        string,
-        string
-      >
-    )[source] || source
+    ({ openrouter: 'OpenRouter', litellm: 'LiteLLM 快照', manual: '人工覆盖' } as Record<string, string>)[source] ||
+    source
   );
 }
 function featureLabel(feature: string) {
@@ -145,6 +145,36 @@ function openEditor(row?: Api.AI.Deployment) {
   );
   visible.value = true;
 }
+function configureDiscoveredModel(model: Api.AI.RemoteModel) {
+  configuringDiscoveredModel.value = true;
+  editing.value = null;
+  Object.assign(form, {
+    provider_id: discoveryProvider.value,
+    code:
+      model.id
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 64) || 'model',
+    remote_model_id: model.id,
+    display_name: model.display_name || model.id,
+    model_type: model.suggested_type || 'chat',
+    input_modalities: [...(model.suggested_capabilities.input_modalities || ['text'])],
+    output_modalities: [...(model.suggested_capabilities.output_modalities || ['text'])],
+    features: [...(model.suggested_capabilities.features || [])],
+    structured_output_strategies: [...(model.suggested_capabilities.structured_output_strategies || [])],
+    context_window: model.suggested_limits.context_window || null,
+    max_output_tokens: model.suggested_limits.max_output_tokens || null
+  });
+  discoveryVisible.value = false;
+  visible.value = true;
+}
+watch(visible, (opened, wasOpened) => {
+  if (!opened && wasOpened && configuringDiscoveredModel.value) {
+    configuringDiscoveredModel.value = false;
+    discoveryDialog.value?.configureNextManualModel();
+  }
+});
 async function save() {
   if (!formContextBudget.value.valid) {
     window.$message?.warning($t('aiModel.contextBudgetInvalid'));
@@ -306,7 +336,18 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
       })
   }
 ]);
+const configureModelID = ref('');
 onMounted(load);
+watch(
+  () => [route.query.discovery_provider, route.query.configure_model],
+  ([provider, model]) => {
+    if (typeof provider !== 'string') return;
+    discoveryProvider.value = provider;
+    discoveryVisible.value = true;
+    if (typeof model === 'string') configureModelID.value = model;
+  },
+  { immediate: true }
+);
 </script>
 
 <template>
@@ -420,10 +461,13 @@ onMounted(load);
       </template>
     </NModal>
     <DiscoveryImportDialog
+      ref="discoveryDialog"
       v-model:show="discoveryVisible"
       :provider-id="discoveryProvider"
+      :initial-model-id="configureModelID"
       :can-import="can(AI_ACTIONS.deploymentImport)"
       @imported="load"
+      @configure="configureDiscoveredModel"
     />
     <NModal v-model:show="aliasVisible" preset="card" :title="$t('aiModel.bindAlias')" class="w-460px max-w-90vw">
       <NInput v-model:value="aliasCode" maxlength="64" placeholder="general-chat" @keyup.enter="bindAlias" />

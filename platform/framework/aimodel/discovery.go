@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/diagnostic"
@@ -32,16 +33,19 @@ type RemoteModelPage struct {
 	NextCursor string        `json:"next_cursor,omitempty"`
 }
 type DiscoveryRequest struct {
-	BaseURL, APIKey, Cursor string
-	Limit                   int
+	BaseURL, APIKey, Cursor, ProviderCode string
+	Limit                                 int
 }
 type ModelDiscoveryProvider interface {
 	Discover(context.Context, DiscoveryRequest) (RemoteModelPage, error)
 }
 
 type HTTPDiscoveryAdapter struct {
-	Protocol string
-	Client   *http.Client
+	Protocol  string
+	Client    *http.Client
+	catalogMu sync.Mutex
+	catalogAt time.Time
+	catalog   []catalogModel
 }
 
 func NewHTTPDiscoveryAdapter(protocol string) *HTTPDiscoveryAdapter {
@@ -117,7 +121,8 @@ func (a *HTTPDiscoveryAdapter) Discover(ctx context.Context, in DiscoveryRequest
 		return RemoteModelPage{}, fmt.Errorf("model discovery response exceeds item limit")
 	}
 	out := RemoteModelPage{Items: make([]RemoteModel, 0, len(raw.Data))}
-	native := a.nativeMetadata(ctx, in, u)
+	live := a.openRouterCatalog(ctx)
+	snapshot := liteLLMSnapshot()
 	for _, v := range raw.Data {
 		var entry struct {
 			ID string `json:"id"`
@@ -125,10 +130,7 @@ func (a *HTTPDiscoveryAdapter) Discover(ctx context.Context, in DiscoveryRequest
 		if json.Unmarshal(v, &entry) != nil || strings.TrimSpace(entry.ID) == "" {
 			continue
 		}
-		if enriched, ok := native[entry.ID]; ok {
-			v = enriched
-		}
-		out.Items = append(out.Items, ParseDiscoveryMetadata(entry.ID, a.Protocol, v))
+		out.Items = append(out.Items, resolveCatalogModel(entry.ID, a.Protocol, in.ProviderCode, in.BaseURL, live, snapshot))
 	}
 	if raw.HasMore {
 		out.NextCursor = raw.LastID
@@ -159,51 +161,4 @@ func SafeEndpoint(raw string) (*url.URL, error) {
 		}
 	}
 	return u, nil
-}
-
-// Native metadata is optional: an unavailable endpoint must never hide the model list.
-func (a *HTTPDiscoveryAdapter) nativeMetadata(ctx context.Context, in DiscoveryRequest, listURL *url.URL) map[string]json.RawMessage {
-	out := map[string]json.RawMessage{}
-	// Aliyun Bailian serves the native metadata API for both the compatible-mode
-	// and Responses protocols under the same maas host and key.
-	maas := strings.HasSuffix(strings.ToLower(listURL.Hostname()), ".maas.aliyuncs.com")
-	if !maas || (a.Protocol != ProtocolOpenAICompatible && a.Protocol != ProtocolOpenAI) {
-		return out
-	}
-	native := *listURL
-	native.Path = "/api/v1/models"
-	native.RawQuery = ""
-	checked, err := SafeEndpoint(native.String())
-	if err != nil {
-		return out
-	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, checked.String(), nil)
-	req.Header.Set("Authorization", "Bearer "+in.APIKey)
-	resp, err := a.Client.Do(req)
-	if err != nil {
-		return out
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return out
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxDiscoveryBody+1))
-	if err != nil || len(body) > MaxDiscoveryBody {
-		return out
-	}
-	var page struct {
-		Data []json.RawMessage `json:"data"`
-	}
-	if json.Unmarshal(body, &page) != nil || len(page.Data) > 1000 {
-		return out
-	}
-	for _, item := range page.Data {
-		var m struct {
-			ID string `json:"id"`
-		}
-		if json.Unmarshal(item, &m) == nil && m.ID != "" {
-			out[m.ID] = item
-		}
-	}
-	return out
 }

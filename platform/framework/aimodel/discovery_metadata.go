@@ -1,18 +1,51 @@
 package aimodel
 
 import (
+	"context"
+	"embed"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
+	"sync"
+	"time"
 )
 
-// CatalogVersion changes whenever the conservative, built-in discovery hints change.
-const CatalogVersion = "2026-12-06"
 const (
-	MetadataProviderAPI    = "provider_api"
-	MetadataBuiltinCatalog = "builtin_catalog"
-	MetadataDefault        = "default"
-	MetadataManual         = "manual"
+	MetadataOpenRouter = "openrouter"
+	MetadataLiteLLM    = "litellm"
+	MetadataManual     = "manual"
 )
+
+//go:embed catalog/litellm.json
+var liteLLMFiles embed.FS
+
+type catalogModel struct {
+	ID            string `json:"id"`
+	ContextLength int64  `json:"context_length"`
+	TopProvider   struct {
+		MaxCompletionTokens int64 `json:"max_completion_tokens"`
+	} `json:"top_provider"`
+	Architecture struct {
+		Input  []string `json:"input_modalities"`
+		Output []string `json:"output_modalities"`
+	} `json:"architecture"`
+	Parameters []string `json:"supported_parameters"`
+}
+
+type liteLLMModel struct {
+	Mode                    string `json:"mode"`
+	MaxInputTokens          int64  `json:"max_input_tokens"`
+	MaxTokens               int64  `json:"max_tokens"`
+	MaxOutputTokens         int64  `json:"max_output_tokens"`
+	SupportsVision          bool   `json:"supports_vision"`
+	SupportsVideoInput      bool   `json:"supports_video_input"`
+	SupportsFunctionCalling bool   `json:"supports_function_calling"`
+	SupportsToolChoice      bool   `json:"supports_tool_choice"`
+	SupportsResponseSchema  bool   `json:"supports_response_schema"`
+	SupportsReasoning       bool   `json:"supports_reasoning"`
+}
 
 func modelTypeFromName(id string) ModelType {
 	name := strings.ToLower(id)
@@ -31,281 +64,311 @@ func modelTypeFromName(id string) ModelType {
 		return ModelTypeChat
 	}
 }
-func defaults(t ModelType) (Capabilities, Limits) {
-	c := Capabilities{InputModalities: []Modality{ModalityText}, OutputModalities: []Modality{ModalityText}}
-	switch t {
-	case ModelTypeChat:
-		c.Features = []Feature{FeatureStreaming}
-		return c, Limits{ContextWindow: 4096, MaxOutputTokens: 512}
-	case ModelTypeEmbedding:
-		c.Features = []Feature{FeatureEmbeddings}
-	case ModelTypeImage:
-		c.OutputModalities = []Modality{ModalityImage}
-		c.Features = []Feature{FeatureImageGeneration}
-	case ModelTypeSpeech:
-		c.OutputModalities = []Modality{ModalityAudio}
-		c.Features = []Feature{FeatureAudioOutput}
-	case ModelTypeTranscription:
-		c.InputModalities = []Modality{ModalityAudio}
-		c.Features = []Feature{FeatureAudioInput}
-	}
-	return c, Limits{}
+
+func normalizeModelID(id string) string {
+	return strings.NewReplacer(".", "-", "_", "-").Replace(strings.ToLower(strings.TrimSpace(id)))
 }
-func catalog(id string, t ModelType) (Capabilities, Limits, bool) {
-	name := strings.ToLower(id)
-	if !strings.Contains(name, "qwen") && !strings.Contains(name, "glm") && !strings.Contains(name, "claude") {
-		return Capabilities{}, Limits{}, false
-	}
-	c, l := defaults(t)
-	if t == ModelTypeChat {
-		l = Limits{ContextWindow: 8192, MaxOutputTokens: 1024}
-	}
-	if strings.Contains(name, "qwen3.7-plus") {
-		l = Limits{ContextWindow: 1000000, MaxOutputTokens: 131072}
-		c.InputModalities = []Modality{ModalityText, ModalityImage}
-		c.Features = []Feature{FeatureStreaming, FeatureVision}
-	}
-	return c, l, true
+func modelSuffix(id string) string {
+	parts := strings.Split(id, "/")
+	return normalizeModelID(parts[len(parts)-1])
 }
-func stringsField(m map[string]json.RawMessage, key string) []string {
-	var out []string
-	if b, ok := m[key]; ok {
-		_ = json.Unmarshal(b, &out)
+
+func providerFamilies(code, endpoint string) []string {
+	host := ""
+	if u, err := url.Parse(endpoint); err == nil {
+		host = strings.ToLower(u.Hostname())
 	}
-	return out
+	identity := strings.ToLower(code + " " + host)
+	switch {
+	case strings.Contains(identity, "dashscope"), strings.Contains(identity, "aliyun"), strings.Contains(identity, "bailian"), strings.Contains(identity, "qwen"):
+		return []string{"qwen", "dashscope"}
+	case strings.Contains(identity, "zhipu"), strings.Contains(identity, "bigmodel"), strings.Contains(identity, "z-ai"), strings.Contains(identity, "zai"):
+		return []string{"z-ai", "zai"}
+	case strings.Contains(identity, "moonshot"), strings.Contains(identity, "kimi"):
+		return []string{"moonshotai", "moonshot"}
+	case strings.Contains(identity, "anthropic"):
+		return []string{"anthropic"}
+	case strings.Contains(identity, "openai"):
+		return []string{"openai"}
+	default:
+		return nil
+	}
 }
-func objectField(m map[string]json.RawMessage, key string) map[string]json.RawMessage {
-	var out map[string]json.RawMessage
-	_ = json.Unmarshal(m[key], &out)
-	return out
-}
-func intField(m map[string]json.RawMessage, keys ...string) int64 {
-	for _, key := range keys {
-		var v int64
-		if json.Unmarshal(m[key], &v) == nil && v > 0 {
-			return v
+
+func selectOpenRouter(id string, families []string, models []catalogModel) (catalogModel, bool) {
+	normalized := modelSuffix(id)
+	var candidates []catalogModel
+	for _, model := range models {
+		if modelSuffix(model.ID) == normalized {
+			candidates = append(candidates, model)
 		}
 	}
-	return 0
+	if len(candidates) == 1 {
+		return candidates[0], true
+	}
+	if len(candidates) > 1 {
+		for _, family := range families {
+			var matching []catalogModel
+			for _, model := range candidates {
+				if strings.EqualFold(strings.Split(model.ID, "/")[0], family) {
+					matching = append(matching, model)
+				}
+			}
+			if len(matching) == 1 {
+				return matching[0], true
+			}
+			if len(matching) > 1 {
+				return catalogModel{}, false
+			}
+		}
+	}
+	return catalogModel{}, false
 }
+
+func (a *HTTPDiscoveryAdapter) openRouterCatalog(ctx context.Context) []catalogModel {
+	a.catalogMu.Lock()
+	defer a.catalogMu.Unlock()
+	if time.Since(a.catalogAt) < 5*time.Minute {
+		return a.catalog
+	}
+	a.catalogAt = time.Now()
+	requestCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(requestCtx, http.MethodGet, "https://openrouter.ai/api/v1/models", nil)
+	resp, err := a.Client.Do(req)
+	if err != nil {
+		return a.catalog
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return a.catalog
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, (8<<20)+1))
+	if err != nil || len(body) > 8<<20 {
+		return a.catalog
+	}
+	var page struct {
+		Data []catalogModel `json:"data"`
+	}
+	if json.Unmarshal(body, &page) != nil || len(page.Data) == 0 || len(page.Data) > 10000 {
+		return a.catalog
+	}
+	a.catalog = page.Data
+	return a.catalog
+}
+
+var liteLLMOnce sync.Once
+var liteLLMCache map[string]liteLLMModel
+
+func liteLLMSnapshot() map[string]liteLLMModel {
+	liteLLMOnce.Do(func() {
+		data, err := liteLLMFiles.ReadFile("catalog/litellm.json")
+		if err != nil {
+			return
+		}
+		var entries map[string]json.RawMessage
+		if json.Unmarshal(data, &entries) != nil {
+			return
+		}
+		models := make(map[string]liteLLMModel, len(entries))
+		for key, raw := range entries {
+			var model liteLLMModel
+			if json.Unmarshal(raw, &model) == nil {
+				models[key] = model
+			}
+		}
+		liteLLMCache = models
+	})
+	return liteLLMCache
+}
+
+func selectLiteLLM(id string, families []string, models map[string]liteLLMModel) (liteLLMModel, bool) {
+	normalized := modelSuffix(id)
+	for _, family := range families {
+		var found liteLLMModel
+		count := 0
+		for key, value := range models {
+			if strings.EqualFold(strings.Split(key, "/")[0], family) && modelSuffix(key) == normalized {
+				found = value
+				count++
+			}
+		}
+		if count == 1 {
+			return found, true
+		}
+		if count > 1 {
+			return liteLLMModel{}, false
+		}
+	}
+	if value, ok := models[id]; ok {
+		return value, true
+	}
+	var found liteLLMModel
+	count := 0
+	for key, value := range models {
+		if !strings.Contains(key, "/") && normalizeModelID(key) == normalized {
+			found = value
+			count++
+		}
+	}
+	return found, count == 1
+}
+
 func addModality(dst *[]Modality, raw string) {
-	var v Modality
+	var value Modality
 	switch strings.ToLower(raw) {
 	case "text":
-		v = ModalityText
+		value = ModalityText
 	case "image":
-		v = ModalityImage
+		value = ModalityImage
 	case "audio":
-		v = ModalityAudio
+		value = ModalityAudio
 	case "video":
-		v = ModalityVideo
+		value = ModalityVideo
 	case "file":
-		v = ModalityFile
+		value = ModalityFile
 	default:
 		return
 	}
 	for _, old := range *dst {
-		if old == v {
+		if old == value {
 			return
 		}
 	}
-	*dst = append(*dst, v)
+	*dst = append(*dst, value)
 }
-func addFeature(dst *[]Feature, v Feature) {
+func addFeature(dst *[]Feature, value Feature) {
 	for _, old := range *dst {
-		if old == v {
+		if old == value {
 			return
 		}
 	}
-	*dst = append(*dst, v)
+	*dst = append(*dst, value)
 }
-func inferType(id string, codes []string) ModelType {
-	for _, raw := range codes {
-		switch strings.ToLower(raw) {
-		case "tg":
-			return ModelTypeChat
-		case "ig":
-			return ModelTypeImage
-		case "tts", "realtime-text-to-speech":
-			return ModelTypeSpeech
-		case "asr", "realtime-asr":
-			return ModelTypeTranscription
-		case "me":
-			return ModelTypeEmbedding
-		case "tr":
-			if strings.Contains(strings.ToLower(id), "rerank") {
-				return ModelTypeRerank
-			}
-			return ModelTypeEmbedding
-		}
+func baseCapabilities(t ModelType) Capabilities {
+	c := Capabilities{InputModalities: []Modality{ModalityText}, OutputModalities: []Modality{ModalityText}, Features: []Feature{}}
+	switch t {
+	case ModelTypeChat:
+		addFeature(&c.Features, FeatureStreaming)
+	case ModelTypeEmbedding:
+		addFeature(&c.Features, FeatureEmbeddings)
+	case ModelTypeImage:
+		c.OutputModalities = []Modality{ModalityImage}
+		addFeature(&c.Features, FeatureImageGeneration)
+	case ModelTypeSpeech:
+		c.OutputModalities = []Modality{ModalityAudio}
+		addFeature(&c.Features, FeatureAudioOutput)
+	case ModelTypeTranscription:
+		c.InputModalities = []Modality{ModalityAudio}
+		addFeature(&c.Features, FeatureAudioInput)
 	}
-	if len(codes) > 0 {
-		return ""
-	}
-	return modelTypeFromName(id)
+	return c
 }
-
-// ParseDiscoveryMetadata maps protocol metadata into a conservative deployment suggestion.
-func ParseDiscoveryMetadata(id, protocol string, raw json.RawMessage) RemoteModel {
-	var m map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &m)
-	var name string
-	_ = json.Unmarshal(m["display_name"], &name)
-	if name == "" {
-		name = id
-	}
-	info := objectField(m, "model_info")
-	arch := objectField(m, "architecture")
-	inference := objectField(m, "inference_metadata")
-	codes := stringsField(m, "capabilities")
-	// Anthropic exposes a capability object; accepted true flags are feature names.
-	if len(codes) == 0 {
-		for key, val := range objectField(m, "capabilities") {
-			var enabled bool
-			if json.Unmarshal(val, &enabled) == nil && enabled {
-				codes = append(codes, key)
-			} else {
-				var detail struct {
-					Enabled bool `json:"enabled"`
-				}
-				if json.Unmarshal(val, &detail) == nil && detail.Enabled {
-					codes = append(codes, key)
-				}
-			}
-		}
-	}
-	t := inferType(id, codes)
+func setStructured(c *Capabilities, protocol string) {
+	addFeature(&c.Features, FeatureStructuredOutput)
 	if protocol == ProtocolAnthropic {
-		t = ModelTypeChat
+		c.StructuredOutputStrategies = []StructuredOutputStrategy{StructuredOutputAnthropicOutputConfig}
+	} else {
+		c.StructuredOutputStrategies = []StructuredOutputStrategy{StructuredOutputOpenAIJSONSchema}
 	}
-	if t == "" {
-		return RemoteModel{ID: id, DisplayName: name, MetadataSource: MetadataDefault}
-	}
-	c, l, known := catalog(id, t)
-	source := MetadataBuiltinCatalog
-	if !known {
-		c, l = defaults(t)
-		source = MetadataDefault
-	}
-	provider := false
-	context := intField(info, "context_window", "max_input_tokens")
-	if context == 0 {
-		context = intField(m, "context_length", "max_input_tokens", "context_window")
-	}
-	output := intField(info, "max_output_tokens")
-	if output == 0 {
-		output = intField(m, "max_tokens", "max_output_tokens")
-	}
-	if context > 0 {
-		l.ContextWindow = context
-		provider = true
-	}
-	if output > 0 {
-		l.MaxOutputTokens = output
-		provider = true
-	}
-	if l.ContextWindow > 0 && l.MaxOutputTokens >= l.ContextWindow {
-		l.MaxOutputTokens = l.ContextWindow / 4
-	}
-	if len(codes) > 0 {
-		provider = true
-		c, _ = defaults(t)
-		c.Features = nil
-		for _, raw := range codes {
-			switch strings.ToLower(raw) {
-			case "reasoning", "thinking":
-				addFeature(&c.Features, FeatureReasoning)
-			case "vu", "vision":
-				addModality(&c.InputModalities, "image")
-				addFeature(&c.Features, FeatureVision)
-			case "ig":
-				addFeature(&c.Features, FeatureImageGeneration)
-			case "tts", "realtime-text-to-speech":
-				addFeature(&c.Features, FeatureAudioOutput)
-			case "asr", "realtime-asr":
-				addFeature(&c.Features, FeatureAudioInput)
-			case "function-calling", "tool_use", "tools":
-				addFeature(&c.Features, FeatureToolCalling)
-			case "structured-outputs", "structured_outputs":
-				addFeature(&c.Features, FeatureStructuredOutput)
-			case "me", "tr":
-				if t == ModelTypeEmbedding {
-					addFeature(&c.Features, FeatureEmbeddings)
-				}
-			}
-		}
-		if t == ModelTypeChat {
-			addFeature(&c.Features, FeatureStreaming)
-		}
-	}
-	features := stringsField(m, "features")
-	params := stringsField(m, "supported_parameters")
-	for _, v := range append(features, params...) {
-		switch strings.ToLower(v) {
-		case "function-calling", "tools", "tool_choice":
-			addFeature(&c.Features, FeatureToolCalling)
-			provider = true
-		case "structured-outputs", "response_format":
-			addFeature(&c.Features, FeatureStructuredOutput)
-			if protocol == ProtocolAnthropic {
-				c.StructuredOutputStrategies = []StructuredOutputStrategy{StructuredOutputAnthropicOutputConfig}
-			} else {
-				c.StructuredOutputStrategies = []StructuredOutputStrategy{StructuredOutputOpenAIJSONSchema}
-			}
-			provider = true
-		}
-	}
-	request := stringsField(inference, "request_modality")
-	response := stringsField(inference, "response_modality")
-	if len(request) == 0 {
-		request = stringsField(arch, "input_modalities")
-	}
-	if len(response) == 0 {
-		response = stringsField(arch, "output_modalities")
-	}
-	if len(request) > 0 {
+}
+func fromOpenRouter(id, protocol string, model catalogModel) RemoteModel {
+	t := modelTypeFromName(id)
+	c := baseCapabilities(t)
+	if len(model.Architecture.Input) > 0 {
 		c.InputModalities = nil
-		for _, v := range request {
-			addModality(&c.InputModalities, v)
+		for _, raw := range model.Architecture.Input {
+			addModality(&c.InputModalities, raw)
 		}
-		provider = true
 	}
-	if len(response) > 0 {
+	if len(model.Architecture.Output) > 0 {
 		c.OutputModalities = nil
-		for _, v := range response {
-			addModality(&c.OutputModalities, v)
+		for _, raw := range model.Architecture.Output {
+			addModality(&c.OutputModalities, raw)
 		}
-		provider = true
 	}
 	for _, modality := range c.InputModalities {
 		if modality == ModalityImage {
 			addFeature(&c.Features, FeatureVision)
 		}
 	}
-	if len(c.InputModalities) == 0 {
-		c.InputModalities = []Modality{ModalityText}
-	}
-	if len(c.OutputModalities) == 0 {
-		c.OutputModalities = []Modality{ModalityText}
-	}
-	if t == ModelTypeChat {
-		if len(c.Features) == 0 {
-			c.Features = []Feature{FeatureStreaming}
-		}
-		if len(c.StructuredOutputStrategies) == 0 {
-			for _, v := range c.Features {
-				if v == FeatureStructuredOutput {
-					if protocol == ProtocolAnthropic {
-						c.StructuredOutputStrategies = []StructuredOutputStrategy{StructuredOutputAnthropicOutputConfig}
-					} else {
-						c.StructuredOutputStrategies = []StructuredOutputStrategy{StructuredOutputOpenAIJSONSchema}
-					}
-				}
-			}
+	for _, parameter := range model.Parameters {
+		switch parameter {
+		case "tools", "tool_choice":
+			addFeature(&c.Features, FeatureToolCalling)
+		case "structured_outputs", "response_format":
+			setStructured(&c, protocol)
+		case "reasoning", "include_reasoning":
+			addFeature(&c.Features, FeatureReasoning)
 		}
 	}
-	if provider {
-		source = MetadataProviderAPI
+	return RemoteModel{ID: id, DisplayName: id, SuggestedType: t, SuggestedCapabilities: c,
+		SuggestedLimits: Limits{ContextWindow: model.ContextLength, MaxOutputTokens: model.TopProvider.MaxCompletionTokens},
+		MetadataSource:  MetadataOpenRouter, MetadataConfirmed: true}
+}
+func fromLiteLLM(id, protocol string, model liteLLMModel) RemoteModel {
+	t := modelTypeFromName(id)
+	switch model.Mode {
+	case "chat":
+		t = ModelTypeChat
+	case "embedding":
+		t = ModelTypeEmbedding
+	case "rerank":
+		t = ModelTypeRerank
+	case "image_generation":
+		t = ModelTypeImage
+	case "audio_speech", "audio_generation", "text_to_speech":
+		t = ModelTypeSpeech
+	case "audio_transcription", "speech_to_text":
+		t = ModelTypeTranscription
 	}
-	return RemoteModel{ID: id, DisplayName: name, SuggestedType: t, SuggestedCapabilities: c, SuggestedLimits: l, MetadataConfirmed: provider, MetadataSource: source}
+	c := baseCapabilities(t)
+	if model.SupportsVision {
+		addModality(&c.InputModalities, "image")
+		addFeature(&c.Features, FeatureVision)
+	}
+	if model.SupportsVideoInput {
+		addModality(&c.InputModalities, "video")
+	}
+	if model.SupportsFunctionCalling || model.SupportsToolChoice {
+		addFeature(&c.Features, FeatureToolCalling)
+	}
+	if model.SupportsResponseSchema {
+		setStructured(&c, protocol)
+	}
+	if model.SupportsReasoning {
+		addFeature(&c.Features, FeatureReasoning)
+	}
+	context := model.MaxInputTokens
+	if context == 0 {
+		context = model.MaxTokens
+	}
+	return RemoteModel{ID: id, DisplayName: id, SuggestedType: t, SuggestedCapabilities: c,
+		SuggestedLimits: Limits{ContextWindow: context, MaxOutputTokens: model.MaxOutputTokens},
+		MetadataSource:  MetadataLiteLLM, MetadataConfirmed: true}
+}
+func usableMetadata(model RemoteModel) bool {
+	if model.SuggestedType == ModelTypeChat {
+		_, err := ResolveContextBudget(model.SuggestedLimits)
+		return err == nil
+	}
+	return model.SuggestedType != ""
+}
+func resolveCatalogModel(id, protocol, code, endpoint string, live []catalogModel, snapshot map[string]liteLLMModel) RemoteModel {
+	families := providerFamilies(code, endpoint)
+	if model, ok := selectOpenRouter(id, families, live); ok {
+		result := fromOpenRouter(id, protocol, model)
+		if usableMetadata(result) {
+			return result
+		}
+	}
+	if model, ok := selectLiteLLM(id, families, snapshot); ok {
+		result := fromLiteLLM(id, protocol, model)
+		if usableMetadata(result) {
+			return result
+		}
+	}
+	return RemoteModel{ID: id, DisplayName: id, SuggestedType: modelTypeFromName(id),
+		SuggestedCapabilities: Capabilities{InputModalities: []Modality{}, OutputModalities: []Modality{}, Features: []Feature{}},
+		MetadataSource:        "", MetadataConfirmed: false}
 }
