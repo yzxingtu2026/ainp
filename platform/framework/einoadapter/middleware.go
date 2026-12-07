@@ -78,11 +78,10 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 			// The previous model invocation's reported input+output usage is
 			// the floor. Rebuilding an ADK Agent each turn loses ResponseMeta
 			// from canonical messages, so estimate the current projection too.
-			encoded, err := json.Marshal(input)
+			estimate, err := estimateStateTokens(input)
 			if err != nil {
 				return 0, err
 			}
-			estimate := (len(encoded) + 3) / 4
 			if c.UsageBaselineTokens > estimate {
 				estimate = c.UsageBaselineTokens
 			}
@@ -243,8 +242,8 @@ func (m *summaryFallback) BeforeModelRewriteState(ctx context.Context, state *ad
 	if errors.As(err, &auditErr) {
 		return nextCtx, next, err
 	}
-	encoded, marshalErr := json.Marshal(state.Messages)
-	if marshalErr != nil || (len(encoded)+3)/4 > m.maxTokens {
+	estimate, countErr := estimateStateTokens(&summarization.TokenCounterInput{Messages: state.Messages})
+	if countErr != nil || estimate > m.maxTokens {
 		return nextCtx, next, err
 	}
 	if m.notify != nil {
