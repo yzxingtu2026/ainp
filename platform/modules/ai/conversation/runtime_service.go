@@ -54,18 +54,20 @@ type AgentRuntimeService struct {
 	modelRuntime  interface {
 		NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error)
 	}
-	middleware       einoadapter.MiddlewareConfig
-	tools            *tooling.ToolService
-	compactor        any
-	writer           outbox.Writer
-	authorization    auth.AuthorizationProvider
-	runtimeContext   runtimecontext.Provider
-	pageContexts     *pagecontext.Registry
-	memoryRetriever  MemoryRecallFunc
-	contracts        *aiagent.Registry
-	captureAssets    aimodelruntime.AssetResolver
-	attachmentLinker attachment.ResourceLinker
-	contextBudget    interface {
+	middleware         einoadapter.MiddlewareConfig
+	tools              *tooling.ToolService
+	compactor          any
+	writer             outbox.Writer
+	authorization      auth.AuthorizationProvider
+	runtimeContext     runtimecontext.Provider
+	pageContexts       *pagecontext.Registry
+	memoryRetriever    MemoryRecallFunc
+	contracts          *aiagent.Registry
+	captureAssets      aimodelruntime.AssetResolver
+	attachmentLinker   attachment.ResourceLinker
+	taskExecutorsMu    sync.RWMutex
+	localTaskExecutors map[string]TaskExecutor
+	contextBudget      interface {
 		ContextTokenLimit(context.Context, string) (int, error)
 		ModelTurnBudget(context.Context, string) (ModelContextBudget, error)
 		EstimateRequestTokens(context.Context, aimodelruntime.GenerateRequest) (int, error)

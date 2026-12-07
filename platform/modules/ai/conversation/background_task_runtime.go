@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
@@ -194,13 +195,28 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 		return false, err
 	}
 	if step.Status != "waiting" {
+		if task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
+			return false, s.appendTaskOutputImage(ctx, run, &task)
+		}
 		return false, nil
 	}
 	if task.Status == TaskQueued || task.Status == TaskRunning {
 		return false, s.finalizeBackgroundTaskWait(ctx, run)
 	}
-	if s.currentConversationRevision(ctx, run) != run.ConversationRevision {
-		return false, s.fail(ctx, run, "conversation_revision_changed")
+	currentRevision := s.currentConversationRevision(ctx, run)
+	if currentRevision != run.ConversationRevision {
+		// A prior attempt may have committed the tool result and image before
+		// marking the step complete. Only those exact idempotent writes are safe.
+		var ownMessages int64
+		if task.TaskType == "ai.image_generation" && task.Status == TaskCompleted {
+			keys := []string{"run:" + run.ID + ":tool-result:" + task.ToolCallID, "generated-image:" + task.ID}
+			if err := s.db.WithContext(ctx).Model(&ConversationMessage{}).Where("conversation_id=? AND idempotency_key IN ?", run.ConversationID, keys).Count(&ownMessages).Error; err != nil {
+				return false, err
+			}
+		}
+		if ownMessages == 0 || currentRevision != run.ConversationRevision+uint64(ownMessages) {
+			return false, s.fail(ctx, run, "conversation_revision_changed")
+		}
 	}
 	var invocation tooling.ToolInvocation
 	if err := s.db.WithContext(ctx).Where("id=? AND status IN ?", *task.InvocationID, []string{tooling.ToolInvocationCompleted, tooling.ToolInvocationFailed}).First(&invocation).Error; err != nil {
@@ -212,7 +228,19 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 	}
 	call := aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall, ToolCallID: task.ToolCallID, ToolName: tooling.ModelToolName(invocation.ToolID)}
 	_, err = s.appendToolResult(ctx, run, &step, call, &result, nil)
+	if err == nil && task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
+		err = s.appendTaskOutputImage(ctx, run, &task)
+	}
 	return err == nil, err
+}
+
+func (s *AgentRuntimeService) appendTaskOutputImage(ctx context.Context, run *AgentRun, task *BackgroundTask) error {
+	part, err := s.taskOutputImage(ctx, task)
+	if err != nil {
+		return err
+	}
+	_, err = s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "generated-image:"+task.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: "生成的图片已作为附件保存。"}, part})
+	return err
 }
 
 func taskToolResult(task *BackgroundTask, status, ref, summary, category string) *aitool.Result {
@@ -220,10 +248,26 @@ func taskToolResult(task *BackgroundTask, status, ref, summary, category string)
 		result := &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusCompleted, Summary: summary, Data: map[string]any{"task_id": task.ID, "status": status, "result_ref": ref}}
 		if ref != "" {
 			result.ResourceRefs = []string{ref}
+			if task.TaskType == "ai.image_generation" && strings.HasPrefix(ref, "attachment:") {
+				result.Data = map[string]any{"task_id": task.ID, "status": status, "result_ref": ref, "attachment_id": strings.TrimPrefix(ref, "attachment:")}
+			}
 		}
 		return result
 	}
 	return &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusFailed, Summary: summary, ErrorCategory: category, Data: map[string]any{"task_id": task.ID, "status": status}}
+}
+
+func (s *AgentRuntimeService) taskOutputImage(ctx context.Context, task *BackgroundTask) (aimodelruntime.ContentPart, error) {
+	id := strings.TrimPrefix(task.ResultRef, "attachment:")
+	if id == "" || id == task.ResultRef || s.captureAssets == nil {
+		return aimodelruntime.ContentPart{}, errs.New(errs.CodeNotFound, "generated image unavailable")
+	}
+	asset, err := s.captureAssets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: id, Purpose: "model_input"})
+	if err != nil {
+		return aimodelruntime.ContentPart{}, err
+	}
+	clear(asset.Data)
+	return aimodelruntime.ContentPart{Type: aimodelruntime.PartOutputImage, ImageAttachmentID: id, AttachmentRevision: asset.Revision}, nil
 }
 
 func (s *AgentRuntimeService) settleBackgroundTask(ctx context.Context, task *BackgroundTask, status, ref, summary, category string) error {
@@ -306,7 +350,15 @@ func (s *AgentRuntimeService) DeliverDetachedTask(ctx context.Context, taskID st
 	if task.ResultRef != "" {
 		text += "\n结果：" + task.ResultRef
 	}
-	_, err := s.conversations.AppendRuntimeMessage(ctx, *task.ConversationID, *task.RunID, "assistant", "background-task:"+task.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}})
+	parts := []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}}
+	if task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
+		part, err := s.taskOutputImage(ctx, &task)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, part)
+	}
+	_, err := s.conversations.AppendRuntimeMessage(ctx, *task.ConversationID, *task.RunID, "assistant", "background-task:"+task.ID, parts)
 	if err != nil {
 		return err
 	}

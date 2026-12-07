@@ -1,5 +1,11 @@
 # AI Image Runtime
 
+## 助手生图与附件
+
+租户管理员在 `ai.default_image_model` 选择启用的图像模型 Alias；助手生图工具在每次任务执行时读取当前租户设置，再由 ImageRuntime 按 `model_type=image` 和 `image_generation` 能力解析。缺少设置或模型不符合能力要求时失败，不回退到硬编码模型或其他租户。工具 `builtin:image.generate` 等待附件生成后续跑，`builtin:image.generate_background` 立即交还任务引用，完成后向原会话注入消息并发站内通知。两者均声明 paid 副作用并要求确认。
+
+参考图只传 `attachment_id` 与 `revision`，必须已出现在当前会话的 canonical 消息中；入队前和 worker 执行时均由 `AIAssetResolver` 重新鉴权并校验版本。生成图由服务端 `CreateGenerated` 写入通用附件，任务 ID 派生确定性附件 ID 供重试幂等；工具结果的 `ResourceRefs` 使用 `attachment:<id>`，业务工具用该 ID 调用通用附件 bind。图片字节和模型密钥不得写入任务摘要、消息、Outbox 或日志。服务端生成的图片附件会按 MIME 进入现有缩略图 outbox/job。
+
 ## 公开调用契约
 
 下游业务只使用 `framework/aimodelruntime.ImageRuntime.Generate(ctx, ImageGenerateRequest)`。请求给出 `ModelAlias`、`Prompt`、可选参考图、`Size`、`AspectRatio`、`N`、`OutputFormat`、`TimeoutMS`；不传 Provider、远端模型 ID、API Key。响应 `Images` 包含字节与按内容识别的 `MediaType`（PNG、JPEG、WebP、SVG），并校验 OpenRouter 返回的 `media_type`；不要根据扩展名猜类型。`Usage` 仅反映 Provider 明确返回的计量，未报告时保持空值；OpenRouter 的 `usage.cost` 以十进制 USD 字符串返回并落库。

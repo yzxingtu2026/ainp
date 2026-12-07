@@ -130,7 +130,10 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
         sequence: 2,
         run_id: 'run-settled-1',
         created_at: '2026-11-13T10:00:05Z',
-        content: [{ type: 'output_text', text: '审阅完成，一切正常。' }]
+        content: [
+          { type: 'output_text', text: '审阅完成，一切正常。' },
+          { type: 'output_image', image_attachment_id: 'att-img-ready', attachment_revision: 'rev-img-1' }
+        ]
       }
     ];
 
@@ -165,6 +168,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(userBubble.classes()).not.toContain('message__content');
     const thumbImg = wrapper.get('.user-image-card img');
     expect(thumbImg.attributes('src')).toBe('blob:controlled-thumb-url');
+    expect(wrapper.findAll('.assistant-panel .user-image-card img')).toHaveLength(1);
     expect(wrapper.text()).toContain('contract.pdf');
     expect(wrapper.text()).toContain('page.aiWorkspace.imageUnavailable');
     expect(wrapper.text()).toContain('page.aiWorkspace.documentUnavailable');
@@ -172,6 +176,9 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(wrapper.html()).not.toContain('secret-doc-id-888');
 
     await wrapper.get('.user-image-card').trigger('click');
+    expect(wrapper.get('[data-test="preview-modal"]').attributes('data-id')).toBe('att-img-ready');
+
+    await wrapper.get('.assistant-panel .user-image-card').trigger('click');
     expect(wrapper.get('[data-test="preview-modal"]').attributes('data-id')).toBe('att-img-ready');
 
     await wrapper.get('button[aria-label="chat.viewRunDetails"]').trigger('click');
@@ -231,12 +238,43 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
 
   it('keeps reasoning attached to each tool turn and folds historical panels', () => {
     const messages = [
-      { id: 'a', conversation_id: 'c', role: 'assistant' as const, status: 'committed' as const, sequence: 1, run_id: 'r', created_at: '', content: [{ type: 'reasoning_text', text: '第一轮思考' }, { type: 'output_text', text: '先查工具' }] },
-      { id: 'b', conversation_id: 'c', role: 'assistant' as const, status: 'committed' as const, sequence: 2, run_id: 'r', created_at: '', content: [{ type: 'reasoning_text', text: '第二轮思考' }, { type: 'output_text', text: '最终回答' }] }
+      {
+        id: 'a',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 1,
+        run_id: 'r',
+        created_at: '',
+        content: [
+          { type: 'reasoning_text', text: '第一轮思考' },
+          { type: 'output_text', text: '先查工具' }
+        ]
+      },
+      {
+        id: 'b',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 2,
+        run_id: 'r',
+        created_at: '',
+        content: [
+          { type: 'reasoning_text', text: '第二轮思考' },
+          { type: 'output_text', text: '最终回答' }
+        ]
+      }
     ];
     const wrapper = mount(ChatMessageList, {
       props: { messages },
-      global: { stubs: { AiMascot: true, MarkdownRenderer: { props: ['content'], template: '<div class="md-stub">{{ content }}</div>' }, NSpin: true, SvgIcon: true } }
+      global: {
+        stubs: {
+          AiMascot: true,
+          MarkdownRenderer: { props: ['content'], template: '<div class="md-stub">{{ content }}</div>' },
+          NSpin: true,
+          SvgIcon: true
+        }
+      }
     });
     mounted.push(wrapper);
     const panels = wrapper.findAll('section');

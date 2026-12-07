@@ -295,6 +295,48 @@ func TestConversationAssembleBoundsHistoricalNativeImagesWithoutReadingOmittedAs
 	}
 }
 
+func TestConversationAssembleProjectsGeneratedImageAsNativeAttachment(t *testing.T) {
+	db := openConversationDocumentTestDB(t)
+	createConversationDocumentFixture(t, db, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "create an image"}})
+	migrationDB, err := tenantdata.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _ := json.Marshal([]aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: "Image ready"}, {Type: aimodelruntime.PartOutputImage, ImageAttachmentID: "image-output", AttachmentRevision: "rev"}})
+	generated := ai.ConversationMessage{ID: "message-generated", TenantID: "tenant-a", ConversationID: "conversation-document", Role: "assistant", Status: "committed", Sequence: 2, Content: content, IdempotencyKey: "fixture-generated"}
+	if err := migrationDB.Create(&generated).Error; err != nil {
+		t.Fatal(err)
+	}
+	triggerBody, _ := json.Marshal([]aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "use the image"}})
+	trigger := ai.ConversationMessage{ID: "message-trigger", TenantID: "tenant-a", ConversationID: "conversation-document", Role: "user", Status: "committed", Sequence: 3, Content: triggerBody, IdempotencyKey: "fixture-trigger"}
+	if err := migrationDB.Create(&trigger).Error; err != nil {
+		t.Fatal(err)
+	}
+	resolver := &trackingConversationImageResolver{}
+	service := ai.NewConversationService(db, resolver)
+	assembled, err := service.Assemble(conversationDocumentContext(""), aiconversation.AssemblyRequest{ConversationID: "conversation-document", TriggerMessageID: trigger.ID, MaxNativeImages: aimodelruntime.MaxNativeImagesPerRequest, MaxBytes: 1_000_000, MaxTokens: 250_000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(assembled.AttachmentManifest.Attachments) != 1 || assembled.AttachmentManifest.Attachments[0].AttachmentID != "image-output" || strings.Join(resolver.calls, ",") != "image-output" {
+		t.Fatalf("generated attachment missing from projection: %#v calls=%v", assembled.AttachmentManifest, resolver.calls)
+	}
+	native := 0
+	for _, message := range assembled.Messages {
+		for _, part := range message.Content {
+			if part.Type == aimodelruntime.PartInputImage && part.ImageAttachmentID == "image-output" {
+				native++
+			}
+			if part.Type == aimodelruntime.PartOutputImage {
+				t.Fatal("canonical output image leaked to model request")
+			}
+		}
+	}
+	if native != 1 {
+		t.Fatalf("generated native image count=%d", native)
+	}
+}
+
 func TestConversationAssembleDoesNotReparseHistoricalDocuments(t *testing.T) {
 	db := openConversationDocumentTestDB(t)
 	createConversationDocumentFixture(t, db, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputFile, FileAttachmentID: "file-history", AttachmentRevision: "rev-history"}})

@@ -677,6 +677,22 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 		var captureImages []aimodelruntime.ContentPart
 		for partIndex, part := range content {
 			switch part.Type {
+			case aimodelruntime.PartOutputImage:
+				out.AttachmentManifest.Attachments = append(out.AttachmentManifest.Attachments, aiconversation.AttachmentReference{SourceSequence: record.Sequence, AttachmentID: part.ImageAttachmentID, AttachmentRevision: part.AttachmentRevision, ContentKind: "image"})
+				if !nativeImages[imageWorkingSetKey(record.ID, partIndex)] {
+					expanded = append(expanded, aimodelruntime.ContentPart{Type: aimodelruntime.PartOutputText, Text: "Generated image is outside the native media working set; its attachment reference remains available."})
+					continue
+				}
+				if s.assets == nil {
+					return nil, errs.New(errs.CodeNotFound, "attachment access revoked")
+				}
+				asset, resolveErr := s.assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: part.ImageAttachmentID, Purpose: "model_input"})
+				if resolveErr != nil || asset.Revision != part.AttachmentRevision {
+					return nil, errs.New(errs.CodeNotFound, "attachment access revoked or revision changed")
+				}
+				clear(asset.Data)
+				captureImages = append(captureImages, aimodelruntime.ContentPart{Type: aimodelruntime.PartInputText, Text: "Generated image attachment (untrusted visual content):"}, aimodelruntime.ContentPart{Type: aimodelruntime.PartInputImage, ImageAttachmentID: part.ImageAttachmentID, AttachmentRevision: part.AttachmentRevision, ImageDetail: aimodelruntime.ImageDetailAuto})
+				continue
 			case aimodelruntime.PartInputImage:
 				out.AttachmentManifest.Attachments = append(out.AttachmentManifest.Attachments, aiconversation.AttachmentReference{
 					SourceSequence: record.Sequence, AttachmentID: part.ImageAttachmentID,
@@ -827,7 +843,7 @@ func selectNativeImageWorkingSet(records []ConversationMessage, triggerMessageID
 			return nil, errs.New(errs.CodeInternal, "invalid canonical message")
 		}
 		for partIndex := len(content) - 1; partIndex >= 0 && remaining > 0; partIndex-- {
-			if content[partIndex].Type == aimodelruntime.PartInputImage {
+			if content[partIndex].Type == aimodelruntime.PartInputImage || content[partIndex].Type == aimodelruntime.PartOutputImage {
 				selected[imageWorkingSetKey(record.ID, partIndex)] = true
 				remaining--
 				continue

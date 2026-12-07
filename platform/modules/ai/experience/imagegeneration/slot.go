@@ -1,0 +1,213 @@
+package imagegeneration
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	imagepkg "image"
+	_ "image/jpeg"
+	_ "image/png"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
+	_ "golang.org/x/image/webp"
+)
+
+const (
+	TaskType       = "ai.image_generation"
+	SettingKey     = "ai.default_image_model"
+	ToolID         = "builtin:image.generate"
+	DetachedToolID = "builtin:image.generate_background"
+)
+
+type Reference struct {
+	AttachmentID string `json:"attachment_id" validate:"required" description:"Reference image attachment ID from this conversation"`
+	Revision     string `json:"revision" validate:"required" description:"Exact attachment revision"`
+}
+
+type Input struct {
+	Prompt       string      `json:"prompt" validate:"required,max=16000" description:"Describe the image to create"`
+	References   []Reference `json:"references,omitempty" description:"Optional reference images, including exact revisions"`
+	Size         string      `json:"size,omitempty" description:"Optional provider-supported size"`
+	AspectRatio  string      `json:"aspect_ratio,omitempty" description:"Optional provider-supported aspect ratio"`
+	OutputFormat string      `json:"output_format,omitempty" description:"png, jpeg, or webp"`
+}
+
+type Slot struct {
+	mode           aitool.AsyncMode
+	settings       *setting.Provider
+	assets         aimodelruntime.AssetResolver
+	checkReference func(context.Context, string, string, string) bool
+}
+
+func New(mode aitool.AsyncMode, settings *setting.Provider, assets aimodelruntime.AssetResolver, checkReference ...func(context.Context, string, string, string) bool) *Slot {
+	slot := &Slot{mode: mode, settings: settings, assets: assets}
+	if len(checkReference) > 0 {
+		slot.checkReference = checkReference[0]
+	}
+	return slot
+}
+
+func (s *Slot) Definition() aitool.Definition {
+	id, name, summary := ToolID, "image.generate", "生成图片并等待完成，随后可用附件 ID 调用业务工具"
+	if s.mode == aitool.AsyncDetached {
+		id, name, summary = DetachedToolID, "image.generate_background", "在后台生成图片；当前对话继续，完成后发送通知和图片消息"
+	}
+	return aitool.Definition{ID: id, Source: aitool.SourceBuiltin, Name: name, TitleForHuman: "生成图片", DescriptionForLLM: summary, DescriptionForHuman: summary, ResultSummary: "图片生成任务已启动", Capability: "ai", Tags: []string{"image", "generate", "图片", "生图"}, InputSchema: action.SchemaFor[Input](), Risk: aitool.RiskMedium, SideEffect: aitool.SideEffectPaid, RequiresConfirmation: true, BindingMode: aitool.BindingForbidden, LoadingMode: aitool.LoadingDirect, AsyncMode: s.mode, ClientSurfaces: []string{auth.TenantConsoleSurface}, RuntimeRef: name, SchemaVersion: 1, Status: "enabled"}
+}
+
+func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
+func (*Slot) Metadata() aitool.RuntimeMetadata {
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "image_generation", BudgetCategory: "image_generation", MaxCallsPerRun: 4, FailureCategories: []string{"invalid_request", "attachment_unavailable", "model_unavailable", "generation_failed"}}
+}
+
+func (s *Slot) configured(ctx context.Context, tenant string) bool {
+	if s.settings == nil || tenant == "" {
+		return false
+	}
+	effective, err := s.settings.Get(ctx, tenant, SettingKey)
+	if err != nil {
+		return false
+	}
+	alias, _ := effective.Values["model_alias"].(string)
+	return strings.TrimSpace(alias) != ""
+}
+
+func (s *Slot) Project(ctx context.Context, scope aitool.RuntimeScope, definition aitool.Definition) (aitool.Definition, bool, error) {
+	ac := action.NormalizeActor(auth.MustFromContext(ctx))
+	if !ac.Authenticated || ac.TenantID != scope.TenantID || ac.PrincipalID != scope.PrincipalID || ac.ClientSurface != auth.TenantConsoleSurface || scope.AgentRunID == "" {
+		return definition, false, nil
+	}
+	return definition, s.configured(ctx, ac.TenantID), nil
+}
+
+func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.RawMessage) (*aitool.Result, error) {
+	ac := action.NormalizeActor(auth.MustFromContext(ctx))
+	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" || ac.ClientSurface != auth.TenantConsoleSurface || aitool.ScopeIDFromContext(ctx) == "" {
+		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "image generation requires an active tenant conversation", ErrorCategory: "invalid_request"}, nil
+	}
+	if !s.configured(ctx, ac.TenantID) {
+		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "default image model is not configured", ErrorCategory: "model_unavailable"}, nil
+	}
+	var input Input
+	if err := json.Unmarshal(arguments, &input); err != nil || strings.TrimSpace(input.Prompt) == "" || len(input.Prompt) > 16000 || len(input.References) > 4 || len(input.Size) > 32 || len(input.AspectRatio) > 32 || (input.OutputFormat != "" && input.OutputFormat != "png" && input.OutputFormat != "jpeg" && input.OutputFormat != "webp") {
+		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "invalid image request", ErrorCategory: "invalid_request"}, nil
+	}
+	for _, ref := range input.References {
+		if s.assets == nil || s.checkReference == nil || !s.checkReference(ctx, aitool.ScopeIDFromContext(ctx), ref.AttachmentID, ref.Revision) {
+			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "reference image unavailable", ErrorCategory: "attachment_unavailable"}, nil
+		}
+		asset, err := s.assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "model_input"})
+		if err != nil || asset.Revision != ref.Revision {
+			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "reference image unavailable or revision changed", ErrorCategory: "attachment_unavailable"}, nil
+		}
+		clear(asset.Data)
+	}
+	payload, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	return &aitool.Result{Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "image generation requested", Data: aitool.BackgroundTaskRequest{TaskType: TaskType, Payload: payload, TimeoutSeconds: 300}}, nil
+}
+
+type SaveImage func(context.Context, string, string, string, []byte) (string, string, error)
+
+func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, runtime aimodelruntime.ImageRuntime, save SaveImage, taskIDLookup ...func(context.Context) string) conversation.TaskExecutor {
+	lookup := conversation.BackgroundTaskIDFromContext
+	if len(taskIDLookup) > 0 && taskIDLookup[0] != nil {
+		lookup = taskIDLookup[0]
+	}
+	return func(ctx context.Context, payload json.RawMessage, reporter job.Reporter) (string, string, error) {
+		ac := action.NormalizeActor(auth.MustFromContext(ctx))
+		if !ac.Authenticated || ac.TenantID == "" || settings == nil || runtime == nil || save == nil {
+			return "", "", job.Permanent(fmt.Errorf("image generation dependencies unavailable"))
+		}
+		var input Input
+		if err := json.Unmarshal(payload, &input); err != nil {
+			return "", "", job.Permanent(err)
+		}
+		effective, err := settings.Get(ctx, ac.TenantID, SettingKey)
+		if err != nil {
+			return "", "", job.Permanent(err)
+		}
+		alias, _ := effective.Values["model_alias"].(string)
+		if strings.TrimSpace(alias) == "" {
+			return "", "", job.Permanent(fmt.Errorf("default image model is not configured"))
+		}
+		taskID := lookup(ctx)
+		if taskID == "" {
+			return "", "", job.Permanent(fmt.Errorf("task id unavailable"))
+		}
+		id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(TaskType+":"+taskID)).String()
+		if assets != nil {
+			if existing, lookupErr := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: id, Purpose: "model_input"}); lookupErr == nil {
+				clear(existing.Data)
+				return "attachment:" + id, "图片已生成，可用 attachment_id 引用", nil
+			}
+		}
+		request := aimodelruntime.ImageGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Size: input.Size, AspectRatio: input.AspectRatio, OutputFormat: input.OutputFormat, N: 1}
+		for _, ref := range input.References {
+			if assets == nil {
+				return "", "", job.Permanent(fmt.Errorf("reference image resolver unavailable"))
+			}
+			asset, err := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "model_input"})
+			if err != nil || asset.Revision != ref.Revision {
+				return "", "", job.Permanent(fmt.Errorf("reference image unavailable or revision changed"))
+			}
+			request.References = append(request.References, aimodelruntime.ImageReference{Data: asset.Data, MediaType: asset.MIME})
+		}
+		defer func() {
+			for _, ref := range request.References {
+				clear(ref.Data)
+			}
+		}()
+		response, err := runtime.Generate(ctx, request)
+		if err != nil {
+			var runtimeErr *aimodelruntime.RuntimeError
+			if errors.As(err, &runtimeErr) {
+				if runtimeErr.Retryable {
+					return "", "", job.ClassifiedRetryable(string(runtimeErr.Category), runtimeErr.Stage, "Image generation failed", errors.New("image runtime error"))
+				}
+				return "", "", job.ClassifiedPermanent(string(runtimeErr.Category), runtimeErr.Stage, "Image generation failed", errors.New("image runtime error"))
+			}
+			return "", "", job.ClassifiedRetryable("generation_failed", "execute", "Image generation failed", errors.New("image runtime error"))
+		}
+		if response == nil || len(response.Images) != 1 {
+			return "", "", job.Permanent(fmt.Errorf("image response is empty"))
+		}
+		image := response.Images[0]
+		if len(image.Data) == 0 || len(image.Data) > 10<<20 || !strings.HasPrefix(image.MediaType, "image/") {
+			return "", "", job.Permanent(fmt.Errorf("invalid image response"))
+		}
+		config, format, decodeErr := imagepkg.DecodeConfig(bytes.NewReader(image.Data))
+		if decodeErr != nil || config.Width < 1 || config.Height < 1 || config.Width > 8192 || config.Height > 8192 || int64(config.Width)*int64(config.Height) > 25_000_000 || !((format == "png" && image.MediaType == "image/png") || (format == "jpeg" && image.MediaType == "image/jpeg") || (format == "webp" && image.MediaType == "image/webp")) {
+			return "", "", job.Permanent(fmt.Errorf("generated image cannot be used as an attachment"))
+		}
+		filename := "generated-image"
+		switch image.MediaType {
+		case "image/png":
+			filename += ".png"
+		case "image/jpeg":
+			filename += ".jpg"
+		case "image/webp":
+			filename += ".webp"
+		default:
+			return "", "", job.Permanent(fmt.Errorf("unsupported generated image media type"))
+		}
+		storedID, _, err := save(ctx, id, filename, image.MediaType, image.Data)
+		clear(image.Data)
+		if err != nil {
+			return "", "", job.ClassifiedRetryable("attachment_unavailable", "store", "Generated image could not be saved", errors.New("attachment store error"))
+		}
+		return "attachment:" + storedID, "图片已生成，可用 attachment_id 引用", nil
+	}
+}
