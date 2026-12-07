@@ -130,6 +130,12 @@ func DecideTerminal(in TerminalDecisionInput) TerminalDecision {
 		decision.SafeSummary = "authorization_or_security_changed"
 		return decision
 	}
+	if category == "model_protocol_unsupported" {
+		decision.TerminalReason = "model_protocol_unsupported"
+		decision.UserMessageKey = "ai.run.terminal.model_protocol_unsupported"
+		decision.SafeSummary = "model_protocol_capability_unavailable"
+		return decision
+	}
 	if category == "authentication_failed" || category == "model_not_found" || category == "capability_not_supported" || category == "model.context_budget_invalid" {
 		decision.TerminalReason = "model_unavailable"
 		decision.UserMessageKey = "ai.run.terminal.model_unavailable"

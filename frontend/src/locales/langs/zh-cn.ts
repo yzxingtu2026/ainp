@@ -704,6 +704,7 @@ const local: App.I18n.Schema = {
       terminal: {
         providerUnavailable: '模型服务暂时不可用，请稍后重试；若持续失败，请联系管理员',
         modelUnavailable: '当前模型或所需能力不可用，请联系管理员检查模型配置',
+        modelProtocolUnsupported: '当前模型不支持本会话协议的智能体能力（工具调用等）。请更换模型，或为该模型改用兼容模式（chat/completions）供应商',
         authorizationChanged: '登录或权限状态已变化，请重新登录或刷新后再试',
         safetyRefusal: '该请求无法按当前安全策略处理，请调整内容后再试',
         contextUnavailable: '当前上下文或附件无法安全处理，请缩减输入或新建会话后重试',

@@ -64,6 +64,7 @@ const (
 	ErrorPermissionDenied       ErrorCategory = "permission_denied"
 	ErrorModelNotFound          ErrorCategory = "model_not_found"
 	ErrorCapabilityNotSupported ErrorCategory = "capability_not_supported"
+	ErrorModelProtocolUnsupported ErrorCategory = "model_protocol_unsupported"
 	ErrorRateLimited            ErrorCategory = "rate_limited"
 	ErrorContextLength          ErrorCategory = "context_length_exceeded"
 	ErrorContentFiltered        ErrorCategory = "content_filtered"

@@ -33,6 +33,8 @@ func TestResponsesProviderFailureClassificationAndSafeSummary(t *testing.T) {
 		{"http authentication", "invalid_api_key", "Bearer " + secret, 401, aimodelruntime.ErrorAuthenticationFailed, false, ""},
 		{"http rate limit", "rate_limit_exceeded", "Bearer " + secret, 429, aimodelruntime.ErrorRateLimited, true, ""},
 		{"http server", "server_error", "Bearer " + secret, 503, aimodelruntime.ErrorProviderUnavailable, true, ""},
+		{"sse agent capabilities unsupported", "InvalidParameter", "<400> InternalError.Algo.InvalidParameter: Agent capabilities are not enabled for the current model.", 200, aimodelruntime.ErrorModelProtocolUnsupported, false, ""},
+		{"http agent capabilities unsupported", "InvalidParameter", "Agent capabilities are not enabled for the current model.", 400, aimodelruntime.ErrorModelProtocolUnsupported, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -73,6 +75,12 @@ func TestResponsesProviderFailureClassificationAndSafeSummary(t *testing.T) {
 				decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{Status: aiagentruntime.RunFailed, ErrorCategory: string(tc.category)})
 				if decision.Retryable {
 					t.Fatal("invalid request marked retryable in agent run")
+				}
+			}
+			if tc.category == aimodelruntime.ErrorModelProtocolUnsupported {
+				decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{Status: aiagentruntime.RunFailed, ErrorCategory: string(tc.category)})
+				if decision.Retryable || decision.UserMessageKey != "ai.run.terminal.model_protocol_unsupported" || decision.SafeSummary != "model_protocol_capability_unavailable" {
+					t.Fatalf("model protocol unsupported terminal decision: %+v", decision)
 				}
 			}
 		})

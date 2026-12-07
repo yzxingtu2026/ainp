@@ -851,6 +851,7 @@ declare namespace App {
           terminal: Record<
             | 'providerUnavailable'
             | 'modelUnavailable'
+            | 'modelProtocolUnsupported'
             | 'authorizationChanged'
             | 'safetyRefusal'
             | 'contextUnavailable'

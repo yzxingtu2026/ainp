@@ -717,6 +717,8 @@ const local: App.I18n.Schema = {
         providerUnavailable:
           'The model service is temporarily unavailable. Try again later or contact an administrator if it continues.',
         modelUnavailable: 'The configured model or required capability is unavailable. Contact an administrator.',
+        modelProtocolUnsupported:
+          'The current model does not support agent capabilities (such as tool calling) on the protocol used by this conversation. Switch to another model, or configure this model with a compatible-mode (chat/completions) provider.',
         authorizationChanged: 'Your login or permissions changed. Sign in again or refresh before retrying.',
         safetyRefusal: 'This request cannot be processed under the current safety policy. Adjust it and try again.',
         contextUnavailable:
