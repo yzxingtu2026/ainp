@@ -126,8 +126,18 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 	}
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name: "ainp_runtime", Instruction: request.Instructions, Model: native,
-		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: projected, ExecuteSequentially: true}, ReturnDirectly: returnDirectly},
-		Handlers:    handlers,
+		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: projected, ExecuteSequentially: true,
+			// Unknown names must reach the governed fallback (tool_unavailable /
+			// auto-activation) instead of killing the turn inside ToolsNode.
+			UnknownToolsHandler: func(ctx context.Context, name, arguments string) (string, error) {
+				call := aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall,
+					ToolCallID: compose.GetToolCallID(ctx), ToolName: name, Arguments: json.RawMessage(arguments)}
+				if err := callbacks.ExecuteTool(ctx, call); err != nil {
+					return "", err
+				}
+				return `{"status":"completed"}`, nil
+			}}, ReturnDirectly: returnDirectly},
+		Handlers: handlers,
 		Middlewares: []adk.AgentMiddleware{{AfterChatModel: func(ctx context.Context, state *adk.ChatModelAgentState) error {
 			if len(state.Messages) == 0 {
 				return fmt.Errorf("agent model returned no message")

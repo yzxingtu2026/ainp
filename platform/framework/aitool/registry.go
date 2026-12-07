@@ -238,6 +238,11 @@ func Browse(ctx context.Context, definitions []Definition, query, capability str
 	return search(ctx, definitions, query, capability, source, limit, 50, 100, visible)
 }
 
+// NewCandidate projects a definition into its model-facing discovery form.
+func NewCandidate(d Definition, score float64) Candidate {
+	return Candidate{ID: d.ID, Name: d.Name, Summary: d.DescriptionForLLM, Source: d.Source, Capability: d.Capability, Risk: d.Risk, SideEffect: d.SideEffect, InputHints: InputHints(d.InputSchema), InputSchema: d.InputSchema, BindingMode: d.BindingMode, LoadingMode: d.LoadingMode, BindingGroup: d.BindingGroup, Prerequisites: append([]DynamicReference(nil), d.DynamicReferences...), Score: score}
+}
+
 func search(ctx context.Context, definitions []Definition, query, capability string, source Source, limit, defaultLimit, maxLimit int, visible func(Definition) bool) ([]Candidate, error) {
 	if limit <= 0 {
 		limit = defaultLimit
@@ -275,7 +280,7 @@ func search(ctx context.Context, definitions []Definition, query, capability str
 		if score <= 0 {
 			continue
 		}
-		out = append(out, Candidate{ID: d.ID, Name: d.Name, Summary: d.DescriptionForLLM, Source: d.Source, Capability: d.Capability, Risk: d.Risk, SideEffect: d.SideEffect, InputHints: InputHints(d.InputSchema), BindingMode: d.BindingMode, LoadingMode: d.LoadingMode, BindingGroup: d.BindingGroup, Prerequisites: append([]DynamicReference(nil), d.DynamicReferences...), Score: score})
+		out = append(out, NewCandidate(d, score))
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Score == out[j].Score {
@@ -322,6 +327,13 @@ func SearchDocumentText(definition Definition) string {
 	}
 	return strings.Join(terms, " ")
 }
+
+// ModelToolName is the callable name projected to models for a registry ID.
+func ModelToolName(id string) string {
+	r := strings.NewReplacer(":", "__", ".", "_", "-", "_")
+	return r.Replace(id)
+}
+
 func InputHints(schema json.RawMessage) []string {
 	var v struct {
 		Properties map[string]any `json:"properties"`

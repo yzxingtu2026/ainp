@@ -126,6 +126,9 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 		}
 		defer releaseImages()
 	}
+	// Unprojected tools are not ReturnDirectly, so one turn may loop through
+	// several model calls; each assistant persist needs its own idempotency key.
+	assistantPersistSeq := 0
 	result, err := einoadapter.RunAgentTurn(ctx, native, request, definitions, middleware,
 		einoadapter.TurnCallbacks{
 			AfterModelWithReasoning: func(ctx context.Context, answer aimodelruntime.GenerateResponse, reasoning string) error {
@@ -143,11 +146,19 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 				if len(calls) == 0 {
 					return nil
 				}
-				return s.appendAssistantToolCalls(ctx, run, step, text, reasoning, calls)
+				assistantPersistSeq++
+				return s.appendAssistantToolCalls(ctx, run, step, text, reasoning, calls, assistantPersistSeq)
 			},
 			ExecuteTool: func(ctx context.Context, call aimodelruntime.OutputItem) error {
 				if ctx.Err() != nil {
 					return ctx.Err()
+				}
+				// eino's sequential runner does not halt on a prior tool error,
+				// so once a call waits for confirmation/page capture, every later
+				// call in the batch must short-circuit to a deferred result instead
+				// of executing and spawning parallel confirmations.
+				if waitMode != toolWaitNone {
+					return errEinoToolWait
 				}
 				if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil {
 					return err

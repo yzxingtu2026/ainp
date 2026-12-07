@@ -184,8 +184,8 @@ func TestToolSearchReturnsCompactAuthorizedCandidates(t *testing.T) {
 		t.Fatalf("unexpected candidates: %#v", items)
 	}
 	encoded, _ := json.Marshal(items)
-	if strings.Contains(string(encoded), "input_schema") || strings.Contains(string(encoded), "runtime_ref") {
-		t.Fatalf("search leaked full definition: %s", encoded)
+	if !strings.Contains(string(encoded), "input_schema") || strings.Contains(string(encoded), "runtime_ref") {
+		t.Fatalf("search must carry the usage schema but no runtime internals: %s", encoded)
 	}
 }
 
@@ -738,41 +738,34 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 		t.Fatal(err)
 	}
 	selectedFresh, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: selectScope.ID, Query: "select:action:purchase.order_read"})
-	if err != nil || !slices.Equal(selectedFresh.NewlyLoadedToolIDs, []string{actionTool.ID}) || len(selectedFresh.Tools) != 1 || len(selectedFresh.Items) != 0 {
-		t.Fatalf("registry ID select must activate without recall: %#v %v", selectedFresh, err)
+	if err != nil || !slices.Equal(selectedFresh.NewlyLoadedToolIDs, []string{actionTool.ID}) || len(selectedFresh.Tools) != 1 || len(selectedFresh.Items) != 1 || len(selectedFresh.Items[0].InputSchema) == 0 {
+		t.Fatalf("registry ID select must return usage without recall: %#v %v", selectedFresh, err)
 	}
 	if err := guarded.WithContext(ctx).Model(&ai.ToolScope{}).Where("id=?", scopeID).Update("schema_bytes", 32<<10).Error; err != nil {
 		t.Fatal(err)
 	}
 	budgetSearch, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "采购订单"})
-	if err != nil || len(budgetSearch.Items) != 1 || len(budgetSearch.Tools) != 0 || len(budgetSearch.ActivationFailures) != 1 {
-		t.Fatalf("budget failure must preserve candidate: %#v %v", budgetSearch, err)
+	if err != nil || len(budgetSearch.Items) != 1 || len(budgetSearch.Tools) != 1 || len(budgetSearch.ActivationFailures) != 0 {
+		t.Fatalf("accumulated schema bytes must not block activation: %#v %v", budgetSearch, err)
 	}
 	budgetSearchText, err := aitool.RenderModelSearchValue(budgetSearch)
-	if err != nil || !strings.Contains(budgetSearchText, "candidates:") || !strings.Contains(budgetSearchText, actionTool.ID) || !strings.Contains(budgetSearchText, "activation_failed: "+actionTool.ID) || strings.Contains(budgetSearchText, "input_schema") || strings.Contains(budgetSearchText, "handle") {
-		t.Fatalf("budget failure model projection lost a safe candidate or failure reason: %s %v", budgetSearchText, err)
-	}
-	if err := guarded.WithContext(ctx).Model(&ai.ToolScope{}).Where("id=?", scopeID).Update("schema_bytes", 0).Error; err != nil {
-		t.Fatal(err)
+	if err != nil || !strings.Contains(budgetSearchText, "candidates:") || !strings.Contains(budgetSearchText, actionTool.ID) || !strings.Contains(budgetSearchText, "input_schema") || strings.Contains(budgetSearchText, "handle") {
+		t.Fatalf("model projection lost the usage schema or leaked a handle: %s %v", budgetSearchText, err)
 	}
 	einoSearchText, err := einoProjection.Search.InvokableRun(ctx, `{"query":"采购订单"}`)
-	if err != nil || !strings.Contains(einoSearchText, "candidates:") || !strings.Contains(einoSearchText, "newly_loaded_tool_ids: "+actionTool.ID) || !strings.Contains(einoSearchText, "next model turn's native tool list") || strings.Contains(einoSearchText, "input_schema") || strings.Contains(einoSearchText, "handle") {
-		t.Fatalf("Eino search did not safely activate result: %s %v", einoSearchText, err)
+	if err != nil || !strings.Contains(einoSearchText, "candidates:") || !strings.Contains(einoSearchText, "already_loaded_tool_ids: "+actionTool.ID) || !strings.Contains(einoSearchText, "input_schema") || strings.Contains(einoSearchText, "handle") {
+		t.Fatalf("Eino search did not safely return usage: %s %v", einoSearchText, err)
 	}
 	if _, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "select:missing"}); err == nil {
 		t.Fatal("unknown select name must be rejected")
 	}
 	selected, err := service.ModelSearch(ctx, ai.ToolSearchRequest{ScopeID: scopeID, Query: "select:action__purchase_order_read"})
-	if err != nil || !slices.Equal(selected.AlreadyLoadedToolIDs, []string{actionTool.ID}) || len(selected.Tools) != 0 {
-		t.Fatalf("projected name select must reuse activated tool: %#v %v", selected, err)
+	if err != nil || !slices.Equal(selected.AlreadyLoadedToolIDs, []string{actionTool.ID}) || len(selected.Tools) != 0 || len(selected.Items) != 1 {
+		t.Fatalf("projected name select must reuse activated tool with usage: %#v %v", selected, err)
 	}
 	einoProjection, err = tooling.NewEinoProgressiveProjection(ctx, service, scopeID)
-	if err != nil || len(einoProjection.Actions) != 1 {
-		t.Fatalf("Eino projection did not activate searched Action: %#v %v", einoProjection, err)
-	}
-	einoActionInfo, err := einoProjection.Actions[0].Info(ctx)
-	if err != nil || einoActionInfo.Name != "action__purchase_order_read" {
-		t.Fatalf("Eino activated Action schema: %#v %v", einoActionInfo, err)
+	if err != nil || len(einoProjection.Actions) != 0 {
+		t.Fatalf("searched Action must stay out of the native projection: %#v %v", einoProjection, err)
 	}
 	loaded, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: scopeID, ToolIDs: []string{"action:purchase.order_read"}})
 	if err != nil {
@@ -802,8 +795,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 		t.Fatalf("load must upsert activation without counting use: %#v %v", workingSet, err)
 	}
 	_, projected, err = service.ProjectModelTools(ctx, scopeID)
-	if err != nil || len(projected) != 2 {
-		t.Fatalf("loaded tool was not projected: %#v %v", projected, err)
+	if err != nil || len(projected) != 1 || projected[0].Name != "meta__tool_search" {
+		t.Fatalf("loaded tools must stay out of the native projection: %#v %v", projected, err)
 	}
 	if _, err = service.Execute(ctx, ai.ToolExecuteRequest{Handle: handle, ToolCallID: "call-1", Arguments: json.RawMessage(`{"supplier_id":"s1"}`)}); err != nil {
 		t.Fatal(err)

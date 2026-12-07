@@ -189,6 +189,7 @@ type Candidate struct {
 	Risk          Risk               `json:"risk"`
 	SideEffect    SideEffect         `json:"side_effect"`
 	InputHints    []string           `json:"input_hints"`
+	InputSchema   json.RawMessage    `json:"input_schema,omitempty"`
 	BindingMode   BindingMode        `json:"binding_mode"`
 	LoadingMode   LoadingMode        `json:"loading_mode"`
 	BindingGroup  string             `json:"binding_group,omitempty"`
@@ -330,6 +331,12 @@ type MetaSearchInput struct {
 }
 type MetaLoadInput struct {
 	ToolIDs []string `json:"tool_ids" validate:"required,min=1,max=3"`
+}
+
+// ActionCallInput is the projected dispatcher: execute any catalog action by id.
+type ActionCallInput struct {
+	ToolID    string          `json:"tool_id" validate:"required,max=255" description:"The tool id from tool.search candidates, e.g. action:system.role_delete."`
+	Arguments json.RawMessage `json:"arguments" description:"Arguments object matching the tool's input_schema from tool.search."`
 }
 
 type KnowledgeSearchInput struct {
