@@ -37,6 +37,8 @@ Deployment 是管理员确认后的本地模型资产。远端发现结果只是
 
 `openai_compatible` 的标准 Chat Completions 适配器能传递 `image_url`，所以 Provider Type 声明 image 输入与 vision 上限。实际模型是否可用于看图仍取决于该 Deployment 是否同时声明 image 输入和 vision；纯文本部署经交集后不能获得看图能力。页面捕获工具通过这项有效能力投影，校验失败时记录模型 Alias、原因、Scope ID 和 Run ID。
 
+兼容协议的模型请求将受信 `developer` 指令转换为 `system`，并放在会话消息之前；工具调用和结果保持相邻，页面捕获图像作为后续 `user` 多模态消息发送。上游 HTTP 错误只保留状态码摘要和分类，不记录响应正文、图片或凭据。
+
 Resolver 再验证调用方 `CapabilityRequirements` 是否为有效能力的子集。非法 modality、feature 或负数 limit 拒绝保存。Embedding Deployment 可通过 `limits.dimensions` / `limits.max_dimensions` 声明默认维度与可覆盖上限；Runtime 在调用前强制校验。
 
 Chat Deployment 的 `context_window` 是供应商声明的单次请求总容量，`max_output_tokens` 是单次响应上限且属于该窗口。Agent Run 不再有累计 Token 预算。Enabled Chat Deployment 必须满足：
