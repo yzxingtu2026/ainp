@@ -26,6 +26,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
+	conversationpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"gorm.io/gorm"
 )
@@ -170,7 +172,7 @@ func TestBackgroundTaskWorkerSubprocess(t *testing.T) {
 		t.Fatal(err)
 	}
 	definitions := outbox.NewDefinitionRegistry()
-	for _, eventType := range []string{"ai.background_task.terminal.v1", "ai.agent_run.resume_requested.v1", "notification.requested.v1"} {
+	for _, eventType := range []string{"ai.background_task.terminal.v1", "ai.agent_run.resume_requested.v1", "ai.agent_run.requested.v1", "notification.requested.v1"} {
 		if err := definitions.Register(outbox.Definition{EventType: eventType, SchemaVersion: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +271,7 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	}
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "tenant-a", PrincipalID: "user-a", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "user-a"}, Realm: auth.RealmTenant, SessionID: "session-a", AuthVersion: 1})
 	defs := outbox.NewDefinitionRegistry()
-	for _, eventType := range []string{"ai.background_task.requested.v1", "ai.background_task.terminal.v1", "ai.agent_run.resume_requested.v1"} {
+	for _, eventType := range []string{"ai.background_task.requested.v1", "ai.background_task.terminal.v1", "ai.agent_run.resume_requested.v1", "ai.agent_run.requested.v1", "notification.requested.v1"} {
 		if err := defs.Register(outbox.Definition{EventType: eventType, SchemaVersion: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -411,6 +413,56 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	if err := fresh().Where("conversation_id=? AND idempotency_key=?", detachedConv.ID, "background-task:"+detachedTask.ID).Find(&delivered).Error; err != nil || len(delivered) != 1 || !strings.Contains(string(delivered[0].Content), "Fake task complete") {
 		t.Fatalf("detached message missing: %#v %v", delivered, err)
 	}
+	var followups []ai.AgentRun
+	key := "background-task-followup:" + detachedTask.ID
+	if err := fresh().Where("conversation_id=? AND idempotency_key=?", detachedConv.ID, key).Find(&followups).Error; err != nil || len(followups) != 1 || followups[0].Status != "queued" || followups[0].BudgetJSON == nil {
+		t.Fatalf("detached follow-up missing: %#v %v", followups, err)
+	}
+	var eventMessage ai.ConversationMessage
+	if err := fresh().Where("id=? AND idempotency_key=?", followups[0].TriggerMessageID, key).First(&eventMessage).Error; err != nil || eventMessage.Role != "system" || !strings.Contains(string(eventMessage.Content), taskType) || !strings.Contains(string(eventMessage.Content), "completed") {
+		t.Fatalf("follow-up event facts missing: %#v %v", eventMessage, err)
+	}
+	var enqueueCount int64
+	if err := fresh().Model(&outbox.Event{}).Where("aggregate_id=? AND event_type=?", followups[0].ID, "ai.agent_run.requested.v1").Count(&enqueueCount).Error; err != nil || enqueueCount != 1 {
+		t.Fatalf("follow-up enqueue count=%d err=%v", enqueueCount, err)
+	}
+	followupProvider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		}
+		if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&request) != nil {
+			t.Error("invalid follow-up model request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		foundEvent := false
+		for _, message := range request.Messages {
+			body, _ := json.Marshal(message.Content)
+			if message.Role == "system" && strings.Contains(string(body), taskType) && strings.Contains(string(body), "completed") {
+				foundEvent = true
+			}
+		}
+		if !foundEvent {
+			t.Error("follow-up model did not receive task facts")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"id\":\"task-followup\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"后台任务已完成\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer followupProvider.Close()
+	followupWorker := exec.Command(os.Args[0], "-test.run=^TestBackgroundTaskWorkerSubprocess$")
+	followupWorker.Env = append(os.Environ(), "AINP_TASK_TEST_SCHEMA="+schema, "AINP_TASK_TEST_ID="+detachedTask.ID, "AINP_TASK_TEST_TYPE="+taskType, "AINP_TASK_TEST_RESUME_ONLY=1", "AINP_TASK_TEST_MODEL_URL="+followupProvider.URL, "AINP_TASK_TEST_RUN="+followups[0].ID)
+	if output, err := followupWorker.CombinedOutput(); err != nil || !strings.Contains(string(output), "run-resumed") {
+		t.Fatalf("independent worker failed to execute follow-up: %v %s", err, output)
+	}
+	var completedFollowup ai.AgentRun
+	if err := fresh().Where("id=?", followups[0].ID).First(&completedFollowup).Error; err != nil || completedFollowup.Status != "completed" {
+		t.Fatalf("follow-up Run did not complete: %#v %v", completedFollowup, err)
+	}
 	var notifications []outbox.Event
 	if err := fresh().Where("aggregate_id=? AND event_type=?", detachedTask.ID, "notification.requested.v1").Find(&notifications).Error; err != nil || len(notifications) != 1 || !strings.Contains(string(notifications[0].PayloadJSON), "ai.background_task_finished") {
 		t.Fatalf("detached notification missing: %#v %v", notifications, err)
@@ -424,6 +476,100 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	}
 	if err := fresh().Model(&ai.ConversationMessage{}).Where("conversation_id=? AND idempotency_key=?", detachedConv.ID, "background-task:"+detachedTask.ID).Count(&messageCount).Error; err != nil || messageCount != 1 {
 		t.Fatalf("replayed message count=%d err=%v", messageCount, err)
+	}
+	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", detachedConv.ID, key).Count(&messageCount).Error; err != nil || messageCount != 1 {
+		t.Fatalf("replayed follow-up count=%d err=%v", messageCount, err)
+	}
+
+	// A newer user Run wins, even if its own task result was already delivered.
+	manualConv, manualSource := newRun("manual", "completed")
+	manualTask, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: manualConv.ID, RunID: manualSource.ID, Deadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", manualTask.ID).Update("status", "completed").Error; err != nil {
+		t.Fatal(err)
+	}
+	manualActive := manualSource
+	manualActive.ID, manualActive.IdempotencyKey, manualActive.Status = "run-manual-new", "manual-new", "running"
+	if err := fixture.Create(&manualActive).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DeliverDetachedTask(ctx, manualTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", manualConv.ID, "background-task-followup:"+manualTask.ID).Count(&messageCount).Error; err != nil || messageCount != 0 {
+		t.Fatalf("active user Run did not take precedence: count=%d err=%v", messageCount, err)
+	}
+
+	archivedConv, archivedRun := newRun("archived", "completed")
+	archivedTask, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: archivedConv.ID, RunID: archivedRun.ID, Deadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", archivedTask.ID).Update("status", "completed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Model(&conversationpkg.Conversation{}).Where("id=?", archivedConv.ID).Update("status", "archived").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DeliverDetachedTask(ctx, archivedTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", archivedConv.ID, "background-task-followup:"+archivedTask.ID).Count(&messageCount).Error; err != nil || messageCount != 0 {
+		t.Fatalf("archived conversation started follow-up: count=%d err=%v", messageCount, err)
+	}
+
+	disabledConv, disabledRun := newRun("disabled", "completed")
+	disabledTask, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: disabledConv.ID, RunID: disabledRun.ID, Deadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", disabledTask.ID).Update("status", "completed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Model(&agentpkg.Agent{}).Where("id=?", disabledConv.AgentID).Update("status", "disabled").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DeliverDetachedTask(ctx, disabledTask.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", disabledConv.ID, "background-task-followup:"+disabledTask.ID).Count(&messageCount).Error; err != nil || messageCount != 0 {
+		t.Fatalf("disabled agent started follow-up: count=%d err=%v", messageCount, err)
+	}
+	if err := fixture.Model(&agentpkg.Agent{}).Where("id=?", disabledConv.AgentID).Update("status", "enabled").Error; err != nil {
+		t.Fatal(err)
+	}
+	degradedConv, degradedRun := newRun("degraded", "completed")
+	degradedTask, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: degradedConv.ID, RunID: degradedRun.ID, Deadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Model(&ai.BackgroundTask{}).Where("id=?", degradedTask.ID).Update("status", "failed").Error; err != nil {
+		t.Fatal(err)
+	}
+	limitedDefinitions := outbox.NewDefinitionRegistry()
+	if err := limitedDefinitions.Register(outbox.Definition{EventType: "notification.requested.v1", SchemaVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	degraded := ai.NewAgentRuntimeService(db, ai.NewConversationService(db, nil), nil, nil, nil, outbox.NewWriter(limitedDefinitions), testTaskAuthorization{}, nil)
+	if err := degraded.DeliverDetachedTask(ctx, degradedTask.ID); err != nil {
+		t.Fatalf("follow-up failure blocked result delivery: %v", err)
+	}
+	if err := fresh().Model(&ai.ConversationMessage{}).Where("conversation_id=? AND idempotency_key=?", degradedConv.ID, "background-task:"+degradedTask.ID).Count(&messageCount).Error; err != nil || messageCount != 1 {
+		t.Fatalf("degraded result message missing: count=%d err=%v", messageCount, err)
+	}
+	if err := fresh().Model(&outbox.Event{}).Where("aggregate_id=? AND event_type=?", degradedTask.ID, "notification.requested.v1").Count(&notificationCount).Error; err != nil || notificationCount != 1 {
+		t.Fatalf("degraded notification missing: count=%d err=%v", notificationCount, err)
+	}
+	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", degradedConv.ID, "background-task-followup:"+degradedTask.ID).Count(&messageCount).Error; err != nil || messageCount != 0 {
+		t.Fatalf("failed follow-up was partly committed: count=%d err=%v", messageCount, err)
+	}
+	if err := api.DeliverDetachedTask(ctx, degradedTask.ID); err != nil {
+		t.Fatalf("replayed delivery did not recover follow-up: %v", err)
+	}
+	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", degradedConv.ID, "background-task-followup:"+degradedTask.ID).Count(&messageCount).Error; err != nil || messageCount != 1 {
+		t.Fatalf("replayed follow-up was not created: count=%d err=%v", messageCount, err)
 	}
 
 	// Cancellation crosses the API/worker process boundary and must be seen by
