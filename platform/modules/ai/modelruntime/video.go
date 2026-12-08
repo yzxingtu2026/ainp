@@ -189,7 +189,7 @@ func (s *InvocationService) FetchVideo(ctx context.Context, handle aimodelruntim
 	}
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	if err := s.finish(finishCtx, row, &response.Usage, aimodelruntime.FinishCompleted, "", ""); err != nil {
+	if err := s.finish(finishCtx, row, &response.Usage, aimodelruntime.FinishCompleted, "", handle.TaskID); err != nil {
 		return nil, err
 	}
 	response.Model = handle.Model
@@ -200,5 +200,5 @@ func (s *InvocationService) FetchVideo(ctx context.Context, handle aimodelruntim
 func (s *InvocationService) finishVideoError(ctx context.Context, row *ModelInvocation, callErr error) error {
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.finishWithSummary(finishCtx, row, nil, aimodelruntime.FinishError, runtimeErrorCategory(callErr), "", runtimeErrorSummary(callErr))
+	return s.finishWithSummary(finishCtx, row, nil, aimodelruntime.FinishError, runtimeErrorCategory(callErr), row.ProviderRequestID, "", runtimeErrorSummary(callErr))
 }
