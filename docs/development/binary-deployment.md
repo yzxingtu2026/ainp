@@ -129,9 +129,9 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 发布凭证支持两种互斥路径：
 
 - **OIDC（GitHub 推荐）**：不配置下述静态 Secrets，同时完整配置 `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` 与 `ALIBABA_CLOUD_RELEASE_ROLE_ARN`。工作流保持现有 OIDC 换取临时凭证的行为。
-- **静态 AK/SK（Gitea）**：复用 yzxingtu 组织级 Secrets `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID` 与 `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET`，组织内仓库自动继承，无需仓库级配置。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。ainp 经所有者决定复用组织部署凭证；下游新建发布身份仍按下述发布专用原则收窄。
+- **静态 AK/SK（Gitea）**：复用 yzxingtu 组织级 Secrets `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID` 与 `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET`，组织内仓库自动继承，无需仓库级配置。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。ainp 经所有者决定（2026-12-08）不另建发布身份，而是在组织部署凭证上附加自定义 policy `ainp-release-oss`，仅授 `yzxingtu/releases/ainp/*` 的 Put/Get（不含 Delete，保持不可变），经 Check OSS Release Access 探针验证；下游新建发布身份仍按下述发布专用原则收窄。
 
-静态身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用。aguo 发布身份同时承担原生包和商户 APK 发布：原生包写入 `yzxingtu` bucket 的 `releases/aguo-ai-dining/*`，商户 APK 写入 `aguo` bucket 的 `androidapk/*`。以下 policy 按两个前缀分别授权；原生包不允许删除，商户 APK 因发布回滚需要额外允许设置对象 ACL 和删除。其他项目应替换 bucket/前缀并按实际发布操作收窄，禁止跨项目前缀权限：
+新建发布身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用；ainp 按上述所有者决定例外（部署凭证附加收窄 policy，不新建身份）。aguo 发布身份同时承担原生包和商户 APK 发布：原生包写入 `yzxingtu` bucket 的 `releases/aguo-ai-dining/*`，商户 APK 写入 `aguo` bucket 的 `androidapk/*`。以下 policy 按两个前缀分别授权；原生包不允许删除，商户 APK 因发布回滚需要额外允许设置对象 ACL 和删除。其他项目应替换 bucket/前缀并按实际发布操作收窄，禁止跨项目前缀权限：
 
 ```json
 {
