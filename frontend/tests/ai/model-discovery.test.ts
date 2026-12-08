@@ -15,7 +15,7 @@ describe('cursor model discovery', () => {
       ['provider-1', ''],
       ['provider-1', 'more-models']
     ]);
-    expect(items?.map(item => item.id)).toEqual(['first', 'same', 'last']);
+    expect(items.map(item => item.id)).toEqual(['first', 'same', 'last']);
   });
 
   it('stops a repeated cursor instead of requesting forever', async () => {
@@ -29,6 +29,9 @@ describe('cursor model discovery', () => {
       .fn()
       .mockResolvedValueOnce({ data: { items: [model('first')], next_cursor: 'next' } })
       .mockResolvedValueOnce({ data: null, error: new Error('failed') });
-    await expect(loadDiscoveredModels('provider-1', request as typeof discoverAIModels)).resolves.toBeNull();
+    await expect(loadDiscoveredModels('provider-1', request as typeof discoverAIModels)).rejects.toThrow(
+      '模型发现失败'
+    );
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });
