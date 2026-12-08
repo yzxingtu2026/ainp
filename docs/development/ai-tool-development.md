@@ -133,7 +133,7 @@ Registry 会校验顶层 object、required `ItemsPath`、array 上下限、close
 
 ## 新增 Provider 和 Executor
 
-框架内置、需要动态可用性或专用预算/观测的核心工具应在能力 owner 包实现 `aitool.RuntimeSlot`，并只通过根装配中的 `tooling.RegisterBuiltins` 显式聚合。禁止恢复横切 `platform/modules/ai/tools` 包。Slot 必须声明：
+框架内置、需要动态可用性或专用预算/观测的核心工具应在能力 owner 包实现 `aitool.RuntimeSlot`。平台根装配和下游 Host 聚合均调用唯一注册函数 `tooling.RegisterBuiltins`：平台在 `modules/ai/register.go` 显式列出内置 Slot，下游 Module 实现 `host.ToolSlotProvider.ToolSlots()`，由 Host 按 Module ID 顺序在 Registry Refresh 前统一注册。下游 Source 仅可为 `builtin`、`plugin`、`http`，Tool ID 与 RuntimeRef 不允许覆盖已有工具；其 capability 须由可达 Contract 显式覆盖，通常配套 `AgentContractContributionProvider`。可选 Slot 还需通过受授权绑定进入目标 Scope。完整示例见 [下游装配](downstream-composition.md#贡献内置级工具)。禁止恢复横切 `platform/modules/ai/tools` 包。Slot 必须声明：
 
 - `Definition` 与 `direct/progressive` 发现模式；
 - 基于可信 `RuntimeScope` 的动态投影；

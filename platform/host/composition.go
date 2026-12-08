@@ -10,11 +10,13 @@ import (
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagent"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	builtini18n "github.com/yzxingtu2026/ainp/platform/i18n"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	builtinprompts "github.com/yzxingtu2026/ainp/platform/prompts"
 	"gorm.io/gorm"
 )
@@ -61,6 +63,12 @@ type RuntimeAssetProvider interface {
 // creating a second downstream builtin Agent.
 type AgentContractContributionProvider interface {
 	AgentContractContributions() []aiagent.ContractContribution
+}
+
+// ToolSlotProvider contributes downstream runtime tool slots. The Host
+// aggregates slots after all modules register and before the registry refresh.
+type ToolSlotProvider interface {
+	ToolSlots() []aitool.RuntimeSlot
 }
 
 type Option func(*options) error
@@ -217,6 +225,28 @@ func (c *Composition) register(application *app.App) error {
 	for _, module := range c.modules {
 		if err := module.Register(application); err != nil {
 			return fmt.Errorf("host: register module %q: %w", module.ID(), err)
+		}
+	}
+	return nil
+}
+
+func (c *Composition) registerToolSlots(registry *aitool.Registry) error {
+	for _, module := range c.modules {
+		provider, ok := module.(ToolSlotProvider)
+		if !ok {
+			continue
+		}
+		for _, slot := range provider.ToolSlots() {
+			if slot == nil {
+				return fmt.Errorf("host: module %q 的工具 Slot 不能为空", module.ID())
+			}
+			definition := slot.Definition()
+			if definition.Source != aitool.SourceBuiltin && definition.Source != aitool.SourcePlugin && definition.Source != aitool.SourceHTTP {
+				return fmt.Errorf("host: module %q 的工具 Slot %q 来源 %q 不允许；仅支持 builtin、plugin、http", module.ID(), definition.ID, definition.Source)
+			}
+			if err := tooling.RegisterBuiltins(registry, slot); err != nil {
+				return fmt.Errorf("host: register tool slots for module %q: %w", module.ID(), err)
+			}
 		}
 	}
 	return nil

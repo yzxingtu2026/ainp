@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/agentslot"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagent"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
@@ -103,7 +104,7 @@ func TestAgentToolCapabilityCoverageDoesNotExcludeUnexposedDemo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	application := &app.App{Actions: action.NewRegistry(nil, nil), AgentContracts: contracts}
+	application := &app.App{Actions: action.NewRegistry(nil, nil), AgentContracts: contracts, ToolRegistry: aitool.NewRegistry()}
 	application.AgentSlots = agentslot.NewRegistry(contracts)
 	if err := application.AgentSlots.Register(agentslot.Slot{Key: "workspace.default", Version: "1.0.0", Module: "workspace", Title: "Default", DefaultContractKey: "system.operations", DefaultContractVersion: "1.0.0", RequiredCapabilities: []string{"chat", "tools"}, TenantOverride: true, UserOverride: true, FallbackPolicy: agentslot.FallbackFailClosed, UpgradePolicy: agentslot.UpgradeCompatible}); err != nil {
 		t.Fatal(err)

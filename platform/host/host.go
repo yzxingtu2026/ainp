@@ -355,6 +355,9 @@ func (c *Composition) OpenInstalled(ctx context.Context, cfg *config.Config) (*P
 	if err := c.register(application); err != nil {
 		return nil, err
 	}
+	if err := c.registerToolSlots(application.ToolRegistry); err != nil {
+		return nil, err
+	}
 	if err := action.ProjectRuntimeSurfaces(application.Actions, application.ClientSurfaces); err != nil {
 		return nil, fmt.Errorf("project runtime surfaces: %w", err)
 	}
@@ -398,6 +401,35 @@ func validateAgentToolCapabilityCoverage(application *app.App) error {
 	}
 	if err := application.AgentContracts.ValidateActionToolCapabilityReachability(application.Actions, reachableContracts, nil); err != nil {
 		return fmt.Errorf("validate AI tool capability coverage: %w", err)
+	}
+	if application.ToolRegistry == nil {
+		return fmt.Errorf("validate AI tool capability coverage: tool registry is required")
+	}
+	covered := map[string]struct{}{}
+	for _, contract := range application.AgentContracts.List() {
+		if _, ok := reachableContracts[contract.Key+"@"+contract.Version]; !ok {
+			continue
+		}
+		for _, capability := range contract.AllowedToolCapabilities {
+			covered[capability] = struct{}{}
+		}
+	}
+	missing := map[string]struct{}{}
+	for _, definition := range application.ToolRegistry.List() {
+		if _, isSlot := application.ToolRegistry.SlotMetadata(definition.ID); !isSlot {
+			continue
+		}
+		if _, ok := covered[definition.Capability]; !ok {
+			missing[definition.Capability] = struct{}{}
+		}
+	}
+	if len(missing) > 0 {
+		capabilities := make([]string, 0, len(missing))
+		for capability := range missing {
+			capabilities = append(capabilities, capability)
+		}
+		slices.Sort(capabilities)
+		return fmt.Errorf("validate AI tool capability coverage: runtime slots missing=%v; verify reachable Agent Contract capability contributions", capabilities)
 	}
 	return nil
 }

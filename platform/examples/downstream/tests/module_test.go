@@ -14,6 +14,7 @@ import (
 
 	"example.com/ainp-downstream/composition"
 	"example.com/ainp-downstream/modules/orders"
+	"example.com/ainp-downstream/modules/orders/catalog"
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -241,6 +242,10 @@ func TestDownstreamHostLoadsEmbeddedRuntimeAssetsFromArbitraryWorkingDirectory(t
 	if !ok || !slices.Contains(contract.AllowedToolCapabilities, orders.CapabilityID) {
 		t.Fatalf("default Agent Contract is missing downstream capability: %#v", contract.AllowedToolCapabilities)
 	}
+	definition, ok := platform.App.ToolRegistry.Get(catalog.SummaryToolID)
+	if !ok || definition.Capability != orders.CapabilityID || definition.Source != aitool.SourcePlugin {
+		t.Fatalf("downstream summary Slot is missing: %#v", definition)
+	}
 	slot, ok := platform.App.AgentSlots.Get("workspace.default", "1.0.0")
 	if !ok || slot.DefaultContractKey != "system.operations" || slot.DefaultContractVersion != "1.0.0" {
 		t.Fatalf("workspace default Slot no longer resolves the builtin Contract: %#v", slot)
@@ -249,6 +254,10 @@ func TestDownstreamHostLoadsEmbeddedRuntimeAssetsFromArbitraryWorkingDirectory(t
 	userID := "user-default-agent"
 	if err := platform.App.AgentTenantInitializer(context.Background(), platform.DB, tenantID, userID); err != nil {
 		t.Fatal(err)
+	}
+	var catalogCount int64
+	if err := platform.DB.Table("ai_tool_catalog").Where("tenant_id=? AND tool_id=?", tenantID, catalog.SummaryToolID).Count(&catalogCount).Error; err != nil || catalogCount != 1 {
+		t.Fatalf("downstream Slot catalog reconcile count=%d error=%v", catalogCount, err)
 	}
 	var builtinCount int64
 	if err := platform.DB.Table("ai_agents").Where("tenant_id=? AND source=? AND contract_key=?", tenantID, "builtin", "system.operations").Count(&builtinCount).Error; err != nil {
