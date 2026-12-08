@@ -7,6 +7,7 @@ import {
   canPreviewAttachment,
   formatFileSize,
   isImageContentType,
+  isVideoContentType,
   useAttachmentGridThumbs
 } from '@/hooks/business/attachment';
 import { useAttachmentThumbStatusPolling } from '@/hooks/business/attachment-thumb-poll';
@@ -105,7 +106,7 @@ interface RenderedUserItem {
 type RunSegment =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'reasoning'; key: string; text: string }
-  | { kind: 'image'; key: string; image: AttachmentRef }
+  | { kind: 'media'; key: string; media: AttachmentRef; video: boolean }
   | { kind: 'operations'; key: string; operations: ToolOperation[] };
 interface RenderedRunItem {
   kind: 'run';
@@ -121,13 +122,13 @@ interface RenderedRunItem {
 type RenderedItem = RenderedUserItem | RenderedRunItem;
 
 const attachmentMeta = reactive<Record<string, AttachmentMetaEntry>>({});
-const resolvedImageItems = ref<Api.Attachment.Item[]>([]);
-const resolvedImageById = computed<Record<string, Api.Attachment.Item>>(() =>
-  Object.fromEntries(resolvedImageItems.value.map(item => [item.id, item]))
+const resolvedMediaItems = ref<Api.Attachment.Item[]>([]);
+const resolvedMediaById = computed<Record<string, Api.Attachment.Item>>(() =>
+  Object.fromEntries(resolvedMediaItems.value.map(item => [item.id, item]))
 );
-const thumbsEnabled = computed(() => resolvedImageItems.value.length > 0);
-const thumbs = useAttachmentGridThumbs(resolvedImageItems, { enabled: thumbsEnabled });
-useAttachmentThumbStatusPolling(resolvedImageItems, { enabled: thumbsEnabled, maxItems: 48 });
+const thumbsEnabled = computed(() => resolvedMediaItems.value.length > 0);
+const thumbs = useAttachmentGridThumbs(resolvedMediaItems, { enabled: thumbsEnabled });
+useAttachmentThumbStatusPolling(resolvedMediaItems, { enabled: thumbsEnabled, maxItems: 48 });
 
 const previewVisible = ref(false);
 const previewTarget = ref<Api.Attachment.Item | null>(null);
@@ -139,15 +140,15 @@ function attachmentKey(attachmentId: string, revision: string) {
   return `${attachmentId}\u0000${revision}`;
 }
 
-function upsertResolvedImage(item: Api.Attachment.Item) {
-  if (!isImageContentType(item.content_type)) return;
-  const existing = resolvedImageItems.value.find(row => row.id === item.id);
+function upsertResolvedMedia(item: Api.Attachment.Item) {
+  if (!isImageContentType(item.content_type) && !isVideoContentType(item.content_type)) return;
+  const existing = resolvedMediaItems.value.find(row => row.id === item.id);
   if (!existing) {
-    resolvedImageItems.value = [...resolvedImageItems.value, item];
+    resolvedMediaItems.value = [...resolvedMediaItems.value, item];
     return;
   }
   const mergedThumbStatus = existing.thumb_status === 'ready' ? 'ready' : item.thumb_status;
-  resolvedImageItems.value = resolvedImageItems.value.map(row =>
+  resolvedMediaItems.value = resolvedMediaItems.value.map(row =>
     row.id === item.id ? { ...item, thumb_status: mergedThumbStatus } : row
   );
 }
@@ -163,7 +164,7 @@ async function loadAttachmentMetadata(attachmentId: string, revision: string) {
   const { data, error } = await fetchAttachment(attachmentId, { errorMode: 'inline' });
   if (!error && data?.status === 'ready' && data.sha256 === revision) {
     attachmentMeta[key] = { state: 'available', item: data };
-    upsertResolvedImage(data);
+    upsertResolvedMedia(data);
     return;
   }
   attachmentMeta[key] = { state: 'unavailable', item: null };
@@ -176,6 +177,9 @@ watch(
         if (part.type === 'input_image' || part.type === 'output_image') {
           return [`${part.image_attachment_id || ''}\u0000${part.attachment_revision || ''}`];
         }
+        if (part.type === 'output_video') {
+          return [attachmentKey(part.video_attachment_id || '', part.attachment_revision || '')];
+        }
         if (part.type === 'input_file') {
           return [`${part.file_attachment_id || ''}\u0000${part.attachment_revision || ''}`];
         }
@@ -183,16 +187,16 @@ watch(
       })
     ),
   keys => {
-    const activeImageIds = new Set<string>();
+    const activeMediaIds = new Set<string>();
     for (const key of new Set(keys)) {
       const separatorIndex = key.indexOf('\u0000');
       const attachmentId = separatorIndex >= 0 ? key.slice(0, separatorIndex) : key;
       const revision = separatorIndex >= 0 ? key.slice(separatorIndex + 1) : '';
-      if (attachmentId) activeImageIds.add(attachmentId);
+      if (attachmentId) activeMediaIds.add(attachmentId);
       void loadAttachmentMetadata(attachmentId, revision);
     }
-    if (resolvedImageItems.value.some(item => !activeImageIds.has(item.id))) {
-      resolvedImageItems.value = resolvedImageItems.value.filter(item => activeImageIds.has(item.id));
+    if (resolvedMediaItems.value.some(item => !activeMediaIds.has(item.id))) {
+      resolvedMediaItems.value = resolvedMediaItems.value.filter(item => activeMediaIds.has(item.id));
     }
   },
   { immediate: true }
@@ -208,9 +212,9 @@ function openAttachmentPreview(entry?: AttachmentMetaEntry) {
   previewVisible.value = true;
 }
 
-function imageItemFor(entry?: AttachmentMetaEntry): Api.Attachment.Item | null {
+function mediaItemFor(entry?: AttachmentMetaEntry): Api.Attachment.Item | null {
   if (!entry?.item || entry.state !== 'available') return null;
-  return resolvedImageById.value[entry.item.id] || entry.item;
+  return resolvedMediaById.value[entry.item.id] || entry.item;
 }
 
 function documentIconFor(entry?: AttachmentMetaEntry): string {
@@ -345,13 +349,15 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     if (text) group.segments.push({ kind: 'text', key: `${message.id}-text`, text });
     for (const [index, part] of (message.content || []).entries()) {
-      if (part.type !== 'output_image') continue;
-      const attachmentId = part.image_attachment_id || '';
+      const video = part.type === 'output_video';
+      if (!video && part.type !== 'output_image') continue;
+      const attachmentId = (video ? part.video_attachment_id : part.image_attachment_id) || '';
       const revision = part.attachment_revision || '';
       group.segments.push({
-        kind: 'image',
-        key: `${message.id}-image-${index}`,
-        image: {
+        kind: 'media',
+        video,
+        key: `${message.id}-media-${index}`,
+        media: {
           key: attachmentId && revision ? attachmentKey(attachmentId, revision) : `missing-img-${message.id}-${index}`,
           attachmentId,
           revision
@@ -408,11 +414,11 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     const texts: string[] = [];
     const operations: ToolOperation[] = [];
-    const images: RunSegment[] = [];
+    const media: RunSegment[] = [];
     for (const segment of group.segments) {
       if (segment.kind === 'text') texts.push(segment.text);
       else if (segment.kind === 'operations') operations.push(...segment.operations);
-      else if (segment.kind === 'image') images.push(segment);
+      else if (segment.kind === 'media') media.push(segment);
     }
     if (group.reasoning) {
       finalizeRunGroupMeta(group);
@@ -420,7 +426,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     const merged: RunSegment[] = [];
     if (texts.length > 0) merged.push({ kind: 'text', key: `${group.runId}-text`, text: texts.join('\n\n') });
-    merged.push(...images);
+    merged.push(...media);
     if (operations.length > 0) merged.push({ kind: 'operations', key: `${group.runId}-ops`, operations });
     group.segments = merged;
     finalizeRunGroupMeta(group);
@@ -513,20 +519,20 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                   v-if="canOpenPreview(attachmentMeta[img.key])"
                   type="button"
                   class="user-image-card"
-                  :aria-label="`${$t('page.aiWorkspace.previewAttachment')}：${imageItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment')}`"
-                  :title="imageItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment')"
+                  :aria-label="`${$t('page.aiWorkspace.previewAttachment')}：${mediaItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment')}`"
+                  :title="mediaItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment')"
                   @click="openAttachmentPreview(attachmentMeta[img.key])"
                 >
                   <img
                     v-if="
-                      imageItemFor(attachmentMeta[img.key]) && thumbs.urls[imageItemFor(attachmentMeta[img.key])!.id]
+                      mediaItemFor(attachmentMeta[img.key]) && thumbs.urls[mediaItemFor(attachmentMeta[img.key])!.id]
                     "
-                    :src="thumbs.urls[imageItemFor(attachmentMeta[img.key])!.id]"
-                    :alt="imageItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment')"
+                    :src="thumbs.urls[mediaItemFor(attachmentMeta[img.key])!.id]"
+                    :alt="mediaItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment')"
                     class="user-image-card__img"
                   />
                   <span
-                    v-else-if="imageItemFor(attachmentMeta[img.key])?.thumb_status === 'pending'"
+                    v-else-if="mediaItemFor(attachmentMeta[img.key])?.thumb_status === 'pending'"
                     class="user-image-card__placeholder"
                   >
                     <NSpin :size="16" />
@@ -534,7 +540,7 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                   <span v-else class="user-image-card__placeholder">
                     <SvgIcon icon="mdi:image-outline" class="text-20px" />
                     <span class="user-image-card__name">
-                      {{ imageItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment') }}
+                      {{ mediaItemFor(attachmentMeta[img.key])?.original_name || $t('chat.imageAttachment') }}
                     </span>
                   </span>
                   <span class="user-image-card__zoom" aria-hidden="true">
@@ -684,34 +690,45 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                 :content="segment.text"
                 :streaming="item.live && Boolean(streamingText) && segment.key === item.lastTextKey"
               />
-              <div v-else-if="segment.kind === 'image'" class="user-attachments user-attachments--images">
+              <div v-else-if="segment.kind === 'media'" class="user-attachments user-attachments--images">
                 <button
-                  v-if="canOpenPreview(attachmentMeta[segment.image.key])"
+                  v-if="canOpenPreview(attachmentMeta[segment.media.key])"
                   type="button"
                   class="user-image-card"
-                  :aria-label="`${$t('page.aiWorkspace.previewAttachment')}：${imageItemFor(attachmentMeta[segment.image.key])?.original_name || $t('chat.imageAttachment')}`"
-                  @click="openAttachmentPreview(attachmentMeta[segment.image.key])"
+                  :aria-label="`${$t('page.aiWorkspace.previewAttachment')}：${mediaItemFor(attachmentMeta[segment.media.key])?.original_name || $t(segment.video ? 'chat.videoAttachment' : 'chat.imageAttachment')}`"
+                  :title="segment.video ? segment.media.attachmentId : undefined"
+                  @click="openAttachmentPreview(attachmentMeta[segment.media.key])"
                 >
                   <img
                     v-if="
-                      imageItemFor(attachmentMeta[segment.image.key]) &&
-                      thumbs.urls[imageItemFor(attachmentMeta[segment.image.key])!.id]
+                      mediaItemFor(attachmentMeta[segment.media.key]) &&
+                      thumbs.urls[mediaItemFor(attachmentMeta[segment.media.key])!.id]
                     "
-                    :src="thumbs.urls[imageItemFor(attachmentMeta[segment.image.key])!.id]"
-                    :alt="imageItemFor(attachmentMeta[segment.image.key])?.original_name || $t('chat.imageAttachment')"
+                    :src="thumbs.urls[mediaItemFor(attachmentMeta[segment.media.key])!.id]"
+                    :alt="
+                      mediaItemFor(attachmentMeta[segment.media.key])?.original_name ||
+                      $t(segment.video ? 'chat.videoAttachment' : 'chat.imageAttachment')
+                    "
                     class="user-image-card__img"
                   />
                   <span v-else class="user-image-card__placeholder">
                     <NSpin
-                      v-if="imageItemFor(attachmentMeta[segment.image.key])?.thumb_status === 'pending'"
+                      v-if="mediaItemFor(attachmentMeta[segment.media.key])?.thumb_status === 'pending'"
                       :size="16"
                     />
-                    <SvgIcon v-else icon="mdi:image-outline" class="text-20px" />
+                    <SvgIcon
+                      v-else
+                      :icon="segment.video ? 'mdi:video-outline' : 'mdi:image-outline'"
+                      class="text-20px"
+                    />
+                  </span>
+                  <span v-if="segment.video" class="user-image-card__zoom" aria-hidden="true">
+                    <SvgIcon icon="mdi:play-circle-outline" class="text-24px" />
                   </span>
                 </button>
                 <div
                   v-else-if="
-                    !attachmentMeta[segment.image.key] || attachmentMeta[segment.image.key]?.state === 'loading'
+                    !attachmentMeta[segment.media.key] || attachmentMeta[segment.media.key]?.state === 'loading'
                   "
                   class="user-image-card user-image-card--loading"
                 >
@@ -719,7 +736,9 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                 </div>
                 <div v-else class="user-image-card user-image-card--unavailable">
                   <SvgIcon icon="mdi:image-off-outline" class="text-18px" />
-                  <span class="user-image-card__unavailable-text">{{ $t('page.aiWorkspace.imageUnavailable') }}</span>
+                  <span class="user-image-card__unavailable-text">
+                    {{ $t(segment.video ? 'page.aiWorkspace.videoUnavailable' : 'page.aiWorkspace.imageUnavailable') }}
+                  </span>
                 </div>
               </div>
               <ToolActivityGroup v-else :operations="segment.operations" :active="item.live" />
@@ -825,7 +844,12 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
       </div>
     </NAlert>
 
-    <AttachmentPreview v-if="previewVisible" v-model:show="previewVisible" :attachment="previewTarget" />
+    <AttachmentPreview
+      v-if="previewVisible"
+      v-model:show="previewVisible"
+      :attachment="previewTarget"
+      :poster="previewTarget ? thumbs.urls[previewTarget.id] : undefined"
+    />
   </div>
 </template>
 

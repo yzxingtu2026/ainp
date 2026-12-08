@@ -213,7 +213,11 @@ func TestBackgroundTaskWorkerSubprocess(t *testing.T) {
 			t.Fatalf("fixture conversation assembly: %v", err)
 		}
 		runtime := ai.NewAgentRuntimeService(db, conversations, invocations, serviceTools, compactions, nil, staticAuthProvider{}, nil, stubRuntimeContextProvider{})
-		runtime.SetModelRuntime(pageCaptureCompatibleModelFactory{baseURL: os.Getenv("AINP_TASK_TEST_MODEL_URL")})
+		if os.Getenv("AINP_VIDEO_TEST_MODE") == "live" {
+			runtime.SetModelRuntime(liveVideoFollowupChat{})
+		} else {
+			runtime.SetModelRuntime(pageCaptureCompatibleModelFactory{baseURL: os.Getenv("AINP_TASK_TEST_MODEL_URL")})
+		}
 		if err := runtime.Execute(ctx, resumedRunID, "replacement-worker"); err != nil {
 			t.Fatal(err)
 		}

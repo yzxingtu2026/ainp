@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	"slices"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
@@ -76,6 +77,26 @@ func (s *ContextCompactionService) ModelTurnBudget(ctx context.Context, modelAli
 func (s *ContextCompactionService) EstimateRequestTokens(ctx context.Context, request aimodelruntime.GenerateRequest) (int, error) {
 	request.ToolScopeID = ""
 	request.EnableTools = len(request.Tools) > 0
+	// Some callers estimate canonical history before session assembly.
+	// Use exactly the bounded text that assembly sends to the provider.
+	request.Messages = slices.Clone(request.Messages)
+	for i, msg := range request.Messages {
+		var projected []aimodelruntime.ContentPart
+		for j, part := range msg.Content {
+			if part.Type != aimodelruntime.PartOutputVideo {
+				continue
+			}
+			text, err := part.ProjectOutputVideo()
+			if err != nil {
+				return 0, err
+			}
+			if projected == nil {
+				projected = slices.Clone(msg.Content)
+				request.Messages[i].Content = projected
+			}
+			projected[j] = text
+		}
+	}
 	tokens, err := s.tokenizer.Count(ctx, request)
 	if err != nil {
 		return 0, err

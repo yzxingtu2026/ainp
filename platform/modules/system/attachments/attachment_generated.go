@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
@@ -31,11 +33,23 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 		return AttachmentView{}, err
 	}
 	if existing, err := repos.attachments.GetByID(id); err == nil {
+		if attachment.IsVideoMIME(contentType) && (existing.UploaderID != actor.PrincipalID || existing.UploaderKind != string(actor.Principal.Kind) || existing.Status != status.AttachmentReady || existing.ContentType != contentType) {
+			return AttachmentView{}, errors.New("generated video unavailable")
+		}
 		return toAttachmentView(existing), nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return AttachmentView{}, err
 	}
-	key, err := storage.BuildKey(storage.KeyParts{TenantID: actor.TenantID, Namespace: "attachments", ObjectID: id})
+	objectID := id
+	var video aimodelruntime.VideoMetadata
+	if strings.HasPrefix(contentType, "video/") {
+		objectID = "" // Concurrent video saves stage independent objects.
+		body, video, err = generatedVideoMetadata(body, size, contentType)
+		if err != nil {
+			return AttachmentView{}, err
+		}
+	}
+	key, err := storage.BuildKey(storage.KeyParts{TenantID: actor.TenantID, Namespace: "attachments", ObjectID: objectID})
 	if err != nil {
 		return AttachmentView{}, err
 	}
@@ -55,6 +69,7 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 	}
 	row := model.Attachment{
 		ID: id, Provider: info.Provider, ObjectKey: key,
+		VideoDurationMS: video.DurationMS, VideoWidth: video.Width, VideoHeight: video.Height,
 		OriginalName: name, ContentType: contentType, Size: info.Size,
 		SHA256: hex.EncodeToString(hasher.Sum(nil)), Status: status.AttachmentReady,
 		UploaderID: actor.PrincipalID, UploaderKind: string(actor.Principal.Kind),
@@ -77,6 +92,15 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 		err = repos.attachments.Create(&row)
 	}
 	if err != nil {
+		if video.MediaType != "" {
+			existing, lookupErr := repos.attachments.GetByID(id)
+			if lookupErr == nil && existing.UploaderID == row.UploaderID && existing.UploaderKind == row.UploaderKind && existing.ContentType == contentType && existing.Status == status.AttachmentReady {
+				if existing.ObjectKey != key {
+					_ = s.store.Delete(ctx, key)
+				}
+				return toAttachmentView(existing), nil
+			}
+		}
 		_ = s.store.Delete(ctx, key)
 		return AttachmentView{}, err
 	}

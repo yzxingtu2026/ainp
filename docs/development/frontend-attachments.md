@@ -131,3 +131,5 @@ Demo：`/demo/attachments`（选择器主路径）。
 - [ ] `pnpm test:attachment-preview` 通过并由 CI 明确执行
 - [ ] `pnpm typecheck` / `pnpm build` 通过
 - [ ] 变更同步本文档与 Agent 规则并 `agent-rules sync`
+
+助手的生成视频卡片按 ID 与 revision 校验附件，通过共享缩略图轮询获取封面，点击后由 `AttachmentPreview` 播放。卡片与播放器使用同一张已授权封面，顶栏任务仍由共享会话 controller 定位消息。

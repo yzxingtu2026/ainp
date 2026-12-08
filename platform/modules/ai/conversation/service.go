@@ -677,6 +677,14 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 		var captureImages []aimodelruntime.ContentPart
 		for partIndex, part := range content {
 			switch part.Type {
+			case aimodelruntime.PartOutputVideo:
+				text, err := part.ProjectOutputVideo()
+				if err != nil {
+					return nil, err
+				}
+				out.AttachmentManifest.Attachments = append(out.AttachmentManifest.Attachments, aiconversation.AttachmentReference{SourceSequence: record.Sequence, AttachmentID: part.VideoAttachmentID, AttachmentRevision: part.AttachmentRevision, ContentKind: "video"})
+				expanded = append(expanded, text)
+				continue
 			case aimodelruntime.PartOutputImage:
 				out.AttachmentManifest.Attachments = append(out.AttachmentManifest.Attachments, aiconversation.AttachmentReference{SourceSequence: record.Sequence, AttachmentID: part.ImageAttachmentID, AttachmentRevision: part.AttachmentRevision, ContentKind: "image"})
 				if !nativeImages[imageWorkingSetKey(record.ID, partIndex)] {

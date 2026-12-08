@@ -143,3 +143,5 @@ func (r ImageGenerateRequest) Validate(context.Context) error {
 	}
 	return nil
 }
+
+const ImageGenerationTaskType = "ai.image_generation"

@@ -16,14 +16,19 @@ vi.mock('@/hooks/business/agent-avatar', async () => {
 });
 
 const thumbUrls: Record<string, string> = {
-  'att-img-ready': 'blob:controlled-thumb-url'
+  'att-img-ready': 'blob:controlled-thumb-url',
+  'att-video': 'blob:video-poster'
 };
 
 vi.mock('@/hooks/business/attachment', () => ({
   attachmentTypeIcon: () => 'mdi:file-outline',
   canPreviewAttachment: (item: Pick<Api.Attachment.Item, 'content_type' | 'status'>) =>
-    item.status === 'ready' && (item.content_type.startsWith('image/') || item.content_type === 'application/pdf'),
+    item.status === 'ready' &&
+    (item.content_type.startsWith('image/') ||
+      item.content_type.startsWith('video/') ||
+      item.content_type === 'application/pdf'),
   formatFileSize: (size: number) => `${size} B`,
+  isVideoContentType: (type: string) => type.startsWith('video/'),
   isImageContentType: (contentType: string) => contentType.startsWith('image/'),
   useAttachmentGridThumbs: () => ({ urls: thumbUrls })
 }));
@@ -70,6 +75,19 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
             uploader_id: 'u-1',
             created_at: '',
             updated_at: ''
+          },
+          error: null
+        };
+      }
+      if (id === 'att-video') {
+        return {
+          data: {
+            id,
+            original_name: 'clip.mp4',
+            content_type: 'video/mp4',
+            sha256: 'video-rev',
+            status: 'ready',
+            thumb_status: 'ready'
           },
           error: null
         };
@@ -132,7 +150,8 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
         created_at: '2026-11-13T10:00:05Z',
         content: [
           { type: 'output_text', text: '审阅完成，一切正常。' },
-          { type: 'output_image', image_attachment_id: 'att-img-ready', attachment_revision: 'rev-img-1' }
+          { type: 'output_image', image_attachment_id: 'att-img-ready', attachment_revision: 'rev-img-1' },
+          { type: 'output_video', video_attachment_id: 'att-video', attachment_revision: 'video-rev' }
         ]
       }
     ];
@@ -168,7 +187,11 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(userBubble.classes()).not.toContain('message__content');
     const thumbImg = wrapper.get('.user-image-card img');
     expect(thumbImg.attributes('src')).toBe('blob:controlled-thumb-url');
-    expect(wrapper.findAll('.assistant-panel .user-image-card img')).toHaveLength(1);
+    expect(wrapper.findAll('.assistant-panel .user-image-card img')).toHaveLength(2);
+    const videoCard = wrapper.get('button[title="att-video"]');
+    expect(videoCard.get('img').attributes('src')).toBe('blob:video-poster');
+    await videoCard.trigger('click');
+    expect(wrapper.get('[data-test="preview-modal"]').attributes('data-id')).toBe('att-video');
     expect(wrapper.text()).toContain('contract.pdf');
     expect(wrapper.text()).toContain('page.aiWorkspace.imageUnavailable');
     expect(wrapper.text()).toContain('page.aiWorkspace.documentUnavailable');

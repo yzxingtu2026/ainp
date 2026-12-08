@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	TaskType          = "ai.image_generation"
+	TaskType          = aimodelruntime.ImageGenerationTaskType
 	SettingKey        = "ai.default_image_model"
 	ToolID            = "builtin:image.generate"
 	DetachedToolID    = "builtin:image.generate_background"

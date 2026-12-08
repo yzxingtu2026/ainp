@@ -60,3 +60,5 @@ OpenRouter 图像端点真实验收使用 `AINP_TEST_OPENROUTER_API_KEY`（Secre
 百炼 wan2.7 视频测试使用仓库级 Variables `AINP_TEST_VIDEO_BAILIAN_BASE_URL` / `AINP_TEST_VIDEO_BAILIAN_MODEL`，仓库级 Secret `AINP_TEST_VIDEO_BAILIAN_API_KEY`；可选 Variable `AINP_TEST_VIDEO_BAILIAN_I2V_MODEL` 启用首帧和首尾帧测试。BaseURL 可为域名根或带 compatible-mode 的完整地址，密钥可与百炼生图复用同一个值。缺少必需变量时跳过真实端点，缺少 i2v 模型时只跳过两个图生视频子用例；模型未开通/未授权时记录安全分类并跳过，开通后补测。其他错误（含地域不一致）必须失败，禁止吞掉。真实用例依次完成三种模式的 Submit→Poll→Fetch，校验 MP4 字节和秒计量，不落地凭据、URL 或视频文件。
 
 离线协议用例和真实视频用例：`go test ./tests -run 'TestDashScope|TestLiveDashScope|TestVideo' -v -count=1 -timeout 190m`。每个真实任务使用租户设置允许的最高 60 分钟预算，整套三种模式保留 190 分钟。`TestDashScopeVideoAliasInvocationPostgres` 验证真实 Alias→Deployment→协议调用→Invocation/finished 事件及跨租户拒绝；缺少 `AINP_TEST_DATABASE_DSN` 时跳过，不要求启动本地数据库。
+
+助手视频可运行 `go test ./tests -run 'TestAssistantVideo|TestLiveAssistantVideoSlot' -v -timeout 40m`。独立 worker 用例 `TestAssistantVideoDeliveryAcrossProcesses` 需要 `AINP_TEST_DATABASE_DSN` 和 ffmpeg，覆盖任务投递、真实附件保存及缩略图、幂等终态消息、模型侧文本投影、续起和业务附件绑定。fixture 使用合成视频和 SSE，live 子用例使用上述 chat 变量、百炼或方舟视频变量。两组视频配置都齐全时选百炼。仅需验证供应商链路时，`TestLiveAssistantVideoSlot` 可独立运行。

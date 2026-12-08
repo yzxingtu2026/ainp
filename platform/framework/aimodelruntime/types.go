@@ -35,6 +35,7 @@ const (
 	RoleTool                      Role          = "tool"
 	PartInputText                 PartType      = "input_text"
 	PartInputImage                PartType      = "input_image"
+	PartOutputVideo               PartType      = "output_video"
 	PartOutputImage               PartType      = "output_image"
 	PartOutputText                PartType      = "output_text"
 	PartReasoningText             PartType      = "reasoning_text"
@@ -88,6 +89,8 @@ const (
 type ContentPart struct {
 	Type               PartType                 `json:"type"`
 	Text               string                   `json:"text,omitempty"`
+	VideoAttachmentID  string                   `json:"video_attachment_id,omitempty"`
+	Video              *VideoMetadata           `json:"video,omitempty"`
 	ImageAttachmentID  string                   `json:"image_attachment_id,omitempty"`
 	FileAttachmentID   string                   `json:"file_attachment_id,omitempty"`
 	AttachmentRevision string                   `json:"attachment_revision,omitempty"`
@@ -108,14 +111,18 @@ func (p *ContentPart) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	allowed := map[string]bool{"type": true, "text": true, "image_attachment_id": true, "file_attachment_id": true, "attachment_revision": true, "detail": true, "tool_call_id": true, "retry_of_tool_call_id": true, "tool_name": true, "presentation": true, "arguments": true, "result": true, "derived_source": true}
+	allowed := map[string]bool{"type": true, "text": true, "video_attachment_id": true, "video": true, "image_attachment_id": true, "file_attachment_id": true, "attachment_revision": true, "detail": true, "tool_call_id": true, "retry_of_tool_call_id": true, "tool_name": true, "presentation": true, "arguments": true, "result": true, "derived_source": true}
 	for key := range fields {
 		if !allowed[key] {
 			return fmt.Errorf("unsupported content part field: %s", key)
 		}
 	}
 	var value alias
-	if err := json.Unmarshal(data, &value); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if _, ok := fields["video"]; ok {
+		decoder.DisallowUnknownFields()
+	}
+	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
 	*p = ContentPart(value)
@@ -329,6 +336,9 @@ func (r GenerateRequest) Validate(context.Context) error {
 			return fmt.Errorf("invalid role: %s", m.Role)
 		}
 		for _, p := range m.Content {
+			if p.Type == PartOutputVideo {
+				return fmt.Errorf("output_video must be projected before model invocation")
+			}
 			if err := validatePart(m.Role, p); err != nil {
 				return err
 			}
@@ -382,7 +392,12 @@ func ValidateMessage(m Message) error {
 	return nil
 }
 func validatePart(role Role, p ContentPart) error {
+	if p.Type != PartOutputVideo && (p.Video != nil || p.VideoAttachmentID != "") {
+		return fmt.Errorf("video fields require output_video")
+	}
 	switch p.Type {
+	case PartOutputVideo:
+		return p.validateOutputVideo(role)
 	case PartInputText:
 		if p.Text == "" {
 			return fmt.Errorf("input_text requires text")

@@ -166,3 +166,5 @@ AI Tool Result 使用独立安全投影：上传/下载 prepare 因返回 transf
 - [ ] 租户隔离与跨租户 ID 测试通过
 - [ ] token 过期/重放、未注册 resource_type、Range/HEAD、variant 未就绪覆盖
 - [ ] 变更同步本文档与 Agent 规则并 `agent-rules sync`
+
+生成视频使用按任务稳定的附件 ID，复用普通 ready 事件与 ffmpeg 封面任务。视频上传的独立上限、生成附件的容器元数据与容量评估见[视频生成运行时](ai-video-runtime.md#助手后台生成视频)。

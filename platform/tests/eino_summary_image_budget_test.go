@@ -116,3 +116,32 @@ func TestImageRequestBudgetUsesEinoMediaAllowance(t *testing.T) {
 		t.Fatalf("image allowance = %d, want at least %d", tokens-withoutImage, aimodelruntime.MultimodalTokenEstimate)
 	}
 }
+
+func TestEinoSummaryCountsGeneratedVideoAsText(t *testing.T) {
+	video := testVideoPart()
+	text, err := video.ProjectOutputVideo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		payload, err := io.ReadAll(r.Body)
+		if err != nil || !bytes.Contains(payload, []byte(video.VideoAttachmentID)) || bytes.Contains(payload, []byte("base64")) || bytes.Contains(payload, []byte("video_url")) {
+			t.Error("provider received unexpected video content")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"OK\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	base, err := (einomodel.Factory{}).New(context.Background(), einoadapter.ChatModelConfig{ModelAlias: "video-summary", Model: &aimodel.ResolvedModel{Protocol: aimodel.ProtocolOpenAI, BaseURL: server.URL, RemoteModelID: "fixture", Credential: "fixture-key", ModelType: aimodel.ModelTypeChat}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := aimodelruntime.GenerateRequest{ModelAlias: "video-summary", Messages: []aimodelruntime.Message{
+		{Role: aimodelruntime.RoleAssistant, Content: []aimodelruntime.ContentPart{text}},
+		liveText(aimodelruntime.RoleUser, "视频好了吗？"),
+	}}
+	_, err = einoadapter.RunAgentTurn(context.Background(), base.(einoadapter.RuntimeModel), req, nil, einoadapter.MiddlewareConfig{ContextWindowTokens: 1000, OnSummaryStart: func(context.Context, int, int) error { t.Error("video consumed native media allowance"); return nil }}, einoadapter.TurnCallbacks{AfterModel: func(context.Context, aimodelruntime.GenerateResponse) error { return nil }, ExecuteTool: func(context.Context, aimodelruntime.OutputItem) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

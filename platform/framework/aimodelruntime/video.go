@@ -102,6 +102,8 @@ type VideoTaskAborter interface {
 	Abort(context.Context, VideoTaskHandle, error) error
 }
 
+const VideoGenerationTaskType = "ai.video_generation"
+
 const DefaultVideoTaskTimeout = 15 * time.Minute
 
 // RunVideoTask owns polling cadence; provider adapters only perform one query.

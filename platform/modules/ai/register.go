@@ -25,6 +25,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/imagegeneration"
 	navigation "github.com/yzxingtu2026/ainp/platform/modules/ai/experience/navigation"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/pagecapture"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/videogeneration"
 	aihelp "github.com/yzxingtu2026/ainp/platform/modules/ai/help"
 	knowledgepkg "github.com/yzxingtu2026/ainp/platform/modules/ai/knowledge"
 	memorypkg "github.com/yzxingtu2026/ainp/platform/modules/ai/memory"
@@ -321,6 +322,11 @@ func Register(a *app.App) error {
 	agentRuntime.SetAgentContracts(contracts)
 	agentRuntime.SetMemoryRetriever(memoryRecallAdapter(memoryRetriever))
 	agentRuntime.SetPageCaptureDependencies(a.AIAssetResolver, a.AttachmentResourceLinker)
+	videoSlot := videogeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)
+	agentRuntime.SetGeneratedVideoLookup(a.LookupGeneratedVideo)
+	if err := agentRuntime.RegisterLocalTaskExecutor(videogeneration.TaskType, videoSlot.Executor(a.VideoRuntime, a.LookupGeneratedVideo, a.CreateGeneratedVideo)); err != nil {
+		return err
+	}
 	if err := agentRuntime.RegisterLocalTaskExecutor(imagegeneration.TaskType, imagegeneration.Executor(a.SettingValues, a.AIAssetResolver, a.ImageRuntime, a.CreateGeneratedImage)); err != nil {
 		return err
 	}
@@ -498,7 +504,7 @@ func Register(a *app.App) error {
 	if err := toolRegistry.RegisterProvider(&aitool.ActionProvider{Actions: a.Actions}, &aitool.ActionExecutor{Actions: a.Actions}); err != nil {
 		return err
 	}
-	if err := tooling.RegisterBuiltins(toolRegistry, knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), imagegeneration.New(aitool.AsyncWait, a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference), imagegeneration.New(aitool.AsyncDetached, a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)); err != nil {
+	if err := tooling.RegisterBuiltins(toolRegistry, knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, imagegeneration.New(aitool.AsyncWait, a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference), imagegeneration.New(aitool.AsyncDetached, a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)); err != nil {
 		return err
 	}
 	meta := []aitool.Definition{{ID: "meta:tool.search", Source: aitool.SourceMeta, Name: "tool.search", TitleForHuman: "工具搜索", DescriptionForLLM: "Search visible tools and activate the top 3 immediately. Use query select:<name1>,<name2> to activate other candidates by projected name or registry ID. Search results include activated definitions without handles.", DescriptionForHuman: "按意图搜索并激活当前智能体可用的工具", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaSearchInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.search", SchemaVersion: 1, Status: "enabled"},
@@ -557,7 +563,7 @@ func NewBuiltinAgentContractRegistry() (*aiagent.Registry, error) {
 		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.5.1", promptKey)
 	}
 	contracts := aiagent.NewRegistry()
-	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:action.call", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID, imagegeneration.ToolID, imagegeneration.DetachedToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
+	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:action.call", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID, imagegeneration.ToolID, imagegeneration.DetachedToolID, videogeneration.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
 	if err := contracts.Register(contract); err != nil {
 		return nil, err
 	}

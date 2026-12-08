@@ -93,6 +93,7 @@ type App struct {
 	ImageRuntime               aimodelruntime.ImageRuntime
 	CreateGeneratedImage       func(context.Context, string, string, string, []byte) (string, string, error)
 	VideoRuntime               aimodelruntime.VideoRuntime
+	LookupGeneratedVideo       aimodelruntime.VideoAttachmentLookup
 	CreateGeneratedVideo       func(context.Context, string, string, string, []byte) (string, string, error)
 	ToolRegistry               *aitool.Registry
 	Storage                    storage.ObjectStore

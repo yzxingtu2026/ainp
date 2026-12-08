@@ -53,6 +53,7 @@ declare namespace Api {
 
     interface UploadPolicy {
       max_size_bytes: number;
+      max_video_size_bytes?: number;
       allowed_ext: string[];
       allowed_mime: string[];
       temp_retain_sec: number;

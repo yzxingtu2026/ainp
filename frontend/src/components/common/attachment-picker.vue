@@ -328,8 +328,8 @@ function confirm() {
                         <NButton
                           v-if="
                             thumbs.failedIds[item.id] &&
-                              item.thumb_status === 'ready' &&
-                              (isImageContentType(item.content_type) || isVideoContentType(item.content_type))
+                            item.thumb_status === 'ready' &&
+                            (isImageContentType(item.content_type) || isVideoContentType(item.content_type))
                           "
                           size="tiny"
                           quaternary
@@ -381,7 +381,10 @@ function confirm() {
             v-if="policy"
             :multiple="multiple"
             :max-count="limit"
-            :max-size-bytes="Math.min(policy.max_size_bytes, maxSizeBytes || policy.max_size_bytes)"
+            :max-size-bytes="Math.min(policy.max_size_bytes, maxSizeBytes ?? Infinity)"
+            :max-video-size-bytes="
+              Math.min(policy.max_video_size_bytes ?? policy.max_size_bytes, maxSizeBytes ?? Infinity)
+            "
             :allowed-ext="uploadAllowedExt"
             :allowed-mime="uploadAllowedMime"
             @success="onUploaded"

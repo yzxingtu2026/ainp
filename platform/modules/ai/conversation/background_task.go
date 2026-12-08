@@ -327,7 +327,7 @@ func (s *AgentRuntimeService) executeBackgroundTask(ctx context.Context, taskID 
 		return job.Permanent(errors.New("invalid task principal"))
 	}
 	snapshot, authErr := s.authorization.LoadAuthorization(ctx, auth.AuthorizationRequest{TenantID: task.TenantID, Principal: principal, PrincipalID: task.PrincipalID, SessionID: task.SessionID, Realm: auth.RealmTenant, AuthVersion: task.AuthVersion, Audience: task.Audience, ClientSurface: task.ClientSurface})
-	if authErr != nil || snapshot.AuthVersion != task.AuthVersion {
+	if authErr != nil || snapshot == nil || snapshot.TenantID != task.TenantID || snapshot.PrincipalID != task.PrincipalID || snapshot.AuthVersion != task.AuthVersion {
 		if err := s.settleBackgroundTask(ctx, &task, TaskFailed, "", "Task authorization changed", "authorization_changed"); err != nil {
 			return job.Retryable(err)
 		}

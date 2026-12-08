@@ -146,7 +146,11 @@ func (s *AttachmentService) UploadPrepare(ctx context.Context, input json.RawMes
 	if err != nil {
 		return nil, mapAttachmentError(err)
 	}
-	if req.Size > pol.MaxSizeBytes {
+	limit := pol.MaxSizeBytes
+	if attachment.IsVideoMIME(req.ContentType) && pol.MaxVideoSizeBytes > 0 {
+		limit = pol.MaxVideoSizeBytes
+	}
+	if req.Size > limit {
 		return nil, errs.ValidationKey("attachment.size_exceeded", "file too large")
 	}
 	ext := strings.ToLower(path.Ext(req.OriginalName))

@@ -124,3 +124,5 @@ Navigation 语义检索 Alias 注册为 `ai.navigation_search.embedding_model_al
 - [ ] 写操作审计含 setting key / revision，无敏感明文
 - [ ] Secret Definition 使用专用非 AI Action，数据库/API/日志/审计/Hook/前端存储均无明文或密文泄漏
 - [ ] 变更同步本文档与 `.agents/rules/settings-system.md`，并 `agent-rules sync`
+
+助手视频使用租户设置 `ai.default_video_model` 选择视频 Alias，使用 `ai.video_task_timeout_seconds` 固定已确认任务的截止时间。字段范围和附件策略见[视频生成运行时](ai-video-runtime.md#助手后台生成视频)。
