@@ -28,7 +28,7 @@ func PrepareVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedModel) 
 		case "ark":
 			profile = videoProfile{firstFrame: true, lastFrame: true, reference: true, resolution: true, duration: true, ratio: true, audio: true, watermark: true}
 		case "bailian":
-			profile = videoProfile{firstFrame: true, lastFrame: true, resolution: true, duration: true, ratio: true, audio: true, watermark: true}
+			return prepareBailianVideoIntent(req)
 		case "":
 		default:
 			return req, &RuntimeError{Category: ErrorInvalidRequest, Stage: "resolve", Message: "unknown video profile"}
@@ -81,11 +81,7 @@ func PrepareVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedModel) 
 }
 
 func detectVideoProfile(model *aimodel.ResolvedModel) string {
-	if model == nil {
-		return ""
-	}
-	pinned, _ := model.Config["video_profile"].(string)
-	if name := strings.TrimSpace(strings.ToLower(pinned)); name != "" {
+	if name, _ := videoPinnedProfile(model); name != "" {
 		return name
 	}
 	if endpoint, err := url.Parse(aimodel.NormalizeEndpoint(model.BaseURL)); err == nil {
@@ -98,4 +94,19 @@ func detectVideoProfile(model *aimodel.ResolvedModel) string {
 		}
 	}
 	return ""
+}
+
+func videoPinnedProfile(model *aimodel.ResolvedModel) (string, bool) {
+	if model == nil {
+		return "", false
+	}
+	raw, ok := model.Config["video_profile"]
+	if !ok {
+		return "", false
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "invalid", true
+	}
+	return strings.ToLower(strings.TrimSpace(value)), true
 }

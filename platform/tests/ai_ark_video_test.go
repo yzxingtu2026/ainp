@@ -117,7 +117,10 @@ func TestArkVideoReferenceSourcesAndExplicitFlags(t *testing.T) {
 	} {
 		in := arkVideoInput()
 		in.Request.References = []aimodelruntime.VideoReference{ref}
-		if err := in.Request.Validate(); err == nil {
+		client := imageHTTPClient(func(*http.Request) (*http.Response, error) {
+			return arkVideoBody(`{"id":"task-1"}`), nil
+		})
+		if _, err := aimodelruntime.NewArkVideoAdapter(client).Submit(context.Background(), in); err == nil {
 			t.Fatal("unsafe or ambiguous reference accepted")
 		}
 	}

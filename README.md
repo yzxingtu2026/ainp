@@ -116,6 +116,7 @@ app.RegisterMenu(Menu{ /* directory | menu | button，见 docs */ })
 | --- | --- |
 | openai_compatible（chat/completions） | `AINP_TEST_LLM_BASE_URL` / `AINP_TEST_LLM_MODEL` / `AINP_TEST_LLM_API_KEY` |
 | openai_compatible（images/generations） | `AINP_TEST_IMAGE_BASE_URL` / `AINP_TEST_IMAGE_MODEL` / `AINP_TEST_IMAGE_API_KEY`；可选 `AINP_TEST_IMAGE_EDIT_MODEL` |
+| dashscope_video（wan2.7 视频） | `AINP_TEST_VIDEO_BAILIAN_BASE_URL` / `AINP_TEST_VIDEO_BAILIAN_MODEL` / `AINP_TEST_VIDEO_BAILIAN_API_KEY`；可选 `AINP_TEST_VIDEO_BAILIAN_I2V_MODEL` |
 | openrouter_image（images） | `AINP_TEST_OPENROUTER_IMAGE_MODEL` / `AINP_TEST_OPENROUTER_API_KEY` |
 | ark_video（Seedance 视频） | `AINP_TEST_VIDEO_ARK_BASE_URL` / `AINP_TEST_VIDEO_ARK_MODEL` / `AINP_TEST_VIDEO_ARK_API_KEY`；可选 `AINP_TEST_VIDEO_ARK_I2V_MODEL` |
 | anthropic（/v1/messages） | `AINP_TEST_LLM_RESPONSES_BASE_URL` / `AINP_TEST_LLM_RESPONSES_MODEL` / `AINP_TEST_LLM_RESPONSES_API_KEY` |

@@ -6,7 +6,7 @@
 
 `VideoRuntime` 的 `Submit` 创建任务并返回任务 ID 与 Invocation ID；`Poll` 每次只查询一次，状态为 `queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `expired`；`Fetch` 取得视频字节、媒体类型与 Usage。`RunVideoTask` 在运行时层串联三段，持有轮询间隔和截止时间，adapter 仅映射供应商协议并安全下载。后台任务执行器应从 `aimodelruntime.VideoTaskTimeout` 读取租户设置后调用它。默认 900 秒，可在管理端设置为 60–3600 秒；设置读取或类型异常必须失败，不得私自降级为默认值。
 
-VideoAdapterRegistry 已注册独立协议 `ark_video`；未知协议直接失败。方舟视频与生图可使用同一端点、同一 API Key，但视频 Provider 须选择 `ark_video`。百炼 wan2.7 的真实 adapter 由 #99 接入。Deployment `config.video_profile` 可在网关场景显式钉为 `ark` 或 `bailian`。未识别的 host 仅允许公共保守集。显式传入 profile 不支持的意图时返回 `capability_not_supported`，不静默丢弃。模型解析强制租户、Provider 与 Deployment enabled、`model_type=video`、`video_generation`、视频输出及参考图输入能力。
+VideoAdapterRegistry 已注册独立协议 `ark_video` 与 `dashscope_video`；未知协议直接失败。方舟视频与生图可使用同一端点、同一 API Key，但视频 Provider 须选择 `ark_video`；百炼视频需建立使用 `dashscope_video` 协议的 Provider，可复用生图 API Key 的值和域名（凭证仍经统一加密存储），不改变现有生图 Provider。Deployment `config.video_profile` 可在网关场景显式钉为 `ark` 或 `bailian`。未识别的 host 仅允许公共保守集。显式传入 profile 不支持的意图时返回 `capability_not_supported`，不静默丢弃。模型解析强制租户、Provider 与 Deployment enabled、`model_type=video`、`video_generation`、视频输出及参考图输入能力。
 
 ## 方舟 Seedance（ark_video）
 
@@ -49,4 +49,21 @@ attachmentID, revision, err := application.CreateGeneratedVideo(ctx, "", "genera
 // 后续只持久化 / 返回 attachmentID 与 revision。
 ```
 
-下游只导入公开的 `framework/aimodelruntime` 与 Host 组合 API。实际助手工具、附件投影和 detached 终态唤醒属于 #100。契约和方舟协议均有 fake 测试；真实端点通过显式环境变量启用。
+下游只导入公开的 `framework/aimodelruntime` 与 Host 组合 API。实际助手工具、附件投影和 detached 终态唤醒属于 #100。方舟协议用例见 `platform/tests/ai_ark_video*_test.go`，百炼协议用例见 `platform/tests/ai_dashscope_video*_test.go`；真实端点均通过显式环境变量启用。
+
+
+## 百炼万相 wan2.7（dashscope_video）
+
+首期手动创建 enabled 视频 Deployment（如 `wan2.7-t2v`、`wan2.7-i2v`，能力需显式声明 text/image 输入、video 输出、video_generation），再绑定 Alias。此协议不提供自动 Discovery；已有兼容协议的模型目录仍会按名称将 wan2.7-t2v/i2v 标为视频候选，能力未经确认时保持待人工补齐。不要把 wan2.6 及以前模型接到此新版协议。
+
+适配器从 BaseURL 提取 HTTPS 域名根，去掉 `/compatible-mode/v1` 等路径，Submit 固定为 `/api/v1/services/aigc/video-generation/video-synthesis`，带 `X-DashScope-Async: enable`；Poll/Fetch 查询 `/api/v1/tasks/{task_id}`。支持 `dashscope.aliyuncs.com` 及北京、新加坡的 `ws-*.maas.aliyuncs.com` 域名。模型、Endpoint、API Key 必须属于同一地域；自定义网关须在 Deployment `config.video_profile` 钉为 `bailian`。
+
+`resolution` 默认 1080P，仅支持 720P/1080P；`duration` 默认 5，范围 2–15 秒。文生视频 `ratio` 默认 16:9，可选 16:9、9:16、1:1、4:3、3:4；图生视频由首帧决定宽高比，不发送 ratio。水印默认显式 false。`prompt_extend` 沿用供应商默认 true，不显式发送；negative_prompt、seed、音频开关/音频素材、视频续写不进入首期意图层。
+
+参考图使用 `VideoReference{Role, Data|DataURL|URL, MediaType}`，三种来源只能选一个；适配器映射为 `input.media[{type:first_frame|last_frame,url}]`。尾帧必须配首帧。内存/数据 URL 素材在调用前验证 JPEG/PNG/BMP/WEBP、240–8000px、宽高比 1:8～8:1、≤20MB；公网 HTTP(S) URL 经安全校验后交由供应商读取，远程图片规格由供应商验证。URL 和 DataURL 不参与 JSON 投影，不进入持久化事实。
+
+PENDING/RUNNING/SUCCEEDED 分别映射 queued/running/succeeded；FAILED 映射 failed 并分类错误；CANCELED 映射 failed + cancelled；UNKNOWN 映射 expired + timeout，提示任务不存在或超过 24 小时有效期。未知状态 fail-closed。地域不一致、密钥无效、未开通/无权限、素材不符均返回受控中文引导，不透传原始响应。
+
+Fetch 重新查询成功任务，立即从 `output.video_url` 下载 MP4（供应商固定 H.264，URL 有效期 24 小时），验证 HTTPS 公网地址、禁止重定向、不转发 API Key、限制 256MB 并检查 MP4 签名。不会把 URL 放入任务 Handle、日志或 Invocation；业务收到字节后应立即通过附件服务转存。`usage.duration` 是已合计的计费秒数，写入 `video_seconds`；`SR` 是 720/1080 分辨率档位，`video_count` 固定 1，均不得用作 Token 或时长乘数。
+
+官方协议参考：[文生视频](https://help.aliyun.com/zh/model-studio/text-to-video-api-reference)、[图生视频（新版）](https://help.aliyun.com/zh/model-studio/image-to-video-general-api-reference)。

@@ -22,9 +22,9 @@ const (
 type VideoReference struct {
 	Role      VideoReferenceRole `json:"role"`
 	Data      []byte             `json:"-"`
-	MediaType string             `json:"media_type"`
-	URL       string             `json:"-"`
 	DataURL   string             `json:"-"`
+	URL       string             `json:"-"`
+	MediaType string             `json:"media_type"`
 }
 
 type VideoGenerateRequest struct {
@@ -55,7 +55,7 @@ func (r VideoGenerateRequest) Validate() error {
 			return invalid("invalid or duplicate video reference role")
 		}
 		seen[ref.Role] = true
-		if _, err := videoReferenceURL(ref); err != nil {
+		if _, _, err := decodeVideoReference(ref); err != nil {
 			return err
 		}
 	}

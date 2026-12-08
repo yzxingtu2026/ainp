@@ -65,6 +65,7 @@ const (
 	EventResponseCompleted        EventType     = "response.completed"
 	EventResponseFailed           EventType     = "response.failed"
 	ErrorInvalidRequest           ErrorCategory = "invalid_request"
+	ErrorProviderRegionMismatch   ErrorCategory = "provider_region_mismatch"
 	ErrorAuthenticationFailed     ErrorCategory = "authentication_failed"
 	ErrorPermissionDenied         ErrorCategory = "permission_denied"
 	ErrorModelNotFound            ErrorCategory = "model_not_found"

@@ -185,6 +185,9 @@ func Register(a *app.App) error {
 	if err := videoAdapters.Register(aimodel.ProtocolArkVideo, aimodelruntime.NewArkVideoAdapter(nil)); err != nil {
 		return err
 	}
+	if err := videoAdapters.Register(aimodel.ProtocolDashScopeVideo, aimodelruntime.NewDashScopeVideoAdapter(nil)); err != nil {
+		return err
+	}
 	invocations.SetVideoAdapters(videoAdapters)
 	invocations.SetAssetResolver(a.AIAssetResolver)
 	a.AIModelRuntime = invocations
