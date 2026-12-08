@@ -234,7 +234,8 @@ class ReleaseValidationTest(unittest.TestCase):
     def mirror_responses(self, overrides=None):
         mirror = "example/application"
         responses = {
-            ("git", "push", "--atomic", f"https://x-access-token:secret-token-123@github.com/{mirror}.git", "refs/tags/v1.2.3", "refs/tags/platform/v1.2.3"): "",
+            ("git", "push", "--atomic", f"https://x-access-token:secret-token-123@github.com/{mirror}.git", "refs/remotes/origin/main:refs/heads/main", "refs/tags/v1.2.3", "refs/tags/platform/v1.2.3"): "",
+            ("git", "ls-remote", "--heads", f"https://github.com/{mirror}.git", "main"): "mainsha\trefs/heads/main",
             ("git", "ls-remote", "--tags", f"https://github.com/{mirror}.git", "refs/tags/v1.2.3", "refs/tags/v1.2.3^{}"): "tagobj\trefs/tags/v1.2.3\nabc\trefs/tags/v1.2.3^{}",
             ("git", "ls-remote", "--tags", f"https://github.com/{mirror}.git", "refs/tags/platform/v1.2.3", "refs/tags/platform/v1.2.3^{}"): "platobj\trefs/tags/platform/v1.2.3\nabc\trefs/tags/platform/v1.2.3^{}",
         }
@@ -246,36 +247,38 @@ class ReleaseValidationTest(unittest.TestCase):
 
         return fake_run
 
-    def test_sync_mirror_tags_pushes_atomically_and_verifies_parity(self):
+    def test_sync_mirror_pushes_branch_and_tags_atomically_and_verifies_parity(self):
         with mock.patch.object(release, "run", side_effect=self.mirror_responses()) as run:
-            release.sync_mirror_tags("v1.2.3", "abc", "example/application", "secret-token-123")
+            release.sync_mirror("v1.2.3", "abc", "example/application", "secret-token-123", "mainsha")
         self.assertEqual(run.call_args_list[0], mock.call(
             "git", "push", "--atomic", "https://x-access-token:secret-token-123@github.com/example/application.git",
-            "refs/tags/v1.2.3", "refs/tags/platform/v1.2.3",
+            "refs/remotes/origin/main:refs/heads/main", "refs/tags/v1.2.3", "refs/tags/platform/v1.2.3",
         ))
 
-    def test_sync_mirror_tags_fails_closed_on_missing_drifted_or_unconfigured(self):
+    def test_sync_mirror_fails_closed_on_drifted_refs_or_unconfigured(self):
+        heads = ("git", "ls-remote", "--heads", "https://github.com/example/application.git", "main")
         platform_refs = ("git", "ls-remote", "--tags", "https://github.com/example/application.git", "refs/tags/platform/v1.2.3", "refs/tags/platform/v1.2.3^{}")
         cases = [
+            ({heads: "other\trefs/heads/main"}, "does not match"),
             ({platform_refs: ""}, "does not peel"),
             ({platform_refs: "platobj\trefs/tags/platform/v1.2.3\ndef\trefs/tags/platform/v1.2.3^{}"}, "does not peel"),
         ]
         for overrides, message in cases:
             with self.subTest(message=message), mock.patch.object(release, "run", side_effect=self.mirror_responses(overrides)):
                 with self.assertRaisesRegex(release.ReleaseError, message):
-                    release.sync_mirror_tags("v1.2.3", "abc", "example/application", "secret-token-123")
+                    release.sync_mirror("v1.2.3", "abc", "example/application", "secret-token-123", "mainsha")
         with mock.patch.object(release, "run", side_effect=self.mirror_responses()):
             with self.assertRaisesRegex(release.ReleaseError, "not configured"):
-                release.sync_mirror_tags("v1.2.3", "abc", "example/application", "")
+                release.sync_mirror("v1.2.3", "abc", "example/application", "", "mainsha")
 
-    def test_sync_mirror_tags_scrubs_token_from_push_errors(self):
+    def test_sync_mirror_scrubs_token_from_push_errors(self):
         def fake_run(*args, check=True):
             del check
             raise release.ReleaseError("push to https://x-access-token:secret-token-123@github.com/example/application.git failed")
 
         with mock.patch.object(release, "run", side_effect=fake_run):
             with self.assertRaises(release.ReleaseError) as ctx:
-                release.sync_mirror_tags("v1.2.3", "abc", "example/application", "secret-token-123")
+                release.sync_mirror("v1.2.3", "abc", "example/application", "secret-token-123", "mainsha")
         self.assertNotIn("secret-token-123", str(ctx.exception))
         self.assertIn("***", str(ctx.exception))
 
