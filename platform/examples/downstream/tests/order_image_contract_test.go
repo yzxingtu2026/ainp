@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"example.com/ainp-downstream/composition"
+	downstreammigrations "example.com/ainp-downstream/migrations"
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -52,6 +53,13 @@ func TestOrderImageActionAtomicContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.App.Outbox = nil; _ = p.Close() })
+	orderMigration, err := downstreammigrations.FS().ReadFile("0001_orders.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.DB.Exec(string(orderMigration)).Error; err != nil {
+		t.Fatal(err)
+	}
 	fixtureDB, err := tenant.MigrationDB(p.DB)
 	if err != nil {
 		t.Fatal(err)
@@ -59,11 +67,10 @@ func TestOrderImageActionAtomicContract(t *testing.T) {
 	if err := fixtureDB.Create(&tenant.Tenant{ID: "tenant-a", Name: "A", Status: status.ActivationEnabled}).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, user := range []model.TenantAccount{
-		{ID: "alice", TenantID: "tenant-a", Username: "alice", PasswordHash: "x", Status: status.ActivationEnabled},
-		{ID: "bob", TenantID: "tenant-a", Username: "bob", PasswordHash: "x", Status: status.ActivationEnabled},
-	} {
-		if err := fixtureDB.Create(&user).Error; err != nil {
+	for _, user := range []string{"alice", "bob"} {
+		if err := fixtureDB.Exec(`INSERT INTO tenant_accounts
+			(id, tenant_id, username, password_hash, status, auth_version, created_at, updated_at)
+			VALUES (?, 'tenant-a', ?, 'x', ?, 1, now(), now())`, user, user, status.ActivationEnabled).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,7 +106,7 @@ func TestOrderImageActionAtomicContract(t *testing.T) {
 	}
 	count := func(table, condition string, args ...any) int64 {
 		var n int64
-		if err := fixtureDB.Table(table).Where(condition, args...).Count(&n).Error; err != nil {
+		if err := p.DB.Raw("SELECT count(*) FROM "+table+" WHERE "+condition, args...).Scan(&n).Error; err != nil {
 			t.Fatal(err)
 		}
 		return n

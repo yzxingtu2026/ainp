@@ -50,6 +50,9 @@ func TestProfileAvatarGuidanceReachesModelAndUser(t *testing.T) {
 	if len(profileUpdate.Meta.AI.DynamicReferences) != 1 || !profileUpdate.Meta.AI.DynamicReferences[0].RequireEvidence || profileUpdate.Meta.AI.DynamicReferences[0].DiscoveryAction != system.ActionAttachmentGet {
 		t.Fatalf("avatar write must require attachment evidence: %#v", profileUpdate.Meta.AI.DynamicReferences)
 	}
+	if sources := profileUpdate.Meta.AI.DynamicReferences[0].AdditionalEvidence; len(sources) != 1 || sources[0].Action != system.ActionAttachmentBind || sources[0].ValueField != "attachment_id" {
+		t.Fatalf("avatar bind evidence must be limited to the supplied attachment ID: %#v", sources)
+	}
 	if err := application.Actions.ValidateDynamicReferences(); err != nil {
 		t.Fatalf("attachment evidence resolver is not registered: %v", err)
 	}

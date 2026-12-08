@@ -162,12 +162,22 @@ func TestDynamicReferenceToolEvidenceAndStaleConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeMeta := dynamicReferenceMeta("write")
-	writeMeta.DynamicReferences = []action.DynamicReference{{Field: "values[]", ResolverID: "demo.values", DiscoveryAction: "demo.catalog", DiscoveryValueField: "values[]", RequireEvidence: true}}
+	writeMeta.DynamicReferences = []action.DynamicReference{{Field: "values[]", ResolverID: "demo.values", DiscoveryAction: "demo.catalog", DiscoveryValueField: "values[]", AdditionalEvidence: []action.ReferenceEvidenceSource{{Action: "system.attachment_bind", ValueField: "attachment_id"}}, RequireEvidence: true}}
 	if err = actions.Register(action.Action{ID: "demo.write", Handler: func(context.Context, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil }, Meta: action.Metadata{Capability: "demo", Name: "测试引用写入", Access: action.AccessAuthenticated, AI: writeMeta}}); err != nil {
 		t.Fatal(err)
 	}
+	bindMeta := dynamicReferenceMeta("write")
+	bindMeta.RequiresConfirmation = false
+	bindMeta.InputSchema = action.InputSchemaFor[struct {
+		AttachmentID string `json:"attachment_id" validate:"required"`
+	}]()
+	// Keep binding persistence out of this ToolService test; a completed bind
+	// must contribute evidence only for its attachment_id input.
+	if err = actions.Register(action.Action{ID: "system.attachment_bind", Handler: func(context.Context, json.RawMessage) (any, error) { return map[string]any{"bound": true}, nil }, Meta: action.Metadata{Capability: "demo", Name: "测试附件绑定证据", Access: action.AccessAuthenticated, AI: bindMeta}}); err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.RWMutex
-	values := []string{"a"}
+	values := []string{"a", "b", "c"}
 	if err = actions.RegisterReferenceResolver("demo.values", action.ReferenceResolverFunc(func(context.Context) (action.ReferenceSnapshot, error) {
 		mu.RLock()
 		defer mu.RUnlock()
@@ -195,7 +205,7 @@ func TestDynamicReferenceToolEvidenceAndStaleConfirmation(t *testing.T) {
 VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, "scope-ref", "u1", "tenant", "s1", 1, json.RawMessage(`["action"]`), json.RawMessage(`["demo"]`), json.RawMessage(`[]`), json.RawMessage(`[]`), expires); err != nil {
 		t.Fatal(err)
 	}
-	loadedAny, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: "scope-ref", ToolIDs: []string{"action:demo.catalog", "action:demo.write"}})
+	loadedAny, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: "scope-ref", ToolIDs: []string{"action:demo.catalog", "action:demo.write", "action:system.attachment_bind"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,6 +232,15 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, "scope
 	}
 	if result := execute("action:demo.write", "call-unseen", `{"values":["b"]}`); result.ErrorCategory != action.ReferenceRequired {
 		t.Fatalf("evidence for a must not authorize b: %#v", result)
+	}
+	if result := execute("action:system.attachment_bind", "call-bind-c", `{"attachment_id":"c"}`); result.Status != aitool.ResultStatusCompleted {
+		t.Fatalf("attachment bind must complete before it can provide evidence: %#v", result)
+	}
+	if result := execute("action:demo.write", "call-unbound-b", `{"values":["b"]}`); result.ErrorCategory != action.ReferenceRequired {
+		t.Fatalf("binding c must not prove b: %#v", result)
+	}
+	if result := execute("action:demo.write", "call-bound-c", `{"values":["c"]}`); result.Status != aitool.ResultStatusConfirmationRequired {
+		t.Fatalf("successful bind must prove only its attachment ID: %#v", result)
 	}
 	if result := execute("action:demo.write", "call-invalid", `{"values":["z"]}`); result.ErrorCategory != action.InvalidReference || result.ErrorDetails == nil {
 		t.Fatalf("expected invalid_reference: %#v", result)
