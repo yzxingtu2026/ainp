@@ -60,9 +60,9 @@ func New(mode aitool.AsyncMode, settings *setting.Provider, assets aimodelruntim
 }
 
 func (s *Slot) Definition() aitool.Definition {
-	id, name, title, summary := ToolID, "image.generate", "生成图片", "生成图片并等待完成，随后可用附件 ID 调用业务工具"
+	id, name, title, summary := ToolID, "image.generate", "生成图片", "同步生成图片并等待完成，随后可用附件 ID 调用业务工具。仅当必须立即拿到图片才能继续时使用；用户要求后台/异步生成、不想等待或希望继续对话时，改用 image.generate_background。"
 	if s.mode == aitool.AsyncDetached {
-		id, name, title, summary = DetachedToolID, "image.generate_background", "后台生成图片", "在后台生成图片；当前对话继续，完成后发送通知和图片消息"
+		id, name, title, summary = DetachedToolID, "image.generate_background", "后台生成图片", "用户要求后台生成、异步生成、不想等待或希望边生成边继续对话时使用：任务在后台执行，当前对话立即继续，完成后自动发送通知和图片消息并续起会话。只有必须等待图片完成才能继续操作时，才改用 image.generate。"
 	}
 	return aitool.Definition{ID: id, Source: aitool.SourceBuiltin, Name: name, TitleForHuman: title, DescriptionForLLM: summary, DescriptionForHuman: summary, ResultSummary: "图片生成任务已启动", Capability: "ai", Tags: []string{"image", "generate", "图片", "生图"}, InputSchema: action.SchemaFor[Input](), Risk: aitool.RiskMedium, SideEffect: aitool.SideEffectPaid, RequiresConfirmation: true, BindingMode: aitool.BindingForbidden, LoadingMode: aitool.LoadingDirect, AsyncMode: s.mode, ClientSurfaces: []string{auth.TenantConsoleSurface}, RuntimeRef: name, SchemaVersion: 1, Status: "enabled"}
 }

@@ -45,6 +45,8 @@ Builder 预览约束：
 
 通用 `wait` 后台任务沿 Run `paused`、Step `waiting`、Tool Invocation `running` 保存等待事实并释放 lease；独立 Worker 结算任务后写配对结果及恢复 Outbox，Run 重启时先按 Invocation ID 读取终态结果再续跑。确认后的 `wait` 同样使用该流程；任务未终态时确认恢复不得按缺少 Tool Result 失败。`detached` 在当前 Run 返回任务引用，其终态可在 Run 已完成后向来源会话追加幂等消息。取消 Run 同事务取消未完成的 `wait` 任务；用户单独取消任务由协作式取消与租约心跳传递到 executor。页面捕获继续使用其客户端履行协议，与后台任务共用 `paused`/恢复状态语义。
 
+`detached` 终态由独立 Worker 投递结果消息和站内通知后，以 `background-task-followup:<taskID>` 为幂等键尝试创建同会话 follow-up Run。Run 的触发消息是仅含任务类型、终态、中文摘要和结果附件 ref 的 runtime 事件；新 Run 仍走现有 Outbox→Worker、模型预算和工具确认链。创建时锁定会话并检查当前授权、会话状态、Agent 状态与活跃 Run；已有用户 Run 时让位，来源 Run 尚未结束时重试终态投递。创建失败只记录日志，不回滚已投递的消息和通知；事件重放继续尝试创建，直到成功或触发条件不再满足。
+
 - Worker 使用行锁和短 lease 抢占。同一 Run 的重复 Job、有主 lease 或终态均幂等 no-op；过期 lease 才允许接管。
 - 同会话新消息创建 Run 时，先完成页面上下文等可失败校验，再锁定 Conversation，在同一事务中按持久化 revision 取消该用户仍处于 queued/running/waiting_confirmation/paused 的旧 Run，并创建新 Run。事务同时写旧 Run、活动 Step、待处理页面捕获、终态 Event/Outbox，以及新 Run 的 queued Event/Outbox；任一步失败均回滚，失败请求不能取消旧 Run。事务提交后立即停止本进程中的旧执行上下文，跨进程 Worker 由 lease 心跳停止。已提交的旧 Run 最终消息不因抢占回滚。
 - 过期 lease 接管时先恢复已提交的最终 assistant Message 或终态收尾；若仍有未完成 Step，标记 `execution_interrupted` 并写失败终态，避免重放可能产生副作用的模型或工具轮次。确认和页面捕获等待仍通过持久化状态与超时 Job 唤醒；页面捕获提交按 Run→capture 锁序与取消串行化。

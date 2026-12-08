@@ -30,6 +30,15 @@ func TestAssistantImageToolDeclarationsAndCanonicalOutput(t *testing.T) {
 		if definition.AsyncMode != mode || definition.SideEffect != aitool.SideEffectPaid || !definition.RequiresConfirmation {
 			t.Fatalf("unsafe image tool declaration: %#v", definition)
 		}
+		// The model routes sync vs background purely by these descriptions, so each
+		// must state when to prefer the other mode instead of reading as a default.
+		if mode == aitool.AsyncDetached {
+			if !strings.Contains(definition.DescriptionForLLM, "用户要求后台生成") || !strings.Contains(definition.DescriptionForLLM, "image.generate") {
+				t.Fatalf("detached image tool must state user-intent routing: %#v", definition)
+			}
+		} else if !strings.Contains(definition.DescriptionForLLM, "image.generate_background") {
+			t.Fatalf("sync image tool must point to the background variant: %#v", definition)
+		}
 		if err := slot.Metadata().Validate(); err != nil {
 			t.Fatal(err)
 		}
