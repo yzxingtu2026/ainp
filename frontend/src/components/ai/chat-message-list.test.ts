@@ -188,7 +188,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     const thumbImg = wrapper.get('.user-image-card img');
     expect(thumbImg.attributes('src')).toBe('blob:controlled-thumb-url');
     expect(wrapper.findAll('.assistant-panel .user-image-card img')).toHaveLength(2);
-    const videoCard = wrapper.get('button[title="att-video"]');
+    const videoCard = wrapper.get('.assistant-panel button[title="clip.mp4"]');
     expect(videoCard.get('img').attributes('src')).toBe('blob:video-poster');
     await videoCard.trigger('click');
     expect(wrapper.get('[data-test="preview-modal"]').attributes('data-id')).toBe('att-video');

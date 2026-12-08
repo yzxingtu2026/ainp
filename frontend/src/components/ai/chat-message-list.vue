@@ -696,7 +696,7 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                   type="button"
                   class="user-image-card"
                   :aria-label="`${$t('page.aiWorkspace.previewAttachment')}：${mediaItemFor(attachmentMeta[segment.media.key])?.original_name || $t(segment.video ? 'chat.videoAttachment' : 'chat.imageAttachment')}`"
-                  :title="segment.video ? segment.media.attachmentId : undefined"
+                  :title="mediaItemFor(attachmentMeta[segment.media.key])?.original_name"
                   @click="openAttachmentPreview(attachmentMeta[segment.media.key])"
                 >
                   <img

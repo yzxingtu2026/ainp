@@ -205,11 +205,9 @@ func TestAssistantVideoWorkerSubprocess(t *testing.T) {
 	if os.Getenv("AINP_VIDEO_TEST_MODE") == "live" {
 		endpoint = liveAssistantVideo(t)
 	} else {
-		clip := filepath.Join(dir, "clip.mp4")
-		if err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=red:size=160x96:rate=3", "-t", "2", "-c:v", "mpeg4", clip).Run(); err != nil {
-			t.Fatal(err)
-		}
-		data, err := os.ReadFile(clip)
+		// Keep the fixture independent of a host ffmpeg binary: CI workers may
+		// not provide one, while the live mode still covers real supplier bytes.
+		data, err := os.ReadFile(filepath.Join("testdata", "video-fixture.mp4"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -271,8 +269,15 @@ func TestAssistantVideoWorkerSubprocess(t *testing.T) {
 		t.Fatal("video invocation did not settle exactly once")
 	}
 	var row model.Attachment
-	if err := fixture.Where("id=?", attID).First(&row).Error; err != nil || row.GetThumbStatus() != status.AttachmentThumbReady {
-		t.Fatal("video thumbnail was not generated")
+	if err := fixture.Where("id=?", attID).First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	wantThumb := status.AttachmentThumbSkipped
+	if attachment.FFmpegAvailable() {
+		wantThumb = status.AttachmentThumbReady
+	}
+	if row.GetThumbStatus() != wantThumb {
+		t.Fatalf("video thumbnail status = %s, want %s", row.GetThumbStatus(), wantThumb)
 	}
 	for range 2 {
 		if err := worker.DeliverDetachedTask(ctx, id); err != nil {
