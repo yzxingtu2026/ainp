@@ -32,6 +32,9 @@ func TestAnthropicImageAgentTurnProjectsJPEG(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		var body struct {
+			System []struct {
+				Text string `json:"text"`
+			} `json:"system"`
 			Tools    []any `json:"tools"`
 			Messages []struct {
 				Content []struct {
@@ -65,6 +68,9 @@ func TestAnthropicImageAgentTurnProjectsJPEG(t *testing.T) {
 		if len(body.Tools) != 1 {
 			t.Errorf("agent turn omitted projected tool: count=%d", len(body.Tools))
 		}
+		if len(body.System) == 0 || body.System[len(body.System)-1].Text != "trusted attachment manifest" {
+			t.Errorf("attachment manifest was not projected as a trusted system instruction")
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg-1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"fixture\",\"usage\":{\"input_tokens\":2,\"output_tokens\":0}}}\n\n")
 		fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
@@ -76,7 +82,8 @@ func TestAnthropicImageAgentTurnProjectsJPEG(t *testing.T) {
 	defer server.Close()
 	m := newEinoTestModel(t, aimodel.ProtocolAnthropic, server.URL).(einoadapter.RuntimeModel)
 	req := einoTestRequest()
-	req.Messages[0].Content = []aimodelruntime.ContentPart{
+	req.Messages = append([]aimodelruntime.Message{{Role: aimodelruntime.RoleDeveloper, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "trusted attachment manifest"}}}}, req.Messages...)
+	req.Messages[1].Content = []aimodelruntime.ContentPart{
 		{Type: aimodelruntime.PartInputText, Text: "Describe the image."},
 		{Type: aimodelruntime.PartInputImage, ImageAttachmentID: "att", AttachmentRevision: "rev", ResolvedImage: &aimodelruntime.ResolvedImage{MIME: "image/jpeg", Size: int64(jpegData.Len()), Data: jpegData.Bytes()}},
 	}
@@ -130,7 +137,7 @@ func TestAnthropicLiveImageAgentTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	request := aimodelruntime.GenerateRequest{ModelAlias: "live-regression", Instructions: "Answer the user's image question briefly.",
-		Messages: []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{
+		Messages: []aimodelruntime.Message{{Role: aimodelruntime.RoleDeveloper, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "trusted attachment manifest"}}}, {Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{
 			{Type: aimodelruntime.PartInputText, Text: "What color fills this image?"},
 			{Type: aimodelruntime.PartInputImage, ImageAttachmentID: "live-image", AttachmentRevision: "fixture-revision",
 				ResolvedImage: &aimodelruntime.ResolvedImage{MIME: "image/jpeg", Size: int64(jpegData.Len()), Data: jpegData.Bytes()}},
