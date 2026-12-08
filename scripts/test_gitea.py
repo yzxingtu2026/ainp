@@ -16,6 +16,23 @@ class GiteaTest(unittest.TestCase):
             self.assertEqual(gitea._credential("http://gitea.example"), ("ci", "secret"))
         self.assertIn("protocol=http", run.call_args.kwargs["input"])
 
+    def test_successful_checks_reads_gitea_status_field(self):
+        client = gitea.Client.__new__(gitea.Client)
+        required = {"CI / backend (pull_request)", "CI / frontend (pull_request)"}
+        pending = {"statuses": [
+            {"context": "CI / backend (pull_request)", "status": "success"},
+            {"context": "CI / frontend (pull_request)", "status": "pending"},
+            {"context": "unrelated", "status": "success"},
+        ]}
+        with mock.patch.object(client, "json", return_value=pending):
+            self.assertEqual(client.successful_checks("owner/repo", "abc", required), {"CI / backend (pull_request)"})
+        green = {"statuses": [
+            {"context": "CI / backend (pull_request)", "status": "success"},
+            {"context": "CI / frontend (pull_request)", "status": "success"},
+        ]}
+        with mock.patch.object(client, "json", return_value=green):
+            self.assertEqual(client.successful_checks("owner/repo", "abc", required), required)
+
     def test_release_write_methods_use_gitea_endpoints(self):
         client = gitea.Client.__new__(gitea.Client)
         client.server, client.auth = "http://gitea.example", None

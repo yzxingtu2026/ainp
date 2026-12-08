@@ -137,7 +137,9 @@ class Client:
 
     def successful_checks(self, repository: str, commit: str, required: set[str]) -> set[str]:
         payload = self.json(self.repo_path(repository, f"/commits/{urllib.parse.quote(commit, safe='')}/status"))
-        return {item.get("context", "") for item in payload.get("statuses", []) if item.get("state") == "success" and item.get("context") in required}
+        # Gitea commit status entries carry "status"; GitHub-style "state" is
+        # only a fallback. Reading the wrong field silently empties the set.
+        return {item.get("context", "") for item in payload.get("statuses", []) if (item.get("status") or item.get("state")) == "success" and item.get("context") in required}
 
     def ensure_draft_release(self, repository: str, tag: str, title: str, notes: str) -> dict:
         path = self.repo_path(repository, "/releases/tags/" + urllib.parse.quote(tag, safe=""))
