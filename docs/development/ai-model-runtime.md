@@ -23,6 +23,10 @@
 
 供应商拒绝应映射为受控的 `content_filtered` 或安全文本。Agent Runtime 只可原样交付安全拒绝文本，或使用本地化模板；禁止把供应商原始响应、请求正文及错误细节写入日志、账本或 Outbox。
 
+Anthropic Messages 的 HTTP 错误须从 SDK 的结构化状态码分类；经 ADK 包装后仍保留 `invalid_request`、鉴权、限流等原类别及安全的 `http_<状态码>`，不得把可识别的 4xx 误记为 `provider_unavailable`。图片 Agent Run 回归须经过 `RunAgentTurn` 多模态投影，真实供应商测试仍按 `platform/tests/README.md` 的显式环境变量启用。
+
+Anthropic 与 OpenAI Compatible 的可信 `developer`/`system` 消息在模型适配边界统一提到对话前，并投影为 `system`；尤其是图片附件引用清单必须保留可信指令身份。Claude 的 Eino 适配器不接受首条 `developer` 消息，也不会将中途的 `developer` 自动视为可信指令。图片回归覆盖上传 API、独立 file/AI worker 与真实 JPEG 请求投影。
+
 Responses API 的 `response.failed` 与非 2xx 响应在适配器边界统一分类：参数/请求类 4xx 为不可重试的 `invalid_request`，鉴权、权限、限流和服务故障沿用各自类别与重试语义。公开摘要只保留经格式校验的错误 code 和已知安全的数值范围诊断；任意供应商 message 仅留在进程内 cause。普通 Generate、Stream 及 Eino callback 的失败终态均从已清洗的 `RuntimeError.Message` 写入模型调用账本；流式读取错误必须保留该错误，不得替换为通用错误。Agent Run 与模型调用账本不能保存完整供应商响应体。
 
 ## 结构化输出

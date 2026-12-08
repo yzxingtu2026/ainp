@@ -557,6 +557,12 @@ func (s *AttachmentService) Delete(ctx context.Context, input json.RawMessage) (
 		return nil, err
 	}
 	objectPending := false
+	if row.PreviewObjectKey != "" {
+		if err := s.store.Delete(ctx, row.PreviewObjectKey); err != nil {
+			logging.Error(ctx, "attachment preview object delete failed", err, "attachment_id", row.ID, "key_digest", storage.KeyDigest(row.PreviewObjectKey))
+			objectPending = true
+		}
+	}
 	if row.ThumbObjectKey != "" {
 		if err := s.store.Delete(ctx, row.ThumbObjectKey); err != nil {
 			logging.Error(ctx, "attachment thumb object delete failed", err, "attachment_id", row.ID, "key_digest", storage.KeyDigest(row.ThumbObjectKey))
@@ -576,7 +582,7 @@ func (s *AttachmentService) Delete(ctx context.Context, input json.RawMessage) (
 	}
 	repos, _ := newAttachmentRepositories(ctx, s.db)
 	_ = repos.attachments.Where("id = ?", row.ID).Updates(map[string]any{
-		"status": status.AttachmentDeleted, "thumb_object_key": "", "updated_at": time.Now().UTC(),
+		"status": status.AttachmentDeleted, "thumb_object_key": "", "preview_object_key": "", "updated_at": time.Now().UTC(),
 	}).Error
 	_ = repos.attachments.Delete(&row)
 	setAttachmentAudit(ctx, row.ID, "attachment delete")
@@ -614,6 +620,15 @@ func (s *AttachmentService) CleanupExpired(ctx context.Context, limit int) (int,
 		if row.TenantID != tenantID {
 			continue
 		}
+		if row.PreviewObjectKey != "" {
+			if err := s.store.Delete(ctx, row.PreviewObjectKey); err != nil {
+				logging.Error(ctx, "attachment cleanup preview delete failed", err, "attachment_id", row.ID, "key_digest", storage.KeyDigest(row.PreviewObjectKey))
+				_ = repos.attachments.Where("id = ?", row.ID).Updates(map[string]any{
+					"status": status.AttachmentDeleting, "upload_jti": "", "updated_at": time.Now().UTC(),
+				}).Error
+				continue
+			}
+		}
 		if row.ThumbObjectKey != "" {
 			if err := s.store.Delete(ctx, row.ThumbObjectKey); err != nil {
 				logging.Error(ctx, "attachment cleanup thumb delete failed", err, "attachment_id", row.ID, "key_digest", storage.KeyDigest(row.ThumbObjectKey))
@@ -631,7 +646,7 @@ func (s *AttachmentService) CleanupExpired(ctx context.Context, limit int) (int,
 			continue
 		}
 		_ = repos.attachments.Where("id = ?", row.ID).Updates(map[string]any{
-			"status": status.AttachmentDeleted, "upload_jti": "", "thumb_object_key": "", "updated_at": time.Now().UTC(),
+			"status": status.AttachmentDeleted, "upload_jti": "", "thumb_object_key": "", "preview_object_key": "", "updated_at": time.Now().UTC(),
 		}).Error
 		_ = repos.attachments.Delete(row)
 		cleaned++
@@ -731,6 +746,16 @@ func (s *AttachmentService) CompleteUpload(ctx context.Context, claims *attachme
 		"content_type": contentType, "upload_jti": "", "updated_at": now,
 		"thumb_status": thumbStatus, "thumb_error": "", "thumb_error_category": "", "thumb_retryable": nil, "thumb_updated_at": now,
 	}
+	previewStatus := status.AttachmentThumbSkipped
+	if attachment.IsImageMIME(contentType) {
+		previewStatus = status.AttachmentThumbPending
+	}
+	updates["preview_status"] = previewStatus
+	updates["preview_source_sha256"] = ""
+	updates["preview_error"] = ""
+	updates["preview_error_category"] = ""
+	updates["preview_retryable"] = nil
+	updates["preview_updated_at"] = now
 
 	applyReady := func(tx *gorm.DB) error {
 		repos, repoErr := newAttachmentRepositories(ctx, tx)
@@ -778,6 +803,8 @@ func (s *AttachmentService) CompleteUpload(ctx context.Context, claims *attachme
 	row.UploadJTI = ""
 	row.SetThumbStatus(thumbStatus)
 	row.ThumbUpdatedAt = &now
+	row.SetPreviewStatus(previewStatus)
+	row.PreviewUpdatedAt = &now
 	return row, nil
 }
 

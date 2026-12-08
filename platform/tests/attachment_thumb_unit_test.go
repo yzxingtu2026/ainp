@@ -48,6 +48,42 @@ func TestGenerateImageThumbCover(t *testing.T) {
 	}
 }
 
+func TestGenerateModelPreviewPreservesAspectAndBoundsPayload(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 3200, 1800))
+	noise := uint32(0x12345678)
+	for y := 0; y < 1800; y++ {
+		for x := 0; x < 3200; x++ {
+			noise ^= noise << 13
+			noise ^= noise >> 17
+			noise ^= noise << 5
+			shade := uint8(noise)
+			img.Set(x, y, color.RGBA{R: shade, G: shade, B: shade, A: 255})
+		}
+	}
+	var original bytes.Buffer
+	if err := png.Encode(&original, img); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := attachment.GenerateModelPreview(bytes.NewReader(original.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(preview))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if format != "jpeg" || cfg.Width != attachment.ModelPreviewMaxEdge || cfg.Height != 576 {
+		t.Fatalf("preview format/size = %s %dx%d", format, cfg.Width, cfg.Height)
+	}
+	if len(preview) > 300_000 || len(preview) >= original.Len()/10 {
+		t.Fatalf("preview did not reduce payload: original=%d preview=%d", original.Len(), len(preview))
+	}
+	_, err = attachment.GenerateModelPreview(bytes.NewReader(fakePNGHeader(8000, 6000)))
+	if typed, ok := attachment.AsThumbError(err); !ok || typed.Category != attachment.ThumbErrorPixelLimit {
+		t.Fatalf("pixel limit error = %v", err)
+	}
+}
+
 func TestGenerateImageThumbRejectsOversizedHeaderWithoutDecode(t *testing.T) {
 	_, err := attachment.GenerateImageThumb(bytes.NewReader(fakePNGHeader(8000, 6000)))
 	typed, ok := attachment.AsThumbError(err)

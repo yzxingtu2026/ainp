@@ -381,12 +381,11 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	return input, opts, strategy, nil
 }
 
-// Chat Completions compatible endpoints do not consistently accept the
-// developer role or instruction messages interleaved with tool history. Keep
-// trusted instructions ahead of the conversation without changing the
-// canonical messages used by Responses and Anthropic.
+// Chat Completions compatible endpoints and Anthropic require trusted
+// instructions ahead of the conversation. Claude's Eino adapter otherwise
+// treats a developer message as a user message.
 func (m *ChatModel) compatibleInput(input []*schema.Message) []*schema.Message {
-	if m.resolved.Protocol != aimodel.ProtocolOpenAICompatible {
+	if m.resolved.Protocol != aimodel.ProtocolOpenAICompatible && m.resolved.Protocol != aimodel.ProtocolAnthropic {
 		return input
 	}
 	instructions := make([]*schema.Message, 0, len(input))
@@ -592,7 +591,20 @@ func safeProviderError(err error) error {
 	return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorProviderUnavailable, Message: "model provider request failed", Retryable: true}
 }
 
+// ClassifyProviderError preserves typed HTTP failures after ADK wraps them.
+// Other ADK errors (including tool and persistence failures) are left intact.
+func (m *ChatModel) ClassifyProviderError(err error) error {
+	if _, ok := providerHTTPStatus(err); ok {
+		return safeProviderError(err)
+	}
+	return err
+}
+
 func providerHTTPStatus(err error) (int, bool) {
+	var anthropicErr *anthropic.Error
+	if errors.As(err, &anthropicErr) && anthropicErr.StatusCode >= 400 && anthropicErr.StatusCode <= 599 {
+		return anthropicErr.StatusCode, true
+	}
 	const marker = "status code: "
 	message := err.Error()
 	index := strings.Index(message, marker)

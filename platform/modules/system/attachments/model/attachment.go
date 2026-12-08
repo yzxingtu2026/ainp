@@ -27,17 +27,26 @@ type Attachment struct {
 	ExpiresAt     *time.Time              // pending temp retain deadline
 	// Thumb* holds the standard `thumb` derivative (cover ~200² JPEG). Independent of Status.
 	// Pointer so upload_prepare inserts NULL (empty string violates ck_attachments_thumb_status).
-	ThumbStatus        *status.AttachmentThumbStatus `gorm:"size:32;index:idx_attachments_thumb_status"`
-	ThumbObjectKey     string                        `gorm:"size:512"`
-	ThumbContentType   string                        `gorm:"size:128"`
-	ThumbSize          int64                         `gorm:"not null;default:0"`
-	ThumbError         string                        `gorm:"size:512"`
-	ThumbErrorCategory string                        `gorm:"size:64;index:idx_attachments_thumb_retry"`
-	ThumbRetryable     *bool                         `gorm:"index:idx_attachments_thumb_retry"`
-	ThumbUpdatedAt     *time.Time
-	CreatedAt          time.Time      `gorm:"autoCreateTime"`
-	UpdatedAt          time.Time      `gorm:"autoUpdateTime"`
-	DeletedAt          gorm.DeletedAt `gorm:"index"`
+	ThumbStatus          *status.AttachmentThumbStatus `gorm:"size:32;index:idx_attachments_thumb_status"`
+	ThumbObjectKey       string                        `gorm:"size:512"`
+	ThumbContentType     string                        `gorm:"size:128"`
+	ThumbSize            int64                         `gorm:"not null;default:0"`
+	ThumbError           string                        `gorm:"size:512"`
+	ThumbErrorCategory   string                        `gorm:"size:64;index:idx_attachments_thumb_retry"`
+	ThumbRetryable       *bool                         `gorm:"index:idx_attachments_thumb_retry"`
+	ThumbUpdatedAt       *time.Time
+	PreviewStatus        *status.AttachmentThumbStatus `gorm:"size:32;index:idx_attachments_preview_retry"`
+	PreviewObjectKey     string                        `gorm:"size:512"`
+	PreviewContentType   string                        `gorm:"size:128"`
+	PreviewSize          int64                         `gorm:"not null;default:0"`
+	PreviewSourceSHA256  string                        `gorm:"size:64"`
+	PreviewError         string                        `gorm:"size:512"`
+	PreviewErrorCategory string                        `gorm:"size:64"`
+	PreviewRetryable     *bool                         `gorm:"index:idx_attachments_preview_retry"`
+	PreviewUpdatedAt     *time.Time
+	CreatedAt            time.Time      `gorm:"autoCreateTime"`
+	UpdatedAt            time.Time      `gorm:"autoUpdateTime"`
+	DeletedAt            gorm.DeletedAt `gorm:"index"`
 }
 
 func (Attachment) TableName() string { return "attachments" }
@@ -61,6 +70,22 @@ func (a *Attachment) SetThumbStatus(s status.AttachmentThumbStatus) {
 	}
 	v := s
 	a.ThumbStatus = &v
+}
+
+func (a Attachment) GetPreviewStatus() status.AttachmentThumbStatus {
+	if a.PreviewStatus == nil {
+		return ""
+	}
+	return *a.PreviewStatus
+}
+
+func (a *Attachment) SetPreviewStatus(s status.AttachmentThumbStatus) {
+	if s == "" {
+		a.PreviewStatus = nil
+		return
+	}
+	v := s
+	a.PreviewStatus = &v
 }
 
 // AttachmentLink binds an attachment to a business resource field.

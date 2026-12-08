@@ -46,8 +46,12 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 	}
 	now := time.Now().UTC()
 	thumb := status.AttachmentThumbSkipped
+	preview := status.AttachmentThumbSkipped
 	if s.outbox != nil && attachment.IsThumbMediaMIME(contentType) {
 		thumb = status.AttachmentThumbPending
+	}
+	if s.outbox != nil && attachment.IsImageMIME(contentType) {
+		preview = status.AttachmentThumbPending
 	}
 	row := model.Attachment{
 		ID: id, Provider: info.Provider, ObjectKey: key,
@@ -55,7 +59,7 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 		SHA256: hex.EncodeToString(hasher.Sum(nil)), Status: status.AttachmentReady,
 		UploaderID: actor.PrincipalID, UploaderKind: string(actor.Principal.Kind),
 		ClientSurface: actor.ClientSurface, Audience: actor.Audience,
-		ThumbStatus: &thumb, ThumbUpdatedAt: &now,
+		ThumbStatus: &thumb, ThumbUpdatedAt: &now, PreviewStatus: &preview, PreviewUpdatedAt: &now,
 	}
 	if thumb == status.AttachmentThumbPending {
 		err = outbox.WithinTx(ctx, s.db, s.outbox, func(tx *gorm.DB, writer outbox.Writer) error {

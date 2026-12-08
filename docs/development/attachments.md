@@ -15,7 +15,7 @@
 ## 数据模型
 
 - `attachments`：`tenant_id` 强制非空；`provider` / `object_key` / `original_name` / `content_type` / `size` / `sha256` / `status` / `uploader_id`；`upload_jti` 仅存一次性上传令牌 ID 或服务端 claimed 标记（非 token 明文）；`expires_at` 用于 pending/claimed 临时保留。
-- **派生（thumb）列**（#36，Phase 1 单变体）：`thumb_status` / `thumb_object_key` / `thumb_content_type` / `thumb_size` / `thumb_error` / `thumb_error_category` / nullable `thumb_retryable` / `thumb_updated_at`。`thumb_retryable=NULL` 表示未分类的历史状态，不自动补偿重放。未选独立 `attachment_derivatives` 表（多变体时可再拆）。
+- **派生列**：`thumb_*` 保存 200² 封面；`preview_*` 保存模型输入专用、保宽高比的 JPEG。两者各有 status、object key、MIME、size、错误类别、retryable 与更新时间。`preview_source_sha256` 绑定原图 revision。`*_retryable=NULL` 表示未分类的历史状态，不自动补偿重放。
 - `attachment_links`：`(tenant_id, attachment_id, resource_type, resource_id, field)` 唯一；查询写入经 TenantDB Repository 与 GORM tenant Callback fail-closed。
 - 原图状态机：`pending` / `ready` / `deleting` / `deleted` / `failed`（CodeSet `system.attachment_status`）。
 - **派生状态机（独立 CodeSet，禁止复用 AttachmentStatus）**：`pending` / `ready` / `failed` / `skipped`（CodeSet `system.attachment_thumb_status`）。原图 `ready` **不依赖**派生成功。
@@ -30,7 +30,7 @@
 3. Transfer JWT 的 `transport` claim 绑定传输入口；新 raw Token 只能 PUT，新 multipart Token 只能 POST。兼容窗口内缺少 claim 的旧 Token 仅解释为 raw，不能获得 multipart 权限。
 4. Raw 与 multipart 都在读取完整文件前通过数据库条件更新将同一 `attachment_id + upload_jti` 原子 claim；多实例下最多一个请求进入 ObjectStore Put。失败即清空 JTI 并进入 `failed`，Token 不可重放；进程异常留下的 claimed pending 仍由 `expires_at` + `CleanupExpired` 确定性清理。
 5. 两种入口都把 `io.Reader` 交给同一 `AttachmentService.CompleteUpload`，统一校验 size / SHA-256 / MIME 探测与策略。成功则 `ready` 并清空 `upload_jti`；ready 更新和 `attachment.ready.v1` Outbox 保持原事务/幂等语义。
-6. **ready 后派生**：同事务写入 `thumb_status`（图/视 → `pending`；其他 → `skipped`）并 Append Outbox 事件 `attachment.ready.v1`；Handler 入队 Job `attachment.generate_thumb`（`file` 队列）。
+6. **ready 后派生**：同事务写入 `thumb_status`（图/视 → `pending`）及 `preview_status`（图片 → `pending`；其他 → `skipped`），并 Append Outbox 事件 `attachment.ready.v1`；Handler 分别入队 `attachment.generate_thumb` 与 `attachment.generate_model_preview`（`file` 队列）。派生失败不回滚附件 ready。
 
 | transport | HTTP | Body | 适用客户端 |
 |-----------|------|------|------------|
@@ -64,6 +64,8 @@ Local Provider 返回本服务流式 URL；未来 S3/OSS 可换预签名 URL，�
 6. **禁止**前端拼 Provider URL / OSS 图片处理参数；**禁止**长期公开缩略图链接。OSS 处理参数仅允许作为 Adapter 内部优化（非产品协议）。
 
 ## 派生生成管线（#36）
+
+模型输入变体（#78）由独立 worker Job 生成：`ModelPreviewMaxEdge=1024`、`ModelPreviewJPEGQuality=85`，只缩小、不裁切，复用缩略图的 40MP/64MiB 解码门限和 `ThumbError` 分类。失败写独立 `preview_*` 状态；基础设施错误可重试，确定性输入错误永久失败。`RequeuePendingModelPreviews` 只补偿 pending 或明确 retryable 的 failed。API 解析只读状态与对象键；`Purpose=model_input` 在 preview ready 且 `preview_source_sha256=sha256` 时返回 JPEG，否则在原图 10MiB 上限内回退原图。图生图参考图使用 `Purpose=image_reference`，始终读取原图。preview 仅供内部模型输入，不改变附件 ID/revision、前端封面或下载协议。删除附件时一并清理 preview 对象。
 
 | 项 | 约定 |
 |----|------|

@@ -60,12 +60,15 @@ func Register(a *app.App) error {
 	}); err != nil {
 		return err
 	}
+	if err := registerModelPreview(a); err != nil {
+		return err
+	}
 	if a.Outbox == nil {
 		return nil
 	}
 	if err := a.Outbox.RegisterDefinition(outbox.Definition{
 		EventType: EventAttachmentReadyV1, SchemaVersion: 1,
-		Description: "Attachment original ready; enqueue thumb generation",
+		Description: "Attachment original ready; enqueue image derivatives",
 	}); err != nil {
 		return err
 	}
@@ -94,6 +97,15 @@ func Register(a *app.App) error {
 				CausationID:    env.ID,
 				Payload:        GenerateThumbPayload{AttachmentID: p.AttachmentID, ContentType: p.ContentType},
 			})
+			if err != nil {
+				return err
+			}
+			if attachment.IsImageMIME(p.ContentType) {
+				_, err = a.Jobs.Enqueuer.Enqueue(ctx, job.EnqueueInput{
+					Type: TypeGenerateModelPreview, IdempotencyKey: env.ID + ":" + TypeGenerateModelPreview,
+					CausationID: env.ID, Payload: GenerateThumbPayload{AttachmentID: p.AttachmentID, ContentType: p.ContentType},
+				})
+			}
 			return err
 		},
 	})
