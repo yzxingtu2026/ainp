@@ -40,8 +40,9 @@ describe('loadDiscoveredModels', () => {
   });
 
   it('surfaces the backend guidance instead of silently returning null', async () => {
-    const request = pages(backendFail('供应商拒绝了凭证（401/403）。请检查 API Key'));
+    const request = pages(ok([model('first')], 'next'), backendFail('供应商拒绝了凭证（401/403）。请检查 API Key'));
     await expect(loadDiscoveredModels('provider-1', request)).rejects.toThrow('供应商拒绝了凭证');
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it('treats an empty provider list as a successful empty result', async () => {
