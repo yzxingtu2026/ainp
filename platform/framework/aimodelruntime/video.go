@@ -22,6 +22,8 @@ const (
 type VideoReference struct {
 	Role      VideoReferenceRole `json:"role"`
 	Data      []byte             `json:"-"`
+	DataURL   string             `json:"-"`
+	URL       string             `json:"-"`
 	MediaType string             `json:"media_type"`
 }
 
@@ -53,12 +55,8 @@ func (r VideoGenerateRequest) Validate() error {
 			return invalid("invalid or duplicate video reference role")
 		}
 		seen[ref.Role] = true
-		if len(ref.Data) == 0 || len(ref.Data) > MaxImageBytes {
-			return &RuntimeError{Category: ErrorInputTooLarge, Stage: "request", Message: "video reference image is empty or too large"}
-		}
-		_, mediaType, err := decodeImageReference(ImageReference{Data: ref.Data})
-		if err != nil || ref.MediaType != mediaType {
-			return invalid("video reference media type does not match image data")
+		if _, _, err := decodeVideoReference(ref); err != nil {
+			return err
 		}
 	}
 	return nil

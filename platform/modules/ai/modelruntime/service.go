@@ -373,7 +373,7 @@ func (s *Service) validateDeployment(ctx context.Context, r DeploymentCreateRequ
 			return errs.Validation("video provider is unavailable")
 		}
 		pt, supported := s.types.Get(provider.Protocol)
-		if !supported || provider.Protocol != aimodel.ProtocolOpenAICompatible || !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
+		if !supported || (provider.Protocol != aimodel.ProtocolOpenAICompatible && provider.Protocol != aimodel.ProtocolDashScopeVideo) || !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
 			return errs.Validation("video deployment requires an available video generation protocol and capabilities")
 		}
 	}

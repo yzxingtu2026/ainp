@@ -181,7 +181,11 @@ func Register(a *app.App) error {
 	svc.SetEinoInvocationRecorder(invocations)
 	invocations.SetEmbeddingAdapters(embeddingAdapters)
 	invocations.SetImageAdapters(imageAdapters)
-	invocations.SetVideoAdapters(aimodelruntime.NewVideoAdapterRegistry())
+	videoAdapters := aimodelruntime.NewVideoAdapterRegistry()
+	if err := videoAdapters.Register(aimodel.ProtocolDashScopeVideo, aimodelruntime.NewDashScopeVideoAdapter(nil)); err != nil {
+		return err
+	}
+	invocations.SetVideoAdapters(videoAdapters)
 	invocations.SetAssetResolver(a.AIAssetResolver)
 	a.AIModelRuntime = invocations
 	personalization := NewPersonalizationService(a.DB, a.SettingValues, writer, invocations)
