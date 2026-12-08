@@ -15,7 +15,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 )
 
@@ -42,6 +44,8 @@ func TestKilledWorkerOrphanRecoveredWithoutRestart(t *testing.T) {
 	if err := db.AutoMigrate(&ai.ModelInvocation{}); err != nil {
 		t.Fatal(err)
 	}
+	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a"})
+	guardedDB := tenant.GuardedDB(db)
 
 	launch := func(mode string) (*exec.Cmd, io.WriteCloser, *bytes.Buffer) {
 		t.Helper()
@@ -73,7 +77,7 @@ func TestKilledWorkerOrphanRecoveredWithoutRestart(t *testing.T) {
 	_ = creatorInput.Close()
 	_ = creator.Wait()
 	var orphan ai.ModelInvocation
-	if err := db.First(&orphan, "id = ?", "orphan-image").Error; err != nil {
+	if err := guardedDB.WithContext(ctx).First(&orphan, "id = ?", "orphan-image").Error; err != nil {
 		t.Fatal(err)
 	}
 	if orphan.Status != "running" {
@@ -83,7 +87,7 @@ func TestKilledWorkerOrphanRecoveredWithoutRestart(t *testing.T) {
 	replacement, replacementInput, replacementErr := launch("recover")
 	t.Cleanup(func() { _ = replacementInput.Close(); _ = replacement.Process.Kill(); _ = replacement.Wait() })
 	// The worker's startup sweep must leave this row alone until the cutoff.
-	if err := db.First(&orphan, "id = ?", "orphan-image").Error; err != nil {
+	if err := guardedDB.WithContext(ctx).First(&orphan, "id = ?", "orphan-image").Error; err != nil {
 		t.Fatal(err)
 	}
 	if orphan.Status != "running" {
@@ -91,7 +95,7 @@ func TestKilledWorkerOrphanRecoveredWithoutRestart(t *testing.T) {
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if err := db.First(&orphan, "id = ?", "orphan-image").Error; err != nil {
+		if err := guardedDB.WithContext(ctx).First(&orphan, "id = ?", "orphan-image").Error; err != nil {
 			t.Fatal(err)
 		}
 		if orphan.Status == "unknown" {
@@ -107,14 +111,14 @@ func TestKilledWorkerOrphanRecoveredWithoutRestart(t *testing.T) {
 	}
 	finished := *orphan.FinishedAt
 	time.Sleep(150 * time.Millisecond) // another sweep does not repeat the finish
-	if err := db.First(&orphan, "id = ?", "orphan-image").Error; err != nil {
+	if err := guardedDB.WithContext(ctx).First(&orphan, "id = ?", "orphan-image").Error; err != nil {
 		t.Fatal(err)
 	}
 	if orphan.FinishedAt == nil || !orphan.FinishedAt.Equal(finished) {
 		t.Fatal("recovery replay changed settled invocation")
 	}
 	var active ai.ModelInvocation
-	if err := db.First(&active, "id = ?", "active-image").Error; err != nil {
+	if err := guardedDB.WithContext(ctx).First(&active, "id = ?", "active-image").Error; err != nil {
 		t.Fatal(err)
 	}
 	if active.Status != "running" {
@@ -132,6 +136,8 @@ func TestOrphanInvocationWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	if mode == "create" {
+		ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a"})
+		guardedDB := tenant.GuardedDB(db)
 		started := time.Now().UTC().Add(-10*time.Minute + 2*time.Second)
 		for _, item := range []struct {
 			id      string
@@ -140,7 +146,7 @@ func TestOrphanInvocationWorkerProcess(t *testing.T) {
 			{"orphan-image", started}, {"active-image", time.Now().UTC()},
 		} {
 			row := ai.ModelInvocation{ID: item.id, TenantID: "tenant-a", UserID: "user-a", ModelAlias: "image-a", ProviderID: "provider-a", DeploymentID: "deployment-a", RemoteModelID: "image-model", Mode: "image", Status: "running", StartedAt: item.started, InputModalitiesJSON: json.RawMessage(`[]`)}
-			if err := db.Create(&row).Error; err != nil {
+			if err := guardedDB.WithContext(ctx).Create(&row).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
