@@ -129,9 +129,9 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 发布凭证支持两种互斥路径：
 
 - **OIDC（GitHub 推荐）**：不配置下述静态 Secrets，同时完整配置 `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` 与 `ALIBABA_CLOUD_RELEASE_ROLE_ARN`。工作流保持现有 OIDC 换取临时凭证的行为。
-- **静态 AK/SK（Gitea）**：复用 yzxingtu 组织级 Secrets `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID` 与 `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET`，组织内仓库自动继承，无需仓库级配置。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。ainp 经所有者决定复用组织部署凭证；下游新建发布身份仍按下述发布专用原则收窄。
+- **静态 AK/SK（Gitea）**：复用 yzxingtu 组织级 Secrets `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_ID` 与 `XINGTU_ALIBABA_CLOUD_DEPLOY_ACCESS_KEY_SECRET`，组织内仓库自动继承，无需仓库级配置。两者必须成对存在；工作流将优先使用静态凭证，不要求 OIDC 变量或 issuer 可从公网访问。任何一种静态 Secret 单独存在都会立即失败，错误信息只报告缺失字段，不输出凭证值。ainp 经所有者决定（2026-12-08）不另建发布身份，而是在组织部署凭证上附加自定义 policy `ainp-release-oss`，仅授 `yzxingtu/releases/ainp/*` 的 Put/Get（不含 Delete，保持不可变），经 Check OSS Release Access 探针验证；下游新建发布身份仍按下述发布专用原则收窄。
 
-静态身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用。aguo 发布身份同时承担原生包和商户 APK 发布：原生包写入 `yzxingtu` bucket 的 `releases/aguo-ai-dining/*`，商户 APK 写入 `aguo` bucket 的 `androidapk/*`。以下 policy 按两个前缀分别授权；原生包不允许删除，商户 APK 因发布回滚需要额外允许设置对象 ACL 和删除。其他项目应替换 bucket/前缀并按实际发布操作收窄，禁止跨项目前缀权限：
+新建发布身份必须是发布专用 RAM 子用户，不与管理员或 ECS 身份共用；ainp 按上述所有者决定例外（部署凭证附加收窄 policy，不新建身份）。aguo 发布身份同时承担原生包和商户 APK 发布：原生包写入 `yzxingtu` bucket 的 `releases/aguo-ai-dining/*`，商户 APK 写入 `aguo` bucket 的 `androidapk/*`。以下 policy 按两个前缀分别授权；原生包不允许删除，商户 APK 因发布回滚需要额外允许设置对象 ACL 和删除。其他项目应替换 bucket/前缀并按实际发布操作收窄，禁止跨项目前缀权限：
 
 ```json
 {
@@ -182,7 +182,7 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 
 - `.github/workflows/native-build.yml`：可复用构建（不持有云权限）。Go/Node/pnpm、固定 MuPDF，CJK 测试、CLI 启动 smoke、动态库检查、前端构建、SHA256 清单。
 - `.github/workflows/ci.yml`：只监听 Pull Request，仅保留 backend/frontend 两个运行时门禁（并发优先留给自动编码/审查），纯文档/规则变更秒级空转成功保留检查名。repository-gates、原生构建与下游原生夹具见 `daily-verification.yml`（每日 07:00 + 手动）；发布工作流构建前跑契约单测兜底。独立 windows-timezone job 已移除：嵌入时区行为测试随 backend `go test` 在 Linux 执行（探针移除外部 zoneinfo），Windows 二进制嵌入由交叉编译符号检查验证。合入 `main` 不再重复运行完整构建；分支保护与 `required_checks` 须要求现行 PR checks 全名，不能仅删除旧 job 而不更新规则。
-- `.github/workflows/release-binaries.yml`：根 Tag 与 `platform/` Tag 同提交，并通过 GitHub API 找到产生该 `main` 提交的已合并 PR，再校验该 PR head 的完整 CI 成功；私有 OSS 发布成功后发布 GitHub Release。已发布 Release 重跑跳过，不重新生成或覆盖包。支持 `workflow_dispatch` 手动输入版本号一键发布：配对 Tag 已存在时走重跑路径；不存在时先校验默认分支 HEAD 的已合并 PR 必需 CI 与 OSS 配置，再由工作流以固定 CI 身份（`ainp-release`）原子创建配对 annotated Tag 并继续构建/发布（构建/发布始终检出 Tag 对应提交，不移动 Tag；CI 推 Tag 若再触发 tag push 运行，由同版本并发组与已发布跳过兜底）。发布成功（或已发布跳过）后 `mirror` job 将配对 Tag 原子同步到公开 GitHub 镜像（`yzxingtu2026/ainp`，复用 `GHCR_PUBLISH_TOKEN`）并读回校验同提交，保障下游经 github.com module path 消费新版本；镜像 Tag 只补不移动，同步失败可在同版本重跑时自愈。
+- `.github/workflows/release-binaries.yml`：根 Tag 与 `platform/` Tag 同提交，并通过 GitHub API 找到产生该 `main` 提交的已合并 PR，再校验该 PR head 的完整 CI 成功；私有 OSS 发布成功后发布 GitHub Release。已发布 Release 重跑跳过，不重新生成或覆盖包。支持 `workflow_dispatch` 手动输入版本号一键发布：配对 Tag 已存在时走重跑路径；不存在时先校验默认分支 HEAD 的已合并 PR 必需 CI 与 OSS 配置，再由工作流以固定 CI 身份（`ainp-release`）原子创建配对 annotated Tag 并继续构建/发布（构建/发布始终检出 Tag 对应提交，不移动 Tag；CI 推 Tag 若再触发 tag push 运行，由同版本并发组与已发布跳过兜底）。发布成功（或已发布跳过）后 `mirror` job 将配对 Tag 原子同步到公开 GitHub 镜像（`yzxingtu2026/ainp`，复用 `GHCR_PUBLISH_TOKEN`）并读回校验同提交，保障下游经 github.com module path 消费新版本；镜像 Tag 只补不移动，同步失败可在同版本重跑时自愈。Gitea「重跑失败 jobs」不恢复未重跑 job 的 needs outputs：publish 的发布身份改从构建产物 reference.json 解析（validate 已门禁），mirror 版本取 `inputs.version || github.ref_name` 并自解析 Tag sha，两条路径均重跑安全。
 - `.github/workflows/test-native-release.yml`：仅允许项目默认分支手动运行固定 `v0.0.0-ci`，验证完整包上传和 OSS 读回；不创建 Release/ECS。该包只能用于 `environment=test` 的真实 ECS 验收，不能用于生产部署。
 - 不再有 GHCR 推送/SSH 自动演示部署。旧 Docker/Compose 文件仅为存量兼容，不属于新发布主路径。
 - 发布入口二选一：仓库根目录 `python3 scripts/release.py vX.Y.Z`（需干净且同步项目默认分支），或在 Actions 页面对 Release Binaries to OSS 手动输入未使用的版本号一键发布（Gitea/GitHub 通用）。失败重跑对已推送的配对 Tag 手动触发工作流，不重推 Tag：GitHub 用 `python3 scripts/release.py vX.Y.Z --dispatch`，Gitea 在 UI 输入同一版本号。
