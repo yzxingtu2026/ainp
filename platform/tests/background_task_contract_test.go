@@ -550,6 +550,31 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 		t.Fatalf("active user Run did not take precedence: count=%d err=%v", messageCount, err)
 	}
 
+	// A dead-lease (crashed worker) running Run must not block follow-up creation;
+	// it is re-enqueued for recovery instead of superseding the new follow-up.
+	zombieConv, zombieSource := newRun("zombie", "completed")
+	zombieTask, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: zombieConv.ID, RunID: zombieSource.ID, Deadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fresh().Model(&ai.BackgroundTask{}).Where("id=?", zombieTask.ID).Update("status", "completed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Exec(`INSERT INTO ai_agent_runs (id,tenant_id,user_id,principal_kind,conversation_id,conversation_revision,trigger_message_id,agent_version_id,session_id,auth_version,status,budget_json,idempotency_key,revision,lease_owner,lease_expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,now()-interval '1 hour',now(),now())`,
+		"run-zombie-dead", zombieSource.TenantID, zombieSource.UserID, zombieSource.PrincipalKind, zombieConv.ID, zombieSource.ConversationRevision, zombieSource.TriggerMessageID, zombieSource.AgentVersionID, zombieSource.SessionID, zombieSource.AuthVersion, "running", zombieSource.BudgetJSON, "zombie-dead", 1, "dead-worker").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DeliverDetachedTask(ctx, zombieTask.ID); err != nil {
+		t.Fatalf("dead-lease run blocked detached delivery: %v", err)
+	}
+	if err := fresh().Model(&ai.AgentRun{}).Where("conversation_id=? AND idempotency_key=?", zombieConv.ID, "background-task-followup:"+zombieTask.ID).Count(&messageCount).Error; err != nil || messageCount != 1 {
+		t.Fatalf("dead-lease run blocked follow-up creation: count=%d err=%v", messageCount, err)
+	}
+	var zombieResume int64
+	if err := fresh().Model(&outbox.Event{}).Where("aggregate_id=? AND event_type=?", "run-zombie-dead", "ai.agent_run.resume_requested.v1").Count(&zombieResume).Error; err != nil || zombieResume != 1 {
+		t.Fatalf("dead-lease run was not re-enqueued for recovery: count=%d err=%v", zombieResume, err)
+	}
+
 	archivedConv, archivedRun := newRun("archived", "completed")
 	archivedTask, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: archivedConv.ID, RunID: archivedRun.ID, Deadline: time.Now().Add(time.Hour)})
 	if err != nil {

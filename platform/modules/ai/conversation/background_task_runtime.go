@@ -486,11 +486,22 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 		if err := tx.Where("conversation_id=? AND status IN ?", conversation.ID, []string{"queued", "running", "waiting_confirmation", "paused"}).Find(&active).Error; err != nil {
 			return err
 		}
+		now := s.now()
 		for _, run := range active {
-			if run.ID != *task.RunID {
-				return nil // A user Run already sees the delivered result.
+			if run.ID == *task.RunID {
+				return errDetachedSourceRunActive
 			}
-			return errDetachedSourceRunActive
+			if run.Status == string(aiagentruntime.RunRunning) && run.LeaseExpiresAt != nil && run.LeaseExpiresAt.Before(now) {
+				// 死租约：执行进程已消失，Run 会永远停在 running 并挡住后续续起。
+				// 重投 resume 事件让存活 Worker 依过期租约重新认领续跑，本次续起不被阻塞。
+				if s.writer != nil {
+					if _, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunResumeEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision), Payload: map[string]any{"run_id": run.ID}}); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			return nil // A user Run already sees the delivered result.
 		}
 		if _, err := agentpkg.GetForRuntime(ctx, tx, conversation.AgentID, conversation.Purpose == ConversationPurposeBuilderPreview); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -515,7 +526,7 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 			return err
 		}
 		run := AgentRun{ID: uuid.NewString(), TenantID: task.TenantID, UserID: task.PrincipalID, PrincipalKind: task.PrincipalKind, ClientSurface: task.ClientSurface, Audience: task.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision + 1, AgentVersionID: conversation.AgentVersionID, ModelAliasOverride: source.ModelAliasOverride, ReasoningEffort: source.ReasoningEffort, SessionID: task.SessionID, AuthVersion: task.AuthVersion, OriginRequestID: source.OriginRequestID, TraceID: source.TraceID, PageContextJSON: json.RawMessage(`{}`), PageContextStatus: "none", Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: json.RawMessage(`{}`), IdempotencyKey: key, Revision: 1}
-		now := s.now()
+		now = s.now()
 		message := ConversationMessage{ID: uuid.NewString(), TenantID: task.TenantID, ConversationID: conversation.ID, Role: "system", Status: "committed", Sequence: last + 1, RunID: &run.ID, Content: content, IdempotencyKey: key, CommittedAt: &now}
 		run.TriggerMessageID = message.ID
 		if err := tx.Create(&message).Error; err != nil {
