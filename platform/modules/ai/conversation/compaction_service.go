@@ -83,7 +83,7 @@ func (s *ContextCompactionService) EstimateRequestTokens(ctx context.Context, re
 	for _, message := range request.Messages {
 		for _, part := range message.Content {
 			if part.ImageAttachmentID != "" {
-				tokens += 1024
+				tokens += aimodelruntime.MultimodalTokenEstimate
 			}
 		}
 	}

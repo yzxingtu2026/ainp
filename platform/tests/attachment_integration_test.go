@@ -394,6 +394,14 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 	if _, err = svc.ContentInspect(visionCtx, system.AttachmentContentInspectRequest{AttachmentID: imagePrep.Attachment.ID, AttachmentRevision: imageRevision}); inspectErrorCategory(err) != "capability_not_supported" {
 		t.Fatalf("unsupported vision category=%q err=%v", inspectErrorCategory(err), err)
 	}
+	vision.err = errs.ValidationKey("ai.model.vision_not_supported", "model does not support vision")
+	if _, err = svc.ContentInspect(visionCtx, system.AttachmentContentInspectRequest{AttachmentID: imagePrep.Attachment.ID, AttachmentRevision: imageRevision}); inspectErrorCategory(err) != "capability_not_supported" {
+		t.Fatalf("resolver vision rejection category=%q err=%v", inspectErrorCategory(err), err)
+	}
+	visionAppErr, _ := errs.AsAppError(err)
+	if visionAppErr == nil || visionAppErr.Code != errs.CodeValidation || !strings.Contains(visionAppErr.Message, "agent-vision") || !strings.Contains(visionAppErr.Message, "ai.deployment_update") {
+		t.Fatalf("vision rejection must stay recoverable with actionable guidance, err=%v", err)
+	}
 	vision.err = &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "image attachment revision changed"}
 	if _, err = svc.ContentInspect(visionCtx, system.AttachmentContentInspectRequest{AttachmentID: imagePrep.Attachment.ID, AttachmentRevision: imageRevision}); inspectErrorCategory(err) != "attachment_revision_changed" {
 		t.Fatalf("runtime revision drift category=%q err=%v", inspectErrorCategory(err), err)
@@ -659,6 +667,52 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 	}
 	if successes != 1 {
 		t.Fatalf("concurrent multipart successes=%d bodies=%q / %q", successes, responses[0].Body.String(), responses[1].Body.String())
+	}
+
+	uploadFixture := func(service *system.AttachmentService, name, contentType string, payload []byte) system.TransferPrepareView {
+		t.Helper()
+		prepared, err := service.UploadPrepare(ctxA, json.RawMessage(fmt.Sprintf(
+			`{"original_name":%q,"content_type":%q,"size":%d}`, name, contentType, len(payload),
+		)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prep := prepared.(system.TransferPrepareView)
+		upload := httptest.NewRequest(http.MethodPut, prep.UploadURL, bytes.NewReader(payload))
+		upload.Header.Set("Authorization", "Bearer "+prep.Token)
+		upload.Header.Set("Content-Type", contentType)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, upload)
+		if code := envelopeCode(response.Body.Bytes()); code != 0 {
+			t.Fatalf("%s upload code=%d body=%s", name, code, response.Body.String())
+		}
+		download, err := service.DownloadPrepare(ctxA, json.RawMessage(fmt.Sprintf(`{"id":%q}`, prep.Attachment.ID)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return system.TransferPrepareView{Attachment: download.(system.TransferPrepareView).Attachment}
+	}
+
+	videoPrep := uploadFixture(svc, "clip.mp4", "video/mp4", []byte("not-a-real-video"))
+	if _, err = svc.ContentInspect(visionCtx, system.AttachmentContentInspectRequest{AttachmentID: videoPrep.Attachment.ID, AttachmentRevision: videoPrep.Attachment.SHA256}); inspectErrorCategory(err) != "attachment_format_unsupported" {
+		t.Fatalf("video inspection category=%q err=%v", inspectErrorCategory(err), err)
+	}
+	videoAppErr, _ := errs.AsAppError(err)
+	if videoAppErr == nil || videoAppErr.Code != errs.CodeValidation || !strings.Contains(videoAppErr.Message, "视频") || !strings.Contains(videoAppErr.Message, "agent-vision") {
+		t.Fatalf("video rejection must stay recoverable with actionable guidance, err=%v", err)
+	}
+
+	audioPolicy := attachment.DefaultUploadPolicy()
+	audioPolicy.AllowedMIME = append(audioPolicy.AllowedMIME, "audio/mpeg")
+	audioPolicy.AllowedExt = append(audioPolicy.AllowedExt, ".mp3")
+	audioSvc := system.NewAttachmentService(testDB, application.Storage, application.TransferTokens, application.AttachmentPolicies, attachment.StaticPolicyProvider{Policy: audioPolicy})
+	audioPrep := uploadFixture(audioSvc, "voice.mp3", "audio/mpeg", []byte("not-a-real-audio"))
+	if _, err = svc.ContentInspect(visionCtx, system.AttachmentContentInspectRequest{AttachmentID: audioPrep.Attachment.ID, AttachmentRevision: audioPrep.Attachment.SHA256}); inspectErrorCategory(err) != "attachment_format_unsupported" {
+		t.Fatalf("audio inspection category=%q err=%v", inspectErrorCategory(err), err)
+	}
+	audioAppErr, _ := errs.AsAppError(err)
+	if audioAppErr == nil || audioAppErr.Code != errs.CodeValidation || !strings.Contains(audioAppErr.Message, "音频") || !strings.Contains(audioAppErr.Message, "agent-vision") {
+		t.Fatalf("audio rejection must stay recoverable with actionable guidance, err=%v", err)
 	}
 }
 
