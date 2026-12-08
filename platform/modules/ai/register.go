@@ -182,6 +182,9 @@ func Register(a *app.App) error {
 	invocations.SetEmbeddingAdapters(embeddingAdapters)
 	invocations.SetImageAdapters(imageAdapters)
 	videoAdapters := aimodelruntime.NewVideoAdapterRegistry()
+	if err := videoAdapters.Register(aimodel.ProtocolArkVideo, aimodelruntime.NewArkVideoAdapter(nil)); err != nil {
+		return err
+	}
 	if err := videoAdapters.Register(aimodel.ProtocolDashScopeVideo, aimodelruntime.NewDashScopeVideoAdapter(nil)); err != nil {
 		return err
 	}

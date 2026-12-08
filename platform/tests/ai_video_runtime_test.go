@@ -88,7 +88,7 @@ func TestVideoValidationProfilesAndProtocolFailClosed(t *testing.T) {
 	if _, err := aimodelruntime.PrepareVideoIntent(request, unknown); err == nil {
 		t.Fatal("unknown provider accepted last_frame")
 	}
-	ark := &aimodel.ResolvedModel{BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Protocol: aimodel.ProtocolOpenAICompatible}
+	ark := &aimodel.ResolvedModel{BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Protocol: aimodel.ProtocolArkVideo, RemoteModelID: "doubao-seedance-2-5-261000"}
 	if _, err := aimodelruntime.PrepareVideoIntent(request, ark); err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestVideoValidationProfilesAndProtocolFailClosed(t *testing.T) {
 }
 
 func TestVideoFailedAndExpiredStates(t *testing.T) {
-	for _, state := range []aimodelruntime.VideoTaskState{aimodelruntime.VideoFailed, aimodelruntime.VideoExpired} {
+	for _, state := range []aimodelruntime.VideoTaskState{aimodelruntime.VideoFailed, aimodelruntime.VideoExpired, aimodelruntime.VideoCancelled} {
 		adapter := &aimodelruntime.FakeVideoAdapter{Statuses: []aimodelruntime.VideoTaskStatus{{State: state}}}
 		status, err := adapter.Poll(context.Background(), "task", &aimodel.ResolvedModel{})
 		if err != nil || status.State != state || status.Failure == nil {
@@ -119,6 +119,13 @@ func TestVideoFailedAndExpiredStates(t *testing.T) {
 		}
 		if state == aimodelruntime.VideoExpired && status.Failure.Category != aimodelruntime.ErrorTimeout {
 			t.Fatalf("expired classification: %+v", status.Failure)
+		}
+		if state == aimodelruntime.VideoCancelled && status.Failure.Category != aimodelruntime.ErrorCancelled {
+			t.Fatalf("cancelled classification: %+v", status.Failure)
+		}
+		_, err = aimodelruntime.RunVideoTask(context.Background(), fakeVideoRuntime{adapter: adapter, model: &aimodel.ResolvedModel{}}, aimodelruntime.VideoGenerateRequest{ModelAlias: "video", Prompt: "boat"}, time.Minute, time.Millisecond)
+		if err == nil {
+			t.Fatal("terminal failure did not stop video execution")
 		}
 	}
 	deadline, cancel := context.WithCancel(context.Background())

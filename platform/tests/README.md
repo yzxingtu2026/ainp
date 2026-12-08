@@ -46,6 +46,16 @@ Issue #79 的设置传播回归可运行 `go test ./tests -run 'TestSetting(Chan
 图像真实端点测试使用 `AINP_TEST_IMAGE_BASE_URL` / `AINP_TEST_IMAGE_MODEL` / `AINP_TEST_IMAGE_API_KEY`，可选 `AINP_TEST_IMAGE_EDIT_MODEL` 测图生图；缺失时跳过。密钥只放 Gitea Actions Secrets，其余放 Variables。
 OpenRouter 图像端点真实验收使用 `AINP_TEST_OPENROUTER_API_KEY`（Secret）和 `AINP_TEST_OPENROUTER_IMAGE_MODEL`（Variable）；未注入时用例跳过。
 
+方舟视频真实验收（`TestLiveArkVideo`）使用仓库级配置：
+
+| 环境变量 | 内容 | 来源 |
+| --- | --- | --- |
+| `AINP_TEST_VIDEO_ARK_BASE_URL` | 带 `/api/v3` 的方舟端点 | 仓库 Actions Variables |
+| `AINP_TEST_VIDEO_ARK_MODEL` | 文生视频 Seedance 2.5/2.0 模型 ID | 仓库 Actions Variables |
+| `AINP_TEST_VIDEO_ARK_API_KEY` | 方舟 API Key | 仓库 Actions Secrets |
+| `AINP_TEST_VIDEO_ARK_I2V_MODEL` | 可选图生视频模型 ID | 仓库 Actions Variables |
+
+运行 `go test ./tests -run 'TestArkVideo|TestLiveArkVideo|TestDashScope|TestLiveDashScope|TestVideo' -v -timeout 190m`。前三项方舟变量任一缺失时跳过真实端点；I2V 模型缺失只跳过首帧、首尾帧子用例。真实用例提交后每 3 秒查询，单用例最多 15 分钟，成功即下载并检查媒体类型、字节和 token 用量；参考图为本地合成的 320px 无人脸图，不依赖浏览器或外部图片。明确返回 `ModelNotOpen` 等未开通诊断时优雅跳过，记录需余额 >200 元或符合要求的资源包，开通后按相同命令补测；其他错误必须失败。输出只含安全 category/stage，不打印 API Key、原始响应或签名下载链接。
 
 百炼 wan2.7 视频测试使用仓库级 Variables `AINP_TEST_VIDEO_BAILIAN_BASE_URL` / `AINP_TEST_VIDEO_BAILIAN_MODEL`，仓库级 Secret `AINP_TEST_VIDEO_BAILIAN_API_KEY`；可选 Variable `AINP_TEST_VIDEO_BAILIAN_I2V_MODEL` 启用首帧和首尾帧测试。BaseURL 可为域名根或带 compatible-mode 的完整地址，密钥可与百炼生图复用同一个值。缺少必需变量时跳过真实端点，缺少 i2v 模型时只跳过两个图生视频子用例；模型未开通/未授权时记录安全分类并跳过，开通后补测。其他错误（含地域不一致）必须失败，禁止吞掉。真实用例依次完成三种模式的 Submit→Poll→Fetch，校验 MP4 字节和秒计量，不落地凭据、URL 或视频文件。
 

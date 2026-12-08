@@ -163,6 +163,10 @@ func (s *InvocationService) PollVideo(ctx context.Context, handle aimodelruntime
 		if status.Failure == nil {
 			status.Failure = &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorTimeout, Stage: "poll", Message: "video task expired"}
 		}
+	case aimodelruntime.VideoCancelled:
+		if status.Failure == nil {
+			status.Failure = &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCancelled, Stage: "poll", Message: "视频任务已取消，请重新提交。"}
+		}
 	default:
 		status.Failure = &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorResponseMismatch, Stage: "poll", Message: "unknown video task status"}
 	}
@@ -200,5 +204,5 @@ func (s *InvocationService) FetchVideo(ctx context.Context, handle aimodelruntim
 func (s *InvocationService) finishVideoError(ctx context.Context, row *ModelInvocation, callErr error) error {
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return s.finishWithSummary(finishCtx, row, nil, aimodelruntime.FinishError, runtimeErrorCategory(callErr), row.ProviderRequestID, "", runtimeErrorSummary(callErr))
+	return s.finishWithSummary(finishCtx, row, nil, aimodelruntime.FinishError, runtimeErrorCategory(callErr), row.ProviderRequestID, runtimeErrorSummary(callErr))
 }
