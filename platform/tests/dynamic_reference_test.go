@@ -167,7 +167,6 @@ func TestDynamicReferenceToolEvidenceAndStaleConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	bindMeta := dynamicReferenceMeta("write")
-	bindMeta.RequiresConfirmation = false
 	bindMeta.InputSchema = action.InputSchemaFor[struct {
 		AttachmentID string `json:"attachment_id" validate:"required"`
 	}]()
@@ -233,7 +232,16 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, "scope
 	if result := execute("action:demo.write", "call-unseen", `{"values":["b"]}`); result.ErrorCategory != action.ReferenceRequired {
 		t.Fatalf("evidence for a must not authorize b: %#v", result)
 	}
-	if result := execute("action:system.attachment_bind", "call-bind-c", `{"attachment_id":"c"}`); result.Status != aitool.ResultStatusCompleted {
+	pendingBind := execute("action:system.attachment_bind", "call-bind-c", `{"attachment_id":"c"}`)
+	if pendingBind.Status != aitool.ResultStatusConfirmationRequired {
+		t.Fatalf("attachment bind must require confirmation: %#v", pendingBind)
+	}
+	bindConfirmation := pendingBind.Data.(ai.ToolConfirmation)
+	bound, err := service.Approve(ctx, ai.ToolConfirmationRequest{ID: bindConfirmation.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := bound.(*aitool.Result); result.Status != aitool.ResultStatusCompleted {
 		t.Fatalf("attachment bind must complete before it can provide evidence: %#v", result)
 	}
 	if result := execute("action:demo.write", "call-unbound-b", `{"values":["b"]}`); result.ErrorCategory != action.ReferenceRequired {

@@ -60,15 +60,18 @@ func TestOrderImageActionAtomicContract(t *testing.T) {
 	if err := p.DB.Exec(string(orderMigration)).Error; err != nil {
 		t.Fatal(err)
 	}
-	fixtureDB, err := tenant.MigrationDB(p.DB)
-	if err != nil {
-		t.Fatal(err)
+	fixtureDB := func() *gorm.DB {
+		db, migrationErr := tenant.MigrationDB(p.DB)
+		if migrationErr != nil {
+			t.Fatal(migrationErr)
+		}
+		return db
 	}
-	if err := fixtureDB.Create(&tenant.Tenant{ID: "tenant-a", Name: "A", Status: status.ActivationEnabled}).Error; err != nil {
+	if err := fixtureDB().Create(&tenant.Tenant{ID: "tenant-a", Name: "A", Status: status.ActivationEnabled}).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, user := range []string{"alice", "bob"} {
-		if err := fixtureDB.Exec(`INSERT INTO tenant_accounts
+		if err := fixtureDB().Exec(`INSERT INTO tenant_accounts
 			(id, tenant_id, username, password_hash, status, auth_version, created_at, updated_at)
 			VALUES (?, 'tenant-a', ?, 'x', ?, 1, now(), now())`, user, user, status.ActivationEnabled).Error; err != nil {
 			t.Fatal(err)
@@ -78,7 +81,7 @@ func TestOrderImageActionAtomicContract(t *testing.T) {
 		{"own-image", "alice", "image/png"}, {"other-image", "bob", "image/png"}, {"document", "alice", "application/pdf"},
 	} {
 		item := model.Attachment{ID: row.id, TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/" + row.id, OriginalName: row.id, ContentType: row.mime, Size: 10, Status: status.AttachmentReady, UploaderID: row.owner, UploaderKind: string(auth.PrincipalKindAccount)}
-		if err := fixtureDB.Create(&item).Error; err != nil {
+		if err := fixtureDB().Create(&item).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
