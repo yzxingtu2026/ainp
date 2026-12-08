@@ -101,11 +101,6 @@ interface RenderedUserItem {
   images: AttachmentRef[];
   documents: AttachmentRef[];
 }
-interface RenderedSystemItem {
-  kind: 'system';
-  key: string;
-  text: string;
-}
 /** run 分组内的有序段：文本段或工具操作段，用于按会话位置穿插渲染 */
 type RunSegment =
   | { kind: 'text'; key: string; text: string }
@@ -123,7 +118,7 @@ interface RenderedRunItem {
   lastTextKey: string;
   hasCanonicalRun: boolean;
 }
-type RenderedItem = RenderedUserItem | RenderedSystemItem | RenderedRunItem;
+type RenderedItem = RenderedUserItem | RenderedRunItem;
 
 const attachmentMeta = reactive<Record<string, AttachmentMetaEntry>>({});
 const resolvedImageItems = ref<Api.Attachment.Item[]>([]);
@@ -277,7 +272,7 @@ function finalizeRunGroupMeta(group: RenderedRunItem) {
  * 按 run 分组渲染：同一次 run 的 assistant 消息归为一个消息块（共用一个头像）。
  * 运行中（live）按消息顺序穿插「文本段 / 工具操作段」，工具调用随会话位置实时展示；
  * 结束后（settled）合并为一个文本段 + 一个工具汇总组（「已处理 N 个操作」）。
- * user / system 消息单独渲染。
+ * user 消息单独渲染；system 为内部运行时事件，仅入模型上下文，不对用户展示。
  */
 const renderedItems = computed<RenderedItem[]>(() => {
   const items: RenderedItem[] = [];
@@ -286,6 +281,8 @@ const renderedItems = computed<RenderedItem[]>(() => {
 
   for (const message of props.messages) {
     if (message.role === 'tool') continue;
+    // system 角色仅承载内部运行时事件（如后台任务终态事实），只供模型上下文使用，不对用户展示。
+    if (message.role === 'system') continue;
     if (message.role === 'user') {
       const contentParts = message.content || [];
       items.push({
@@ -317,10 +314,6 @@ const renderedItems = computed<RenderedItem[]>(() => {
             };
           })
       });
-      continue;
-    }
-    if (message.role === 'system') {
-      items.push({ kind: 'system', key: message.id, text: messageText(message) });
       continue;
     }
     const runId = message.run_id || `message-${message.id}`;
@@ -666,12 +659,6 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
         </span>
       </article>
 
-      <article v-else-if="item.kind === 'system'" class="message message--system">
-        <div class="message__content message__system-banner">
-          <MarkdownRenderer v-if="item.text" :content="item.text" />
-        </div>
-      </article>
-
       <article v-else-if="item.segments.length > 0" class="message message--assistant" :data-run-id="item.runId">
         <span class="message__assistant-avatar" :class="{ 'message__assistant-avatar--live': item.live }">
           <AiMascot :state="item.live ? 'working' : 'idle'" :size="34" :breathe="false" />
@@ -860,10 +847,6 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
   justify-content: flex-end;
 }
 
-.message--system {
-  justify-content: center;
-}
-
 .message__user-stack {
   min-width: 0;
   max-width: min(700px, calc(100% - 46px));
@@ -900,15 +883,6 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
   box-shadow:
     0 6px 18px rgba(0, 0, 0, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-.message__system-banner {
-  border: 1px dashed rgba(127, 127, 127, 0.24);
-  border-radius: 10px;
-  background: rgba(127, 127, 127, 0.05);
-  padding: 6px 12px;
-  color: rgba(127, 127, 127, 0.95);
-  font-size: 12.5px;
 }
 
 /* Multimodal user attachments */

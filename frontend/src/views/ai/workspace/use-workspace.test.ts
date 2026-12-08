@@ -8,7 +8,13 @@ const testState = vi.hoisted(() => {
     signal: AbortSignal;
     emit: (event: Api.AI.AgentRunEvent) => void;
   }> = [];
-  return { subscriptions, snapshots: vi.fn(), runDetails: {} as Record<string, Api.AI.AgentRunDetail> };
+  return {
+    subscriptions,
+    snapshots: vi.fn(),
+    runDetails: {} as Record<string, Api.AI.AgentRunDetail>,
+    backgroundTasks: [] as Array<{ id: string; status: string }>,
+    latestRuns: {} as Record<string, Array<{ id: string; status: string }>>
+  };
 });
 
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
@@ -18,8 +24,9 @@ vi.mock('@/service/api', () => ({
     data: { items: status === 'active' ? [{ id: 'conversation-1' }, { id: 'conversation-2' }] : [] }
   }),
   fetchAIMessages: async () => ({ data: { items: [], next_sequence: 0, has_more: false } }),
+  fetchAIBackgroundTasks: async () => ({ data: testState.backgroundTasks }),
   fetchAIAgentRuns: async ({ conversation_id }: { conversation_id: string }) => ({
-    data: { items: [{ id: `run-${conversation_id.at(-1)}`, status: 'running' }] }
+    data: { items: testState.latestRuns[conversation_id] || [{ id: `run-${conversation_id.at(-1)}`, status: 'running' }] }
   }),
   fetchAIAgentRun: async (runId: string) => ({
     data: testState.runDetails[runId] || { run: { id: runId, conversation_id: `conversation-${runId.at(-1)}`, status: 'running' }, steps: [] }
@@ -50,6 +57,8 @@ afterEach(() => {
   useAiConversationController().reset();
   testState.subscriptions.length = 0;
   testState.runDetails = {};
+  testState.backgroundTasks = [];
+  testState.latestRuns = {};
   vi.clearAllMocks();
   window.sessionStorage.clear();
 });
@@ -137,5 +146,50 @@ describe('compaction usage recovery', () => {
     expect(controller.contextUsedTokens.value).toBe(0);
     await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
     expect(controller.contextUsedTokens.value).toBe(288);
+  });
+});
+
+describe('detached background task follow-up pickup', () => {
+  it('watches the server-initiated follow-up run once the task settles', async () => {
+    const controller = useAiConversationController();
+    const detach = controller.attachSurface();
+    testState.backgroundTasks = [{ id: 'task-1', status: 'running' }];
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    await flushPromises();
+    expect(testState.subscriptions.map(item => item.runId)).toEqual(['run-1']);
+
+    testState.runDetails['run-2'] = {
+      run: { id: 'run-2', conversation_id: 'conversation-1', status: 'running' } as Api.AI.AgentRun,
+      steps: []
+    };
+    testState.latestRuns['conversation-1'] = [{ id: 'run-2', status: 'running' }];
+    testState.backgroundTasks = [{ id: 'task-1', status: 'completed' }];
+    await controller.refreshBackgroundTasks();
+    await flushPromises();
+
+    expect(testState.subscriptions.map(item => item.runId)).toEqual(['run-1', 'run-2']);
+    expect(controller.runDetail.value?.run.id).toBe('run-2');
+    detach();
+  });
+
+  it('pulls the finished follow-up reply when the run already settled before pickup', async () => {
+    const controller = useAiConversationController();
+    const detach = controller.attachSurface();
+    testState.backgroundTasks = [{ id: 'task-1', status: 'running' }];
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    await flushPromises();
+
+    testState.runDetails['run-2'] = {
+      run: { id: 'run-2', conversation_id: 'conversation-1', status: 'completed' } as Api.AI.AgentRun,
+      steps: []
+    };
+    testState.latestRuns['conversation-1'] = [{ id: 'run-2', status: 'completed' }];
+    testState.backgroundTasks = [{ id: 'task-1', status: 'completed' }];
+    await controller.refreshBackgroundTasks();
+    await flushPromises();
+
+    expect(controller.runDetail.value?.run.id).toBe('run-2');
+    expect(testState.subscriptions.map(item => item.runId)).toEqual(['run-1']);
+    detach();
   });
 });

@@ -352,14 +352,14 @@ function createAiConversationController() {
     return true;
   }
 
-  async function refreshRun(runId: string, refreshContent = false, signal?: AbortSignal) {
+  async function refreshRun(runId: string, refreshContent = false, signal?: AbortSignal, switchRun = false) {
     const { data } = await fetchAIAgentRun(runId);
     if (
       !data ||
       signal?.aborted ||
       !conversation.value ||
       data.run.conversation_id !== conversation.value.id ||
-      (runDetail.value && runDetail.value.run.id !== runId)
+      (runDetail.value && runDetail.value.run.id !== runId && !switchRun)
     )
       return null;
     runDetail.value = data;
@@ -767,6 +767,26 @@ function createAiConversationController() {
       )
     ) {
       void refreshMessages();
+      void pickupFollowupRun();
+    }
+  }
+
+  /**
+   * detached 任务终态会由 Worker 在服务端续起 follow-up Run；本端 runWatcher 仍停在
+   * 已终态的来源 Run 上，不会收到新 Run 的事件。这里在任务终态时拾取会话最新 Run：
+   * 已终态则拉回消息展示续起回复，仍活跃则接管 watcher 实时流式展示。
+   */
+  async function pickupFollowupRun() {
+    const conversationId = conversation.value?.id;
+    if (!conversationId) return;
+    const { data } = await fetchAIAgentRuns({ page: 1, page_size: 1, conversation_id: conversationId });
+    if (conversation.value?.id !== conversationId) return;
+    const latest = data?.items?.[0];
+    if (!latest || latest.id === runDetail.value?.run.id) return;
+    await refreshRun(latest.id, true, undefined, true);
+    if (conversation.value?.id !== conversationId) return;
+    if (!isRunTerminal(latest.status) && latest.status !== 'waiting_confirmation') {
+      void watchRun(latest.id);
     }
   }
 
