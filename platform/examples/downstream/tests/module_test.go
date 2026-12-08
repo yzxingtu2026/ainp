@@ -321,6 +321,16 @@ type fakeAttachmentResources struct{}
 
 type fakeAttachmentLinkCleaner struct{}
 
+func (fakeAttachmentLinkCleaner) ValidateOwnedImage(context.Context, *gorm.DB, string) error {
+	return nil
+}
+func (fakeAttachmentLinkCleaner) BindResource(_ context.Context, _ *gorm.DB, r attachment.ResourceLinkRequest) (attachment.ResourceLink, error) {
+	return attachment.ResourceLink{AttachmentID: r.AttachmentID, ResourceType: r.ResourceType, ResourceID: r.ResourceID, Field: r.Field}, nil
+}
+func (fakeAttachmentLinkCleaner) UnbindResource(context.Context, *gorm.DB, attachment.ResourceLinkRequest) error {
+	return nil
+}
+
 func (fakeAttachmentLinkCleaner) UnbindByResourceScopes(context.Context, *gorm.DB, []attachment.ResourceLinkCleanupScope) (attachment.ResourceLinkCleanupResult, error) {
 	return attachment.ResourceLinkCleanupResult{}, nil
 }

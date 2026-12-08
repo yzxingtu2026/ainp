@@ -3,13 +3,16 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 )
 
 type Config struct {
@@ -19,6 +22,27 @@ type Config struct {
 }
 
 func Prepare(application *app.App) error {
+	if err := application.AttachmentPolicies.Register(attachment.FuncPolicy{Type: "example.order", Fields: []attachment.BindingField{{ResourceType: "example.order", Field: "image", Meaning: "订单图片；优先调用 orders.create_with_image 自动绑定"}}, Fn: func(ctx context.Context, tenantID, userID, resourceID, field string) error {
+		ac := auth.MustFromContext(ctx)
+		permission := "orders:read"
+		if attachment.ResourceLinkOperationFromContext(ctx) != "" {
+			permission = "orders:create"
+		}
+		if !ac.Authenticated || ac.TenantID != tenantID || ac.PrincipalID != userID || field != "image" || !ac.HasPermission(permission) {
+			return fmt.Errorf("order attachment access denied")
+		}
+		tdb, err := tenant.TenantDB(ctx, attachment.ResourceTransaction(ctx, application.DB))
+		if err != nil {
+			return err
+		}
+		rows, err := tenant.TenantRaw[struct{ ID string }](tdb, `SELECT id FROM downstream_orders WHERE tenant_id=? AND id=?`, resourceID)
+		if err != nil || len(rows) != 1 {
+			return fmt.Errorf("order attachment resource is unavailable")
+		}
+		return nil
+	}}); err != nil {
+		return err
+	}
 	if err := application.RegisterAuthenticator(exampleAuthenticator{}); err != nil {
 		return err
 	}
@@ -41,8 +65,26 @@ func Register(application *app.App, config Config) error {
 	if err := application.PlatformResources.Validate(); err != nil {
 		return err
 	}
-	service := Service{Resources: application.PlatformResources}
 	if err := application.RegisterCapability(capability.Capability{ID: config.CapabilityID, Name: "Orders", Module: config.ModuleID}); err != nil {
+		return err
+	}
+	service := Service{Resources: application.PlatformResources, DB: application.DB}
+	auditOn := true
+	if err := application.RegisterAction(action.Action{
+		ID: "orders.create_with_image", Handler: action.JSON(service.CreateWithImage),
+		Meta: action.Metadata{
+			Capability: config.CapabilityID, Access: action.AccessPermission, Name: "Create order with image", Permission: "orders:create", Audit: &auditOn,
+			Idempotency: &action.IdempotencyMeta{Mode: "required", TTL: 24 * time.Hour},
+			AI: &action.AIMeta{
+				ExposeTool: true, Operation: action.AIOperationCreate, Batch: &action.AIBatchMeta{Mode: action.AIBatchSingleOnly, Reason: action.AIBatchReasonDomainSingleItem},
+				ToolTitle: "Create order with image", Summary: "一次调用创建订单并在同一事务内绑定当前用户的就绪图片", HumanDescription: "创建带图片的订单", ResultSummary: "订单及图片已保存",
+				Risk: "medium", SideEffect: "write", RequiresConfirmation: true,
+				InputSchema: action.InputSchemaFor[orderImageCreateRequest](), OutputSchema: action.SchemaFor[orderImageCreateResponse](),
+				DynamicReferences: []action.DynamicReference{{Field: "attachment_id", ResolverID: "system.owned_ready_attachments", DiscoveryAction: "system.attachment_get", DiscoveryValueField: "id", AdditionalEvidence: []action.ReferenceEvidenceSource{{Action: "system.attachment_bind", ValueField: "attachment_id"}}, RequireEvidence: true}},
+			},
+			HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/orders/create-with-image"},
+		},
+	}); err != nil {
 		return err
 	}
 	if err := application.RegisterAction(action.Action{

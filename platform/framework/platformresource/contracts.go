@@ -214,8 +214,11 @@ type AccountIdentityAdministrationService interface {
 // Services is the immutable platform-resource surface injected into API and
 // Worker module registration through app.App.
 type Services struct {
-	Attachments                   AttachmentReader
-	AttachmentLinks               attachment.ResourceLinkCleaner
+	Attachments     AttachmentReader
+	AttachmentLinks interface {
+		attachment.ImageResourceLinker
+		attachment.ResourceLinkCleaner
+	}
 	Principals                    PrincipalService
 	AccountIdentities             AccountIdentityService
 	AccountIdentityAdministration AccountIdentityAdministrationService

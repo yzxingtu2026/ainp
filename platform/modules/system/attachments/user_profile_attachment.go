@@ -24,6 +24,12 @@ func NewAccountProfileAttachmentPolicies() []attachment.AccessPolicy {
 }
 
 func (p accountProfileAttachmentPolicy) ResourceType() string { return p.resourceType }
+func (p accountProfileAttachmentPolicy) BindingFields() []attachment.BindingField {
+	if p.resourceType != AccountProfileAttachmentResourceType {
+		return nil
+	}
+	return []attachment.BindingField{{ResourceType: p.resourceType, Field: AccountProfileAvatarField, Meaning: "当前账号头像；优先调用 system.profile_update 自动绑定"}}
+}
 
 func (accountProfileAttachmentPolicy) CanAccess(ctx context.Context, tenantID, userID, resourceID, field string) error {
 	ac := auth.MustFromContext(ctx)

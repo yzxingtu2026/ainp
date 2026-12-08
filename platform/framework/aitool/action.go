@@ -46,7 +46,11 @@ func actionDefinition(a action.Action) Definition {
 	}
 	refs := make([]DynamicReference, 0, len(m.DynamicReferences))
 	for _, ref := range m.DynamicReferences {
-		refs = append(refs, DynamicReference{Field: ref.Field, ResolverID: ref.ResolverID, DiscoveryToolID: "action:" + ref.DiscoveryAction, RequireEvidence: ref.RequireEvidence, MaxInvalidValues: ref.MaxInvalidValues, MaxInvalidBytes: ref.MaxInvalidBytes})
+		additional := make([]ReferenceEvidenceSource, 0, len(ref.AdditionalEvidence))
+		for _, source := range ref.AdditionalEvidence {
+			additional = append(additional, ReferenceEvidenceSource{ToolID: "action:" + source.Action, ValueField: source.ValueField})
+		}
+		refs = append(refs, DynamicReference{Field: ref.Field, ResolverID: ref.ResolverID, DiscoveryToolID: "action:" + ref.DiscoveryAction, DiscoveryValueField: ref.DiscoveryValueField, AdditionalEvidence: additional, RequireEvidence: ref.RequireEvidence, MaxInvalidValues: ref.MaxInvalidValues, MaxInvalidBytes: ref.MaxInvalidBytes})
 	}
 	return Definition{ID: "action:" + a.ID, Source: SourceAction, Name: a.Meta.Name, TitleForHuman: strings.TrimSpace(m.ToolTitle), DescriptionForLLM: m.Summary, DescriptionForHuman: m.HumanDescription, ResultSummary: m.ResultSummary, Capability: a.Meta.Capability, Tags: append([]string(nil), m.Tags...), InputSchema: action.ToolInputSchema(m.InputSchema), OutputSchema: m.OutputSchema, Operation: m.Operation, Batch: cloneAIBatchMeta(m.Batch), Risk: Risk(m.Risk), SideEffect: SideEffect(m.SideEffect), RequiresConfirmation: m.RequiresConfirmation, BindingMode: BindingForbidden, LoadingMode: LoadingProgressive, AsyncMode: AsyncMode(m.AsyncMode), PermissionRefs: permission, Realm: auth.NormalizeRealm(a.Meta.Surface), PrincipalKinds: append([]auth.PrincipalKind(nil), a.Meta.PrincipalKinds...), ClientSurfaces: append([]string(nil), a.Meta.ClientSurfaces...), RuntimeRef: a.ID, SchemaVersion: 1, Status: "enabled", DynamicReferences: refs}
 }

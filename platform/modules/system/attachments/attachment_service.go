@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -347,8 +348,18 @@ func (s *AttachmentService) BindResource(ctx context.Context, tx *gorm.DB, req a
 		return attachment.ResourceLink{}, errs.NewKey(errs.CodeNotFound, "attachment.not_found", "attachment not found")
 	}
 	policyCtx := attachment.WithResourceLinkOperation(attachment.WithResourceTransaction(ctx, tx), attachment.ResourceLinkBind)
+	if _, registered := s.policies.Get(req.ResourceType); !registered {
+		return attachment.ResourceLink{}, errs.NewKey(errs.CodeForbidden, "attachment.policy_not_registered", "attachment resource policy is not registered")
+	}
 	if err = s.policies.Allow(policyCtx, req.ResourceType, tenantID, userID, req.ResourceID, req.Field); err != nil {
 		return attachment.ResourceLink{}, errs.NewKey(errs.CodeForbidden, "attachment.resource_forbidden", err.Error())
+	}
+	existing, existingErr := repos.links.First("attachment_id=? AND resource_type=? AND resource_id=? AND field=?", req.AttachmentID, req.ResourceType, req.ResourceID, req.Field)
+	if existingErr == nil {
+		return attachment.ResourceLink{ID: existing.ID, AttachmentID: existing.AttachmentID, ResourceType: existing.ResourceType, ResourceID: existing.ResourceID, Field: existing.Field}, nil
+	}
+	if existingErr != gorm.ErrRecordNotFound {
+		return attachment.ResourceLink{}, mapAttachmentError(existingErr)
 	}
 	link := model.AttachmentLink{
 		ID: uuid.NewString(), AttachmentID: row.ID,
@@ -361,6 +372,59 @@ func (s *AttachmentService) BindResource(ctx context.Context, tx *gorm.DB, req a
 		ID: link.ID, AttachmentID: link.AttachmentID, ResourceType: link.ResourceType,
 		ResourceID: link.ResourceID, Field: link.Field,
 	}, nil
+}
+
+// ValidateOwnedImage is shared by profile and downstream image writes.
+// It deliberately reads through the caller's transaction so a failed write
+// rolls back its binding and its business row together.
+func (s *AttachmentService) ValidateOwnedImage(ctx context.Context, tx *gorm.DB, attachmentID string) error {
+	if tx == nil {
+		return errs.ValidationKey("attachment.transaction_required", "write the image and business resource in one transaction")
+	}
+	_, userID, err := tenantIdentity(ctx)
+	if err != nil {
+		return err
+	}
+	repos, err := newAttachmentRepositories(ctx, tx)
+	if err != nil {
+		return err
+	}
+	row, err := repos.attachments.First("id=?", attachmentID)
+	if err != nil {
+		return errs.ValidationKey("attachment.image_unavailable", "select a ready image attachment before writing")
+	}
+	if row.Status != status.AttachmentReady {
+		return errs.ValidationKey("attachment.image_unavailable", "wait for the image attachment to be ready, then retry")
+	}
+	if !attachment.IsImageMIME(row.ContentType) {
+		return errs.ValidationKey("attachment.image_required", "select an image/* attachment or generate an image before writing")
+	}
+	if row.UploaderID != userID || row.UploaderKind != string(attachmentPrincipal(ctx).Kind) {
+		return errs.ValidationKey("attachment.image_owner_required", "select an image uploaded by the current user")
+	}
+	return nil
+}
+
+// OwnedReadyReferences supplies current attachment IDs to DynamicReferences.
+// Tool evidence records a successful attachment_get call against this snapshot.
+func (s *AttachmentService) OwnedReadyReferences(ctx context.Context) (action.ReferenceSnapshot, error) {
+	_, userID, err := tenantIdentity(ctx)
+	if err != nil {
+		return action.ReferenceSnapshot{}, err
+	}
+	repos, err := newAttachmentRepositories(ctx, s.db)
+	if err != nil {
+		return action.ReferenceSnapshot{}, err
+	}
+	rows, err := repos.attachments.Where("status=? AND uploader_id=? AND uploader_kind=?", status.AttachmentReady, userID, string(attachmentPrincipal(ctx).Kind)).Find("1=1")
+	if err != nil {
+		return action.ReferenceSnapshot{}, err
+	}
+	values := make([]string, 0, len(rows))
+	for _, row := range rows {
+		values = append(values, row.ID)
+	}
+	return action.ReferenceSnapshot{Values: values}, nil
 }
 
 func (s *AttachmentService) UnbindResource(ctx context.Context, tx *gorm.DB, req attachment.ResourceLinkRequest) error {

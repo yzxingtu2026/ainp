@@ -3,6 +3,7 @@ package attachment
 import (
 	"context"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 )
@@ -13,6 +14,16 @@ type AccessPolicy interface {
 	ResourceType() string
 	CanAccess(ctx context.Context, tenantID, userID, resourceID, field string) error
 }
+
+// BindingField describes a permitted field for AI tool guidance. Authorization
+// remains in CanAccess; this metadata never grants access on its own.
+type BindingField struct {
+	ResourceType string `json:"resource_type"`
+	Field        string `json:"field"`
+	Meaning      string `json:"meaning"`
+}
+
+type BindingFieldProvider interface{ BindingFields() []BindingField }
 
 // CleanupPolicy authorizes administrative, resource-scoped link cleanup.
 // It is deliberately separate from ordinary attachment access and uploader ownership.
@@ -79,6 +90,30 @@ func (r *PolicyRegistry) Get(resourceType string) (AccessPolicy, bool) {
 	return p, ok
 }
 
+func (r *PolicyRegistry) BindingFields() []BindingField {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	fields := []BindingField{}
+	for resourceType, policy := range r.policies {
+		provider, ok := policy.(BindingFieldProvider)
+		if !ok {
+			continue
+		}
+		for _, field := range provider.BindingFields() {
+			if field.ResourceType == resourceType && field.Field != "" {
+				fields = append(fields, field)
+			}
+		}
+	}
+	sort.Slice(fields, func(i, j int) bool {
+		if fields[i].ResourceType == fields[j].ResourceType {
+			return fields[i].Field < fields[j].Field
+		}
+		return fields[i].ResourceType < fields[j].ResourceType
+	})
+	return fields
+}
+
 func (r *PolicyRegistry) Allow(ctx context.Context, resourceType, tenantID, userID, resourceID, field string) error {
 	p, ok := r.Get(resourceType)
 	if !ok {
@@ -89,9 +124,12 @@ func (r *PolicyRegistry) Allow(ctx context.Context, resourceType, tenantID, user
 
 // FuncPolicy adapts a function into an AccessPolicy for demos and tests.
 type FuncPolicy struct {
-	Type string
-	Fn   func(ctx context.Context, tenantID, userID, resourceID, field string) error
+	Type   string
+	Fn     func(ctx context.Context, tenantID, userID, resourceID, field string) error
+	Fields []BindingField
 }
+
+func (p FuncPolicy) BindingFields() []BindingField { return append([]BindingField(nil), p.Fields...) }
 
 type FuncCleanupPolicy struct {
 	Type string

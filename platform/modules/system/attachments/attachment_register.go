@@ -3,13 +3,19 @@ package attachments
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 )
 
 func RegisterActions(a *app.App, svc *AttachmentService) error {
+	if err := a.Actions.RegisterReferenceResolver("system.owned_ready_attachments", action.ReferenceResolverFunc(svc.OwnedReadyReferences)); err != nil {
+		return err
+	}
 	auditOn := true
 	auditOff := false
 	type def struct {
@@ -22,7 +28,7 @@ func RegisterActions(a *app.App, svc *AttachmentService) error {
 	actions := []def{
 		{ActionAttachmentUploadPrepare, "/api/v1/system/attachments/upload/prepare", "附件上传准备", "action.system.attachment_upload_prepare.name", "创建 pending 附件并签发短时上传令牌", "action.system.attachment_upload_prepare.description", "", &auditOn, typedAction[attachmentPrepareRequest](svc.UploadPrepare), action.ExcludeFromAI(action.AIExcludeSensitiveCredential)},
 		{ActionAttachmentDownloadPrepare, "/api/v1/system/attachments/download/prepare", "附件下载准备", "action.system.attachment_download_prepare.name", "校验权限并签发短时下载令牌", "action.system.attachment_download_prepare.description", "", &auditOn, svc.DownloadPrepare, action.ExcludeFromAI(action.AIExcludeSensitiveCredential)},
-		{ActionAttachmentBind, "/api/v1/system/attachments/bind", "绑定附件", "action.system.attachment_bind.name", "将附件绑定到业务资源", "action.system.attachment_bind.description", "", &auditOn, typedAction[attachmentBindRequest](svc.Bind), writeAIMeta("将当前用户上传的就绪附件绑定到有权访问的业务资源（resource_type/resource_id/field 三元组）；个人资料头像无需本工具，system.profile_update 会自动绑定", "绑定附件到业务资源", "将当前用户上传的就绪附件绑定到有权访问的业务资源", "附件已绑定", "medium", action.InputSchemaFor[attachmentBindRequest](), nil, "附件", "绑定", "业务资源", "头像", "个人资料")},
+		{ActionAttachmentBind, "/api/v1/system/attachments/bind", "绑定附件", "action.system.attachment_bind.name", "将附件绑定到业务资源", "action.system.attachment_bind.description", "", &auditOn, typedAction[attachmentBindRequest](svc.Bind), writeAIMeta(bindingToolSummary(svc.policies), "绑定附件到业务资源", "将当前用户上传的就绪附件绑定到有权访问的业务资源", "附件已绑定", "medium", action.InputSchemaFor[attachmentBindRequest](), nil, "附件", "绑定", "业务资源", "头像", "个人资料")},
 		{ActionAttachmentUnbind, "/api/v1/system/attachments/unbind", "解绑附件", "action.system.attachment_unbind.name", "解除附件与业务资源关联", "action.system.attachment_unbind.description", "", &auditOn, typedAction[attachmentBindRequest](svc.Unbind), writeAIMeta("解除附件与有权访问的业务资源之间的绑定", "解绑业务资源附件", "解除附件与有权访问的业务资源之间的绑定", "附件已解绑", "medium", action.InputSchemaFor[attachmentBindRequest](), nil, "附件", "解绑", "业务资源")},
 		{ActionAttachmentListByResource, "/api/v1/system/attachments/list_by_resource", "按资源列附件", "action.system.attachment_list_by_resource.name", "按业务资源列出已绑定附件", "action.system.attachment_list_by_resource.description", "", &auditOn, svc.ListByResource, readAIMeta("列出当前用户有权访问的指定业务资源附件", "查询业务资源附件", "列出当前用户有权访问的指定业务资源附件", "已返回业务资源附件", action.InputSchemaFor[attachmentListRequest](), nil, "附件", "业务资源", "列表")},
 		{ActionAttachmentDelete, "/api/v1/system/attachments/delete", "删除附件", "action.system.attachment_delete.name", "标记删除并清理对象", "action.system.attachment_delete.description", "", &auditOn, svc.Delete, destructiveAIMeta("删除未绑定业务资源的附件并清理存储对象", "删除附件", "删除未绑定业务资源的附件并清理存储对象", "附件删除已受理", action.InputSchemaFor[attachmentIDRequest](), nil, "附件", "删除")},
@@ -63,4 +69,20 @@ func RegisterActions(a *app.App, svc *AttachmentService) error {
 		}
 	}
 	return nil
+}
+
+func bindingToolSummary(policies *attachment.PolicyRegistry) string {
+	base := "将当前用户上传的就绪附件显式绑定到有权访问的业务资源；头像请调用 system.profile_update 自动绑定。可用 resource_type/field："
+	if policies == nil {
+		return base + "无已注册字段"
+	}
+	fields := policies.BindingFields()
+	if len(fields) == 0 {
+		return base + "无已注册字段"
+	}
+	parts := make([]string, 0, len(fields))
+	for _, field := range fields {
+		parts = append(parts, fmt.Sprintf("%s/%s（%s）", field.ResourceType, field.Field, field.Meaning))
+	}
+	return base + strings.Join(parts, "；")
 }
