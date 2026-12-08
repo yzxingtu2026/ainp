@@ -84,6 +84,8 @@ VisibleWhen: &setting.VisibleWhen{Field: "mode", In: []any{"a", "b"}}
 
 设置保存或重置后的模块派生更新统一通过 `setting.ChangeRegistry` 订阅稳定 setting key。`SettingService` 在提交、缓存失效后同步发布只含 tenant/user/key/operation 的变更通知；订阅方只能刷新自身派生状态，不得读取设置明文日志、反向写设置或扩展请求权限。Hook 失败记录结构化错误但不把已经提交的设置伪装为回滚成功，模块必须通过状态接口暴露后续恢复或重建入口。
 
+跨进程缓存失效：tenant 设置 Update、UpdateSecret、Reset 与 `system.setting.changed.v1` Outbox 事件在同一事务提交；事件只含 key 与 operation，tenant 与 actor 由 Envelope 承载，不包含设置值或密文。API 实例和独立 worker 各自轮询已提交事件并调用本进程 Provider.Invalidate；每进程独立读取事件，不能依赖 Outbox 单消费者 Handler 广播。重放仅清缓存，天然幂等。Provider 缓存 TTL 为 3 秒，事件通道延迟或故障时读旧值窗口仍有界；同进程写后立即失效和 ChangeRegistry 派生 Hook 保持原语义。
+
 长期记忆租户默认值注册为 `ai.memory_policy`。Agent 模块只能通过注入的 `setting.Provider` 读取并类型化解析；管理员修改默认值不会改写已经发布的 Agent Version。
 
 `ai.agent_runtime_budget` 已废弃，不再注册或读取；Agent Run 仅按所选 Deployment 的单次上下文窗口限制请求。

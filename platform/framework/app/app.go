@@ -48,63 +48,66 @@ import (
 )
 
 type App struct {
-	Config                   *config.Config
-	DB                       *gorm.DB
-	Tokens                   *auth.TokenService
-	Authorization            auth.AuthorizationProvider
-	Principals               *auth.PrincipalRegistry
-	ClientSurfaces           *auth.ClientSurfaceRegistry
-	Authenticators           *authentication.Registry
-	AuthRateLimiter          authentication.RateLimiter
-	Capabilities             *capability.Registry
-	Actions                  *action.Registry
-	Exporters                *export.Registry
-	Menus                    *menu.Registry
-	PageHelp                 *menu.HelpRegistry
-	CodeSets                 *codeset.Registry
-	Settings                 *setting.Registry
-	SettingValues            *setting.Provider
-	SettingChanges           *setting.ChangeRegistry
-	SettingValidators        *setting.ValidatorRegistry
-	CredentialCipher         credential.Cipher
-	RuntimeContextProvider   runtimecontext.Provider
-	StateMachines            *statemachine.Registry
-	AIProviderTypes          *aimodel.ProviderTypeRegistry
-	AgentContracts           *aiagent.Registry
-	AgentSlots               *agentslot.Registry
-	KnowledgeService         aiknowledge.Service
-	KnowledgeAccessPolicy    aiknowledge.AccessPolicy
-	KnowledgeSourceResolver  aiknowledge.DocumentSourceResolver
-	KnowledgeSourceFactory   func(aiknowledge.Service) aiknowledge.DocumentSourceResolver
-	KnowledgeParser          aiknowledge.DocumentParser
-	KnowledgeChunker         aiknowledge.Chunker
-	KnowledgeRetriever       aiknowledge.KnowledgeRetriever
-	AgentTenantInitializer   func(context.Context, *gorm.DB, string, string) error
-	ToolCatalogInitializer   func(context.Context, string, string) error
-	NavigationInitializer    func(context.Context, string, string) error
-	ModelResolver            aimodel.Resolver
-	AIAssetResolver          aimodelruntime.AssetResolver
-	AIDocumentResolver       aimodelruntime.DocumentResolver
-	AIModelRuntime           aimodelruntime.GenerationRuntime
-	EmbeddingRuntime         aimodelruntime.EmbeddingRuntime
-	ImageRuntime             aimodelruntime.ImageRuntime
-	CreateGeneratedImage     func(context.Context, string, string, string, []byte) (string, string, error)
-	ToolRegistry             *aitool.Registry
-	Storage                  storage.ObjectStore
-	AttachmentPolicies       *attachment.PolicyRegistry
-	AttachmentResourceLinker attachment.ResourceLinker
-	AgentAvatarValidator     attachment.AvatarValidator
-	TransferTokens           *attachment.TransferTokenService
-	Outbox                   *outbox.Runtime
-	Jobs                     *job.Runtime
-	Notifications            *notification.DefinitionRegistry
-	LogProviders             *logcenter.Registry
-	PageContexts             *pagecontext.Registry
-	PlatformResources        platformresource.Services
-	NotificationRenderer     *notification.Renderer
-	OnHTTP                   func(engine *gin.Engine)
-	Auditor                  audit.Recorder
-	Installed                bool
+	Config                     *config.Config
+	DB                         *gorm.DB
+	Tokens                     *auth.TokenService
+	Authorization              auth.AuthorizationProvider
+	Principals                 *auth.PrincipalRegistry
+	ClientSurfaces             *auth.ClientSurfaceRegistry
+	Authenticators             *authentication.Registry
+	AuthRateLimiter            authentication.RateLimiter
+	Capabilities               *capability.Registry
+	Actions                    *action.Registry
+	Exporters                  *export.Registry
+	Menus                      *menu.Registry
+	PageHelp                   *menu.HelpRegistry
+	CodeSets                   *codeset.Registry
+	Settings                   *setting.Registry
+	SettingValues              *setting.Provider
+	SettingChanges             *setting.ChangeRegistry
+	SettingChangeWatcher       interface{ Start(context.Context) }
+	SettingValidators          *setting.ValidatorRegistry
+	CredentialCipher           credential.Cipher
+	RuntimeContextProvider     runtimecontext.Provider
+	StateMachines              *statemachine.Registry
+	AIProviderTypes            *aimodel.ProviderTypeRegistry
+	AgentContracts             *aiagent.Registry
+	AgentSlots                 *agentslot.Registry
+	KnowledgeService           aiknowledge.Service
+	KnowledgeAccessPolicy      aiknowledge.AccessPolicy
+	KnowledgeSourceResolver    aiknowledge.DocumentSourceResolver
+	KnowledgeSourceFactory     func(aiknowledge.Service) aiknowledge.DocumentSourceResolver
+	KnowledgeParser            aiknowledge.DocumentParser
+	KnowledgeChunker           aiknowledge.Chunker
+	KnowledgeRetriever         aiknowledge.KnowledgeRetriever
+	AgentTenantInitializer     func(context.Context, *gorm.DB, string, string) error
+	ToolCatalogInitializer     func(context.Context, string, string) error
+	NavigationInitializer      func(context.Context, string, string) error
+	ModelResolver              aimodel.Resolver
+	AIAssetResolver            aimodelruntime.AssetResolver
+	AIDocumentResolver         aimodelruntime.DocumentResolver
+	AIModelRuntime             aimodelruntime.GenerationRuntime
+	RecoverStaleInvocations    func(context.Context) error
+	InvocationRecoveryInterval time.Duration
+	EmbeddingRuntime           aimodelruntime.EmbeddingRuntime
+	ImageRuntime               aimodelruntime.ImageRuntime
+	CreateGeneratedImage       func(context.Context, string, string, string, []byte) (string, string, error)
+	ToolRegistry               *aitool.Registry
+	Storage                    storage.ObjectStore
+	AttachmentPolicies         *attachment.PolicyRegistry
+	AttachmentResourceLinker   attachment.ResourceLinker
+	AgentAvatarValidator       attachment.AvatarValidator
+	TransferTokens             *attachment.TransferTokenService
+	Outbox                     *outbox.Runtime
+	Jobs                       *job.Runtime
+	Notifications              *notification.DefinitionRegistry
+	LogProviders               *logcenter.Registry
+	PageContexts               *pagecontext.Registry
+	PlatformResources          platformresource.Services
+	NotificationRenderer       *notification.Renderer
+	OnHTTP                     func(engine *gin.Engine)
+	Auditor                    audit.Recorder
+	Installed                  bool
 
 	WebSocketHandshakeTargets *auth.WebSocketHandshakeTargetRegistry
 	WebSocketHandshakeGrants  auth.WebSocketHandshakeGrantService
@@ -295,6 +298,27 @@ func (a *App) RegisterNotification(def notification.Definition) error {
 	return a.Notifications.Register(def)
 }
 
+// StartInvocationRecovery sweeps orphaned model calls for a running worker.
+func (a *App) StartInvocationRecovery(ctx context.Context) {
+	if a.RecoverStaleInvocations == nil || a.InvocationRecoveryInterval <= 0 {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(a.InvocationRecoveryInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if err := a.RecoverStaleInvocations(ctx); err != nil && ctx.Err() == nil {
+					logging.Error(ctx, "stale model invocation recovery failed", err)
+				}
+			}
+		}
+	}()
+}
+
 func (a *App) Run() error {
 	if a.Config.I18n.DefaultLanguage != "" {
 		i18n.SetDefaultLang(a.Config.I18n.DefaultLanguage)
@@ -321,6 +345,9 @@ func (a *App) Run() error {
 		a.Outbox.Start(ctx)
 		defer a.Outbox.Stop()
 	}
+	if a.SettingChangeWatcher != nil {
+		a.SettingChangeWatcher.Start(ctx)
+	}
 
 	if a.Jobs != nil && a.Jobs.Enabled {
 		a.Jobs.StartRecovery(ctx, a.Config.Jobs.RecoveryIntervalDuration())
@@ -328,6 +355,7 @@ func (a *App) Run() error {
 
 	var worker *asynqadapter.Runner
 	if a.Jobs != nil && a.Jobs.Enabled && a.Config.Jobs.EmbeddedWorker {
+		a.StartInvocationRecovery(ctx)
 		worker = asynqadapter.NewRunner(
 			asynqadapter.RedisOptFromConfig(a.Config.Redis),
 			asynqadapter.WorkerConfigFromJobs(a.Config.Jobs),

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/model"
@@ -16,7 +17,26 @@ import (
 )
 
 type settingValueStore struct {
-	db *gorm.DB
+	db     *gorm.DB
+	writer outbox.Writer
+}
+
+const SettingChangedEvent = "system.setting.changed.v1"
+
+type settingChangedPayload struct {
+	Key       string                  `json:"key"`
+	Operation setting.ChangeOperation `json:"operation"`
+}
+
+func (s *settingValueStore) appendChange(ctx context.Context, tx *gorm.DB, tenantID, key string, revision int64, operation setting.ChangeOperation) error {
+	if s.writer == nil {
+		return nil
+	}
+	_, err := s.writer.Append(ctx, tx, outbox.AppendInput{
+		EventType: SettingChangedEvent, AggregateType: "tenant_setting", AggregateID: key,
+		AggregateVersion: revision, Payload: settingChangedPayload{Key: key, Operation: operation},
+	})
+	return err
 }
 
 var settingValueRegistration sync.Once
@@ -85,12 +105,12 @@ func (s *settingValueStore) Put(ctx context.Context, tenantID, settingKey string
 	if err := validateStoreTenant(ctx, tenantID); err != nil {
 		return nil, err
 	}
-	tdb, _, err := s.repository(ctx)
-	if err != nil {
-		return nil, err
-	}
-	err = tdb.Transaction(func(tx tenant.TenantDatabase) error {
-		repo, _ := tenant.NewTenantRepository[model.TenantSettingValue](tx)
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tdb, err := tenant.TenantDB(ctx, tx)
+		if err != nil {
+			return err
+		}
+		repo, _ := tenant.NewTenantRepository[model.TenantSettingValue](tdb)
 		row, qerr := repo.Clauses(clause.Locking{Strength: "UPDATE"}).First("setting_key = ?", settingKey)
 		if errors.Is(qerr, gorm.ErrRecordNotFound) {
 			if expectedRevision != 0 {
@@ -104,7 +124,7 @@ func (s *settingValueStore) Put(ctx context.Context, tenantID, settingKey string
 				return err
 			}
 			result = &setting.StoredValue{SchemaVersion: created.SchemaVersion, Revision: created.Revision, Values: values, UpdatedBy: updatedBy}
-			return nil
+			return s.appendChange(ctx, tx, tenantID, settingKey, created.Revision, setting.ChangeUpdated)
 		}
 		if qerr != nil {
 			return qerr
@@ -126,7 +146,7 @@ func (s *settingValueStore) Put(ctx context.Context, tenantID, settingKey string
 			return setting.ErrRevisionConflict
 		}
 		result = &setting.StoredValue{SchemaVersion: schemaVersion, Revision: expectedRevision + 1, Values: values, UpdatedBy: updatedBy}
-		return nil
+		return s.appendChange(ctx, tx, tenantID, settingKey, result.Revision, setting.ChangeUpdated)
 	})
 	return result, err
 }
@@ -135,12 +155,12 @@ func (s *settingValueStore) Delete(ctx context.Context, tenantID, settingKey str
 	if err := validateStoreTenant(ctx, tenantID); err != nil {
 		return err
 	}
-	tdb, _, err := s.repository(ctx)
-	if err != nil {
-		return err
-	}
-	return tdb.Transaction(func(tx tenant.TenantDatabase) error {
-		repo, _ := tenant.NewTenantRepository[model.TenantSettingValue](tx)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tdb, err := tenant.TenantDB(ctx, tx)
+		if err != nil {
+			return err
+		}
+		repo, _ := tenant.NewTenantRepository[model.TenantSettingValue](tdb)
 		row, err := repo.Clauses(clause.Locking{Strength: "UPDATE"}).First("setting_key = ?", settingKey)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			if expectedRevision != 0 {
@@ -154,6 +174,9 @@ func (s *settingValueStore) Delete(ctx context.Context, tenantID, settingKey str
 		if row.Revision != expectedRevision {
 			return setting.ErrRevisionConflict
 		}
-		return repo.Delete(&row)
+		if err := repo.Delete(&row); err != nil {
+			return err
+		}
+		return s.appendChange(ctx, tx, tenantID, settingKey, row.Revision+1, setting.ChangeReset)
 	})
 }

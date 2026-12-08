@@ -1,5 +1,7 @@
 # AI 模型统一调用协议
 
+独立 worker 与内嵌 worker 每分钟调用一次 `InvocationService.RecoverStale`，清理开始时间早于 10 分钟的 `running` 调用。10 分钟超过 chat/image 的 300 秒请求上限；重复或多 worker 并发清扫由 `status='running'` 条件保证幂等。失败记录日志，下一周期重试，不改变正常调用的完成和用量路径。
+
 ## 调用边界
 
 - 业务只提交 `model_alias`，不得直接指定 Provider、Deployment、远端模型 ID、Endpoint 或凭证。`ModelResolver` 按租户、启用状态及所需能力解析 Deployment。
