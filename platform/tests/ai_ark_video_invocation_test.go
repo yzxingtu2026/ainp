@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
@@ -56,8 +57,10 @@ func TestArkVideoAliasInvocationAndFailureSummaryPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	fail := false
+	submissions := 0
 	client := imageHTTPClient(func(req *http.Request) (*http.Response, error) {
 		if req.Method == "POST" {
+			submissions++
 			return arkVideoBody(`{"id":"task-1"}`), nil
 		}
 		if fail {
@@ -114,4 +117,23 @@ func TestArkVideoAliasInvocationAndFailureSummaryPostgres(t *testing.T) {
 			t.Fatal("sensitive video content entered invocation/outbox")
 		}
 	}
+	// Replacement workers reuse a persisted provider task after lease loss.
+	fail = false
+	taskCtx := job.WithTaskID(ctx, "same-paid-task")
+	handle, err := runtime.Submit(taskCtx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := submissions
+	replay, err := runtime.Submit(taskCtx, request)
+	if err != nil || replay != handle || submissions != before {
+		t.Fatal("recovery resubmitted a paid task")
+	}
+	if _, err := runtime.Fetch(taskCtx, handle); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runtime.Submit(taskCtx, request); err == nil || submissions != before {
+		t.Fatal("terminal paid task was replayed")
+	}
+
 }

@@ -200,8 +200,8 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 		return false, err
 	}
 	if step.Status != "waiting" {
-		if task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
-			return false, s.appendTaskOutputImage(ctx, run, &task)
+		if task.Status == TaskCompleted && generatedMediaKind(task.TaskType) != "" {
+			return false, s.appendTaskOutputMedia(ctx, run, &task)
 		}
 		return false, nil
 	}
@@ -213,8 +213,8 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 		// A prior attempt may have committed the tool result and image before
 		// marking the step complete. Only those exact idempotent writes are safe.
 		var ownMessages int64
-		if task.TaskType == "ai.image_generation" && task.Status == TaskCompleted {
-			keys := []string{"run:" + run.ID + ":tool-result:" + task.ToolCallID, "generated-image:" + task.ID}
+		if generatedMediaKind(task.TaskType) != "" && task.Status == TaskCompleted {
+			keys := []string{"run:" + run.ID + ":tool-result:" + task.ToolCallID, "generated-" + generatedMediaKind(task.TaskType) + ":" + task.ID}
 			if err := s.db.WithContext(ctx).Model(&ConversationMessage{}).Where("conversation_id=? AND idempotency_key IN ?", run.ConversationID, keys).Count(&ownMessages).Error; err != nil {
 				return false, err
 			}
@@ -233,18 +233,36 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 	}
 	call := aimodelruntime.OutputItem{Type: aimodelruntime.PartToolCall, ToolCallID: task.ToolCallID, ToolName: tooling.ModelToolName(invocation.ToolID)}
 	_, err = s.appendToolResult(ctx, run, &step, call, &result, nil)
-	if err == nil && task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
-		err = s.appendTaskOutputImage(ctx, run, &task)
+	if err == nil && task.Status == TaskCompleted && generatedMediaKind(task.TaskType) != "" {
+		err = s.appendTaskOutputMedia(ctx, run, &task)
 	}
 	return err == nil, err
 }
 
-func (s *AgentRuntimeService) appendTaskOutputImage(ctx context.Context, run *AgentRun, task *BackgroundTask) error {
-	part, err := s.taskOutputImage(ctx, task)
+func (s *AgentRuntimeService) SetGeneratedVideoLookup(lookup aimodelruntime.VideoAttachmentLookup) {
+	s.videoLookup = lookup
+}
+
+func generatedMediaKind(taskType string) string {
+	switch taskType {
+	case aimodelruntime.ImageGenerationTaskType:
+		return "image"
+	case aimodelruntime.VideoGenerationTaskType:
+		return "video"
+	default:
+		return ""
+	}
+}
+func (s *AgentRuntimeService) appendTaskOutputMedia(ctx context.Context, run *AgentRun, task *BackgroundTask) error {
+	part, err := s.taskOutputMedia(ctx, task)
 	if err != nil {
 		return err
 	}
-	_, err = s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "generated-image:"+task.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: "生成的图片已作为附件保存。"}, part})
+	text := "生成的图片已作为附件保存。"
+	if part.Type == aimodelruntime.PartOutputVideo {
+		text = "生成的视频已作为附件保存。"
+	}
+	_, err = s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "generated-"+generatedMediaKind(task.TaskType)+":"+task.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}, part})
 	return err
 }
 
@@ -252,12 +270,24 @@ func (s *AgentRuntimeService) appendTaskOutputImage(ctx context.Context, run *Ag
 // the controlled English safe_summary stays on the task row for audit.
 func detachedTaskUserText(task *BackgroundTask) string {
 	label := "后台任务"
-	if task.TaskType == "ai.image_generation" {
+	if task.TaskType == aimodelruntime.VideoGenerationTaskType {
+		switch task.Status {
+		case TaskCompleted:
+			return "视频生成完成，视频已作为附件保存。"
+		case TaskTimedOut:
+			return aimodelruntime.VideoFailureSummary("timeout")
+		case TaskCancelled:
+			return aimodelruntime.VideoFailureSummary("cancelled")
+		default:
+			return aimodelruntime.VideoFailureSummary(task.ErrorCategory)
+		}
+	}
+	if task.TaskType == aimodelruntime.ImageGenerationTaskType {
 		label = "图片生成"
 	}
 	switch task.Status {
 	case TaskCompleted:
-		if task.TaskType == "ai.image_generation" {
+		if task.TaskType == aimodelruntime.ImageGenerationTaskType {
 			return "图片生成完成，图片已作为附件保存。"
 		}
 		if task.SafeSummary != "" {
@@ -301,7 +331,7 @@ func taskToolResult(task *BackgroundTask, status, ref, summary, category string)
 		result := &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusCompleted, Summary: summary, Data: map[string]any{"task_id": task.ID, "status": status, "result_ref": ref}}
 		if ref != "" {
 			result.ResourceRefs = []string{ref}
-			if task.TaskType == "ai.image_generation" && strings.HasPrefix(ref, "attachment:") {
+			if generatedMediaKind(task.TaskType) != "" && strings.HasPrefix(ref, "attachment:") {
 				result.Data = map[string]any{"task_id": task.ID, "status": status, "result_ref": ref, "attachment_id": strings.TrimPrefix(ref, "attachment:")}
 			}
 		}
@@ -310,8 +340,20 @@ func taskToolResult(task *BackgroundTask, status, ref, summary, category string)
 	return &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusFailed, Summary: summary, ErrorCategory: category, Data: map[string]any{"task_id": task.ID, "status": status}}
 }
 
-func (s *AgentRuntimeService) taskOutputImage(ctx context.Context, task *BackgroundTask) (aimodelruntime.ContentPart, error) {
+func (s *AgentRuntimeService) taskOutputMedia(ctx context.Context, task *BackgroundTask) (aimodelruntime.ContentPart, error) {
 	id := strings.TrimPrefix(task.ResultRef, "attachment:")
+	if task.TaskType == aimodelruntime.VideoGenerationTaskType {
+		if id != "" && id != task.ResultRef && s.videoLookup != nil {
+			part, err := s.videoLookup(ctx, id)
+			if err != nil {
+				return aimodelruntime.ContentPart{}, err
+			}
+			if part != nil && part.Type == aimodelruntime.PartOutputVideo && part.VideoAttachmentID == id {
+				return *part, nil
+			}
+		}
+		return aimodelruntime.ContentPart{}, errs.New(errs.CodeNotFound, "generated video unavailable")
+	}
 	if id == "" || id == task.ResultRef || s.captureAssets == nil {
 		return aimodelruntime.ContentPart{}, errs.New(errs.CodeNotFound, "generated image unavailable")
 	}
@@ -407,8 +449,8 @@ func (s *AgentRuntimeService) DeliverDetachedTask(ctx context.Context, taskID st
 	}
 	text := detachedTaskUserText(&task)
 	parts := []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}}
-	if task.Status == TaskCompleted && task.TaskType == "ai.image_generation" {
-		part, err := s.taskOutputImage(ctx, &task)
+	if task.Status == TaskCompleted && generatedMediaKind(task.TaskType) != "" {
+		part, err := s.taskOutputMedia(ctx, &task)
 		if err != nil {
 			return err
 		}
@@ -513,7 +555,11 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 		if err := tx.Where("id=?", *task.RunID).First(&source).Error; err != nil {
 			return err
 		}
-		facts, err := json.Marshal(map[string]string{"task_type": task.TaskType, "status": task.Status, "summary": summary, "result_ref": task.ResultRef})
+		event := map[string]any{"task_type": task.TaskType, "status": task.Status, "summary": summary, "result_ref": task.ResultRef}
+		if task.TaskType == aimodelruntime.VideoGenerationTaskType && task.Status == TaskCompleted {
+			event["tool_result"] = taskToolResult(task, task.Status, task.ResultRef, summary, task.ErrorCategory)
+		}
+		facts, err := json.Marshal(event)
 		if err != nil {
 			return err
 		}

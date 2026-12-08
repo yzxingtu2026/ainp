@@ -63,6 +63,7 @@ type AgentRuntimeService struct {
 	pageContexts       *pagecontext.Registry
 	memoryRetriever    MemoryRecallFunc
 	contracts          *aiagent.Registry
+	videoLookup        aimodelruntime.VideoAttachmentLookup
 	captureAssets      aimodelruntime.AssetResolver
 	attachmentLinker   attachment.ResourceLinker
 	taskExecutorsMu    sync.RWMutex

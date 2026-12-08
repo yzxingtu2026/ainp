@@ -20,6 +20,7 @@ defineOptions({ name: 'AttachmentPreview' });
 const props = withDefaults(
   defineProps<{
     show: boolean;
+    poster?: string;
     attachment?: string | Api.Attachment.Item | null;
   }>(),
   {
@@ -230,6 +231,7 @@ async function download() {
         v-else-if="preview.state.value === 'ready' && preview.previewKind.value === 'video'"
         :src="preview.objectUrl.value || ''"
         class="max-h-[75vh] max-w-full"
+        :poster="props.poster"
         controls
         preload="metadata"
       />

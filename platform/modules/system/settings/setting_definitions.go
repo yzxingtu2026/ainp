@@ -49,6 +49,9 @@ func RegisterExampleSettings(a *app.App) error {
 	if err := registerImageRequestTimeoutSetting(a); err != nil {
 		return err
 	}
+	if err := registerDefaultVideoModelSetting(a); err != nil {
+		return err
+	}
 	if err := registerVideoTaskTimeoutSetting(a); err != nil {
 		return err
 	}
@@ -116,6 +119,10 @@ func registerDefaultImageModelSetting(a *app.App) error {
 func registerImageRequestTimeoutSetting(a *app.App) error {
 	minSeconds, maxSeconds, step := float64(30), float64(290), float64(10)
 	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.image_request_timeout_seconds", CategoryKey: "ai", Title: "图像请求超时", Description: "单次图像生成请求的供应商调用超时（秒）；图生图渲染较慢可适当调大，须小于 300 秒任务上限", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 23, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "图像请求超时（秒）", Default: float64(240), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
+}
+
+func registerDefaultVideoModelSetting(a *app.App) error {
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.default_video_model", CategoryKey: "ai", Title: "默认视频模型", Description: "助手后台生成视频时使用的视频模型别名", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 24, SchemaVersion: 1, Fields: []setting.Field{{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "视频模型 Alias", Default: "", RemoteSource: aliasRemoteSource("video")}}})
 }
 
 func registerVideoTaskTimeoutSetting(a *app.App) error {
@@ -212,6 +219,9 @@ func registerAttachmentUploadPolicySetting(a *app.App) error {
 				Key: "max_size_mb", Type: setting.FieldNumber,
 				Label: "最大文件大小 (MB)", LabelKey: "setting.field.attachment.upload_policy.max_size_mb.label",
 				Required: true, Default: float64(def.MaxSizeBytes / (1024 * 1024)), Min: &minMB, Max: &maxMB, Step: &stepMB,
+			},
+			{
+				Key: "max_video_size_mb", Type: setting.FieldNumber, Label: "视频最大文件大小 (MiB)", Default: float64(attachment.DefaultVideoSizeBytes >> 20), Min: &minMB, Max: &maxMB, Step: &stepMB,
 			},
 			{
 				Key: "allowed_ext", Type: setting.FieldMultiSelect,

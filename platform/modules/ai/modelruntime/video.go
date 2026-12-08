@@ -12,6 +12,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"gorm.io/gorm"
 )
 
 type VideoRuntime struct{ Invocations *InvocationService }
@@ -88,6 +90,22 @@ func (s *InvocationService) SubmitVideo(ctx context.Context, req aimodelruntime.
 	}
 	if v := strings.TrimSpace(req.Metadata["agent_run_id"]); v != "" {
 		row.AgentRunID = &v
+	}
+	if taskID := job.TaskIDFromContext(ctx); taskID != "" {
+		// An expired worker lease may resume polling. Never re-submit a paid
+		// request whose submission outcome is unknown to the replacement worker.
+		row.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("video-invocation:"+ac.TenantID+":"+taskID)).String()
+		var existing ModelInvocation
+		err := s.db.WithContext(ctx).Where("id=?", row.ID).First(&existing).Error
+		if err == nil {
+			if existing.UserID != ac.PrincipalID || existing.Mode != "video" || existing.Status != "running" || existing.ProviderRequestID == "" || existing.ModelAlias != req.ModelAlias || existing.DeploymentID != resolved.DeploymentID || existing.ProviderID != resolved.ProviderID {
+				return aimodelruntime.VideoTaskHandle{}, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Stage: "resume", Message: "video submission cannot be replayed"}
+			}
+			return aimodelruntime.VideoTaskHandle{TaskID: existing.ProviderRequestID, InvocationID: existing.ID, Model: aimodelruntime.ModelSummary{Alias: existing.ModelAlias, DeploymentID: existing.DeploymentID, Protocol: resolved.Protocol, RemoteModelID: existing.RemoteModelID}}, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return aimodelruntime.VideoTaskHandle{}, err
+		}
 	}
 	if err := s.db.WithContext(ctx).Create(row).Error; err != nil {
 		return aimodelruntime.VideoTaskHandle{}, err

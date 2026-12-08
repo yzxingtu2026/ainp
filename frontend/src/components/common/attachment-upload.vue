@@ -12,6 +12,7 @@ const props = withDefaults(
     disabled?: boolean;
     maxCount?: number;
     maxSizeBytes?: number;
+    maxVideoSizeBytes?: number;
     allowedExt?: string[];
     allowedMime?: string[];
   }>(),
@@ -43,6 +44,7 @@ const {
 } = useAttachmentUploadQueue({
   maxCount: () => props.maxCount,
   maxSizeBytes: () => props.maxSizeBytes,
+  maxVideoSizeBytes: () => props.maxVideoSizeBytes,
   allowedExt: () => props.allowedExt,
   allowedMime: () => props.allowedMime,
   onSuccess: async item => {
@@ -60,10 +62,16 @@ watch(busy, (isBusy, wasBusy) => {
 
 const accept = computed(() => allowedExt.value.join(','));
 const hint = computed(() =>
-  $t('page.attachment.uploadHint', {
-    size: formatFileSize(maxSizeBytes.value),
-    ext: allowedExt.value.join(', ')
-  })
+  $t(
+    props.maxVideoSizeBytes && props.maxVideoSizeBytes !== maxSizeBytes.value
+      ? 'page.attachment.uploadVideoHint'
+      : 'page.attachment.uploadHint',
+    {
+      videoSize: formatFileSize(props.maxVideoSizeBytes ?? maxSizeBytes.value),
+      size: formatFileSize(maxSizeBytes.value),
+      ext: allowedExt.value.join(', ')
+    }
+  )
 );
 
 function openPicker() {

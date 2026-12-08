@@ -20,6 +20,7 @@ export interface UseAttachmentUploadQueueOptions {
   concurrency?: number;
   maxCount?: MaybeRefOrGetter<number | undefined>;
   maxSizeBytes?: MaybeRefOrGetter<number | undefined>;
+  maxVideoSizeBytes?: MaybeRefOrGetter<number | undefined>;
   allowedExt?: MaybeRefOrGetter<readonly string[] | undefined>;
   allowedMime?: MaybeRefOrGetter<readonly string[] | undefined>;
   accept?: (file: File) => boolean;
@@ -50,7 +51,10 @@ export function useAttachmentUploadQueue(options: UseAttachmentUploadQueueOption
 
   function validateFile(file: File): string | null {
     if (file.size <= 0) return 'empty';
-    if (file.size > maxSizeBytes.value) return 'size';
+    const limit = file.type.startsWith('video/')
+      ? (toValue(options.maxVideoSizeBytes) ?? maxSizeBytes.value)
+      : maxSizeBytes.value;
+    if (file.size > limit) return 'size';
     const ext = extOf(file.name);
     if (!allowedExt.value.map(v => v.toLowerCase()).includes(ext)) return 'ext';
     if (file.type && !allowedMime.value.map(v => v.toLowerCase()).includes(file.type.toLowerCase())) {

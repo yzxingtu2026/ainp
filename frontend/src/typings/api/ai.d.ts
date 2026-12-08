@@ -150,6 +150,8 @@ declare namespace Api.AI {
     type: string;
     text?: string;
     image_attachment_id?: string;
+    video_attachment_id?: string;
+    video?: { media_type: string; size_bytes: number; duration_ms?: number; width?: number; height?: number };
     file_attachment_id?: string;
     attachment_revision?: string;
     detail?: string;

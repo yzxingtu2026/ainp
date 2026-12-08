@@ -190,6 +190,7 @@ func Register(a *app.App) error {
 		return attachment.ID, attachment.SHA256, err
 	}
 	a.CreateGeneratedVideo = a.CreateGeneratedImage
+	a.LookupGeneratedVideo = attachSvc.LookupGeneratedVideo
 	if a.Jobs != nil {
 		if err := access.RegisterAccountAsyncExport(a, accountSvc, func(ctx context.Context, id, name, contentType string, body io.Reader, size int64) (string, error) {
 			attachment, err := attachSvc.CreateGenerated(ctx, id, name, contentType, body, size)

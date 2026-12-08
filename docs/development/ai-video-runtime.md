@@ -67,3 +67,11 @@ PENDING/RUNNING/SUCCEEDED 分别映射 queued/running/succeeded；FAILED 映射 
 Fetch 重新查询成功任务，立即从 `output.video_url` 下载 MP4（供应商固定 H.264，URL 有效期 24 小时），验证 HTTPS 公网地址、禁止重定向、不转发 API Key、限制 256MB 并检查 MP4 签名。不会把 URL 放入任务 Handle、日志或 Invocation；业务收到字节后应立即通过附件服务转存。`usage.duration` 是已合计的计费秒数，写入 `video_seconds`；`SR` 是 720/1080 分辨率档位，`video_count` 固定 1，均不得用作 Token 或时长乘数。
 
 官方协议参考：[文生视频](https://help.aliyun.com/zh/model-studio/text-to-video-api-reference)、[图生视频（新版）](https://help.aliyun.com/zh/model-studio/image-to-video-general-api-reference)。
+
+## 助手后台生成视频
+
+租户在设置中选择 `ai.default_video_model.model_alias` 后，运营助手可使用 `builtin:video.generate`。这是需要逐次确认的付费后台工具。输入可引用本会话的首帧、尾帧图片 ID 与 revision，尾帧须搭配首帧。工具确认时读取 `ai.video_task_timeout_seconds` 并固定任务截止时间。独立 worker 重新鉴权，按租户当前别名解析模型、复核参考图，随后提交任务、轮询、下载并保存一个 MP4 或 QuickTime 附件。相同任务复用已保存的附件，worker 恢复时可继续轮询持久化的供应商任务。提交结果不明时任务失败，避免重复计费。
+
+每个生成视频的上限为 **50 MiB**，与管理端播放器的整文件 Blob 上限一致。每个成功任务在对象存储占用一个原视频及一张封面图；生成缩略图期间，ffmpeg 需要一份最大 50 MiB 的临时源文件，并发数会相应放大临时磁盘占用。供应商下载阶段另有适配器的有界内存预算。上传策略的 `max_video_size_mb` 默认 50，普通文件默认 20；已有租户策略缺少视频字段时沿用原文件上限。
+
+附件入库时从容器头读取时长和分辨率，消息中的 `output_video` 只保存 ID、revision、MIME、大小和已知的时长与分辨率。会话组装将其投影为短文本和 `content_kind=video` 的清单项。工作集、上下文估算和模型请求均无需打开视频或读取封面。完成通知复用 detached 任务的终态投递与幂等 follow-up，终态结果提供 `attachment_id` 和 `resource_refs` 供业务工具绑定。视频内容本身只能在前端授权附件播放器中查看。

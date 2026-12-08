@@ -3,6 +3,7 @@ module github.com/yzxingtu2026/ainp/platform
 go 1.25.6
 
 require (
+	github.com/abema/go-mp4 v1.4.1
 	github.com/cloudwego/eino v0.9.23
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-playground/validator/v10 v10.30.1

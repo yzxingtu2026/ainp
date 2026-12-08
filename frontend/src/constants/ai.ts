@@ -50,7 +50,7 @@ export const AI_ACTIONS = {
   agentKnowledgeUnbind: 'ai.agent_knowledge_unbind',
   pageCaptureSubmit: 'ai.page_capture_submit'
 } as const;
-export const MODEL_TYPES = ['chat', 'embedding', 'rerank', 'image', 'speech', 'transcription'] as const;
+export const MODEL_TYPES = ['chat', 'embedding', 'rerank', 'image', 'video', 'speech', 'transcription'] as const;
 export const MODEL_MODALITIES = ['text', 'image', 'audio', 'video', 'file'] as const;
 export const MODEL_FEATURES = [
   'streaming',
@@ -61,6 +61,7 @@ export const MODEL_FEATURES = [
   'reasoning',
   'embeddings',
   'image_generation',
+  'video_generation',
   'audio_input',
   'audio_output'
 ] as const;

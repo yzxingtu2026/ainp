@@ -154,19 +154,25 @@ func (p FuncPolicy) CanAccess(ctx context.Context, tenantID, userID, resourceID,
 	return p.Fn(ctx, tenantID, userID, resourceID, field)
 }
 
-// UploadPolicy is the code-default (and later settings-overridable) upload constraints.
+// DefaultVideoSizeBytes fits a single generated clip in the shared attachment player.
+const DefaultVideoSizeBytes = 50 << 20
+
+// UploadPolicy contains tenant-overridable upload constraints.
+
 type UploadPolicy struct {
-	MaxSizeBytes   int64
-	AllowedMIME    []string
-	AllowedExt     []string
-	TempRetain     time.Duration
-	TransferTTL    time.Duration
-	MaxUploadsOnce int
+	MaxVideoSizeBytes int64
+	MaxSizeBytes      int64
+	AllowedMIME       []string
+	AllowedExt        []string
+	TempRetain        time.Duration
+	TransferTTL       time.Duration
+	MaxUploadsOnce    int
 }
 
 func DefaultUploadPolicy() UploadPolicy {
 	return UploadPolicy{
-		MaxSizeBytes: 20 << 20, // 20 MiB
+		MaxVideoSizeBytes: DefaultVideoSizeBytes,
+		MaxSizeBytes:      20 << 20, // 20 MiB
 		AllowedMIME: []string{
 			"image/png", "image/jpeg", "image/gif", "image/webp",
 			"video/mp4", "video/webm", "video/quicktime",

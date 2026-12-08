@@ -22,6 +22,7 @@ func NewSettingUploadPolicyProvider(p *setting.Provider) attachment.PolicyProvid
 }
 
 type uploadPolicyValues struct {
+	MaxVideoSizeMB     float64  `json:"max_video_size_mb"`
 	MaxSizeMB          float64  `json:"max_size_mb"`
 	AllowedExt         []string `json:"allowed_ext"`
 	AllowedMIME        []string `json:"allowed_mime"`
@@ -51,6 +52,11 @@ func (p *settingUploadPolicyProvider) UploadPolicy(ctx context.Context, tenantID
 	pol := base
 	if vals.MaxSizeMB > 0 {
 		pol.MaxSizeBytes = int64(vals.MaxSizeMB * 1024 * 1024)
+		// Preserve explicit tenant limits saved before the video field existed.
+		pol.MaxVideoSizeBytes = pol.MaxSizeBytes
+	}
+	if vals.MaxVideoSizeMB > 0 {
+		pol.MaxVideoSizeBytes = int64(vals.MaxVideoSizeMB * 1024 * 1024)
 	}
 	if len(vals.AllowedExt) > 0 {
 		pol.AllowedExt = normalizeExtList(vals.AllowedExt)
@@ -98,17 +104,18 @@ func normalizeStringList(items []string) []string {
 
 // UploadPolicyView is the API/DTO shape for frontend precheck.
 type UploadPolicyView struct {
-	MaxSizeBytes   int64    `json:"max_size_bytes"`
-	AllowedExt     []string `json:"allowed_ext"`
-	AllowedMIME    []string `json:"allowed_mime"`
-	TempRetainSec  int64    `json:"temp_retain_sec"`
-	TransferTTLSec int64    `json:"transfer_ttl_sec"`
-	MaxUploadsOnce int      `json:"max_uploads_once"`
+	MaxVideoSizeBytes int64    `json:"max_video_size_bytes,omitempty"`
+	MaxSizeBytes      int64    `json:"max_size_bytes"`
+	AllowedExt        []string `json:"allowed_ext"`
+	AllowedMIME       []string `json:"allowed_mime"`
+	TempRetainSec     int64    `json:"temp_retain_sec"`
+	TransferTTLSec    int64    `json:"transfer_ttl_sec"`
+	MaxUploadsOnce    int      `json:"max_uploads_once"`
 }
 
 func toUploadPolicyView(pol attachment.UploadPolicy) UploadPolicyView {
 	return UploadPolicyView{
-		MaxSizeBytes:   pol.MaxSizeBytes,
+		MaxSizeBytes: pol.MaxSizeBytes, MaxVideoSizeBytes: pol.MaxVideoSizeBytes,
 		AllowedExt:     append([]string(nil), pol.AllowedExt...),
 		AllowedMIME:    append([]string(nil), pol.AllowedMIME...),
 		TempRetainSec:  int64(pol.TempRetain / time.Second),

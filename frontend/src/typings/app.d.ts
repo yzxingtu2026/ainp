@@ -716,6 +716,7 @@ declare namespace App {
           scrollToBottom: string;
           scrollToBottomStreaming: string;
           shortcutHint: string;
+          videoUnavailable: string;
           imageUnavailable: string;
           previewAttachment: string;
         };
@@ -911,6 +912,7 @@ declare namespace App {
           demoHint: string;
           dropOrClick: string;
           selectFiles: string;
+          uploadVideoHint: string;
           uploadHint: string;
           cancel: string;
           retry: string;
@@ -1338,6 +1340,7 @@ declare namespace App {
         thinkingPageCapture: string;
         thinkingFinalize: string;
         thinkingSlow: string;
+        videoAttachment: string;
         imageAttachment: string;
         documentAttachment: string;
         toolProcessed: string;
