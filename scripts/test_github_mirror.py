@@ -47,7 +47,7 @@ class MirrorReleaseTest(unittest.TestCase):
         self.assertEqual(github_mirror.mirror_release(destination, "owner/repo", "v1.2.3", "notes", contents), "published")
         client.create_draft_release.assert_called_once_with("owner/repo", "v1.2.3", "notes")
         client.replace_managed_assets.assert_called_once()
-        client.publish_release.assert_called_once_with("owner/repo", 7)
+        client.publish_release.assert_called_once_with("owner/repo", 7, "v1.2.3")
 
     def test_rejects_incomplete_asset_set(self):
         destination, _ = self.destination([])
@@ -81,13 +81,21 @@ class ClientContractTest(unittest.TestCase):
             self.assertTrue(call.args[1].startswith("https://uploads.github.com/repos/owner/repo/releases/7/assets?name="))
             self.assertEqual(call.kwargs["content_type"], "application/octet-stream")
 
-    def test_publish_keeps_latest_unchanged(self):
+    def test_publish_keeps_latest_unchanged_and_forces_tag(self):
         client = github_mirror.Client.__new__(github_mirror.Client)
         client.server, client.upload_server = "https://api.github.com", "https://uploads.github.com"
         with mock.patch.object(client, "_request", return_value=b'{"id": 7}') as request:
-            client.publish_release("owner/repo", 7)
+            client.publish_release("owner/repo", 7, "v1.2.3")
         import json
-        self.assertEqual(json.loads(request.call_args.kwargs["body"]), {"draft": False, "prerelease": False, "make_latest": "false"})
+        self.assertEqual(json.loads(request.call_args.kwargs["body"]),
+                         {"tag_name": "v1.2.3", "draft": False, "prerelease": False, "make_latest": "false"})
+
+    def test_create_draft_fails_closed_on_untagged_response(self):
+        client = github_mirror.Client.__new__(github_mirror.Client)
+        client.server, client.upload_server = "https://api.github.com", "https://uploads.github.com"
+        with mock.patch.object(client, "_request", return_value=b'{"id": 7, "tag_name": "untagged-abc", "draft": true}'):
+            with self.assertRaisesRegex(github_mirror.MirrorError, "did not associate tag v1.2.3"):
+                client.create_draft_release("owner/repo", "v1.2.3", "notes")
 
     def test_not_found_is_typed(self):
         client = github_mirror.Client.__new__(github_mirror.Client)
