@@ -73,9 +73,21 @@ func TestSettingProviderInvalidationAndBoundedStaleness(t *testing.T) {
 	if got := get(); got != "new" {
 		t.Fatalf("invalidation did not refresh: %s", got)
 	}
+	// A redelivered setting event only repeats Invalidate; it cannot mutate the
+	// stored value or make a second update.
+	provider.Invalidate("tenant-a", "general.cache")
+	provider.Invalidate("tenant-a", "general.cache")
+	if got := get(); got != "new" {
+		t.Fatalf("replayed invalidation changed value: %s", got)
+	}
 	store.mu.Lock()
 	store.value = "latest"
 	store.mu.Unlock()
+	// With the event channel unavailable there is no Invalidate call; the
+	// existing cache remains stale until its bounded TTL expires.
+	if got := get(); got != "new" {
+		t.Fatalf("cache bypassed before TTL during event outage: %s", got)
+	}
 	time.Sleep(setting.CacheTTL + 20*time.Millisecond)
 	if got := get(); got != "latest" {
 		t.Fatalf("TTL did not bound staleness: %s", got)

@@ -17,6 +17,8 @@ AINP_TEST_DATABASE_DSN='host=127.0.0.1 user=ainp password=ainp dbname=ainp port=
   go test ./tests -run TestUserTenantUsernameMigration -v
 ```
 
+Issue #79 的设置传播回归可运行 `go test ./tests -run 'TestSetting(Change|Changes)|TestKilledWorkerOrphanRecoveredWithoutRestart|TestSettingProviderInvalidationAndBoundedStaleness' -v`。其中设置拓扑用例在独立 OS 进程里保持两个 API Provider 与一个图像任务 worker Provider 的缓存，验证事件到达早于 TTL；orphan 用例 kill 创建者后保持替代 worker 运行，验证 cutoff 后周期收尾。两者需要 `AINP_TEST_DATABASE_DSN`，缺失时按契约跳过。
+
 ## 真实大模型测试
 
 涉及内置模型供应商与 AI 智能体的端到端测试使用两组独立供应商配置。每组任一变量缺失时，仅跳过对应协议的真实模型子用例，不影响常规 CI；不得回退到硬编码地址或密钥。本表即「真实 LLM 测试环境契约」的权威详表：摘要入口见根 README「测试与验收」节，实施工单与审查验收按此契约执行，工单正文引用本文件或根 README 该节即可。

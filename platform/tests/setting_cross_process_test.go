@@ -65,7 +65,7 @@ func TestSettingChangeReachesIndependentProvider(t *testing.T) {
 	writer := system.NewSettingService(db, application.Settings)
 	writer.SetOutboxWriter(runtime.Writer)
 	reader := system.NewSettingService(db, application.Settings)
-	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a", Permissions: []string{system.ActionSettingUpdate}})
+	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a", Permissions: []string{system.ActionSettingList, system.ActionSettingUpdate}})
 	read := func() float64 {
 		t.Helper()
 		eff, err := reader.Provider().Get(ctx, "tenant-a", "general.preferences")
