@@ -21,7 +21,7 @@ docker build -f docker/web.Dockerfile --build-arg VERSION=dev --build-arg COMMIT
 
 ## 手动发布 GHCR 镜像
 
-镜像发布已退出正式主路径（正式产物为 OSS 二进制包），但保留手动补发入口：在 Actions 中手动触发 `Publish GHCR Images`（`.github/workflows/publish-ghcr-images.yml`），输入已存在的正式版本 Tag（如 `v0.6.0`）。工作流检出该 Tag 对应 Commit，使用仓库 Secret `GHCR_PUBLISH_TOKEN`（GitHub PAT，`write:packages`；Gitea 内置 Token 无法认证 ghcr.io）构建并推送 `ghcr.io/yzxingtu2026/ainp-backend` / `ainp-web` 两个镜像，Tag 为版本号与 `sha-<12位>`，BuildInfo 从 Tag Commit 注入。该入口不做 CI 门禁与不可变发布校验，仅用于存量容器部署兼容；重复触发会覆盖同名镜像 Tag，正式环境仍应以 OSS 发布为准。
+镜像发布已退出正式主路径（正式产物为 OSS 二进制包），但保留手动补发入口：在 Actions 中手动触发 `Publish GHCR Images`（`.github/workflows/publish-ghcr-images.yml`），输入已存在的正式版本 Tag（如 `v0.6.0`）。工作流检出该 Tag 对应 Commit，使用仓库 Secret `GHCR_PUBLISH_TOKEN`（GitHub PAT，`write:packages` 加镜像仓库 contents 写权限；Gitea 内置 Token 无法认证 ghcr.io；release-binaries 的 mirror job 复用同一 Secret 同步 Tag 到 GitHub 镜像）构建并推送 `ghcr.io/yzxingtu2026/ainp-backend` / `ainp-web` 两个镜像，Tag 为版本号与 `sha-<12位>`，BuildInfo 从 Tag Commit 注入。该入口不做 CI 门禁与不可变发布校验，仅用于存量容器部署兼容；重复触发会覆盖同名镜像 Tag，正式环境仍应以 OSS 发布为准。
 
 ## 演示 Compose
 

@@ -195,6 +195,36 @@ def create_release_tags(version: str, sha: str) -> None:
     run("git", "push", "--atomic", "origin", *(f"refs/tags/{tag}" for tag in tags))
 
 
+def sync_mirror_tags(version: str, sha: str, mirror: str, token: str) -> None:
+    """Push the immutable tag pair to the public GitHub mirror, read back parity.
+
+    The Go module path stays ``github.com/...``; the mirror is the distribution
+    endpoint for downstream consumers. Tags are only added, never moved: a
+    diverged mirror tag fails the non-fast-forward push instead of being
+    overwritten. Push errors are scrubbed of the token before surfacing.
+    """
+    validate_version(version)
+    if not token:
+        raise ReleaseError("mirror token is not configured")
+    tags = project.tags(PROJECT, version)
+    push_url = f"https://x-access-token:{token}@github.com/{mirror}.git"
+    try:
+        run("git", "push", "--atomic", push_url, *(f"refs/tags/{tag}" for tag in tags))
+    except ReleaseError as error:
+        raise ReleaseError(str(error).replace(token, "***")) from None
+    public_url = f"https://github.com/{mirror}.git"
+    for tag in tags:
+        entries = {}
+        output = run("git", "ls-remote", "--tags", public_url, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
+        for line in output.splitlines():
+            remote_sha, _, ref = line.partition("\t")
+            if remote_sha and ref:
+                entries[ref] = remote_sha
+        peeled = entries.get(f"refs/tags/{tag}^{{}}") or entries.get(f"refs/tags/{tag}")
+        if peeled != sha:
+            raise ReleaseError(f"mirror tag {tag} does not peel to {sha}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("version", type=validate_version)

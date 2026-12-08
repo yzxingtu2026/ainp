@@ -289,3 +289,28 @@ jobs:
             fi
             gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false
           fi
+  # The github.com module path is served by the public GitHub mirror; keep its
+  # tags in parity after every successful (or already-published) run so a
+  # previously failed sync self-heals on retry. Tags are only added, never moved.
+  mirror:
+    needs: [validate, publish]
+    if: >-
+      always() &&
+      needs.validate.result == 'success' &&
+      (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.validate.outputs.sha }}
+      - name: Sync immutable tags to GitHub mirror
+        env:
+          MIRROR_TOKEN: ${{ secrets.GHCR_PUBLISH_TOKEN }}
+          MIRROR_REPOSITORY: yzxingtu2026/ainp
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          RELEASE_SHA: ${{ needs.validate.outputs.sha }}
+        run: |
+          python3 -c 'import os; from scripts.release import sync_mirror_tags; sync_mirror_tags(os.environ["RELEASE_TAG"], os.environ["RELEASE_SHA"], os.environ["MIRROR_REPOSITORY"], os.environ["MIRROR_TOKEN"])'
