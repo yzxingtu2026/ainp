@@ -121,7 +121,12 @@ jobs:
         run: |
           python3 -c 'import os; from scripts.release import create_release_tags; create_release_tags(os.environ["RELEASE_TAG"], os.environ["RELEASE_SHA"])'
       - name: Release contract tests
-        run: python3 -m unittest scripts/test_release.py scripts/test_generate_release_notes.py scripts/test_web_nginx_routes.py scripts/test_deployment.py scripts/test_release_reference.py scripts/test_project.py scripts/test_runtime_assets.py scripts/test_deployment_baseline.py scripts/test_gitea.py scripts/test_github_mirror.py
+        run: python3 -m unittest scripts/test_release.py scripts/test_generate_release_notes.py scripts/test_deployment.py scripts/test_release_reference.py scripts/test_project.py scripts/test_runtime_assets.py scripts/test_deployment_baseline.py scripts/test_gitea.py scripts/test_github_mirror.py
+      # docker/nginx.conf is upstream-owned and not part of the managed manifest;
+      # downstream restores must not receive it, so this module runs only here.
+      - name: Upstream-only contract tests
+        if: github.repository == 'yzxingtu/ainp' || github.repository == 'yzxingtu2026/ainp'
+        run: python3 -m unittest scripts/test_web_nginx_routes.py
   build:
     needs: validate
     if: needs.validate.outputs.published != 'true'

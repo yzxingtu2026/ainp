@@ -46,6 +46,7 @@ native-build 工作流从配置解析 Go version/sum、Node/pnpm 版本、Admin 
 4. 从普通下游配置示例创建项目拥有的 project/build 配置，填写实际业务 composition、仓库与固定 platform 版本。同步相同版本的 Go/Admin 基线。
 5. 合并 gitignore 与 Agent 模板。审查旧镜像发布工作流，在本分支显式停用/移出 `.github/workflows` 并记录迁移；原生发包启用前必须确保旧镜像发布路径不再由 Tag 触发。不得改动现有生产部署或数据库。
 6. 先 plan，逐个处理 collision。已有同名公共文件只有经审查且内容/模式与选定来源完全一致，才可用重复的 `--adopt PATH` 登记。不同内容须先保留补丁并人工合并/迁出；工具没有 force。
+7. 历史 lock 中已退役受管路径（`.github/prompts/release-notes.zh-CN.md` / `.github/prompts/release-notes.schema.json`，commit-record 版式迁移退役）仅作为三方升级的 before 状态被 read_lock 接受，plan/apply 负责删除迁出；新清单禁止重新引入。`test_web_nginx_routes` 依赖上游自有 `docker/nginx.conf`（不入受管清单），仅平台仓库的发布工作流运行，下游发布契约测试不含它。
 
 ```sh
 python3 /path/to/pinned-source/scripts/deployment/baseline.py plan \
