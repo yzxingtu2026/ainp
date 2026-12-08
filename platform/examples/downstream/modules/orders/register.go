@@ -3,13 +3,14 @@ package orders
 import (
 	"context"
 	"encoding/json"
+	"io"
+
 	downstreami18n "example.com/ainp-downstream/i18n"
 	downstreammigrations "example.com/ainp-downstream/migrations"
 	"example.com/ainp-downstream/modules/orders/catalog"
 	downstreamprompts "example.com/ainp-downstream/prompts"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagent"
-	"io"
-
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/export"
 	"github.com/yzxingtu2026/ainp/platform/host"
@@ -73,4 +74,8 @@ func (Module) AgentContractContributions() []aiagent.ContractContribution {
 		BaseInstructionsPromptKey: AgentPromptKey,
 		BaseInstructionsVersion:   "1.0.0",
 	}}
+}
+
+func (Module) ToolSlots() []aitool.RuntimeSlot {
+	return []aitool.RuntimeSlot{catalog.SummarySlot{}}
 }
