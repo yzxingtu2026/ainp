@@ -195,12 +195,12 @@ def create_release_tags(version: str, sha: str) -> None:
     run("git", "push", "--atomic", "origin", *(f"refs/tags/{tag}" for tag in tags))
 
 
-def sync_mirror_tags(version: str, sha: str, mirror: str, token: str) -> None:
-    """Push the immutable tag pair to the public GitHub mirror, read back parity.
+def sync_mirror(version: str, sha: str, mirror: str, token: str, main_sha: str) -> None:
+    """Push the default branch and immutable tag pair to the public GitHub mirror.
 
     The Go module path stays ``github.com/...``; the mirror is the distribution
-    endpoint for downstream consumers. Tags are only added, never moved: a
-    diverged mirror tag fails the non-fast-forward push instead of being
+    endpoint for downstream consumers. Refs are only fast-forwarded or added,
+    never moved: a diverged mirror ref fails the push instead of being
     overwritten. Push errors are scrubbed of the token before surfacing.
     """
     validate_version(version)
@@ -209,10 +209,15 @@ def sync_mirror_tags(version: str, sha: str, mirror: str, token: str) -> None:
     tags = project.tags(PROJECT, version)
     push_url = f"https://x-access-token:{token}@github.com/{mirror}.git"
     try:
-        run("git", "push", "--atomic", push_url, *(f"refs/tags/{tag}" for tag in tags))
+        run("git", "push", "--atomic", push_url,
+            f"refs/remotes/origin/{DEFAULT_BRANCH}:refs/heads/{DEFAULT_BRANCH}",
+            *(f"refs/tags/{tag}" for tag in tags))
     except ReleaseError as error:
         raise ReleaseError(str(error).replace(token, "***")) from None
     public_url = f"https://github.com/{mirror}.git"
+    head = run("git", "ls-remote", "--heads", public_url, DEFAULT_BRANCH)
+    if head.partition("\t")[0] != main_sha:
+        raise ReleaseError(f"mirror {DEFAULT_BRANCH} does not match {main_sha}")
     for tag in tags:
         entries = {}
         output = run("git", "ls-remote", "--tags", public_url, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}")
