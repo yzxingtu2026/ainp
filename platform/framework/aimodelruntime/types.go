@@ -23,6 +23,10 @@ type ImageDetail string
 
 const MaxNativeImagesPerRequest = 4
 
+// MultimodalTokenEstimate matches Eino's fixed estimate for a media part.
+// Keep request budgeting and summarization on the same image allowance.
+const MultimodalTokenEstimate = 2000
+
 const (
 	RoleSystem                    Role          = "system"
 	RoleDeveloper                 Role          = "developer"

@@ -8,7 +8,7 @@
 
 ## Eino Summarization
 
-Eino ADK Summarization 中间件在可用输入窗口的 85% 触发；TokenCounter 优先使用上一轮供应商报告的 Usage 下界，再估算当前投影。摘要重试两次、同模型降级重试一次。Reduction 处理大体积工具结果。中间件失败时只在原始上下文仍可容纳的情况下继续，审计写入失败不得被当作摘要失败而静默跳过。
+Eino ADK Summarization 中间件在可用输入窗口的 85% 触发；TokenCounter 按 Eino 默认计数语义，优先用最近一条 assistant 的供应商 Usage 作基数，再累加后续文本字符数 / 4、每个媒体 part 固定 2000 token，以及工具定义。跨轮重建 ADK Agent 会丢失 ResponseMeta，因此持久化的上一轮 Usage 作为估算下界；图像 Base64 字节不参与计数。`EstimateRequestTokens` 对图片也按每张 2000 token 计入预算。摘要重试两次、同模型降级重试一次。Reduction 处理大体积工具结果。中间件失败时只在原始上下文仍可容纳的情况下继续，审计写入失败不得被当作摘要失败而静默跳过。
 
 成功摘要的 Callback 将摘要及前后消息数量写入 `ai_context_snapshots` 作审计溯源，固定 conversation revision、Agent Version、模型 Deployment、来源 sequence、策略版本和 Token 估算。Snapshot 不作为下一轮模型输入，也不建立新的 parent compaction 快照链；下一轮仍从 Session Store 读取 canonical 消息。Snapshot 不复制原始消息或即时文档解析正文，租户/用户/授权、工具副作用和确认状态始终从结构化运行时事实读取。
 

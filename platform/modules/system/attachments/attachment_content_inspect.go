@@ -96,7 +96,7 @@ func (s *AttachmentService) ContentInspect(ctx context.Context, request Attachme
 		base.ContentKind = "document"
 		return s.inspectDocument(ctx, request, base)
 	}
-	return nil, attachmentInspectError(errs.CodeValidation, "attachment_format_unsupported", "attachment format is unsupported")
+	return nil, attachmentInspectError(errs.CodeValidation, "attachment_format_unsupported", unsupportedAttachmentMessage(mime, aimodelruntime.ModelAliasFromContext(ctx)))
 }
 
 func (s *AttachmentService) inspectDocument(ctx context.Context, request AttachmentContentInspectRequest, result AttachmentContentInspectResult) (any, error) {
@@ -207,7 +207,7 @@ func (s *AttachmentService) inspectImage(ctx context.Context, request Attachment
 		}}}, Metadata: metadata,
 	})
 	if err != nil {
-		return nil, mapVisionInspectError(err)
+		return nil, mapVisionInspectError(err, alias)
 	}
 	response, ok := asAttachmentGenerateResponse(value)
 	if !ok {
@@ -351,11 +351,13 @@ func mapDocumentInspectError(err error) error {
 	}
 }
 
-func mapVisionInspectError(err error) error {
+func mapVisionInspectError(err error, alias string) error {
 	var runtimeErr *aimodelruntime.RuntimeError
 	if errors.As(err, &runtimeErr) {
 		switch runtimeErr.Category {
-		case aimodelruntime.ErrorCapabilityNotSupported, aimodelruntime.ErrorModelNotFound:
+		case aimodelruntime.ErrorCapabilityNotSupported:
+			return attachmentInspectError(errs.CodeValidation, "capability_not_supported", imageInputUnsupportedMessage(alias))
+		case aimodelruntime.ErrorModelNotFound:
 			return attachmentInspectError(errs.CodeValidation, "capability_not_supported", "vision capability is unavailable")
 		case aimodelruntime.ErrorInvalidRequest:
 			message := strings.ToLower(runtimeErr.Message)
@@ -372,7 +374,44 @@ func mapVisionInspectError(err error) error {
 			return attachmentInspectError(errs.CodeValidation, "attachment_budget_exceeded", "attachment inspection budget is unavailable")
 		}
 	}
+	// The model resolver rejects capability gaps before any provider call; keep it
+	// recoverable so the run continues and the model can guide the user.
+	var appErr *errs.AppError
+	if errors.As(err, &appErr) {
+		switch appErr.Key() {
+		case "ai.model.vision_not_supported", "ai.model.capability_not_supported":
+			return attachmentInspectError(errs.CodeValidation, "capability_not_supported", imageInputUnsupportedMessage(alias))
+		}
+	}
 	return attachmentInspectError(errs.CodeInternal, "attachment_inspection_failed", "image inspection failed")
+}
+
+func currentModelLabel(alias string) string {
+	if alias = strings.TrimSpace(alias); alias != "" {
+		return "当前模型 " + alias
+	}
+	return "当前模型"
+}
+
+func imageInputUnsupportedMessage(alias string) string {
+	return currentModelLabel(alias) + " 不支持图像输入（vision），本次无法查看该图片，重试无效。可选处理：" +
+		"① 引导用户在会话中切换到支持视觉的模型后重新发送图片（可用 ai.deployment_list 或 ai.alias_list 列出候选）；" +
+		"② 经用户确认后，用 ai.deployment_update 为该模型部署开启图像输入能力，或用 ai.alias_upsert 把该别名绑定到支持视觉的部署，再请用户重发；" +
+		"③ 请用户用文字描述图片内容。若上述工具不可用，请直接引导用户在模型目录设置中调整。"
+}
+
+func unsupportedAttachmentMessage(mime, alias string) string {
+	model := currentModelLabel(alias)
+	switch {
+	case strings.HasPrefix(mime, "audio/"):
+		return "该附件是音频（" + mime + "）。" + model + " 的输入模态不含音频，且系统尚未把音频接入模型输入，无法查看或转写，重试无效。" +
+			"请引导用户改用文字描述内容，或改传图片、文档（PDF/Word/Excel/文本）；如确需音频理解，请联系管理员在模型目录中确认该模型已开启音频输入能力。"
+	case strings.HasPrefix(mime, "video/"):
+		return "该附件是视频（" + mime + "）。" + model + " 的输入模态不含视频，且系统尚未把视频接入模型输入，无法查看或转写，重试无效。" +
+			"请引导用户改用文字描述内容，或改传图片、文档（PDF/Word/Excel/文本）；如确需视频理解，请联系管理员在模型目录中确认该模型已开启视频输入能力。"
+	default:
+		return "该附件类型（" + mime + "）暂不支持查看，当前仅支持图片与文档（PDF/Word/Excel/文本）。请引导用户改传受支持的格式，或用文字描述内容。"
+	}
 }
 
 func attachmentInspectError(code int, category, fallback string) error {
