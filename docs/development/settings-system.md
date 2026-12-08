@@ -90,6 +90,8 @@ VisibleWhen: &setting.VisibleWhen{Field: "mode", In: []any{"a", "b"}}
 
 `ai.agent_runtime_budget` 已废弃，不再注册或读取；Agent Run 仅按所选 Deployment 的单次上下文窗口限制请求。
 
+`ai.video_task_timeout_seconds` 是租户视频生成后台任务的最长运行时间，默认 900 秒，管理端允许 60–3600 秒。运行时通过 `aimodelruntime.VideoTaskTimeout` 类型化读取；读取失败或值越界直接报错。
+
 Tool Runtime 语义检索 Alias 注册为 `ai.tool_search.embedding_model_alias`。空值明确表示词法降级；修改 Alias 后调用 `ai.tool_catalog_rebuild` 生成新 revision 并重建向量，禁止直接修改 Search Document provenance。
 
 Navigation 语义检索 Alias 注册为 `ai.navigation_search.embedding_model_alias`。保存或重置后由 Change Hook 立即 reconcile，并经 Outbox → Job 异步更新；设置页面展示 disabled/not_indexed/pending/ready/failed/degraded，允许具有 `system.setting_update` 权限的用户立即重建。

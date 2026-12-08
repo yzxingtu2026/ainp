@@ -49,6 +49,9 @@ func RegisterExampleSettings(a *app.App) error {
 	if err := registerImageRequestTimeoutSetting(a); err != nil {
 		return err
 	}
+	if err := registerVideoTaskTimeoutSetting(a); err != nil {
+		return err
+	}
 	if err := registerToolResultSetting(a); err != nil {
 		return err
 	}
@@ -113,6 +116,11 @@ func registerDefaultImageModelSetting(a *app.App) error {
 func registerImageRequestTimeoutSetting(a *app.App) error {
 	minSeconds, maxSeconds, step := float64(30), float64(290), float64(10)
 	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.image_request_timeout_seconds", CategoryKey: "ai", Title: "图像请求超时", Description: "单次图像生成请求的供应商调用超时（秒）；图生图渲染较慢可适当调大，须小于 300 秒任务上限", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 23, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "图像请求超时（秒）", Default: float64(240), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
+}
+
+func registerVideoTaskTimeoutSetting(a *app.App) error {
+	minSeconds, maxSeconds, step := float64(60), float64(3600), float64(1)
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.video_task_timeout_seconds", CategoryKey: "ai", Title: "视频任务超时", Description: "文生视频和图生视频后台任务的最长运行时间（秒）", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 24, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "视频任务超时（秒）", Default: float64(900), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
 }
 
 func registerToolResultSetting(a *app.App) error {

@@ -31,6 +31,7 @@ type InvocationService struct {
 	resolver          aimodel.Resolver
 	embeddingAdapters *aimodelruntime.EmbeddingAdapterRegistry
 	imageAdapters     *aimodelruntime.ImageAdapterRegistry
+	videoAdapters     *aimodelruntime.VideoAdapterRegistry
 	writer            outbox.Writer
 	tools             ToolProjector
 	assets            aimodelruntime.AssetResolver
@@ -48,6 +49,9 @@ func (s *InvocationService) SetEmbeddingAdapters(v *aimodelruntime.EmbeddingAdap
 func (s *InvocationService) SetImageAdapters(v *aimodelruntime.ImageAdapterRegistry) {
 	s.imageAdapters = v
 }
+func (s *InvocationService) SetVideoAdapters(v *aimodelruntime.VideoAdapterRegistry) {
+	s.videoAdapters = v
+}
 
 type invocationFinishedPayload struct {
 	InvocationID        string  `json:"invocation_id"`
@@ -61,6 +65,7 @@ type invocationFinishedPayload struct {
 	TotalTokens         *int64  `json:"total_tokens,omitempty"`
 	UsageReported       bool    `json:"usage_reported"`
 	CostUSD             *string `json:"cost_usd,omitempty"`
+	VideoSeconds        *int64  `json:"video_seconds,omitempty"`
 	FinishReason        string  `json:"finish_reason,omitempty"`
 	ErrorCategory       string  `json:"error_category,omitempty"`
 	SafeSummary         string  `json:"safe_summary,omitempty"`
@@ -630,6 +635,9 @@ func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInv
 		updates["reasoning_tokens"] = usage.ReasoningTokens
 		updates["usage_reported"] = usage.Reported
 		updates["cost_usd"] = usage.CostUSD
+		if row.Mode == "video" {
+			updates["video_seconds"] = usage.VideoSeconds
+		}
 	}
 	if row.Mode == "embedding" {
 		updates["embedding_purpose"] = row.EmbeddingPurpose
@@ -654,6 +662,9 @@ func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInv
 		payload.TotalTokens = usage.TotalTokens
 		payload.UsageReported = usage.Reported
 		payload.CostUSD = usage.CostUSD
+		if row.Mode == "video" {
+			payload.VideoSeconds = usage.VideoSeconds
+		}
 	}
 	if s.writer == nil {
 		return s.db.WithContext(ctx).Model(&ModelInvocation{}).Where("id = ? AND status = 'running'", row.ID).Updates(updates).Error
@@ -677,7 +688,8 @@ func (s *InvocationService) RecoverStale(ctx context.Context, olderThan time.Dur
 	// cross-tenant scan private, then restore each row's trusted tenant context.
 	type staleInvocation ModelInvocation
 	var staleRows []staleInvocation
-	if err := s.trustedRecoveryDB.WithContext(ctx).Raw("SELECT * FROM ai_model_invocations WHERE status = ? AND started_at < ? ORDER BY started_at", "running", cutoff).Scan(&staleRows).Error; err != nil {
+	videoCutoff := time.Now().UTC().Add(-65 * time.Minute)
+	if err := s.trustedRecoveryDB.WithContext(ctx).Raw("SELECT * FROM ai_model_invocations WHERE status = ? AND ((mode <> 'video' AND started_at < ?) OR (mode = 'video' AND started_at < ?)) ORDER BY started_at", "running", cutoff, videoCutoff).Scan(&staleRows).Error; err != nil {
 		return err
 	}
 	for i := range staleRows {

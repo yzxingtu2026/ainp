@@ -16,6 +16,7 @@ const (
 	ModelTypeEmbedding                    ModelType                = "embedding"
 	ModelTypeRerank                       ModelType                = "rerank"
 	ModelTypeImage                        ModelType                = "image"
+	ModelTypeVideo                        ModelType                = "video"
 	ModelTypeSpeech                       ModelType                = "speech"
 	ModelTypeTranscription                ModelType                = "transcription"
 	ModalityText                          Modality                 = "text"
@@ -31,6 +32,7 @@ const (
 	FeatureReasoning                      Feature                  = "reasoning"
 	FeatureEmbeddings                     Feature                  = "embeddings"
 	FeatureImageGeneration                Feature                  = "image_generation"
+	FeatureVideoGeneration                Feature                  = "video_generation"
 	FeatureAudioInput                     Feature                  = "audio_input"
 	FeatureAudioOutput                    Feature                  = "audio_output"
 	StructuredOutputOpenAIJSONSchema      StructuredOutputStrategy = "openai_json_schema"
@@ -41,9 +43,9 @@ const (
 	StructuredOutputTextJSON              StructuredOutputStrategy = "text_json"
 )
 
-var validModelTypes = set(ModelTypeChat, ModelTypeEmbedding, ModelTypeRerank, ModelTypeImage, ModelTypeSpeech, ModelTypeTranscription)
+var validModelTypes = set(ModelTypeChat, ModelTypeEmbedding, ModelTypeRerank, ModelTypeImage, ModelTypeVideo, ModelTypeSpeech, ModelTypeTranscription)
 var validModalities = set(ModalityText, ModalityImage, ModalityAudio, ModalityVideo, ModalityFile)
-var validFeatures = set(FeatureStreaming, FeatureToolCalling, FeatureParallelToolCalls, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration, FeatureAudioInput, FeatureAudioOutput)
+var validFeatures = set(FeatureStreaming, FeatureToolCalling, FeatureParallelToolCalls, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration, FeatureVideoGeneration, FeatureAudioInput, FeatureAudioOutput)
 var validStructuredOutputStrategies = set(StructuredOutputOpenAIJSONSchema, StructuredOutputAnthropicOutputConfig, StructuredOutputConstrainedDecoding, StructuredOutputResponseOnlyFunction, StructuredOutputJSONMode, StructuredOutputTextJSON)
 
 func set[T comparable](values ...T) map[T]struct{} {
@@ -213,6 +215,14 @@ func ImageRequirements(withReferences bool) CapabilityRequirements {
 		inputs = append(inputs, ModalityImage)
 	}
 	return CapabilityRequirements{ModelType: ModelTypeImage, InputModalities: inputs, OutputModalities: []Modality{ModalityImage}, Features: []Feature{FeatureImageGeneration}}
+}
+
+func VideoRequirements(withReferences bool) CapabilityRequirements {
+	inputs := []Modality{ModalityText}
+	if withReferences {
+		inputs = append(inputs, ModalityImage)
+	}
+	return CapabilityRequirements{ModelType: ModelTypeVideo, InputModalities: inputs, OutputModalities: []Modality{ModalityVideo}, Features: []Feature{FeatureVideoGeneration}}
 }
 
 func ValidateEmbeddingDeployment(modelType ModelType, capabilities Capabilities, limits Limits, adapterSupported bool) error {

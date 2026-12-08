@@ -367,6 +367,16 @@ func (s *Service) validateDeployment(ctx context.Context, r DeploymentCreateRequ
 			return errs.Validation("OpenRouter image deployment requires discovered or manually entered image_parameters")
 		}
 	}
+	if r.ModelType == aimodel.ModelTypeVideo && status == enabled {
+		var provider Provider
+		if r.ProviderID == "" || s.db.WithContext(ctx).Where("id=?", r.ProviderID).First(&provider).Error != nil {
+			return errs.Validation("video provider is unavailable")
+		}
+		pt, supported := s.types.Get(provider.Protocol)
+		if !supported || provider.Protocol != aimodel.ProtocolOpenAICompatible || !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
+			return errs.Validation("video deployment requires an available video generation protocol and capabilities")
+		}
+	}
 	if r.Status == "" {
 		return nil
 	}
@@ -503,7 +513,7 @@ func (s *Service) UpdateDeploymentStatus(ctx context.Context, r StatusRequest) (
 		if e = s.db.WithContext(ctx).Where("id=?", r.ID).First(&deployment).Error; e != nil {
 			return nil, errs.New(errs.CodeNotFound, "deployment not found")
 		}
-		if aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeEmbedding || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeChat || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeImage {
+		if aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeEmbedding || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeChat || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeImage || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeVideo {
 			var capabilities aimodel.Capabilities
 			var limits aimodel.Limits
 			if json.Unmarshal(deployment.CapabilitiesJSON, &capabilities) != nil || json.Unmarshal(deployment.LimitsJSON, &limits) != nil {
@@ -652,7 +662,7 @@ func (s *Service) UpsertAlias(ctx context.Context, r AliasUpsertRequest) (any, e
 	if e == gorm.ErrRecordNotFound {
 		return nil, errs.Validation("enabled deployment not found")
 	}
-	if aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeEmbedding || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeChat || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeImage {
+	if aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeEmbedding || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeChat || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeImage || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeVideo {
 		var capabilities aimodel.Capabilities
 		var limits aimodel.Limits
 		if json.Unmarshal(deployment.CapabilitiesJSON, &capabilities) != nil || json.Unmarshal(deployment.LimitsJSON, &limits) != nil {
