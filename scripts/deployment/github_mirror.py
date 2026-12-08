@@ -56,8 +56,14 @@ class Client:
                              accept="application/octet-stream")
 
     def create_draft_release(self, repository, tag, notes):
-        return self.json("POST", f"/repos/{repository}/releases",
-                         {"tag_name": tag, "name": tag, "body": notes, "draft": True, "prerelease": False})
+        release = self.json("POST", f"/repos/{repository}/releases",
+                            {"tag_name": tag, "name": tag, "body": notes, "draft": True, "prerelease": False})
+        # GitHub can answer a draft create with an "untagged-<hash>" tag_name;
+        # publishing that would strand the Release away from its tag and break
+        # by-tag consumers. Fail closed before any asset upload.
+        require(release.get("tag_name") == tag,
+                f"GitHub draft release did not associate tag {tag}; refusing to publish a mis-tagged Release")
+        return release
 
     def update_draft_notes(self, repository, release_id, notes):
         return self.json("PATCH", f"/repos/{repository}/releases/{release_id}", {"body": notes})
@@ -77,9 +83,9 @@ class Client:
             url = f"{self.upload_server}/repos/{repository}/releases/{release_id}/assets?name={urllib.parse.quote(name, safe='')}"
             self._request("POST", url, body=content, content_type="application/octet-stream")
 
-    def publish_release(self, repository, release_id):
+    def publish_release(self, repository, release_id, tag):
         return self.json("PATCH", f"/repos/{repository}/releases/{release_id}",
-                         {"draft": False, "prerelease": False, "make_latest": "false"})
+                         {"tag_name": tag, "draft": False, "prerelease": False, "make_latest": "false"})
 
     def validate_published_release(self, release, tag, expected_assets):
         require(type(release.get("id")) is int and release["id"] > 0 and release.get("tag_name") == tag
@@ -110,6 +116,6 @@ def mirror_release(destination, repository, tag, notes, assets):
         return "skipped"
     destination.update_draft_notes(repository, existing["id"], notes)
     destination.replace_managed_assets(repository, existing, assets)
-    destination.publish_release(repository, existing["id"])
+    destination.publish_release(repository, existing["id"], tag)
     destination.validate_published_release(destination.release(repository, tag), tag, assets)
     return "published"
