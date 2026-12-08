@@ -592,7 +592,20 @@ func safeProviderError(err error) error {
 	return &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorProviderUnavailable, Message: "model provider request failed", Retryable: true}
 }
 
+// ClassifyProviderError preserves typed HTTP failures after ADK wraps them.
+// Other ADK errors (including tool and persistence failures) are left intact.
+func (m *ChatModel) ClassifyProviderError(err error) error {
+	if _, ok := providerHTTPStatus(err); ok {
+		return safeProviderError(err)
+	}
+	return err
+}
+
 func providerHTTPStatus(err error) (int, bool) {
+	var anthropicErr *anthropic.Error
+	if errors.As(err, &anthropicErr) && anthropicErr.StatusCode >= 400 && anthropicErr.StatusCode <= 599 {
+		return anthropicErr.StatusCode, true
+	}
 	const marker = "status code: "
 	message := err.Error()
 	index := strings.Index(message, marker)

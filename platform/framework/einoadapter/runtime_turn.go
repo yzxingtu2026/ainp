@@ -159,7 +159,7 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 	iter := runner.Run(ctx, input)
 	for event, ok := iter.Next(); ok; event, ok = iter.Next() {
 		if event.Err != nil {
-			return result, event.Err
+			return result, classifyTurnProviderError(runtimeModel, event.Err)
 		}
 		if event.Action != nil && event.Action.Interrupted != nil {
 			result.Interrupted = true
@@ -178,7 +178,7 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 			}
 			if receiveErr != nil {
 				output.MessageStream.Close()
-				return result, receiveErr
+				return result, classifyTurnProviderError(runtimeModel, receiveErr)
 			}
 			if output.Role != schema.Assistant || chunk == nil {
 				continue
@@ -199,6 +199,13 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 		output.MessageStream.Close()
 	}
 	return result, nil
+}
+
+func classifyTurnProviderError(runtimeModel RuntimeModel, err error) error {
+	if classifier, ok := runtimeModel.(interface{ ClassifyProviderError(error) error }); ok {
+		return classifier.ClassifyProviderError(err)
+	}
+	return err
 }
 
 func reasoningFromEino(message *schema.Message) string {

@@ -146,6 +146,7 @@ var tenantArchitectureExceptions = map[string]tenantArchitectureException{
 	"modules/system/setup/seed.go:ensureAccountConstraints:Exec":              {Reason: "schema installation maintains tenant account composite indexes and constraints", Risk: "startup migration only; fixed canonical account tables"},
 	"modules/system/setup/seed.go:ensureAttachmentStatusConstraint:Exec":      {Reason: "schema migration maintains attachment status constraint", Risk: "startup migration only"},
 	"modules/system/setup/seed.go:ensureAttachmentThumbStatusConstraint:Exec": {Reason: "schema migration maintains thumbnail status constraint", Risk: "startup migration only"},
+	"modules/system/setup/seed.go:ensureAttachmentPreviewStatusConstraint:Exec": {Reason: "schema migration maintains model preview status constraint", Risk: "startup migration only"},
 	"modules/system/setup/seed.go:ensureAuthVersionConstraint:Exec":           {Reason: "schema migration maintains authorization version constraint", Risk: "startup migration only"},
 }
 
