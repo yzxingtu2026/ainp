@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Existing release tag to rebuild (vMAJOR.MINOR.PATCH); tags are never moved"
+        description: "Version to release (vMAJOR.MINOR.PATCH): existing tags rebuild; a new version is tagged at the default branch HEAD after CI validation. Tags are never moved"
         required: true
         type: string
 permissions:
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       checks: read
-      contents: read
+      contents: write
       pull-requests: read
     outputs:
       published: ${{ steps.validate.outputs.published }}
@@ -32,12 +32,16 @@ jobs:
         env:
           REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          tag="${REQUESTED_VERSION:-$GITHUB_REF_NAME}"
-          REQUESTED_TAG="$tag" python3 -c 'import os; from scripts.release import validate_version; validate_version(os.environ["REQUESTED_TAG"])'
-          sha="$(git rev-list -n 1 "refs/tags/$tag")"
-          git checkout --detach "$sha"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os, subprocess
+          from scripts.release import resolve_dispatch_target, validate_version
+          tag = validate_version(os.environ.get("REQUESTED_VERSION") or os.environ["GITHUB_REF_NAME"])
+          mode, sha = resolve_dispatch_target(tag)
+          subprocess.run(["git", "checkout", "--detach", sha], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          print(f"tag={tag}")
+          print(f"sha={sha}")
+          print(f"mode={mode}")
+          PY
       - id: forge
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -51,6 +55,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REF_NAME: ${{ steps.resolve.outputs.tag }}
           GITHUB_SHA: ${{ steps.resolve.outputs.sha }}
+          MODE: ${{ steps.resolve.outputs.mode }}
+          OSS_BUCKET: ${{ vars.OSS_BUCKET }}
         run: |
           python3 - <<'PY'
           import json, os, subprocess
@@ -64,8 +70,9 @@ jobs:
           tag = validate_version(os.environ["GITHUB_REF_NAME"])
           sha = os.environ["GITHUB_SHA"]
           validate_remote(project.configured_origin())
-          for release_tag in project.tags(PROJECT, tag):
-              assert subprocess.check_output(["git", "rev-list", "-n", "1", release_tag], text=True).strip() == sha
+          if os.environ["MODE"] != "create":
+              for release_tag in project.tags(PROJECT, tag):
+                  assert subprocess.check_output(["git", "rev-list", "-n", "1", release_tag], text=True).strip() == sha
           ci_sha = merged_pull_request_head_sha(sha)
           if not REQUIRED_CHECKS:
               pass
@@ -75,6 +82,8 @@ jobs:
           else:
               payload = json.loads(subprocess.check_output(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/commits/{ci_sha}/check-runs?per_page=100"]))
               assert REQUIRED_CHECKS <= successful_checks(payload), "required CI checks did not pass"
+          if os.environ["MODE"] == "create":
+              assert os.environ.get("OSS_BUCKET"), "release environment variable OSS_BUCKET is not configured"
           PY
           published=false
           if [ "${{ steps.forge.outputs.type }}" = gitea ]; then
@@ -101,6 +110,16 @@ jobs:
             )"
           elif state="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)" && [ "$state" = false ]; then published=true; fi
           echo "published=$published" >> "$GITHUB_OUTPUT"
+      # New-version dispatch pushes the tag pair here; a resulting tag-push run
+      # is harmless: the per-version concurrency group serializes it and the
+      # published-skip turns it into a no-op once this run finishes.
+      - name: Create immutable release tags (new version)
+        if: steps.resolve.outputs.mode == 'create'
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+          RELEASE_SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          python3 -c 'import os; from scripts.release import create_release_tags; create_release_tags(os.environ["RELEASE_TAG"], os.environ["RELEASE_SHA"])'
       - name: Release contract tests
         run: python3 -m unittest scripts/test_release.py scripts/test_generate_release_notes.py scripts/test_web_nginx_routes.py scripts/test_deployment.py scripts/test_release_reference.py scripts/test_project.py scripts/test_runtime_assets.py scripts/test_deployment_baseline.py scripts/test_gitea.py
   build:

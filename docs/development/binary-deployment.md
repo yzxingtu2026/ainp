@@ -182,10 +182,10 @@ GitHub environment **release** / Gitea 仓库级 variables 配置变量：
 
 - `.github/workflows/native-build.yml`：可复用构建（不持有云权限）。Go/Node/pnpm、固定 MuPDF，CJK 测试、CLI 启动 smoke、动态库检查、前端构建、SHA256 清单。
 - `.github/workflows/ci.yml`：只监听 Pull Request，仅保留 backend/frontend 两个运行时门禁（并发优先留给自动编码/审查），纯文档/规则变更秒级空转成功保留检查名。repository-gates、原生构建与下游原生夹具见 `daily-verification.yml`（每日 07:00 + 手动）；发布工作流构建前跑契约单测兜底。独立 windows-timezone job 已移除：嵌入时区行为测试随 backend `go test` 在 Linux 执行（探针移除外部 zoneinfo），Windows 二进制嵌入由交叉编译符号检查验证。合入 `main` 不再重复运行完整构建；分支保护与 `required_checks` 须要求现行 PR checks 全名，不能仅删除旧 job 而不更新规则。
-- `.github/workflows/release-binaries.yml`：根 Tag 与 `platform/` Tag 同提交，并通过 GitHub API 找到产生该 `main` 提交的已合并 PR，再校验该 PR head 的完整 CI 成功；私有 OSS 发布成功后发布 GitHub Release。已发布 Release 重跑跳过，不重新生成或覆盖包。支持 `workflow_dispatch` 手动输入已存在的版本号重跑（构建/发布始终检出 Tag 对应提交，不移动 Tag）。
+- `.github/workflows/release-binaries.yml`：根 Tag 与 `platform/` Tag 同提交，并通过 GitHub API 找到产生该 `main` 提交的已合并 PR，再校验该 PR head 的完整 CI 成功；私有 OSS 发布成功后发布 GitHub Release。已发布 Release 重跑跳过，不重新生成或覆盖包。支持 `workflow_dispatch` 手动输入版本号一键发布：配对 Tag 已存在时走重跑路径；不存在时先校验默认分支 HEAD 的已合并 PR 必需 CI 与 OSS 配置，再由工作流以固定 CI 身份（`ainp-release`）原子创建配对 annotated Tag 并继续构建/发布（构建/发布始终检出 Tag 对应提交，不移动 Tag；CI 推 Tag 若再触发 tag push 运行，由同版本并发组与已发布跳过兜底）。
 - `.github/workflows/test-native-release.yml`：仅允许项目默认分支手动运行固定 `v0.0.0-ci`，验证完整包上传和 OSS 读回；不创建 Release/ECS。该包只能用于 `environment=test` 的真实 ECS 验收，不能用于生产部署。
 - 不再有 GHCR 推送/SSH 自动演示部署。旧 Docker/Compose 文件仅为存量兼容，不属于新发布主路径。
-- 发布入口仍为仓库根目录 `python3 scripts/release.py vX.Y.Z`；需干净且同步项目默认分支。失败重跑用 `python3 scripts/release.py vX.Y.Z --dispatch` 对已推送的配对 Tag 手动触发工作流，不重推 Tag。
+- 发布入口二选一：仓库根目录 `python3 scripts/release.py vX.Y.Z`（需干净且同步项目默认分支），或在 Actions 页面对 Release Binaries to OSS 手动输入未使用的版本号一键发布（Gitea/GitHub 通用）。失败重跑对已推送的配对 Tag 手动触发工作流，不重推 Tag：GitHub 用 `python3 scripts/release.py vX.Y.Z --dispatch`，Gitea 在 UI 输入同一版本号。
 
 发布包只有 `bin/*`、`web/*` 和 `release.json`；源码、私有配置、数据库密码、证书私钥、state、附件不得混入。`reference.json` 记录项目/版本/commit/平台/OSS key/包 SHA256，从**可信 CI Release**取得，不从用户提交或未经审核消息复制；SHA256 是完整性校验，不替代来源信任或签名。
 
