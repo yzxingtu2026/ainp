@@ -30,6 +30,17 @@ LEGACY_AGENT_RULES = {
     ".agent/rules/release-versioning.md",
 }
 LEGACY_INTEGRATIONS = {".github/workflows/deployment-baseline.yml"}
+# Managed public files that are not closure minima: published manifests predating
+# their introduction must still validate, so closure binds only REQUIRED.
+PUBLIC_NON_CLOSURE = {"scripts/test_github_mirror.py"}
+# Managed paths retired by the commit-record release-notes migration. Historical
+# locks may still list them; read_lock accepts them only as the "before" state of
+# a three-way upgrade and plan/apply migrate them out. Fresh manifests must never
+# re-introduce them.
+RETIRED_MANAGED_TARGETS = {
+    ".github/prompts/release-notes.zh-CN.md",
+    ".github/prompts/release-notes.schema.json",
+}
 # Independent minima prevent a policy edit from quietly dropping critical dependencies.
 REQUIRED = {
     *("scripts/deployment/" + name for name in (
@@ -70,7 +81,7 @@ def allowed(path):
     return (path.startswith("scripts/deployment/") and path.endswith((".py", ".sh"))
             or path.startswith("deploy/baseline/examples/") and path.endswith(".json")
             or path.startswith("deploy/baseline/templates/") and path.endswith(".txt")
-            or path in REQUIRED or path in LEGACY_AGENT_RULES or path in LEGACY_INTEGRATIONS
+            or path in REQUIRED or path in PUBLIC_NON_CLOSURE or path in LEGACY_AGENT_RULES or path in LEGACY_INTEGRATIONS
             or path == "docs/development/release-versioning.md")
 
 
@@ -89,7 +100,8 @@ def validate_manifest(manifest, enforce_closure=True):
     require(isinstance(manifest["files"], dict) and manifest["files"], "empty deployment manifest")
     sources = set()
     for target, entry in manifest["files"].items():
-        require(allowed(target), f"forbidden target: {target}")
+        require(allowed(target) or (not enforce_closure and target in RETIRED_MANAGED_TARGETS),
+                f"forbidden target: {target}")
         require(isinstance(entry, dict) and set(entry) == {"source", "owner", "sha256", "mode"}, f"invalid entry: {target}")
         project.relative_path(entry["source"])
         require(entry["source"] == target, f"source/target mapping not allowed in schema 1: {target}")

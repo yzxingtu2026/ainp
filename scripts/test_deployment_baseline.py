@@ -324,6 +324,34 @@ class BaselineTest(unittest.TestCase):
         self.assertTrue((self.root / newcomer).is_file())
         self.assertEqual(b.plan(self.root, self.manifest), [])
 
+    def test_upgrade_from_lock_with_retired_managed_paths(self):
+        # Regression (aguo #946): v0.6.2-era locks list release-notes prompt files
+        # retired by the commit-record migration; read_lock must accept them as
+        # the before state and plan/apply must migrate them out.
+        self.install()
+        retired = ".github/prompts/release-notes.schema.json"
+        self.assertIn(retired, b.RETIRED_MANAGED_TARGETS)
+        old_manifest = copy.deepcopy(self.manifest)
+        old_manifest["version"] = "v0.9.0"
+        content = b"retired release notes schema\n"
+        target = self.root / retired
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        old_manifest["files"][retired] = {
+            "source": retired, "owner": "upstream",
+            "sha256": hashlib.sha256(content).hexdigest(), "mode": "0644",
+        }
+        old_lock = {"schema": 1, "manifest": old_manifest, "manifest_sha256": b.manifest_hash(old_manifest)}
+        (self.root / b.LOCK).write_text(json.dumps(old_lock, sort_keys=True, indent=2) + "\n")
+        self.assertEqual(b.read_lock(self.root)["manifest"]["version"], "v0.9.0")
+        actions = b.plan(self.root, self.manifest)
+        self.assertEqual([a["action"] for a in actions if a["path"] == retired], ["delete"])
+        b.apply(self.root, self.source, self.manifest)
+        self.assertFalse(target.exists())
+        self.assertEqual(b.plan(self.root, self.manifest), [])
+        with self.assertRaisesRegex(Exception, "forbidden target"):
+            b.validate_manifest(old_manifest)
+
     def legacy_agent_install(self):
         self.install()
         old = copy.deepcopy(self.manifest)
