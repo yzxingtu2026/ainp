@@ -2,6 +2,15 @@
 
 本文档约定 ObjectStore 之上的附件元数据、短时传输协议、业务绑定与访问策略。Agent 要点：`.agents/rules/attachments.md`。
 
+## AI 可操作写动作 checklist
+
+- 图片写动作对外只暴露一个 Action、一次确认。业务层开启事务，在该事务内创建或更新业务行并调用 `attachment.EnsureBoundImage`；任何错误返回事务回调，确保业务行与 `attachment_links` 同时提交或回滚。已存在的同三元组 link 可重用，业务写仍须执行。
+- `EnsureBoundImage` 通过下游公开的 `PlatformResources.AttachmentLinks` 调用：统一检查 ready、`image/*`、上传者 ID 和 kind，再由 `BindResource` 执行租户锁及 `AccessPolicy.Allow`。业务代码不得用裸 SQL 自行校验附件或绕开绑定。
+- 为附件字段声明 `DynamicReferences`：`ResolverID=system.owned_ready_attachments`、`DiscoveryAction=system.attachment_get`、`DiscoveryValueField=id`、`RequireEvidence=true`。可加 `AdditionalEvidence` 将成功的 `system.attachment_bind` 的 `attachment_id` 作为同一附件的证据；证据必须对应写入的附件 ID。无证据、候选值失效或确认时快照变化由工具层拒绝并提示刷新。HTTP 等非工具入口仍由服务端校验与策略保护。
+- 注册 `AccessPolicy`，在 `CanAccess` 校验资源所有权、字段和当前操作；用 `BindingFieldProvider` 描述可用 `resource_type/field` 及语义。`system.attachment_bind` 的搜索描述从已注册策略投影三元组，头像等常见场景应指向自动绑定的业务 Action。
+- `auth.Context` 审计为单槽；一次 Action 写复合摘要（如 `order created; image bound`），持久绑定事实由 `attachment_links` 保存，不拆成两次调用来凑审计。
+- 示例实现见 `platform/examples/downstream/modules/orders/catalog` 的 `orders.create_with_image`。API 与独立 worker 使用相同的数据库附件状态、证据快照与策略注册；真实模型分进程端到端验收由测试工作流执行。
+
 ## 边界
 
 | 层级 | 职责 | 不负责 |

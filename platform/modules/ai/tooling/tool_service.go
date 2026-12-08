@@ -49,6 +49,7 @@ type ToolActivationResult struct {
 type referenceEvidence struct {
 	ResolverID      string    `json:"resolver_id"`
 	DiscoveryToolID string    `json:"discovery_tool_id"`
+	Values          []string  `json:"values,omitempty"`
 	Version         string    `json:"version"`
 	InvocationID    string    `json:"invocation_id"`
 	ReadAt          time.Time `json:"read_at"`
@@ -976,7 +977,7 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 	}
 	result.CallID = callID
 	if execErr == nil && result.Status != aitool.ResultStatusFailed {
-		if err := s.recordReferenceEvidence(executionCtx, scope, d, inv.ID); err != nil {
+		if err := s.recordReferenceEvidence(executionCtx, scope, d, args, inv.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -1058,24 +1059,34 @@ func (s *ToolService) validateDynamicReferences(ctx context.Context, scope *Tool
 		if err != nil {
 			return nil, err
 		}
-		var proof *referenceEvidence
-		for i := range evidence {
-			if evidence[i].ResolverID == ref.ResolverID && evidence[i].DiscoveryToolID == ref.DiscoveryToolID {
-				proof = &evidence[i]
-				break
-			}
+		if len(values) == 0 {
+			continue
 		}
-		if ref.RequireEvidence && proof == nil {
-			failure := referenceFailure(ref, action.ReferenceRequired, nil)
-			logReferenceFailure(ctx, ref, failure)
-			return failure, nil
-		}
+		covered, stale := false, false
 		snapshot, err := validator.ResolveReference(ctx, ref.ResolverID)
 		if err != nil {
 			return nil, err
 		}
-		if proof != nil && proof.Version != snapshot.Version {
-			failure := referenceFailure(ref, action.ReferenceStale, nil)
+		for _, proof := range evidence {
+			if proof.ResolverID != ref.ResolverID || !referenceEvidenceSource(ref, proof.DiscoveryToolID) {
+				continue
+			}
+			if len(proof.Values) > 0 && len(action.InvalidReferenceValues(values, proof.Values)) > 0 {
+				continue
+			}
+			if proof.Version != snapshot.Version {
+				stale = true
+				continue
+			}
+			covered = true
+			break
+		}
+		if ref.RequireEvidence && !covered {
+			reason := action.ReferenceRequired
+			if stale {
+				reason = action.ReferenceStale
+			}
+			failure := referenceFailure(ref, reason, nil)
 			logReferenceFailure(ctx, ref, failure)
 			return failure, nil
 		}
@@ -1087,6 +1098,18 @@ func (s *ToolService) validateDynamicReferences(ctx context.Context, scope *Tool
 		}
 	}
 	return nil, nil
+}
+
+func referenceEvidenceSource(ref aitool.DynamicReference, toolID string) bool {
+	if toolID == ref.DiscoveryToolID {
+		return true
+	}
+	for _, source := range ref.AdditionalEvidence {
+		if source.ToolID == toolID {
+			return true
+		}
+	}
+	return false
 }
 
 func logReferenceFailure(ctx context.Context, ref aitool.DynamicReference, failure *aitool.Result) {
@@ -1127,13 +1150,18 @@ func decodeReferenceEvidence(raw json.RawMessage) []referenceEvidence {
 	return out
 }
 
-func (s *ToolService) recordReferenceEvidence(ctx context.Context, scope *ToolScope, d aitool.Definition, invocationID string) error {
+func (s *ToolService) recordReferenceEvidence(ctx context.Context, scope *ToolScope, d aitool.Definition, args json.RawMessage, invocationID string) error {
 	definitions := s.registry.List()
-	needed := map[string]bool{}
+	needed := map[string]string{}
 	for _, candidate := range definitions {
 		for _, ref := range candidate.DynamicReferences {
 			if ref.DiscoveryToolID == d.ID {
-				needed[ref.ResolverID] = true
+				needed[ref.ResolverID] = ref.DiscoveryValueField
+			}
+			for _, source := range ref.AdditionalEvidence {
+				if source.ToolID == d.ID {
+					needed[ref.ResolverID] = source.ValueField
+				}
 			}
 		}
 	}
@@ -1147,19 +1175,22 @@ func (s *ToolService) recordReferenceEvidence(ctx context.Context, scope *ToolSc
 	}
 	evidence := decodeReferenceEvidence(scope.ReferenceEvidenceJSON)
 	now := time.Now().UTC()
-	for resolverID := range needed {
+	for resolverID, valueField := range needed {
 		snapshot, err := validator.ResolveReference(ctx, resolverID)
 		if err != nil {
 			return err
 		}
-		next := evidence[:0]
-		for _, item := range evidence {
-			if item.ResolverID != resolverID {
-				next = append(next, item)
+		var values []string
+		if valueField != "" {
+			values, err = action.ExtractReferenceValues(args, valueField)
+			if err != nil {
+				return err
+			}
+			if len(values) == 0 || len(action.InvalidReferenceValues(values, snapshot.Values)) > 0 {
+				continue
 			}
 		}
-		evidence = next
-		evidence = append(evidence, referenceEvidence{ResolverID: resolverID, DiscoveryToolID: d.ID, Version: snapshot.Version, InvocationID: invocationID, ReadAt: now})
+		evidence = append(evidence, referenceEvidence{ResolverID: resolverID, DiscoveryToolID: d.ID, Values: values, Version: snapshot.Version, InvocationID: invocationID, ReadAt: now})
 	}
 	if len(evidence) > 16 {
 		evidence = evidence[len(evidence)-16:]

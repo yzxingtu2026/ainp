@@ -44,6 +44,15 @@ func TestProfileAvatarGuidanceReachesModelAndUser(t *testing.T) {
 	if !strings.Contains(bind.Meta.AI.Summary, "system.profile_update") {
 		t.Fatalf("bind summary must point the avatar case at profile_update: %s", bind.Meta.AI.Summary)
 	}
+	if !strings.Contains(bind.Meta.AI.Summary, "system.account_profile/avatar") || !strings.Contains(bind.Meta.AI.Summary, "system.tenant_brand/logo") {
+		t.Fatalf("registered policy fields were not projected into bind search text: %s", bind.Meta.AI.Summary)
+	}
+	if len(profileUpdate.Meta.AI.DynamicReferences) != 1 || !profileUpdate.Meta.AI.DynamicReferences[0].RequireEvidence || profileUpdate.Meta.AI.DynamicReferences[0].DiscoveryAction != system.ActionAttachmentGet {
+		t.Fatalf("avatar write must require attachment evidence: %#v", profileUpdate.Meta.AI.DynamicReferences)
+	}
+	if err := application.Actions.ValidateDynamicReferences(); err != nil {
+		t.Fatalf("attachment evidence resolver is not registered: %v", err)
+	}
 	var tagged bool
 	for _, tag := range bind.Meta.AI.Tags {
 		if tag == "头像" {

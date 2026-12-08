@@ -172,18 +172,12 @@ func (s *AccountService) UpdateSelfProfile(ctx context.Context, input json.RawMe
 			return terr
 		}
 		if avatarID != "" {
-			rows, queryErr := tenant.TenantRaw[struct{ ContentType string }](tdb, `SELECT content_type FROM attachments WHERE tenant_id = ? AND id = ?`, avatarID)
-			if queryErr != nil || len(rows) != 1 || !strings.HasPrefix(rows[0].ContentType, "image/") {
-				return errs.ValidationKey("system.profile_avatar_not_image", "avatar attachment must be an image uploaded by the current user")
+			imageLinks, ok := s.links.(attachment.ImageResourceLinker)
+			if !ok {
+				return errs.ValidationKey("system.profile_avatar_unavailable", "avatar binding service is unavailable")
 			}
-			linked, linkErr := tenant.TenantRaw[struct{ ID string }](tdb, `SELECT id FROM attachment_links WHERE tenant_id = ? AND attachment_id = ? AND resource_type = ? AND resource_id = ? AND field = ?`, avatarID, attachments.AccountProfileAttachmentResourceType, accountID, attachments.AccountProfileAvatarField)
-			if linkErr != nil {
-				return linkErr
-			}
-			if len(linked) == 0 {
-				if _, bindErr := s.links.BindResource(ctx, tx, attachment.ResourceLinkRequest{AttachmentID: avatarID, ResourceType: attachments.AccountProfileAttachmentResourceType, ResourceID: accountID, Field: attachments.AccountProfileAvatarField}); bindErr != nil {
-					return bindErr
-				}
+			if _, bindErr := attachment.EnsureBoundImage(ctx, tx, imageLinks, attachment.ResourceLinkRequest{AttachmentID: avatarID, ResourceType: attachments.AccountProfileAttachmentResourceType, ResourceID: accountID, Field: attachments.AccountProfileAvatarField}); bindErr != nil {
+				return bindErr
 			}
 		}
 		if req.AvatarAttachmentID == nil {

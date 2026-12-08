@@ -21,12 +21,22 @@ const (
 // DynamicReference declares that string values at Field must come from a
 // governed resolver. Candidates remain outside the stable JSON Schema.
 type DynamicReference struct {
-	Field            string `json:"field"`
-	ResolverID       string `json:"resolver_id"`
-	DiscoveryAction  string `json:"discovery_action"`
-	RequireEvidence  bool   `json:"require_evidence"`
-	MaxInvalidValues int    `json:"max_invalid_values,omitempty"`
-	MaxInvalidBytes  int    `json:"max_invalid_bytes,omitempty"`
+	Field               string                    `json:"field"`
+	ResolverID          string                    `json:"resolver_id"`
+	DiscoveryAction     string                    `json:"discovery_action"`
+	DiscoveryValueField string                    `json:"discovery_value_field,omitempty"`
+	AdditionalEvidence  []ReferenceEvidenceSource `json:"additional_evidence,omitempty"`
+	RequireEvidence     bool                      `json:"require_evidence"`
+	MaxInvalidValues    int                       `json:"max_invalid_values,omitempty"`
+	MaxInvalidBytes     int                       `json:"max_invalid_bytes,omitempty"`
+}
+
+// ReferenceEvidenceSource permits a successful action to prove only the
+// values supplied in its input field. DiscoveryAction remains the read action
+// offered when evidence is absent.
+type ReferenceEvidenceSource struct {
+	Action     string `json:"action"`
+	ValueField string `json:"value_field"`
 }
 
 type ReferenceSnapshot struct {
@@ -89,6 +99,15 @@ func (r *Registry) ValidateDynamicReferences() error {
 			}
 			if discovery.Meta.Surface != registered.Meta.Surface {
 				return fmt.Errorf("action %s: discovery action crosses realm", registered.ID)
+			}
+			if ref.DiscoveryValueField != "" && !schemaHasStringReference(discovery.Meta.AI.InputSchema, ref.DiscoveryValueField) {
+				return fmt.Errorf("action %s: discovery value field %s is invalid", registered.ID, ref.DiscoveryValueField)
+			}
+			for _, source := range ref.AdditionalEvidence {
+				evidenceAction, found := r.items[source.Action]
+				if !found || evidenceAction.Meta.AI == nil || !evidenceAction.Meta.AI.ExposeTool || evidenceAction.Meta.Surface != registered.Meta.Surface || source.ValueField == "" || !schemaHasStringReference(evidenceAction.Meta.AI.InputSchema, source.ValueField) {
+					return fmt.Errorf("action %s: evidence source %s is invalid", registered.ID, source.Action)
+				}
 			}
 		}
 	}
@@ -174,8 +193,11 @@ func ExtractReferenceValues(args json.RawMessage, path string) ([]string, error)
 		}
 		value, ok = object[part]
 		if !ok {
-			return nil, fmt.Errorf("reference field not found")
+			return nil, nil // optional reference omitted
 		}
+	}
+	if value == nil {
+		return nil, nil
 	}
 	if strings.HasSuffix(path, "[]") {
 		items, ok := value.([]any)
@@ -221,6 +243,9 @@ func (r *Registry) validateActionReferences(ctx context.Context, registered Acti
 		values, err := ExtractReferenceValues(input, ref.Field)
 		if err != nil {
 			return errs.Validation("invalid dynamic reference field")
+		}
+		if len(values) == 0 {
+			continue
 		}
 		snapshot, err := r.ResolveReference(ctx, ref.ResolverID)
 		if err != nil {

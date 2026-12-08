@@ -57,6 +57,11 @@ func RegisterProfileActions(a *app.App, accounts *access.AccountService, prefs *
 			}, nil
 		}, Meta: action.Metadata{Capability: "system", Access: action.AccessAuthenticated, Name: "MCP 连接信息", Description: "返回当前部署的远程 MCP 连接地址和 OAuth 能力", Audit: &auditOff, AI: action.ExcludeFromAI(action.AIExcludeInternalRuntime), HTTP: &action.HTTPMeta{Method: "GET", Path: "/api/v1/system/profile/mcp-connection"}}},
 	}
+	for i := range actions {
+		if actions[i].ID == ActionProfileUpdate {
+			actions[i].Meta.AI.DynamicReferences = []action.DynamicReference{{Field: "avatar_attachment_id", ResolverID: "system.owned_ready_attachments", DiscoveryAction: "system.attachment_get", DiscoveryValueField: "id", AdditionalEvidence: []action.ReferenceEvidenceSource{{Action: "system.attachment_bind", ValueField: "attachment_id"}}, RequireEvidence: true}}
+		}
+	}
 	for _, item := range actions {
 		if err := a.RegisterAction(item); err != nil {
 			return err

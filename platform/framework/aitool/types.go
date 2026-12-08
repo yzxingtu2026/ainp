@@ -95,12 +95,19 @@ type Definition struct {
 }
 
 type DynamicReference struct {
-	Field            string `json:"field"`
-	ResolverID       string `json:"resolver_id"`
-	DiscoveryToolID  string `json:"discovery_tool_id"`
-	RequireEvidence  bool   `json:"require_evidence"`
-	MaxInvalidValues int    `json:"max_invalid_values,omitempty"`
-	MaxInvalidBytes  int    `json:"max_invalid_bytes,omitempty"`
+	Field               string                    `json:"field"`
+	ResolverID          string                    `json:"resolver_id"`
+	DiscoveryToolID     string                    `json:"discovery_tool_id"`
+	DiscoveryValueField string                    `json:"discovery_value_field,omitempty"`
+	AdditionalEvidence  []ReferenceEvidenceSource `json:"additional_evidence,omitempty"`
+	RequireEvidence     bool                      `json:"require_evidence"`
+	MaxInvalidValues    int                       `json:"max_invalid_values,omitempty"`
+	MaxInvalidBytes     int                       `json:"max_invalid_bytes,omitempty"`
+}
+
+type ReferenceEvidenceSource struct {
+	ToolID     string `json:"tool_id"`
+	ValueField string `json:"value_field"`
 }
 
 func (d Definition) Validate() error {

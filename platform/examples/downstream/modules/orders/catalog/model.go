@@ -19,6 +19,15 @@ type orderBatchCreateResponse struct {
 	Items        []orderCreateResponse `json:"items"`
 }
 
+type orderImageCreateRequest struct {
+	AttachmentID string `json:"attachment_id" validate:"required"`
+}
+
+type orderImageCreateResponse struct {
+	ID           string `json:"id"`
+	AttachmentID string `json:"attachment_id"`
+}
+
 type attachmentResourceRequest struct {
 	AttachmentID string                             `json:"attachment_id" validate:"required"`
 	ResourceID   string                             `json:"resource_id" validate:"required"`

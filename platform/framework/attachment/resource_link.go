@@ -2,8 +2,10 @@ package attachment
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"gorm.io/gorm"
 )
 
@@ -34,6 +36,44 @@ type ResourceLink struct {
 type ResourceLinker interface {
 	BindResource(context.Context, *gorm.DB, ResourceLinkRequest) (ResourceLink, error)
 	UnbindResource(context.Context, *gorm.DB, ResourceLinkRequest) error
+}
+
+// ImageResourceLinker checks an owned, ready image and binds it inside the
+// caller's transaction. Implementations must enforce uploader kind and policy.
+type ImageResourceLinker interface {
+	ResourceLinker
+	ValidateOwnedImage(context.Context, *gorm.DB, string) error
+}
+
+// EnsureBoundImage is the default one-call path for image write actions.
+// The caller must write its business row in the same transaction and return
+// every error from the transaction callback so neither write survives alone.
+func EnsureBoundImage(ctx context.Context, tx *gorm.DB, linker ImageResourceLinker, req ResourceLinkRequest) (ResourceLink, error) {
+	if tx == nil || linker == nil {
+		return ResourceLink{}, fmt.Errorf("attachment image binding requires a transaction and linker")
+	}
+	if err := req.Validate(); err != nil {
+		return ResourceLink{}, err
+	}
+	if err := linker.ValidateOwnedImage(ctx, tx, req.AttachmentID); err != nil {
+		return ResourceLink{}, err
+	}
+	link, err := linker.BindResource(ctx, tx, req)
+	if err == nil {
+		return link, nil
+	}
+	var appErr *errs.AppError
+	if errors.As(err, &appErr) {
+		switch appErr.Key() {
+		case "attachment.policy_not_registered":
+			return ResourceLink{}, errs.ValidationKey("attachment.binding_policy_required", "register an attachment access policy for this resource before binding")
+		case "attachment.resource_forbidden":
+			return ResourceLink{}, errs.ValidationKey("attachment.binding_denied", "check the resource ID and field, and confirm permission to bind this attachment")
+		case "attachment.not_found":
+			return ResourceLink{}, errs.ValidationKey("attachment.image_unavailable", "select a ready image attachment before writing")
+		}
+	}
+	return ResourceLink{}, err
 }
 
 type ResourceLinkCleanupResult struct {

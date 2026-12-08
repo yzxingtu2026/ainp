@@ -3,12 +3,14 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
@@ -61,6 +63,7 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 		{ID: "avatar-a", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-a", OriginalName: "avatar.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)},
 		{ID: "avatar-b", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-b", OriginalName: "other.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-b", UploaderKind: string(auth.PrincipalKindAccount)},
 		{ID: "avatar-c", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-c", OriginalName: "generated.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)},
+		{ID: "avatar-rollback", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-rollback", OriginalName: "rollback.png", ContentType: "image/png", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)},
 		{ID: "avatar-doc", TenantID: "tenant-a", Provider: "local", ObjectKey: "tenant-a/avatar-doc", OriginalName: "notes.pdf", ContentType: "application/pdf", Size: 10, Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)},
 	} {
 		if err := fixtureDB().Create(&item).Error; err != nil {
@@ -137,7 +140,7 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	if avatarID == nil || *avatarID != "avatar-a" {
 		t.Fatalf("avatar was not saved: %#v", updatedProfile)
 	}
-	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Updated","avatar_attachment_id":"avatar-b"}`)); appErrorCode(err) != errs.CodeNotFound {
+	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Updated","avatar_attachment_id":"avatar-b"}`)); appErrorCode(err) != errs.CodeValidation {
 		t.Fatalf("other user's avatar must be rejected: %v", err)
 	}
 	// One call binds and writes atomically: no pre-existing link is required.
@@ -152,6 +155,26 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	if err := fixtureDB().Table("attachment_links").Where("tenant_id = ? AND attachment_id = ? AND resource_type = ? AND resource_id = ? AND field = ?", "tenant-a", "avatar-c", system.AccountProfileAttachmentResourceType, "user-a", system.AccountProfileAvatarField).Count(&atomicLinks).Error; err != nil || atomicLinks != 1 {
 		t.Fatalf("atomic bind did not commit exactly one link: count=%d err=%v", atomicLinks, err)
 	}
+	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Replay","avatar_attachment_id":"avatar-c"}`)); err != nil {
+		t.Fatalf("same link replay must still update profile: %v", err)
+	}
+	if err := fixtureDB().Table("attachment_links").Where("tenant_id = ? AND attachment_id = ? AND resource_type = ? AND resource_id = ? AND field = ?", "tenant-a", "avatar-c", system.AccountProfileAttachmentResourceType, "user-a", system.AccountProfileAvatarField).Count(&atomicLinks).Error; err != nil || atomicLinks != 1 {
+		t.Fatalf("same link replay duplicated link: count=%d err=%v", atomicLinks, err)
+	}
+	rollback := errors.New("business write failed")
+	imageLinks := application.AttachmentResourceLinker.(attachment.ImageResourceLinker)
+	if err := testDB.WithContext(ctx("user-a")).Transaction(func(tx *gorm.DB) error {
+		if _, err := attachment.EnsureBoundImage(ctx("user-a"), tx, imageLinks, attachment.ResourceLinkRequest{AttachmentID: "avatar-rollback", ResourceType: system.AccountProfileAttachmentResourceType, ResourceID: "user-a", Field: system.AccountProfileAvatarField}); err != nil {
+			return err
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatalf("expected business write rollback: %v", err)
+	}
+	var rolledBackLinks int64
+	if err := fixtureDB().Table("attachment_links").Where("tenant_id=? AND attachment_id=?", "tenant-a", "avatar-rollback").Count(&rolledBackLinks).Error; err != nil || rolledBackLinks != 0 {
+		t.Fatalf("failed business write left link: count=%d err=%v", rolledBackLinks, err)
+	}
 	// A non-image must roll back the whole write, leaving no half-bound state.
 	if _, err := userService.UpdateSelfProfile(ctx("user-a"), json.RawMessage(`{"display_name":"Alice Rolled Back","avatar_attachment_id":"avatar-doc"}`)); appErrorCode(err) != errs.CodeValidation {
 		t.Fatalf("non-image avatar must be rejected: %v", err)
@@ -160,7 +183,7 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	if err := fixtureDB().Raw("SELECT * FROM tenant_accounts WHERE tenant_id = ? AND id = ?", "tenant-a", "user-a").Scan(&rolledBack).Error; err != nil {
 		t.Fatal(err)
 	}
-	if rolledBack.DisplayName != "Alice Updated" {
+	if rolledBack.DisplayName != "Alice Replay" {
 		t.Fatalf("failed avatar write must roll back display_name: %s", rolledBack.DisplayName)
 	}
 	var docLinks int64
@@ -180,7 +203,7 @@ func TestUserSettingsAreSelfOnlyAndRevisioned(t *testing.T) {
 	if err := fixtureDB().Raw("SELECT * FROM tenant_accounts WHERE tenant_id = ? AND id = ?", "tenant-a", "user-b").Scan(&bob).Error; err != nil {
 		t.Fatal(err)
 	}
-	if alice.DisplayName != "Alice Updated" || bob.DisplayName != "Bob" {
+	if alice.DisplayName != "Alice Replay" || bob.DisplayName != "Bob" {
 		t.Fatalf("self update escaped owner boundary: alice=%q bob=%q", alice.DisplayName, bob.DisplayName)
 	}
 	currentHash, err := bcrypt.GenerateFromPassword([]byte("Current@123"), bcrypt.DefaultCost)

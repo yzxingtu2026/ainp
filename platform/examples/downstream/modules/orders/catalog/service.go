@@ -5,14 +5,46 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/authentication"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/platformresource"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"gorm.io/gorm"
 )
 
-type Service struct{ Resources platformresource.Services }
+type Service struct {
+	Resources platformresource.Services
+	DB        *gorm.DB
+}
+
+// CreateWithImage keeps the order and its image link in one transaction.
+func (s Service) CreateWithImage(ctx context.Context, req orderImageCreateRequest) (any, error) {
+	id := uuid.NewString()
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		tdb, err := tenant.TenantDB(ctx, tx)
+		if err != nil {
+			return err
+		}
+		// The policy observes this row through the same transaction.
+		if err := tenant.TenantExec(tdb, `INSERT INTO downstream_orders (tenant_id, id, created_at) VALUES (?, ?, ?)`, id, time.Now().UTC()); err != nil {
+			return err
+		}
+		_, err = attachment.EnsureBoundImage(ctx, tx, s.Resources.AttachmentLinks, attachment.ResourceLinkRequest{AttachmentID: req.AttachmentID, ResourceType: "example.order", ResourceID: id, Field: "image"})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	ac := auth.MustFromContext(ctx)
+	ac.AuditResourceType, ac.AuditResourceID, ac.AuditSummary = "example.order", id, "order created; image bound"
+	return orderImageCreateResponse{ID: id, AttachmentID: req.AttachmentID}, nil
+}
 
 func (Service) List(context.Context, json.RawMessage) (any, error) {
 	return []string{}, nil

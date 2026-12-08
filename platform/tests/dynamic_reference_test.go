@@ -162,7 +162,7 @@ func TestDynamicReferenceToolEvidenceAndStaleConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeMeta := dynamicReferenceMeta("write")
-	writeMeta.DynamicReferences = []action.DynamicReference{{Field: "values[]", ResolverID: "demo.values", DiscoveryAction: "demo.catalog", RequireEvidence: true}}
+	writeMeta.DynamicReferences = []action.DynamicReference{{Field: "values[]", ResolverID: "demo.values", DiscoveryAction: "demo.catalog", DiscoveryValueField: "values[]", RequireEvidence: true}}
 	if err = actions.Register(action.Action{ID: "demo.write", Handler: func(context.Context, json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil }, Meta: action.Metadata{Capability: "demo", Name: "测试引用写入", Access: action.AccessAuthenticated, AI: writeMeta}}); err != nil {
 		t.Fatal(err)
 	}
@@ -214,8 +214,11 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, "scope
 	if result := execute("action:demo.write", "call-required", `{"values":["a"]}`); result.ErrorCategory != action.ReferenceRequired {
 		t.Fatalf("expected reference_required: %#v", result)
 	}
-	if result := execute("action:demo.catalog", "call-catalog", `{"values":[]}`); result.Status != aitool.ResultStatusCompleted {
+	if result := execute("action:demo.catalog", "call-catalog", `{"values":["a"]}`); result.Status != aitool.ResultStatusCompleted {
 		t.Fatalf("catalog failed: %#v", result)
+	}
+	if result := execute("action:demo.write", "call-unseen", `{"values":["b"]}`); result.ErrorCategory != action.ReferenceRequired {
+		t.Fatalf("evidence for a must not authorize b: %#v", result)
 	}
 	if result := execute("action:demo.write", "call-invalid", `{"values":["z"]}`); result.ErrorCategory != action.InvalidReference || result.ErrorDetails == nil {
 		t.Fatalf("expected invalid_reference: %#v", result)
