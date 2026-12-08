@@ -13,6 +13,7 @@ const (
 	ProtocolAnthropic        = "anthropic"
 	ProtocolOpenAICompatible = "openai_compatible"
 	ProtocolOpenRouterImage  = "openrouter_image"
+	ProtocolDashScopeVideo   = "dashscope_video"
 )
 
 var protocolPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
@@ -82,7 +83,8 @@ func RegisterBuiltinProviderTypes(r *ProviderTypeRegistry) error {
 	chat := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage, ModalityAudio, ModalityFile}, OutputModalities: []Modality{ModalityText, ModalityImage, ModalityAudio}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureParallelToolCalls, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration, FeatureAudioInput, FeatureAudioOutput}}
 	compatible := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityText, ModalityImage, ModalityVideo}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration, FeatureVideoGeneration}}
 	image := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityImage}, Features: []Feature{FeatureImageGeneration}}
-	for _, v := range []ProviderType{{ProtocolOpenAI, "OpenAI", nil, true, chat}, {ProtocolAnthropic, "Anthropic", nil, true, Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityText}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureStructuredOutput, FeatureVision, FeatureReasoning}}}, {ProtocolOpenAICompatible, "OpenAI Compatible", []ConfigField{{Key: "models_path", Type: "string"}}, true, compatible}, {ProtocolOpenRouterImage, "OpenRouter Image API", nil, true, image}} {
+	video := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityVideo}, Features: []Feature{FeatureVideoGeneration}}
+	for _, v := range []ProviderType{{ProtocolOpenAI, "OpenAI", nil, true, chat}, {ProtocolAnthropic, "Anthropic", nil, true, Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityText}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureStructuredOutput, FeatureVision, FeatureReasoning}}}, {ProtocolOpenAICompatible, "OpenAI Compatible", []ConfigField{{Key: "models_path", Type: "string"}}, true, compatible}, {ProtocolOpenRouterImage, "OpenRouter Image API", nil, true, image}, {ProtocolDashScopeVideo, "DashScope Video (wan2.7)", nil, false, video}} {
 		if err := r.Register(v); err != nil {
 			return err
 		}
