@@ -28,10 +28,12 @@ type (
 	AttachmentResourceReader        = attachments.ResourceReader
 	KnowledgeSourceResolver         = attachments.KnowledgeSourceResolver
 	GenerateThumbPayload            = attachmentjobs.GenerateThumbPayload
+	GenerateModelPreviewPayload     = attachmentjobs.GenerateThumbPayload
 )
 
 const (
 	TypeGenerateThumb           = attachmentjobs.TypeGenerateThumb
+	TypeGenerateModelPreview    = attachmentjobs.TypeGenerateModelPreview
 	InspectStatusReady          = attachments.InspectStatusReady
 	InspectStatusEmpty          = attachments.InspectStatusEmpty
 	InspectStatusLowQuality     = attachments.InspectStatusLowQuality

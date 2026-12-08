@@ -108,7 +108,18 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := ensureAttachmentThumbStatusConstraint(migrationDB); err != nil {
 		return err
 	}
+	if err := ensureAttachmentPreviewStatusConstraint(migrationDB); err != nil {
+		return err
+	}
 	return nil
+}
+
+func ensureAttachmentPreviewStatusConstraint(db *gorm.DB) error {
+	if err := db.Exec(`UPDATE attachments SET preview_status = NULL WHERE preview_status = ''`).Error; err != nil {
+		return err
+	}
+	return db.Exec(`ALTER TABLE attachments DROP CONSTRAINT IF EXISTS ck_attachments_preview_status;
+ALTER TABLE attachments ADD CONSTRAINT ck_attachments_preview_status CHECK (preview_status IS NULL OR preview_status IN ('pending','ready','failed','skipped'))`).Error
 }
 
 func applyPrincipalSessionSchema(db *gorm.DB) error {

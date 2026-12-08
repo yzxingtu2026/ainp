@@ -151,7 +151,7 @@ type ResolvedImage struct {
 
 type AssetResolveRequest struct {
 	AttachmentID string
-	Purpose      string
+	Purpose      string // model_input uses a preview when ready; image_reference always uses original bytes.
 }
 type AssetResolver interface {
 	Resolve(context.Context, AssetResolveRequest) (*ResolvedImage, error)

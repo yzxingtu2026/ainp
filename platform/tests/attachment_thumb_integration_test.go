@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -141,6 +142,58 @@ func TestAttachmentThumbSkippedAndVariantGate(t *testing.T) {
 	if imgRow.GetThumbStatus() != status.AttachmentThumbPending {
 		t.Fatalf("thumb_status = %q want pending", imgRow.GetThumbStatus())
 	}
+	if imgRow.GetPreviewStatus() != status.AttachmentThumbPending {
+		t.Fatalf("preview_status = %q want pending", imgRow.GetPreviewStatus())
+	}
+	modelRequest := aimodelruntime.AssetResolveRequest{AttachmentID: imgRow.ID, Purpose: "model_input"}
+	fallback, err := svc.Resolve(ctxA, modelRequest)
+	if err != nil || !bytes.Equal(fallback.Data, imgPayload) || fallback.MIME != "image/png" {
+		t.Fatalf("pending preview must fall back to original: %#v %v", fallback, err)
+	}
+	if err := attachments.Where("id = ?", imgRow.ID).Updates(map[string]any{"preview_status": status.AttachmentThumbFailed}).Error; err != nil {
+		t.Fatal(err)
+	}
+	failedFallback, err := svc.Resolve(ctxA, modelRequest)
+	if err != nil || !bytes.Equal(failedFallback.Data, imgPayload) {
+		t.Fatalf("failed preview must fall back to original: %#v %v", failedFallback, err)
+	}
+	if err := attachments.Where("id = ?", imgRow.ID).Updates(map[string]any{"preview_status": status.AttachmentThumbPending}).Error; err != nil {
+		t.Fatal(err)
+	}
+	previewHandler, ok := application.Jobs.Registry.Handler(system.TypeGenerateModelPreview)
+	if !ok {
+		t.Fatal("registered model preview handler missing")
+	}
+	previewPayload, _ := json.Marshal(system.GenerateModelPreviewPayload{AttachmentID: imgRow.ID, ContentType: "image/png"})
+	if err := previewHandler.Handle(ctxA, job.Envelope{TenantID: "tenant-a", Realm: auth.RealmTenant, ActorID: "user-a"}, previewPayload, thumbTestReporter{}); err != nil {
+		t.Fatal(err)
+	}
+	previewRow, err := attachments.GetByID(imgRow.ID)
+	if err != nil || previewRow.GetPreviewStatus() != status.AttachmentThumbReady || previewRow.PreviewSourceSHA256 != imgRow.SHA256 {
+		t.Fatalf("preview did not bind original revision: %#v %v", previewRow, err)
+	}
+	modelImage, err := svc.Resolve(ctxA, modelRequest)
+	if err != nil || modelImage.MIME != "image/jpeg" || modelImage.Revision != imgRow.SHA256 || modelImage.Size != previewRow.PreviewSize {
+		t.Fatalf("model input did not use preview: %#v %v", modelImage, err)
+	}
+	reference, err := svc.Resolve(ctxA, aimodelruntime.AssetResolveRequest{AttachmentID: imgRow.ID, Purpose: "image_reference"})
+	if err != nil || reference.MIME != "image/png" || !bytes.Equal(reference.Data, imgPayload) {
+		t.Fatalf("image reference must use original: %#v %v", reference, err)
+	}
+	if err := attachments.Where("id = ?", imgRow.ID).Updates(map[string]any{"sha256": "replacement-revision"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	stalePreviewFallback, err := svc.Resolve(ctxA, modelRequest)
+	if err != nil || stalePreviewFallback.MIME != "image/png" {
+		t.Fatalf("stale preview must fall back to original: %#v %v", stalePreviewFallback, err)
+	}
+	if err := previewHandler.Handle(ctxA, job.Envelope{TenantID: "tenant-a", Realm: auth.RealmTenant, ActorID: "user-a"}, previewPayload, thumbTestReporter{}); err != nil {
+		t.Fatal(err)
+	}
+	regenerated, err := attachments.GetByID(imgRow.ID)
+	if err != nil || regenerated.PreviewSourceSHA256 != "replacement-revision" {
+		t.Fatalf("preview was not regenerated for revision: %#v %v", regenerated, err)
+	}
 	if _, err := svc.DownloadPrepare(ctxA, json.RawMessage(fmt.Sprintf(
 		`{"id":%q,"variant":"thumb"}`, imgPrep.Attachment.ID,
 	))); appErrorCode(err) != errs.CodeNotFound {
@@ -254,6 +307,9 @@ func TestAttachmentThumbSkippedAndVariantGate(t *testing.T) {
 	}
 	if ok, _ := application.Storage.Exists(ctxA, info.Key); ok {
 		t.Fatal("expected thumb object deleted")
+	}
+	if ok, _ := application.Storage.Exists(ctxA, regenerated.PreviewObjectKey); ok {
+		t.Fatal("expected preview object deleted")
 	}
 }
 

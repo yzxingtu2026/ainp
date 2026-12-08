@@ -108,7 +108,7 @@ func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.
 		if s.assets == nil || s.checkReference == nil || !s.checkReference(ctx, aitool.ScopeIDFromContext(ctx), ref.AttachmentID, ref.Revision) {
 			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("attachment_unavailable", len(input.References)), ErrorCategory: "attachment_unavailable"}, nil
 		}
-		asset, err := s.assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "model_input"})
+		asset, err := s.assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "image_reference"})
 		if err != nil || asset.Revision != ref.Revision {
 			return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: FailureSummary("attachment_unavailable", len(input.References)), ErrorCategory: "attachment_unavailable"}, nil
 		}
@@ -203,7 +203,7 @@ func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, r
 			if assets == nil {
 				return "", "", job.Permanent(fmt.Errorf("reference image resolver unavailable"))
 			}
-			asset, err := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "model_input"})
+			asset, err := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "image_reference"})
 			if err != nil || asset.Revision != ref.Revision {
 				return "", "", job.Permanent(fmt.Errorf("reference image unavailable or revision changed"))
 			}

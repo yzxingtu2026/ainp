@@ -9,11 +9,14 @@ import (
 
 const (
 	TypeGenerateThumb           = attachmentjobs.TypeGenerateThumb
+	TypeGenerateModelPreview    = attachmentjobs.TypeGenerateModelPreview
 	EventAttachmentReadyV1      = attachmentjobs.EventAttachmentReadyV1
 	HandlerEnqueueGenerateThumb = attachmentjobs.HandlerEnqueueGenerateThumb
 )
 
 type GenerateThumbPayload = attachmentjobs.GenerateThumbPayload
+
+type GenerateModelPreviewPayload = attachmentjobs.GenerateThumbPayload
 
 func Register(a *app.App) error { return attachmentjobs.Register(a) }
 
@@ -23,4 +26,8 @@ func ThumbJobDisposition(cause error) (category string, retryable bool, result e
 
 func RequeuePendingThumbs(ctx context.Context, a *app.App, limit int) (int, error) {
 	return attachmentjobs.RequeuePendingThumbs(ctx, a, limit)
+}
+
+func RequeuePendingModelPreviews(ctx context.Context, a *app.App, limit int) (int, error) {
+	return attachmentjobs.RequeuePendingModelPreviews(ctx, a, limit)
 }

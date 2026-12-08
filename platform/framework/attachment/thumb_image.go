@@ -24,11 +24,23 @@ const (
 	ThumbMaxDecodePixels = 40_000_000
 	// ThumbMaxSourceBytes caps bytes read from ObjectStore for image decode.
 	ThumbMaxSourceBytes = 64 << 20
+	// ModelPreviewMaxEdge bounds the longest edge while preserving aspect ratio.
+	ModelPreviewMaxEdge     = 1024
+	ModelPreviewJPEGQuality = 85
 )
 
 // GenerateImageThumb decodes an image and produces a ~200² JPEG cover crop.
 // Supports JPEG/PNG/GIF (first frame)/WebP. Caller should bound upstream object size.
 func GenerateImageThumb(r io.Reader) ([]byte, error) {
+	return generateImageVariant(r, false)
+}
+
+// GenerateModelPreview produces a JPEG for model vision without cropping the image.
+func GenerateModelPreview(r io.Reader) ([]byte, error) {
+	return generateImageVariant(r, true)
+}
+
+func generateImageVariant(r io.Reader, preview bool) ([]byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, ThumbMaxSourceBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read image: %w", err)
@@ -51,12 +63,36 @@ func GenerateImageThumb(r io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, &ThumbError{Category: ThumbErrorDecodeFailed, Width: cfg.Width, Height: cfg.Height, PixelCount: pixels, PixelLimit: ThumbMaxDecodePixels, SourceSize: int64(len(raw)), Cause: err}
 	}
-	cover := coverCropResize(img, ThumbCoverSize)
+	var output image.Image
+	quality := ThumbJPEGQuality
+	if preview {
+		output = fitImage(img, ModelPreviewMaxEdge)
+		quality = ModelPreviewJPEGQuality
+	} else {
+		output = coverCropResize(img, ThumbCoverSize)
+	}
 	var out bytes.Buffer
-	if err := jpeg.Encode(&out, cover, &jpeg.Options{Quality: ThumbJPEGQuality}); err != nil {
+	if err := jpeg.Encode(&out, output, &jpeg.Options{Quality: quality}); err != nil {
 		return nil, &ThumbError{Category: ThumbErrorEncodeFailed, Width: cfg.Width, Height: cfg.Height, PixelCount: pixels, PixelLimit: ThumbMaxDecodePixels, SourceSize: int64(len(raw)), Cause: err}
 	}
 	return out.Bytes(), nil
+}
+
+func fitImage(src image.Image, maxEdge int) image.Image {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	if w <= maxEdge && h <= maxEdge {
+		return src
+	}
+	newW, newH := maxEdge, maxEdge
+	if w >= h {
+		newH = max(1, int((int64(h)*int64(maxEdge)+int64(w)/2)/int64(w)))
+	} else {
+		newW = max(1, int((int64(w)*int64(maxEdge)+int64(h)/2)/int64(h)))
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, newW, newH))
+	xdraw.CatmullRom.Scale(dst, dst.Bounds(), src, b, xdraw.Over, nil)
+	return dst
 }
 
 func decodeImage(r io.Reader, format string) (image.Image, error) {

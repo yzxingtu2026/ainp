@@ -24,7 +24,7 @@ const aiImageMaxPixels = 25_000_000
 var aiImageMIMEs = map[string]bool{"image/jpeg": true, "image/png": true, "image/gif": true, "image/webp": true}
 
 func (s *AttachmentService) Resolve(ctx context.Context, req aimodelruntime.AssetResolveRequest) (*aimodelruntime.ResolvedImage, error) {
-	if req.Purpose != "model_input" || strings.TrimSpace(req.AttachmentID) == "" {
+	if (req.Purpose != "model_input" && req.Purpose != "image_reference") || strings.TrimSpace(req.AttachmentID) == "" {
 		return nil, fmt.Errorf("invalid asset resolve request")
 	}
 	tenantID, userID, err := tenantIdentity(ctx)
@@ -41,10 +41,23 @@ func (s *AttachmentService) Resolve(ctx context.Context, req aimodelruntime.Asse
 	if err := s.authorizeDownload(ctx, tenantID, userID, row); err != nil {
 		return nil, err
 	}
-	if row.Size <= 0 || row.Size > aiImageMaxBytes {
+	key, expectedSize, expectedMIME := row.ObjectKey, row.Size, row.ContentType
+	usePreview := false
+	if req.Purpose == "model_input" && row.GetPreviewStatus() == status.AttachmentThumbReady && row.PreviewObjectKey != "" && row.PreviewSize > 0 && row.PreviewSize <= aiImageMaxBytes && row.PreviewContentType == "image/jpeg" && row.PreviewSourceSHA256 == row.SHA256 {
+		key, expectedSize, expectedMIME = row.PreviewObjectKey, row.PreviewSize, row.PreviewContentType
+		usePreview = true
+	}
+	if expectedSize <= 0 || expectedSize > aiImageMaxBytes {
 		return nil, fmt.Errorf("image size exceeds model input limit")
 	}
-	rc, _, err := s.store.Open(ctx, row.ObjectKey)
+	rc, _, err := s.store.Open(ctx, key)
+	if err != nil && usePreview {
+		key, expectedSize, expectedMIME = row.ObjectKey, row.Size, row.ContentType
+		if expectedSize <= 0 || expectedSize > aiImageMaxBytes {
+			return nil, fmt.Errorf("image size exceeds model input limit")
+		}
+		rc, _, err = s.store.Open(ctx, key)
+	}
 	if err != nil {
 		return nil, mapAttachmentError(err)
 	}
@@ -53,11 +66,11 @@ func (s *AttachmentService) Resolve(ctx context.Context, req aimodelruntime.Asse
 	if err != nil {
 		return nil, fmt.Errorf("read model input image: %w", err)
 	}
-	if int64(len(data)) != row.Size || int64(len(data)) > aiImageMaxBytes {
+	if int64(len(data)) != expectedSize || int64(len(data)) > aiImageMaxBytes {
 		return nil, fmt.Errorf("image size is invalid")
 	}
 	mime := strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0]))
-	declared := strings.ToLower(strings.TrimSpace(strings.Split(row.ContentType, ";")[0]))
+	declared := strings.ToLower(strings.TrimSpace(strings.Split(expectedMIME, ";")[0]))
 	if !aiImageMIMEs[mime] || mime != declared {
 		return nil, fmt.Errorf("image content type is invalid")
 	}
