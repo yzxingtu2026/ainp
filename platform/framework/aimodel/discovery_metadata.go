@@ -58,6 +58,8 @@ func modelTypeFromName(id string) ModelType {
 		return ModelTypeSpeech
 	case strings.Contains(name, "whisper"), strings.Contains(name, "asr"), strings.Contains(name, "paraformer"), strings.Contains(name, "transcri"):
 		return ModelTypeTranscription
+	case strings.Contains(name, "seedance"), strings.Contains(name, "wan2.7"), strings.Contains(name, "-t2v"), strings.Contains(name, "-i2v"):
+		return ModelTypeVideo
 	case strings.Contains(name, "t2i"), strings.Contains(name, "image-gen"), strings.Contains(name, "dall-e"):
 		return ModelTypeImage
 	default:
@@ -255,6 +257,9 @@ func baseCapabilities(t ModelType) Capabilities {
 	case ModelTypeImage:
 		c.OutputModalities = []Modality{ModalityImage}
 		addFeature(&c.Features, FeatureImageGeneration)
+	case ModelTypeVideo:
+		c.OutputModalities = []Modality{ModalityVideo}
+		addFeature(&c.Features, FeatureVideoGeneration)
 	case ModelTypeSpeech:
 		c.OutputModalities = []Modality{ModalityAudio}
 		addFeature(&c.Features, FeatureAudioOutput)
@@ -363,9 +368,13 @@ func resolveCatalogModel(id, protocol, code, endpoint string, live []catalogMode
 		}
 	}
 	if model, ok := selectLiteLLM(id, families, snapshot); ok {
-		result := fromLiteLLM(id, protocol, model)
-		if usableMetadata(result) {
-			return result
+		// The snapshot has no video output field. Do not infer confirmed
+		// generation capabilities from a name or input-video flag.
+		if modelTypeFromName(id) != ModelTypeVideo {
+			result := fromLiteLLM(id, protocol, model)
+			if usableMetadata(result) {
+				return result
+			}
 		}
 	}
 	return RemoteModel{ID: id, DisplayName: id, SuggestedType: modelTypeFromName(id),

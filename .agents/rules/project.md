@@ -47,6 +47,7 @@
 - `ai-model-providers`：业务只引用 Alias；Provider Type/能力交集/Secret/Discovery 均 fail-closed → `docs/development/ai-model-providers.md`
 - `ai-model-runtime`：统一 Generate/Stream、Adapter Registry、Invocation 与敏感信息边界 → `docs/development/ai-model-runtime.md`
 - `ai-image-runtime`：图像生成统一 ImageRuntime、OpenAI 兼容适配、Invocation 与下游注入 → `docs/development/ai-image-runtime.md`
+- `ai-video-runtime`：任务型三段式 VideoRuntime、视频计量与附件引用 → `docs/development/ai-video-runtime.md`
 - OpenRouter 图像协议 `openrouter_image`：调用前依据目录 `image_parameters` 校验，精确 `usage.cost` 入 Invocation；不得从 OpenRouter `endpoints` 推断上游协议 → `docs/development/ai-image-runtime.md`
 - `ai-embedding-runtime`：统一 Embed、批量向量协议、Invocation 与禁止旁路供应商 → `docs/development/ai-embedding-runtime.md`
 - `ai-multimodal`：Content Parts、附件安全解析、媒体预算与不可信派生文本 → `docs/development/ai-multimodal.md`

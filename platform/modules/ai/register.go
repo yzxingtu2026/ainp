@@ -181,6 +181,7 @@ func Register(a *app.App) error {
 	svc.SetEinoInvocationRecorder(invocations)
 	invocations.SetEmbeddingAdapters(embeddingAdapters)
 	invocations.SetImageAdapters(imageAdapters)
+	invocations.SetVideoAdapters(aimodelruntime.NewVideoAdapterRegistry())
 	invocations.SetAssetResolver(a.AIAssetResolver)
 	a.AIModelRuntime = invocations
 	personalization := NewPersonalizationService(a.DB, a.SettingValues, writer, invocations)
@@ -195,6 +196,7 @@ func Register(a *app.App) error {
 	}
 	a.EmbeddingRuntime = invocations
 	a.ImageRuntime = modelruntime.ImageRuntime{Invocations: invocations}
+	a.VideoRuntime = modelruntime.VideoRuntime{Invocations: invocations}
 	if err := invocations.RecoverStale(context.Background(), staleInvocationCutoff); err != nil {
 		return err
 	}
