@@ -23,6 +23,8 @@ type VideoReference struct {
 	Role      VideoReferenceRole `json:"role"`
 	Data      []byte             `json:"-"`
 	MediaType string             `json:"media_type"`
+	URL       string             `json:"-"`
+	DataURL   string             `json:"-"`
 }
 
 type VideoGenerateRequest struct {
@@ -44,7 +46,7 @@ func (r VideoGenerateRequest) Validate() error {
 	if strings.TrimSpace(r.ModelAlias) == "" || strings.TrimSpace(r.Prompt) == "" || len(r.Prompt) > 16000 {
 		return invalid("model_alias and prompt are required and prompt must be at most 16000 characters")
 	}
-	if len(r.References) > 3 || r.Duration < 0 || r.Duration > 60 || len(r.Resolution) > 32 || len(r.Ratio) > 32 {
+	if len(r.References) > 3 || r.Duration < -1 || r.Duration > 60 || len(r.Resolution) > 32 || len(r.Ratio) > 32 {
 		return invalid("video intent exceeds supported limits")
 	}
 	seen := map[VideoReferenceRole]bool{}
@@ -53,12 +55,8 @@ func (r VideoGenerateRequest) Validate() error {
 			return invalid("invalid or duplicate video reference role")
 		}
 		seen[ref.Role] = true
-		if len(ref.Data) == 0 || len(ref.Data) > MaxImageBytes {
-			return &RuntimeError{Category: ErrorInputTooLarge, Stage: "request", Message: "video reference image is empty or too large"}
-		}
-		_, mediaType, err := decodeImageReference(ImageReference{Data: ref.Data})
-		if err != nil || ref.MediaType != mediaType {
-			return invalid("video reference media type does not match image data")
+		if _, err := videoReferenceURL(ref); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -72,6 +70,7 @@ const (
 	VideoSucceeded VideoTaskState = "succeeded"
 	VideoFailed    VideoTaskState = "failed"
 	VideoExpired   VideoTaskState = "expired"
+	VideoCancelled VideoTaskState = "cancelled"
 )
 
 type VideoTaskHandle struct {
@@ -137,9 +136,15 @@ func RunVideoTask(ctx context.Context, runtime VideoRuntime, req VideoGenerateRe
 		case VideoSucceeded:
 			return runtime.Fetch(runCtx, handle)
 		case VideoQueued, VideoRunning:
-		case VideoFailed, VideoExpired:
+		case VideoFailed, VideoExpired, VideoCancelled:
 			if status.Failure != nil {
 				return nil, status.Failure
+			}
+			if status.State == VideoCancelled {
+				return nil, &RuntimeError{Category: ErrorCancelled, Stage: "poll", Message: "视频任务已取消，请重新提交。"}
+			}
+			if status.State == VideoExpired {
+				return nil, &RuntimeError{Category: ErrorTimeout, Stage: "poll", Message: "视频任务已过期，请重新提交。"}
 			}
 			return nil, &RuntimeError{Category: ErrorProviderUnavailable, Stage: "poll", Message: "video task failed"}
 		default:

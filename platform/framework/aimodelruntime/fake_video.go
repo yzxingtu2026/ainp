@@ -61,6 +61,8 @@ func (a *FakeVideoAdapter) Poll(ctx context.Context, _ string, _ *aimodel.Resolv
 			status.Failure = &RuntimeError{Category: ErrorProviderUnavailable, Stage: "poll", Message: "video task failed"}
 		case VideoExpired:
 			status.Failure = &RuntimeError{Category: ErrorTimeout, Stage: "poll", Message: "video task expired"}
+		case VideoCancelled:
+			status.Failure = &RuntimeError{Category: ErrorCancelled, Stage: "poll", Message: "video task cancelled"}
 		}
 	}
 	return status, nil

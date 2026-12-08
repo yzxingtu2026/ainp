@@ -117,6 +117,7 @@ app.RegisterMenu(Menu{ /* directory | menu | button，见 docs */ })
 | openai_compatible（chat/completions） | `AINP_TEST_LLM_BASE_URL` / `AINP_TEST_LLM_MODEL` / `AINP_TEST_LLM_API_KEY` |
 | openai_compatible（images/generations） | `AINP_TEST_IMAGE_BASE_URL` / `AINP_TEST_IMAGE_MODEL` / `AINP_TEST_IMAGE_API_KEY`；可选 `AINP_TEST_IMAGE_EDIT_MODEL` |
 | openrouter_image（images） | `AINP_TEST_OPENROUTER_IMAGE_MODEL` / `AINP_TEST_OPENROUTER_API_KEY` |
+| ark_video（Seedance 视频） | `AINP_TEST_VIDEO_ARK_BASE_URL` / `AINP_TEST_VIDEO_ARK_MODEL` / `AINP_TEST_VIDEO_ARK_API_KEY`；可选 `AINP_TEST_VIDEO_ARK_I2V_MODEL` |
 | anthropic（/v1/messages） | `AINP_TEST_LLM_RESPONSES_BASE_URL` / `AINP_TEST_LLM_RESPONSES_MODEL` / `AINP_TEST_LLM_RESPONSES_API_KEY` |
 
 注意：第二组变量名带 `RESPONSES` 但**实为 anthropic 协议**（历史命名），勿按名猜协议；OpenAI Responses 协议由 fake/SSE 用例覆盖。变量语义、注入位置（Gitea Actions Variables/Secrets）与数据库夹具变量详见 `platform/tests/README.md`。

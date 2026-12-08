@@ -22,20 +22,8 @@ type videoProfile struct {
 // Explicit unsupported intent fails instead of being silently ignored.
 func PrepareVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedModel) (VideoGenerateRequest, error) {
 	profile := videoProfile{firstFrame: true}
+	name := detectVideoProfile(model)
 	if model != nil {
-		pinned, _ := model.Config["video_profile"].(string)
-		name := strings.TrimSpace(strings.ToLower(pinned))
-		if name == "" {
-			if endpoint, err := url.Parse(aimodel.NormalizeEndpoint(model.BaseURL)); err == nil {
-				host := strings.ToLower(endpoint.Hostname())
-				switch {
-				case strings.HasSuffix(host, ".volces.com"):
-					name = "ark"
-				case strings.HasSuffix(host, ".aliyuncs.com"):
-					name = "bailian"
-				}
-			}
-		}
 		switch name {
 		case "ark":
 			profile = videoProfile{firstFrame: true, lastFrame: true, reference: true, resolution: true, duration: true, ratio: true, audio: true, watermark: true}
@@ -86,5 +74,28 @@ func PrepareVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedModel) 
 	if !profile.watermark {
 		req.Watermark = nil
 	}
+	if model != nil && name == "ark" {
+		return prepareArkVideoIntent(req, model)
+	}
 	return req, nil
+}
+
+func detectVideoProfile(model *aimodel.ResolvedModel) string {
+	if model == nil {
+		return ""
+	}
+	pinned, _ := model.Config["video_profile"].(string)
+	if name := strings.TrimSpace(strings.ToLower(pinned)); name != "" {
+		return name
+	}
+	if endpoint, err := url.Parse(aimodel.NormalizeEndpoint(model.BaseURL)); err == nil {
+		host := strings.ToLower(endpoint.Hostname())
+		switch {
+		case strings.HasSuffix(host, ".volces.com"):
+			return "ark"
+		case strings.HasSuffix(host, ".aliyuncs.com"):
+			return "bailian"
+		}
+	}
+	return ""
 }
