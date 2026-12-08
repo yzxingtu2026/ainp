@@ -20,7 +20,7 @@ go mod download
 go mod verify
 ```
 
-Git 中对应 Tag 为 `platform/v0.2.0`。同一次发布的根 Tag `v0.2.0` 与子模块 Tag 必须指向同一 Commit；发布脚本和 Tag workflow 对此 fail-closed。运行时 BuildInfo 描述下游最终二进制的构建身份，不等同于依赖模块版本；下游构建清单应同时保留两者。
+Git 中对应 Tag 为 `platform/v0.2.0`。同一次发布的根 Tag `v0.2.0` 与子模块 Tag 必须指向同一 Commit；发布脚本和 Tag workflow 对此 fail-closed。项目事实源在自建 Gitea，github.com module path 由公开 GitHub 镜像 serving：发布工作流在发布成功后自动把配对 Tag 同步到镜像并读回校验，下游照常 `go get` 新版本即可，无需配置 GOPRIVATE、凭据或 insteadOf。运行时 BuildInfo 描述下游最终二进制的构建身份，不等同于依赖模块版本；下游构建清单应同时保留两者。
 
 禁止正式环境长期跟随 `main`、分支或伪版本。安全修复发布后，下游应优先升级到包含修复的最小正式版本并执行完整验证。
 
