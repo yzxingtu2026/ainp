@@ -137,7 +137,10 @@ def dispatch_preflight(version: str) -> str:
 
     validate_version(version)
     if PROJECT.get("forge", {}).get("type", "github") == "gitea":
-        raise ReleaseError("--dispatch supports GitHub Actions only; trigger the Gitea workflow from its UI")
+        raise ReleaseError(
+            "--dispatch supports GitHub Actions only; trigger the Gitea workflow from its UI "
+            "(existing tags rebuild, new versions are tagged at the default branch HEAD)"
+        )
     remote = run("git", "config", "--get", "remote.origin.url")
     validate_remote(remote)
     run("gh", "auth", "status", "--hostname", "github.com")
@@ -156,6 +159,40 @@ def dispatch_preflight(version: str) -> str:
     if len(commits) != 1:
         raise ReleaseError(f"release tags for {version} point to different commits")
     return commits.pop()
+
+
+RELEASE_TAGGER_NAME = "ainp-release"
+RELEASE_TAGGER_EMAIL = "ainp-release@yzxingtu.cn"
+
+
+def resolve_dispatch_target(version: str) -> tuple[str, str]:
+    """Resolve a manual workflow dispatch to ``(mode, sha)``.
+
+    Existing paired tags rebuild at their immutable commit. A version without
+    tags is created at the default branch HEAD; the workflow re-validates the
+    merged PR CI before creating anything. Incomplete or drifted tag pairs fail
+    closed: tags are never moved or completed.
+    """
+    validate_version(version)
+    tags = project.tags(PROJECT, version)
+    shas = {tag: run("git", "rev-list", "-n", "1", f"refs/tags/{tag}", check=False) for tag in tags}
+    if any(shas.values()):
+        if not all(shas.values()) or len(set(shas.values())) != 1:
+            raise ReleaseError(f"release tags for {version} are incomplete or point to different commits")
+        return "rebuild", shas[tags[0]]
+    run("git", "fetch", "origin", DEFAULT_BRANCH)
+    return "create", run("git", "rev-list", "-n", "1", f"refs/remotes/origin/{DEFAULT_BRANCH}")
+
+
+def create_release_tags(version: str, sha: str) -> None:
+    """Create the annotated tag pair at ``sha`` and push it atomically."""
+    validate_version(version)
+    run("git", "config", "user.name", RELEASE_TAGGER_NAME)
+    run("git", "config", "user.email", RELEASE_TAGGER_EMAIL)
+    tags = project.tags(PROJECT, version)
+    for tag in tags:
+        run("git", "tag", "--annotate", tag, sha, "--message", f"Release {version}")
+    run("git", "push", "--atomic", "origin", *(f"refs/tags/{tag}" for tag in tags))
 
 
 def main() -> int:

@@ -181,6 +181,56 @@ class ReleaseValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(release.ReleaseError, "GitHub Actions only"):
                 release.dispatch_preflight("v1.2.3")
 
+    def resolve_responses(self, overrides=None):
+        responses = {
+            ("git", "rev-list", "-n", "1", "refs/tags/v1.2.3"): "abc",
+            ("git", "rev-list", "-n", "1", "refs/tags/platform/v1.2.3"): "abc",
+            ("git", "fetch", "origin", "main"): "",
+            ("git", "rev-list", "-n", "1", "refs/remotes/origin/main"): "abc",
+        }
+        responses.update(overrides or {})
+
+        def fake_run(*args, check=True):
+            del check
+            return responses[args]
+
+        return fake_run
+
+    def test_resolve_dispatch_rebuilds_existing_paired_tags(self):
+        with mock.patch.object(release, "run", side_effect=self.resolve_responses()) as run:
+            self.assertEqual(release.resolve_dispatch_target("v1.2.3"), ("rebuild", "abc"))
+        self.assertNotIn(mock.call("git", "fetch", "origin", "main"), run.call_args_list)
+
+    def test_resolve_dispatch_creates_at_default_branch_head(self):
+        overrides = {
+            ("git", "rev-list", "-n", "1", "refs/tags/v1.2.3"): "",
+            ("git", "rev-list", "-n", "1", "refs/tags/platform/v1.2.3"): "",
+        }
+        with mock.patch.object(release, "run", side_effect=self.resolve_responses(overrides)):
+            self.assertEqual(release.resolve_dispatch_target("v1.2.3"), ("create", "abc"))
+
+    def test_resolve_dispatch_rejects_incomplete_or_drifted_tags(self):
+        platform_ref = ("git", "rev-list", "-n", "1", "refs/tags/platform/v1.2.3")
+        cases = [
+            ({platform_ref: ""}, "incomplete or point to different commits"),
+            ({platform_ref: "def"}, "incomplete or point to different commits"),
+        ]
+        for overrides, message in cases:
+            with self.subTest(message=message), mock.patch.object(release, "run", side_effect=self.resolve_responses(overrides)):
+                with self.assertRaisesRegex(release.ReleaseError, message):
+                    release.resolve_dispatch_target("v1.2.3")
+
+    def test_create_release_tags_annotates_and_pushes_atomically(self):
+        with mock.patch.object(release, "run", return_value="") as run:
+            release.create_release_tags("v1.2.3", "abc")
+        self.assertEqual(run.call_args_list, [
+            mock.call("git", "config", "user.name", release.RELEASE_TAGGER_NAME),
+            mock.call("git", "config", "user.email", release.RELEASE_TAGGER_EMAIL),
+            mock.call("git", "tag", "--annotate", "v1.2.3", "abc", "--message", "Release v1.2.3"),
+            mock.call("git", "tag", "--annotate", "platform/v1.2.3", "abc", "--message", "Release v1.2.3"),
+            mock.call("git", "push", "--atomic", "origin", "refs/tags/v1.2.3", "refs/tags/platform/v1.2.3"),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
