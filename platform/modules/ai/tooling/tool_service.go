@@ -1067,6 +1067,21 @@ func (s *ToolService) validateDynamicReferences(ctx context.Context, scope *Tool
 		if err != nil {
 			return nil, err
 		}
+		invalid := action.InvalidReferenceValues(values, snapshot.Values)
+		if len(invalid) > 0 {
+			// A value proved against an older snapshot needs rediscovery before we
+			// can classify it as invalid in the current snapshot.
+			for _, proof := range evidence {
+				if proof.ResolverID == ref.ResolverID && referenceEvidenceSource(ref, proof.DiscoveryToolID) && proof.Version != snapshot.Version && (len(proof.Values) == 0 || len(action.InvalidReferenceValues(values, proof.Values)) == 0) {
+					failure := referenceFailure(ref, action.ReferenceStale, nil)
+					logReferenceFailure(ctx, ref, failure)
+					return failure, nil
+				}
+			}
+			failure := referenceFailure(ref, action.InvalidReference, invalid)
+			logReferenceFailure(ctx, ref, failure)
+			return failure, nil
+		}
 		for _, proof := range evidence {
 			if proof.ResolverID != ref.ResolverID || !referenceEvidenceSource(ref, proof.DiscoveryToolID) {
 				continue
@@ -1087,12 +1102,6 @@ func (s *ToolService) validateDynamicReferences(ctx context.Context, scope *Tool
 				reason = action.ReferenceStale
 			}
 			failure := referenceFailure(ref, reason, nil)
-			logReferenceFailure(ctx, ref, failure)
-			return failure, nil
-		}
-		invalid := action.InvalidReferenceValues(values, snapshot.Values)
-		if len(invalid) > 0 {
-			failure := referenceFailure(ref, action.InvalidReference, invalid)
 			logReferenceFailure(ctx, ref, failure)
 			return failure, nil
 		}

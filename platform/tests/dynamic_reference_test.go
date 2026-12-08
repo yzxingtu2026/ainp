@@ -214,6 +214,9 @@ VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, "scope
 	if result := execute("action:demo.write", "call-required", `{"values":["a"]}`); result.ErrorCategory != action.ReferenceRequired {
 		t.Fatalf("expected reference_required: %#v", result)
 	}
+	if result := execute("action:demo.write", "call-invalid-before-evidence", `{"values":["z"]}`); result.ErrorCategory != action.InvalidReference {
+		t.Fatalf("invalid snapshot value must win over missing evidence: %#v", result)
+	}
 	if result := execute("action:demo.catalog", "call-catalog", `{"values":["a"]}`); result.Status != aitool.ResultStatusCompleted {
 		t.Fatalf("catalog failed: %#v", result)
 	}
