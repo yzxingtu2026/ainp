@@ -633,8 +633,10 @@ func (s *AgentRuntimeService) cancelRunInTx(ctx context.Context, tx *gorm.DB, ru
 	}
 	if s.writer != nil {
 		payload["run_id"], payload["status"] = run.ID, "cancelled"
-		_, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunTerminalEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: payload})
-		return e
+		if _, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunTerminalEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: payload}); e != nil {
+			return e
+		}
+		return s.enqueuePendingDetachedDeliveries(ctx, tx, run.ConversationID)
 	}
 	return nil
 }
@@ -2773,8 +2775,10 @@ func (s *AgentRuntimeService) terminalWithDecision(ctx context.Context, run *Age
 		}
 		if finished && s.writer != nil {
 			payload["run_id"], payload["status"] = run.ID, status
-			_, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunTerminalEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: payload})
-			return e
+			if _, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunTerminalEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: payload}); e != nil {
+				return e
+			}
+			return s.enqueuePendingDetachedDeliveries(ctx, tx, run.ConversationID)
 		}
 		return nil
 	})

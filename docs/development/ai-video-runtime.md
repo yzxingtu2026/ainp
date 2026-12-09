@@ -74,4 +74,4 @@ Fetch 重新查询成功任务，立即从 `output.video_url` 下载 MP4（供�
 
 每个生成视频的上限为 **50 MiB**，与管理端播放器的整文件 Blob 上限一致。每个成功任务在对象存储占用一个原视频及一张封面图；生成缩略图期间，ffmpeg 需要一份最大 50 MiB 的临时源文件，并发数会相应放大临时磁盘占用。供应商下载阶段另有适配器的有界内存预算。上传策略的 `max_video_size_mb` 默认 50，普通文件默认 20；已有租户策略缺少视频字段时沿用原文件上限。
 
-附件入库时从容器头读取时长和分辨率，消息中的 `output_video` 只保存 ID、revision、MIME、大小和已知的时长与分辨率。会话组装将其投影为短文本和 `content_kind=video` 的清单项。工作集、上下文估算和模型请求均无需打开视频或读取封面。完成通知复用 detached 任务的终态投递与幂等 follow-up，终态结果提供 `attachment_id` 和 `resource_refs` 供业务工具绑定。视频内容本身只能在前端授权附件播放器中查看。
+附件入库时从容器头读取时长和分辨率，消息中的 `output_video` 只保存 ID、revision、MIME、大小和已知的时长与分辨率。会话组装将其投影为短文本和 `content_kind=video` 的清单项。工作集、上下文估算和模型请求均无需打开视频或读取封面。完成通知复用 detached 任务的终态投递与幂等 follow-up，终态结果提供 `attachment_id` 和 `resource_refs` 供业务工具绑定。失败终态（failed/cancelled/timed_out）不在源 run 或更新的用户 run 仍活跃时插入通知；run 终态事务会扫描缺少 follow-up 的 detached 终态任务补投终态事件（已有 pending/failed 投递事件时跳过），会话空闲后由 follow-up 唤醒模型自然整理最终回复，唤醒不依赖 outbox 重试次数。完成终态保持运行中插通知的既有契约。视频内容本身只能在前端授权附件播放器中查看。
