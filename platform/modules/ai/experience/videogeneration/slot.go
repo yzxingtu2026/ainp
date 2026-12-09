@@ -209,7 +209,12 @@ func (s *Slot) Executor(runtime aimodelruntime.VideoRuntime, lookup aimodelrunti
 				if re.Category == aimodelruntime.ErrorTimeout {
 					return "", "", context.DeadlineExceeded
 				}
-				return fail(string(re.Category), re.Stage)
+				summary := aimodelruntime.VideoFailureSummary(string(re.Category))
+				if re.Category == aimodelruntime.ErrorInvalidRequest || re.Category == aimodelruntime.ErrorCapabilityNotSupported {
+					// 参数/能力守卫的 Message 是受控中文引导，模型据此才能改对参数。
+					summary = re.Message
+				}
+				return "", "", job.ClassifiedPermanent(string(re.Category), re.Stage, summary, nil)
 			}
 			return fail("generation_failed", "execute")
 		}

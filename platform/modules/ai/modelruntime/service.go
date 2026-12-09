@@ -74,6 +74,14 @@ func dbError(err error, what string) error {
 	}
 	s := strings.ToLower(err.Error())
 	if strings.Contains(s, "duplicate") || strings.Contains(s, "unique") {
+		switch what {
+		case "provider", "update provider":
+			return errs.NewKey(errs.CodeConflict, "ai.provider.code_conflict", "供应商代码已存在，请更换代码后重试。")
+		case "deployment", "update deployment":
+			return errs.NewKey(errs.CodeConflict, "ai.deployment.code_conflict", "模型代码或该供应商下的远端模型 ID 已存在，请更换后重试。")
+		case "alias":
+			return errs.NewKey(errs.CodeConflict, "ai.alias.code_conflict", "模型别名已存在，请更换别名后重试。")
+		}
 		return errs.New(errs.CodeConflict, what+" already exists")
 	}
 	return errs.Wrap(errs.CodeInternal, what+" failed", err)
@@ -373,7 +381,10 @@ func (s *Service) validateDeployment(ctx context.Context, r DeploymentCreateRequ
 			return errs.Validation("video provider is unavailable")
 		}
 		pt, supported := s.types.Get(provider.Protocol)
-		if !supported || (provider.Protocol != aimodel.ProtocolOpenAICompatible && provider.Protocol != aimodel.ProtocolArkVideo && provider.Protocol != aimodel.ProtocolDashScopeVideo) || !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
+		if !supported || (provider.Protocol != aimodel.ProtocolArkVideo && provider.Protocol != aimodel.ProtocolDashScopeVideo) {
+			return errs.ValidationKey("ai.deployment.video_protocol_required", "视频模型须收录在 ark_video（Ark Seedance Video）或 dashscope_video（DashScope Video）协议的供应商下，请新建对应类型供应商后重试。")
+		}
+		if !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
 			return errs.Validation("video deployment requires an available video generation protocol and capabilities")
 		}
 	}

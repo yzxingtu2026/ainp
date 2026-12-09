@@ -12,7 +12,7 @@ const testState = vi.hoisted(() => {
     subscriptions,
     snapshots: vi.fn(),
     runDetails: {} as Record<string, Api.AI.AgentRunDetail>,
-    backgroundTasks: [] as Array<{ id: string; status: string }>,
+    backgroundTasks: [] as Array<Pick<Api.AI.BackgroundTask, 'id' | 'status' | 'followup_run_id' | 'followup_status'>>,
     latestRuns: {} as Record<string, Array<{ id: string; status: string }>>
   };
 });
@@ -162,8 +162,7 @@ describe('detached background task follow-up pickup', () => {
       run: { id: 'run-2', conversation_id: 'conversation-1', status: 'running' } as Api.AI.AgentRun,
       steps: []
     };
-    testState.latestRuns['conversation-1'] = [{ id: 'run-2', status: 'running' }];
-    testState.backgroundTasks = [{ id: 'task-1', status: 'completed' }];
+    testState.backgroundTasks = [{ id: 'task-1', status: 'completed', followup_run_id: 'run-2', followup_status: 'running' }];
     await controller.refreshBackgroundTasks();
     await flushPromises();
 
@@ -183,13 +182,33 @@ describe('detached background task follow-up pickup', () => {
       run: { id: 'run-2', conversation_id: 'conversation-1', status: 'completed' } as Api.AI.AgentRun,
       steps: []
     };
-    testState.latestRuns['conversation-1'] = [{ id: 'run-2', status: 'completed' }];
-    testState.backgroundTasks = [{ id: 'task-1', status: 'completed' }];
+    testState.backgroundTasks = [{ id: 'task-1', status: 'completed', followup_run_id: 'run-2', followup_status: 'completed' }];
     await controller.refreshBackgroundTasks();
     await flushPromises();
 
     expect(controller.runDetail.value?.run.id).toBe('run-2');
     expect(testState.subscriptions.map(item => item.runId)).toEqual(['run-1']);
+    detach();
+  });
+
+  it('picks up a follow-up born after the task terminal tick', async () => {
+    const controller = useAiConversationController();
+    const detach = controller.attachSurface();
+    testState.backgroundTasks = [{ id: 'task-1', status: 'completed' }];
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    await flushPromises();
+    expect(testState.subscriptions.map(item => item.runId)).toEqual(['run-1']);
+
+    testState.runDetails['run-2'] = {
+      run: { id: 'run-2', conversation_id: 'conversation-1', status: 'running' } as Api.AI.AgentRun,
+      steps: []
+    };
+    testState.backgroundTasks = [{ id: 'task-1', status: 'completed', followup_run_id: 'run-2', followup_status: 'running' }];
+    await controller.refreshBackgroundTasks();
+    await flushPromises();
+
+    expect(testState.subscriptions.map(item => item.runId)).toEqual(['run-1', 'run-2']);
+    expect(controller.runDetail.value?.run.id).toBe('run-2');
     detach();
   });
 });

@@ -278,6 +278,8 @@ declare namespace Api.AI {
     result_ref?: string;
     safe_summary?: string;
     error_category?: string;
+    followup_run_id?: string;
+    followup_status?: AgentRunStatus;
     deadline_at: string;
     created_at: string;
     updated_at: string;

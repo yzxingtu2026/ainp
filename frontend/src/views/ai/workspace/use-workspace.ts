@@ -767,26 +767,23 @@ function createAiConversationController() {
       )
     ) {
       void refreshMessages();
-      void pickupFollowupRun();
     }
-  }
-
-  /**
-   * detached 任务终态会由 Worker 在服务端续起 follow-up Run；本端 runWatcher 仍停在
-   * 已终态的来源 Run 上，不会收到新 Run 的事件。这里在任务终态时拾取会话最新 Run：
-   * 已终态则拉回消息展示续起回复，仍活跃则接管 watcher 实时流式展示。
-   */
-  async function pickupFollowupRun() {
-    const conversationId = conversation.value?.id;
-    if (!conversationId) return;
-    const { data } = await fetchAIAgentRuns({ page: 1, page_size: 1, conversation_id: conversationId });
-    if (conversation.value?.id !== conversationId) return;
-    const latest = data?.items?.[0];
-    if (!latest || latest.id === runDetail.value?.run.id) return;
-    await refreshRun(latest.id, true, undefined, true);
-    if (conversation.value?.id !== conversationId) return;
-    if (!isRunTerminal(latest.status) && latest.status !== 'waiting_confirmation') {
-      void watchRun(latest.id);
+    // follow-up Run 可能晚于任务终态tick才诞生（失败通知等源 run 终态），
+    // 一次性拾取会漏；按 followup 状态签名持续跟踪直到其终态。
+    const followups = data.filter(task => task.followup_run_id);
+    const signature = followups.map(task => `${task.id}:${task.followup_run_id}:${task.followup_status}`).join('|');
+    const composing = followups.some(
+      task => task.followup_status && !isRunTerminal(task.followup_status) && task.followup_status !== 'waiting_confirmation'
+    );
+    if (signature !== followupSignature || composing) {
+      followupSignature = signature;
+      void refreshMessages();
+      const target = followups.find(task => task.followup_run_id !== runDetail.value?.run.id);
+      if (target?.followup_run_id) {
+        const run = await refreshRun(target.followup_run_id, true, undefined, true);
+        if (conversation.value?.id !== conversationId) return;
+        if (run && !isRunTerminal(run.status) && run.status !== 'waiting_confirmation') void watchRun(run.id);
+      }
     }
   }
 
@@ -801,6 +798,7 @@ function createAiConversationController() {
   }
 
   let taskPollTimer: ReturnType<typeof setInterval> | null = null;
+  let followupSignature = '';
   function startTaskPolling() {
     if (taskPollTimer) clearInterval(taskPollTimer);
     taskPollTimer = setInterval(() => {
@@ -811,6 +809,7 @@ function createAiConversationController() {
   watch(
     () => conversation.value?.id,
     () => {
+      followupSignature = '';
       void refreshBackgroundTasks();
     }
   );
@@ -829,6 +828,7 @@ function createAiConversationController() {
   function reset() {
     dispose();
     handledCaptureRequestIds.clear();
+    followupSignature = '';
     initialized = false;
     initializePromise = null;
     eventCursor = 0;

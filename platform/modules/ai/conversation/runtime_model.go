@@ -174,6 +174,8 @@ type BackgroundTask struct {
 	FinishedAt     *time.Time      `json:"finished_at,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
+	FollowupRunID  string          `gorm:"-" json:"followup_run_id,omitempty"`
+	FollowupStatus string          `gorm:"-" json:"followup_status,omitempty"`
 }
 
 func (BackgroundTask) TableName() string { return "ai_background_tasks" }

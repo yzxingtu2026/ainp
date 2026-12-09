@@ -472,7 +472,7 @@ const local: App.I18n.Schema = {
         attachment_unavailable: '参考图片不可用或已更新',
         invalid_request: '生成请求参数无效',
         capability_not_supported: '当前生成模型不支持该请求',
-        model_protocol_unsupported: '当前生成模型不支持该请求',
+        model_protocol_unsupported: '供应商协议不支持该生成请求，请检查模型的供应商类型配置',
         generation_failed: '生成失败，请稍后重试',
         fallback: '任务失败，请稍后重试'
       },

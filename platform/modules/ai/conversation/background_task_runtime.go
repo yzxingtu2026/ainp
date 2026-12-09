@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	"github.com/yzxingtu2026/ainp/platform/framework/status"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"gorm.io/gorm"
@@ -279,6 +280,9 @@ func detachedTaskUserText(task *BackgroundTask) string {
 		case TaskCancelled:
 			return aimodelruntime.VideoFailureSummary("cancelled")
 		default:
+			if task.SafeSummary != "" {
+				return task.SafeSummary
+			}
 			return aimodelruntime.VideoFailureSummary(task.ErrorCategory)
 		}
 	}
@@ -447,6 +451,22 @@ func (s *AgentRuntimeService) DeliverDetachedTask(ctx context.Context, taskID st
 	if conversation.Status != "active" {
 		return nil
 	}
+	if task.Status != TaskCompleted {
+		var delivered int64
+		if err := s.db.WithContext(ctx).Model(&ConversationMessage{}).Where("conversation_id=? AND idempotency_key=?", *task.ConversationID, "background-task:"+task.ID).Count(&delivered).Error; err != nil {
+			return err
+		}
+		if delivered == 0 {
+			// 失败通知不插进仍在运行的回复；run 终态事务会补投终态事件唤醒模型。
+			live, err := s.liveActiveRuns(ctx, s.db.WithContext(ctx), *task.ConversationID)
+			if err != nil {
+				return err
+			}
+			if len(live) > 0 {
+				return nil
+			}
+		}
+	}
 	text := detachedTaskUserText(&task)
 	parts := []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}}
 	if task.Status == TaskCompleted && generatedMediaKind(task.TaskType) != "" {
@@ -524,24 +544,14 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		var active []AgentRun
-		if err := tx.Where("conversation_id=? AND status IN ?", conversation.ID, []string{"queued", "running", "waiting_confirmation", "paused"}).Find(&active).Error; err != nil {
+		now := s.now()
+		active, err := s.liveActiveRuns(ctx, tx, conversation.ID)
+		if err != nil {
 			return err
 		}
-		now := s.now()
 		for _, run := range active {
 			if run.ID == *task.RunID {
 				return errDetachedSourceRunActive
-			}
-			if run.Status == string(aiagentruntime.RunRunning) && run.LeaseExpiresAt != nil && run.LeaseExpiresAt.Before(now) {
-				// 死租约：执行进程已消失，Run 会永远停在 running 并挡住后续续起。
-				// 重投 resume 事件让存活 Worker 依过期租约重新认领续跑，本次续起不被阻塞。
-				if s.writer != nil {
-					if _, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunResumeEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision), Payload: map[string]any{"run_id": run.ID}}); err != nil {
-						return err
-					}
-				}
-				continue
 			}
 			return nil // A user Run already sees the delivered result.
 		}
@@ -590,6 +600,65 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 		_, err = s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunRequestedEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: 1, Payload: map[string]any{"run_id": run.ID}})
 		return err
 	})
+}
+
+// liveActiveRuns returns the Runs that still block detached delivery. A running
+// Run with an expired lease is re-enqueued for recovery and does not block.
+func (s *AgentRuntimeService) liveActiveRuns(ctx context.Context, tx *gorm.DB, conversationID string) ([]AgentRun, error) {
+	var active []AgentRun
+	if err := tx.Where("conversation_id=? AND status IN ?", conversationID, []string{"queued", "running", "waiting_confirmation", "paused"}).Find(&active).Error; err != nil {
+		return nil, err
+	}
+	now := s.now()
+	live := make([]AgentRun, 0, len(active))
+	for _, run := range active {
+		if run.Status == string(aiagentruntime.RunRunning) && run.LeaseExpiresAt != nil && run.LeaseExpiresAt.Before(now) {
+			// 死租约：执行进程已消失，Run 会永远停在 running 并挡住后续续起。
+			// 重投 resume 事件让存活 Worker 依过期租约重新认领续跑，本次续起不被阻塞。
+			if s.writer != nil {
+				if _, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunResumeEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision), Payload: map[string]any{"run_id": run.ID}}); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
+		live = append(live, run)
+	}
+	return live, nil
+}
+
+// enqueuePendingDetachedDeliveries re-delivers terminal detached tasks whose
+// follow-up is still missing once a Run in the conversation reaches terminal.
+// It runs inside the run terminal transaction so a deferred failure notice can
+// never be lost to outbox retry exhaustion or a newer active Run.
+func (s *AgentRuntimeService) enqueuePendingDetachedDeliveries(ctx context.Context, tx *gorm.DB, conversationID string) error {
+	if s.writer == nil {
+		return nil
+	}
+	var tasks []BackgroundTask
+	if err := tx.Where("conversation_id=? AND run_id IS NOT NULL AND delivery_mode=? AND status IN ?", conversationID, TaskDeliveryDetached, []string{TaskCompleted, TaskFailed, TaskCancelled, TaskTimedOut}).Find(&tasks).Error; err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		var followups int64
+		if err := tx.Model(&AgentRun{}).Where("idempotency_key=?", "background-task-followup:"+task.ID).Count(&followups).Error; err != nil {
+			return err
+		}
+		if followups > 0 {
+			continue
+		}
+		var inflight int64
+		if err := tx.Model(&outbox.Event{}).Where("aggregate_type=? AND aggregate_id=? AND event_type=? AND status IN ?", "ai_background_task", task.ID, backgroundTaskTerminalEvent, []status.OutboxStatus{status.OutboxPending, status.OutboxFailed}).Count(&inflight).Error; err != nil {
+			return err
+		}
+		if inflight > 0 {
+			continue
+		}
+		if _, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: backgroundTaskTerminalEvent, AggregateType: "ai_background_task", AggregateID: task.ID, AggregateVersion: 1, Payload: map[string]any{"task_id": task.ID}}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type backgroundTaskReporter struct {

@@ -46,10 +46,12 @@ describe('background task indicator', () => {
   it('renders the localized failure reason and locates completed results', async () => {
     backgroundTasks.value = [
       { ...base, id: 'task-2', status: 'failed', error_category: 'provider_unavailable' },
+      { ...base, id: 'task-4', status: 'failed', error_category: 'invalid_request', safe_summary: 'Seedance 2.5 首帧生视频仅支持 ratio=adaptive。' },
       { ...base, id: 'task-3', status: 'completed', progress: 100, result_ref: 'attachment:att-1', run_id: 'run-1' }
     ];
     const wrapper = mount(BackgroundTaskIndicator, { global });
     expect(wrapper.find('.background-task-panel__error').text()).toBe('page.aiWorkspace.taskError.provider_unavailable');
+    expect(wrapper.findAll('.background-task-panel__error')[1].text()).toBe('Seedance 2.5 首帧生视频仅支持 ratio=adaptive。');
     expect(wrapper.find('.background-task-indicator__dot').exists()).toBe(true);
     const locateButtons = wrapper.findAll('.background-task-panel__result button');
     await locateButtons[0].trigger('click');

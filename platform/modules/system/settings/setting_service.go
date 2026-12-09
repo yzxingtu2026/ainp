@@ -115,6 +115,7 @@ type SettingFieldView struct {
 type SettingDefinitionView struct {
 	Key            string             `json:"key"`
 	CategoryKey    string             `json:"category_key"`
+	GroupKey       string             `json:"group_key,omitempty"`
 	Title          string             `json:"title"`
 	TitleKey       string             `json:"title_key,omitempty"`
 	Description    string             `json:"description,omitempty"`
@@ -128,6 +129,13 @@ type SettingDefinitionView struct {
 	Fields         []SettingFieldView `json:"fields"`
 }
 
+type SettingGroupView struct {
+	Key      string `json:"key"`
+	Title    string `json:"title"`
+	TitleKey string `json:"title_key,omitempty"`
+	Order    int    `json:"order"`
+}
+
 type SettingCategoryView struct {
 	Key            string                  `json:"key"`
 	Title          string                  `json:"title"`
@@ -137,6 +145,7 @@ type SettingCategoryView struct {
 	Icon           string                  `json:"icon,omitempty"`
 	LocalIcon      string                  `json:"local_icon,omitempty"`
 	Order          int                     `json:"order"`
+	Groups         []SettingGroupView      `json:"groups,omitempty"`
 	Definitions    []SettingDefinitionView `json:"definitions"`
 }
 
@@ -174,10 +183,30 @@ func (s *SettingService) List(ctx context.Context, _ json.RawMessage) (any, erro
 			}
 			return defs[i].Order < defs[j].Order
 		})
+		groups := make([]SettingGroupView, 0, len(cat.Groups))
+		for _, g := range cat.Groups {
+			visible := false
+			for _, def := range defs {
+				if def.GroupKey == g.Key {
+					visible = true
+					break
+				}
+			}
+			if !visible {
+				continue
+			}
+			groups = append(groups, SettingGroupView{Key: g.Key, Title: localizedDefinition(lang, g.TitleKey, g.Title), TitleKey: g.TitleKey, Order: g.Order})
+		}
+		sort.Slice(groups, func(i, j int) bool {
+			if groups[i].Order == groups[j].Order {
+				return groups[i].Key < groups[j].Key
+			}
+			return groups[i].Order < groups[j].Order
+		})
 		result = append(result, SettingCategoryView{
 			Key: cat.Key, Title: localizedDefinition(lang, cat.TitleKey, cat.Title), TitleKey: cat.TitleKey,
 			Description: localizedDefinition(lang, cat.DescriptionKey, cat.Description), DescriptionKey: cat.DescriptionKey,
-			Icon: cat.Icon, LocalIcon: cat.LocalIcon, Order: cat.Order, Definitions: defs,
+			Icon: cat.Icon, LocalIcon: cat.LocalIcon, Order: cat.Order, Groups: groups, Definitions: defs,
 		})
 	}
 	return map[string]any{"categories": result}, nil
@@ -484,7 +513,7 @@ func toDefinitionView(lang string, eff *setting.Effective, configured ...map[str
 		}
 	}
 	return SettingDefinitionView{
-		Key: def.Key, CategoryKey: def.CategoryKey,
+		Key: def.Key, CategoryKey: def.CategoryKey, GroupKey: def.GroupKey,
 		Title: localizedDefinition(lang, def.TitleKey, def.Title), TitleKey: def.TitleKey,
 		Description: localizedDefinition(lang, def.DescriptionKey, def.Description), DescriptionKey: def.DescriptionKey,
 		Permission: def.Permission, Order: def.Order, SchemaVersion: eff.SchemaVersion,

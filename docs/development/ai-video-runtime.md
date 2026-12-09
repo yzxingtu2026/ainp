@@ -6,7 +6,7 @@
 
 `VideoRuntime` 的 `Submit` 创建任务并返回任务 ID 与 Invocation ID；`Poll` 每次只查询一次，状态为 `queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `expired`；`Fetch` 取得视频字节、媒体类型与 Usage。`RunVideoTask` 在运行时层串联三段，持有轮询间隔和截止时间，adapter 仅映射供应商协议并安全下载。后台任务执行器应从 `aimodelruntime.VideoTaskTimeout` 读取租户设置后调用它。默认 900 秒，可在管理端设置为 60–3600 秒；设置读取或类型异常必须失败，不得私自降级为默认值。
 
-VideoAdapterRegistry 已注册独立协议 `ark_video` 与 `dashscope_video`；未知协议直接失败。方舟视频与生图可使用同一端点、同一 API Key，但视频 Provider 须选择 `ark_video`；百炼视频需建立使用 `dashscope_video` 协议的 Provider，可复用生图 API Key 的值和域名（凭证仍经统一加密存储），不改变现有生图 Provider。Deployment `config.video_profile` 可在网关场景显式钉为 `ark` 或 `bailian`。未识别的 host 仅允许公共保守集。显式传入 profile 不支持的意图时返回 `capability_not_supported`，不静默丢弃。模型解析强制租户、Provider 与 Deployment enabled、`model_type=video`、`video_generation`、视频输出及参考图输入能力。
+VideoAdapterRegistry 已注册独立协议 `ark_video` 与 `dashscope_video`；未知协议直接失败。方舟视频与生图可使用同一端点、同一 API Key，但视频 Provider 须选择 `ark_video`；百炼视频需建立使用 `dashscope_video` 协议的 Provider，可复用生图 API Key 的值和域名（凭证仍经统一加密存储），不改变现有生图 Provider。`openai_compatible` 不声明视频能力，视频 Deployment 收录（含启用与别名绑定复核）时即拒绝并引导建立专用视频供应商，避免提交期才暴露协议不支持。Deployment `config.video_profile` 可在网关场景显式钉为 `ark` 或 `bailian`。未识别的 host 仅允许公共保守集。显式传入 profile 不支持的意图时返回 `capability_not_supported`，不静默丢弃。模型解析强制租户、Provider 与 Deployment enabled、`model_type=video`、`video_generation`、视频输出及参考图输入能力。
 
 ## 方舟 Seedance（ark_video）
 
@@ -74,4 +74,4 @@ Fetch 重新查询成功任务，立即从 `output.video_url` 下载 MP4（供�
 
 每个生成视频的上限为 **50 MiB**，与管理端播放器的整文件 Blob 上限一致。每个成功任务在对象存储占用一个原视频及一张封面图；生成缩略图期间，ffmpeg 需要一份最大 50 MiB 的临时源文件，并发数会相应放大临时磁盘占用。供应商下载阶段另有适配器的有界内存预算。上传策略的 `max_video_size_mb` 默认 50，普通文件默认 20；已有租户策略缺少视频字段时沿用原文件上限。
 
-附件入库时从容器头读取时长和分辨率，消息中的 `output_video` 只保存 ID、revision、MIME、大小和已知的时长与分辨率。会话组装将其投影为短文本和 `content_kind=video` 的清单项。工作集、上下文估算和模型请求均无需打开视频或读取封面。完成通知复用 detached 任务的终态投递与幂等 follow-up，终态结果提供 `attachment_id` 和 `resource_refs` 供业务工具绑定。视频内容本身只能在前端授权附件播放器中查看。
+附件入库时从容器头读取时长和分辨率，消息中的 `output_video` 只保存 ID、revision、MIME、大小和已知的时长与分辨率。会话组装将其投影为短文本和 `content_kind=video` 的清单项。工作集、上下文估算和模型请求均无需打开视频或读取封面。完成通知复用 detached 任务的终态投递与幂等 follow-up，终态结果提供 `attachment_id` 和 `resource_refs` 供业务工具绑定。失败终态（failed/cancelled/timed_out）不在源 run 或更新的用户 run 仍活跃时插入通知；run 终态事务会扫描缺少 follow-up 的 detached 终态任务补投终态事件（已有 pending/failed 投递事件时跳过），会话空闲后由 follow-up 唤醒模型自然整理最终回复，唤醒不依赖 outbox 重试次数。完成终态保持运行中插通知的既有契约。参数/能力守卫失败时 `safe_summary` 保留受控中文引导（如 Seedance 2.5 首帧仅支持 adaptive），会话通知与后台任务弹窗优先展示该摘要，模型据此自主改对参数重试。任务列表投影 `followup_run_id`/`followup_status`；前端按 followup 状态签名持续跟踪（含晚于任务终态 tick 才诞生的续起 run），活跃期间增量刷新会话消息并接管 watcher，终态后停止，无需手动刷新页面。视频内容本身只能在前端授权附件播放器中查看。

@@ -109,38 +109,38 @@ func registerBrandSetting(a *app.App) error {
 }
 
 func registerToolSearchSetting(a *app.App) error {
-	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeySearch, CategoryKey: "ai", Title: "工具语义检索", TitleKey: "setting.definition.ai.tool_search.title", Description: "配置工具目录和查询使用的 Embedding Model Alias；留空时降级为词法检索", DescriptionKey: "setting.definition.ai.tool_search.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 20, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldModelAlias, Type: setting.FieldRemoteSelect, Label: "Embedding 模型 Alias", LabelKey: "setting.field.ai.tool_search.embedding_model_alias.label", Default: "", RemoteSource: aliasRemoteSource("embedding")}}})
+	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeySearch, CategoryKey: "ai", GroupKey: "tools", Title: "工具语义检索", TitleKey: "setting.definition.ai.tool_search.title", Description: "配置工具目录和查询使用的 Embedding Model Alias；留空时降级为词法检索", DescriptionKey: "setting.definition.ai.tool_search.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 20, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldModelAlias, Type: setting.FieldRemoteSelect, Label: "Embedding 模型 Alias", LabelKey: "setting.field.ai.tool_search.embedding_model_alias.label", Default: "", RemoteSource: aliasRemoteSource("embedding")}}})
 }
 
 func registerDefaultImageModelSetting(a *app.App) error {
-	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.default_image_model", CategoryKey: "ai", Title: "默认图像模型", Description: "助手生成图片时使用的图像模型别名", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 22, SchemaVersion: 1, Fields: []setting.Field{{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "图像模型 Alias", Default: "", RemoteSource: aliasRemoteSource("image")}}})
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.default_image_model", CategoryKey: "ai", GroupKey: "aigc", Title: "默认图像模型", Description: "助手生成图片时使用的图像模型别名", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 22, SchemaVersion: 1, Fields: []setting.Field{{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "图像模型 Alias", Default: "", RemoteSource: aliasRemoteSource("image")}}})
 }
 
 func registerImageRequestTimeoutSetting(a *app.App) error {
 	minSeconds, maxSeconds, step := float64(30), float64(290), float64(10)
-	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.image_request_timeout_seconds", CategoryKey: "ai", Title: "图像请求超时", Description: "单次图像生成请求的供应商调用超时（秒）；图生图渲染较慢可适当调大，须小于 300 秒任务上限", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 23, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "图像请求超时（秒）", Default: float64(240), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.image_request_timeout_seconds", CategoryKey: "ai", GroupKey: "aigc", Title: "图像请求超时", Description: "单次图像生成请求的供应商调用超时（秒）；图生图渲染较慢可适当调大，须小于 300 秒任务上限", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 23, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "图像请求超时（秒）", Default: float64(240), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
 }
 
 func registerDefaultVideoModelSetting(a *app.App) error {
-	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.default_video_model", CategoryKey: "ai", Title: "默认视频模型", Description: "助手后台生成视频时使用的视频模型别名", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 24, SchemaVersion: 1, Fields: []setting.Field{{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "视频模型 Alias", Default: "", RemoteSource: aliasRemoteSource("video")}}})
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.default_video_model", CategoryKey: "ai", GroupKey: "aigc", Title: "默认视频模型", Description: "助手后台生成视频时使用的视频模型别名", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 24, SchemaVersion: 1, Fields: []setting.Field{{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "视频模型 Alias", Default: "", RemoteSource: aliasRemoteSource("video")}}})
 }
 
 func registerVideoTaskTimeoutSetting(a *app.App) error {
 	minSeconds, maxSeconds, step := float64(60), float64(3600), float64(1)
-	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.video_task_timeout_seconds", CategoryKey: "ai", Title: "视频任务超时", Description: "文生视频和图生视频后台任务的最长运行时间（秒）", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 24, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "视频任务超时（秒）", Default: float64(900), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.video_task_timeout_seconds", CategoryKey: "ai", GroupKey: "aigc", Title: "视频任务超时", Description: "文生视频和图生视频后台任务的最长运行时间（秒）", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 24, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "视频任务超时（秒）", Default: float64(900), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
 }
 
 func registerToolResultSetting(a *app.App) error {
 	minBudget, maxBudget, step := float64(aitool.MinResultBudgetBytes), float64(aitool.MaxResultBudgetBytes), 1.0
-	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", Title: "工具结果预算", TitleKey: "setting.definition.ai.tool_result.title", Description: "限制模型可见工具结果大小", DescriptionKey: "setting.definition.ai.tool_result.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 25, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "模型结果预算（字节）", LabelKey: "setting.field.ai.tool_result.model_result_budget_bytes.label", Default: float64(aitool.DefaultResultBudgetBytes), Min: &minBudget, Max: &maxBudget, Step: &step}}})
+	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", GroupKey: "tools", Title: "工具结果预算", TitleKey: "setting.definition.ai.tool_result.title", Description: "限制模型可见工具结果大小", DescriptionKey: "setting.definition.ai.tool_result.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 25, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "模型结果预算（字节）", LabelKey: "setting.field.ai.tool_result.model_result_budget_bytes.label", Default: float64(aitool.DefaultResultBudgetBytes), Min: &minBudget, Max: &maxBudget, Step: &step}}})
 }
 
 func registerNavigationSearchSetting(a *app.App) error {
-	return a.RegisterSettingDefinition(setting.Definition{Key: menu.SettingKeySemanticSearch, CategoryKey: "ai", Title: "导航语义检索", Description: "配置功能导航索引和查询使用的 Embedding Model Alias；留空时无损降级为词法检索", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 30, SchemaVersion: 1, Fields: []setting.Field{{Key: menu.SettingFieldModelAlias, Type: setting.FieldRemoteSelect, Label: "Embedding 模型 Alias", Default: "", RemoteSource: aliasRemoteSource("embedding")}}})
+	return a.RegisterSettingDefinition(setting.Definition{Key: menu.SettingKeySemanticSearch, CategoryKey: "ai", GroupKey: "tools", Title: "导航语义检索", Description: "配置功能导航索引和查询使用的 Embedding Model Alias；留空时无损降级为词法检索", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 30, SchemaVersion: 1, Fields: []setting.Field{{Key: menu.SettingFieldModelAlias, Type: setting.FieldRemoteSelect, Label: "Embedding 模型 Alias", Default: "", RemoteSource: aliasRemoteSource("embedding")}}})
 }
 
 func registerAssistantPersonalizationSetting(a *app.App) error {
-	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.assistant_personalization", CategoryKey: "ai", Title: "个性化欢迎语", Description: "为首页、AI 工作台和全局助手异步生成统一欢迎语与推荐问题", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 40, SchemaVersion: 1, Fields: []setting.Field{
+	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.assistant_personalization", CategoryKey: "ai", GroupKey: "assistant", Title: "个性化欢迎语", Description: "为首页、AI 工作台和全局助手异步生成统一欢迎语与推荐问题", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 40, SchemaVersion: 1, Fields: []setting.Field{
 		{Key: "enabled", Type: setting.FieldBoolean, Label: "启用个性化欢迎语", Default: false},
 		{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "助手个性化模型 Alias", Default: "", Required: true, RemoteSource: aliasRemoteSource("chat"), VisibleWhen: &setting.VisibleWhen{Field: "enabled", Eq: true}},
 	}})
@@ -151,13 +151,17 @@ func aliasRemoteSource(modelType string) *setting.RemoteOptionSource {
 }
 
 func registerMemoryPolicySetting(a *app.App) error {
-	if err := a.RegisterSettingCategory(setting.Category{Key: "ai", Title: "AI", Description: "AI 运行策略", Icon: "mdi:brain", Order: 30, Surface: auth.RealmTenant}); err != nil {
+	if err := a.RegisterSettingCategory(setting.Category{Key: "ai", Title: "AI", Description: "AI 运行策略", Icon: "mdi:brain", Order: 30, Surface: auth.RealmTenant, Groups: []setting.Group{
+		{Key: "aigc", Title: "AIGC 生成", TitleKey: "setting.group.ai.aigc.title", Order: 10},
+		{Key: "tools", Title: "工具与检索", TitleKey: "setting.group.ai.tools.title", Order: 20},
+		{Key: "assistant", Title: "助手行为", TitleKey: "setting.group.ai.assistant.title", Order: 30},
+	}}); err != nil {
 		return err
 	}
 	minOne, maxCandidates, maxBatch, maxRecall, minTokens, maxTokens := 1.0, 100.0, 1000.0, 100.0, 128.0, 100000.0
 	d := aimemory.SystemDefaultPolicy()
 	whenEnabled := func() *setting.VisibleWhen { return &setting.VisibleWhen{Field: "enabled", Eq: true} }
-	return a.RegisterSettingDefinition(setting.Definition{Key: aimemory.SettingKeyPolicyDefaults, CategoryKey: "ai", Title: "长期记忆默认策略", Description: "Agent Version 未覆盖时使用的租户默认值", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 10, SchemaVersion: 1, Fields: []setting.Field{
+	return a.RegisterSettingDefinition(setting.Definition{Key: aimemory.SettingKeyPolicyDefaults, CategoryKey: "ai", GroupKey: "assistant", Title: "长期记忆默认策略", Description: "Agent Version 未覆盖时使用的租户默认值", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 10, SchemaVersion: 1, Fields: []setting.Field{
 		{Key: "enabled", Type: setting.FieldBoolean, Label: "启用长期记忆", Default: d.Enabled},
 		{Key: "extraction_model_alias", Type: setting.FieldRemoteSelect, Label: "记忆处理模型 Alias", LabelKey: "setting.field.ai.memory_policy.extraction_model_alias.label", Default: d.ExtractionModelAlias, Required: true, RemoteSource: aliasRemoteSource("chat"), VisibleWhen: whenEnabled()},
 		{Key: "consolidation_model_alias", Type: setting.FieldRemoteSelect, Label: "整理模型 Alias", LabelKey: "setting.field.ai.memory_policy.consolidation_model_alias.label", Default: "", RemoteSource: aliasRemoteSource("chat"), VisibleWhen: whenEnabled()},

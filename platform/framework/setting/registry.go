@@ -120,6 +120,11 @@ func (r *Registry) ListDefinitionsByScope(surface auth.Realm, scope Scope) []Def
 func cloneCategories(in map[string]Category) map[string]Category {
 	out := make(map[string]Category, len(in))
 	for k, v := range in {
+		if len(v.Groups) > 0 {
+			groups := make([]Group, len(v.Groups))
+			copy(groups, v.Groups)
+			v.Groups = groups
+		}
 		out[k] = v
 	}
 	return out
