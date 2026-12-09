@@ -47,6 +47,19 @@ func (t bearerRoundTripper) RoundTrip(request *http.Request) (*http.Response, er
 	return t.base.RoundTrip(clone)
 }
 
+type reverseProxyHostRoundTripper struct {
+	token string
+	host  string
+	base  http.RoundTripper
+}
+
+func (t reverseProxyHostRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	clone := request.Clone(request.Context())
+	clone.Host = t.host
+	clone.Header.Set("Authorization", "Bearer "+t.token)
+	return t.base.RoundTrip(clone)
+}
+
 func TestMCPOAuthMetadataAndProtectedTransport(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -73,6 +86,85 @@ func TestMCPOAuthMetadataAndProtectedTransport(t *testing.T) {
 	if response.Code != http.StatusUnauthorized || !strings.Contains(response.Header().Get("WWW-Authenticate"), "oauth-protected-resource") {
 		t.Fatalf("unprotected MCP request status=%d challenge=%q", response.Code, response.Header().Get("WWW-Authenticate"))
 	}
+}
+
+func TestMCPReverseProxyHostDoesNotTripSDKLocalhostProtection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const publicHost = "aguo.example.com"
+	db := openOutboxTestDB(t)
+	provider := &mcpAuthorizationProvider{permissions: []string{"demo.read"}}
+	service := mcpserver.NewService(db, provider, "test-secret", "ainp-test", "https://"+publicHost)
+	if err := mcpserver.AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+
+	registry := action.NewRegistry(permission.NewChecker(), nil)
+	registerMCPTestAction(t, registry, "demo.read", action.AccessPermission, "demo.read", "read", "low", nil)
+	client, err := service.RegisterClient(context.Background(), "Qoder", []string{"http://127.0.0.1/callback"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := strings.Repeat("v", 43)
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	web := &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "account-a", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "account-a"}, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, AuthVersion: 7}
+	code, err := service.Authorize(context.Background(), web, client.ID, "http://127.0.0.1/callback", mcpserver.ScopeRead, challenge, "S256")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tokens, err := service.Exchange(context.Background(), code, client.ID, "http://127.0.0.1/callback", verifier)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	webTokens, err := auth.NewTokenService("test-secret", "ainp-test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	surfaces := auth.NewClientSurfaceRegistry()
+	if err = surfaces.Register(auth.BuiltinTenantConsoleSurface()); err != nil {
+		t.Fatal(err)
+	}
+	installed := true
+	mcpHTTP := mcpserver.NewHTTPServer(service, registry, "https://"+publicHost, "https://ainp.example")
+	router := httpserver.New(httpserver.Options{Mode: "test", Installed: &installed, Tokens: webTokens, Authorization: provider, ClientSurfaces: surfaces, Actions: registry, DB: db, OnHTTP: mcpHTTP.Register})
+	testServer := httptest.NewServer(router)
+	defer testServer.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	httpClient := &http.Client{Transport: reverseProxyHostRoundTripper{token: tokens.AccessToken, host: publicHost, base: http.DefaultTransport}}
+	transport := &mcp.StreamableClientTransport{Endpoint: testServer.URL + "/mcp", HTTPClient: httpClient, DisableStandaloneSSE: true}
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "qoder", Version: "1"}, nil).Connect(ctx, transport, nil)
+	if err != nil {
+		t.Fatalf("initialize via reverse-proxy host failed: %v", err)
+	}
+	defer session.Close()
+	request, err := http.NewRequest(http.MethodPost, testServer.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host = publicHost
+	request.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+	request.Header.Set("Origin", "https://evil.example")
+	response, err := testServer.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign Origin must remain blocked after disabling SDK protection, status=%d", response.StatusCode)
+	}
+	result, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("tools/list via reverse-proxy host failed: %v", err)
+	}
+	for _, tool := range result.Tools {
+		if tool.Name == mcpserver.MCPToolName("demo.read") {
+			return
+		}
+	}
+	t.Fatalf("tools/list via reverse-proxy host did not expose demo.read: %#v", result.Tools)
 }
 
 func TestMCPTransportBearerTokenReachesDedicatedAuthenticator(t *testing.T) {
