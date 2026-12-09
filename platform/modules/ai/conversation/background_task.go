@@ -255,7 +255,39 @@ func (s *AgentRuntimeService) ListBackgroundTasks(ctx context.Context, r Backgro
 	if err := q.Order("created_at DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	if err := s.attachFollowupViews(ctx, rows); err != nil {
+		return nil, err
+	}
 	return rows, nil
+}
+
+// attachFollowupViews exposes the wake-up Run so clients can refresh conversation
+// messages while a detached terminal task's follow-up is still composing.
+func (s *AgentRuntimeService) attachFollowupViews(ctx context.Context, rows []BackgroundTask) error {
+	keys := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.DeliveryMode == TaskDeliveryDetached && row.Status != TaskQueued && row.Status != TaskRunning {
+			keys = append(keys, "background-task-followup:"+row.ID)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	var runs []AgentRun
+	if err := s.db.WithContext(ctx).Where("idempotency_key IN ?", keys).Find(&runs).Error; err != nil {
+		return err
+	}
+	byKey := make(map[string]AgentRun, len(runs))
+	for _, run := range runs {
+		byKey[run.IdempotencyKey] = run
+	}
+	for i := range rows {
+		if run, ok := byKey["background-task-followup:"+rows[i].ID]; ok {
+			rows[i].FollowupRunID = run.ID
+			rows[i].FollowupStatus = run.Status
+		}
+	}
+	return nil
 }
 
 func (s *AgentRuntimeService) GetBackgroundTask(ctx context.Context, r BackgroundTaskIDRequest) (any, error) {
