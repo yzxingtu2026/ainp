@@ -25,7 +25,7 @@ type HTTPServer struct {
 
 func NewHTTPServer(service *Service, actions *action.Registry, baseURL, webBaseURL string) *HTTPServer {
 	service.SetWebBaseURL(webBaseURL)
-	return &HTTPServer{service: service, baseURL: strings.TrimRight(baseURL, "/"), webBaseURL: strings.TrimRight(webBaseURL, "/"), limiter: authentication.NewMemoryRateLimiter(30, time.Minute), handler: mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return NewActionServer(actions, service) }, &mcp.StreamableHTTPOptions{})}
+	return &HTTPServer{service: service, baseURL: strings.TrimRight(baseURL, "/"), webBaseURL: strings.TrimRight(webBaseURL, "/"), limiter: authentication.NewMemoryRateLimiter(30, time.Minute), handler: mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return NewActionServer(actions, service) }, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: true})}
 }
 
 func (h *HTTPServer) Register(r *gin.Engine) {

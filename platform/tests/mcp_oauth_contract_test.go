@@ -75,6 +75,30 @@ func TestMCPOAuthMetadataAndProtectedTransport(t *testing.T) {
 	}
 }
 
+func TestMCPReverseProxyHostDoesNotTripSDKLocalhostProtection(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	service := mcpserver.NewService(nil, nil, "test-secret", "ainp-test", "https://api.ainp.example")
+	mcpserver.NewHTTPServer(service, nil, "https://api.ainp.example", "https://ainp.example").Register(router)
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	request, err := http.NewRequest(http.MethodPost, server.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host = "aguo.example.com"
+	request.Header.Set("Authorization", "Bearer invalid")
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("reverse-proxy host must reach MCP authentication, status=%d", response.StatusCode)
+	}
+}
+
 func TestMCPTransportBearerTokenReachesDedicatedAuthenticator(t *testing.T) {
 	db := openOutboxTestDB(t)
 	provider := &mcpAuthorizationProvider{permissions: []string{"demo.read"}}
