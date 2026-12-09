@@ -58,6 +58,7 @@ declare namespace Api {
     interface Definition {
       key: string;
       category_key: string;
+      group_key?: string;
       title: string;
       title_key?: string;
       description?: string;
@@ -71,6 +72,13 @@ declare namespace Api {
       fields: Field[];
     }
 
+    interface Group {
+      key: string;
+      title: string;
+      title_key?: string;
+      order: number;
+    }
+
     interface Category {
       key: string;
       title: string;
@@ -80,6 +88,7 @@ declare namespace Api {
       icon?: string;
       local_icon?: string;
       order: number;
+      groups?: Group[];
       definitions: Definition[];
     }
 

@@ -109,11 +109,21 @@ type Category struct {
 	LocalIcon      string     `json:"local_icon,omitempty"`
 	Order          int        `json:"order"`
 	Surface        auth.Realm `json:"surface"`
+	Groups         []Group    `json:"groups,omitempty"`
+}
+
+// Group archives definitions of one category into a shared tab.
+type Group struct {
+	Key      string `json:"key"`
+	Title    string `json:"title,omitempty"`
+	TitleKey string `json:"title_key,omitempty"`
+	Order    int    `json:"order"`
 }
 
 type Definition struct {
 	Key            string     `json:"key"`
 	CategoryKey    string     `json:"category_key"`
+	GroupKey       string     `json:"group_key,omitempty"`
 	Title          string     `json:"title,omitempty"`
 	TitleKey       string     `json:"title_key,omitempty"`
 	Description    string     `json:"description,omitempty"`
@@ -146,6 +156,22 @@ func ValidateCategory(c Category) error {
 	if c.Icon != "" && !ValidIconifyIcon(c.Icon) {
 		return fmt.Errorf("invalid setting category icon %q: %s", c.Icon, c.Key)
 	}
+	seen := map[string]bool{}
+	for _, g := range c.Groups {
+		if !keyPattern.MatchString(g.Key) {
+			return fmt.Errorf("invalid setting group key: %s", g.Key)
+		}
+		if seen[g.Key] {
+			return fmt.Errorf("duplicate setting group key %q: %s", g.Key, c.Key)
+		}
+		seen[g.Key] = true
+		if g.Title == "" && g.TitleKey == "" {
+			return fmt.Errorf("setting group title or title_key required: %s", g.Key)
+		}
+		if g.Order < 0 {
+			return fmt.Errorf("setting group order must be non-negative: %s", g.Key)
+		}
+	}
 	return nil
 }
 
@@ -156,8 +182,21 @@ func ValidateDefinition(def Definition, categories map[string]Category) error {
 	if def.CategoryKey == "" {
 		return fmt.Errorf("setting definition category_key required: %s", def.Key)
 	}
-	if _, ok := categories[def.CategoryKey]; !ok {
+	cat, ok := categories[def.CategoryKey]
+	if !ok {
 		return fmt.Errorf("setting definition references unknown category %q: %s", def.CategoryKey, def.Key)
+	}
+	if def.GroupKey != "" {
+		found := false
+		for _, g := range cat.Groups {
+			if g.Key == def.GroupKey {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("setting definition references unknown group %q: %s", def.GroupKey, def.Key)
+		}
 	}
 	if def.Title == "" && def.TitleKey == "" {
 		return fmt.Errorf("setting definition title or title_key required: %s", def.Key)

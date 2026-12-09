@@ -12,7 +12,7 @@
 
 - 包：`platform/framework/setting`
 - `RegisterCategory` / `RegisterDefinition`（经 `app.App`）
-- Category / Definition key 全局唯一；Definition 必须引用已注册 Category
+- Category / Definition key 全局唯一；Definition 必须引用已注册 Category；Category 可注册 `Groups`（key/title/title_key/order），Definition 以 `GroupKey` 归组，引用未注册组启动期拒绝
 - tenant surface 启用 `tenant` 与 `user` scope；`platform` scope 仍保留未启用
 - 字段类型：`text` / `textarea` / `richtext` / `number` / `boolean` / `select` / `multi_select` / `remote_select` / `color` / `secret`
 - `richtext` 的值协议与 `textarea` 一致，存储纯 Markdown 字符串并支持 `min_length` / `max_length`；管理端统一使用 `MarkdownEditor`，图片和文件必须经附件体系，禁止 base64 内嵌上传
@@ -109,7 +109,7 @@ Navigation 语义检索 Alias 注册为 `ai.navigation_search.embedding_model_al
 
 ### 前端
 
-- 页面：`/system/settings` 按 Category 导航 + Definition 动态表单
+- 页面：`/system/settings` 按 Category 导航；tab 由后端契约驱动（`category.groups` + `definition.group_key`，列表投影只含可见定义的组），组内设置项以独立卡片纵向堆叠、各自保存/重置；未归组定义落回独立 tab，新增设置只需后端注册归组
 - 禁止后端下发组件路径/脚本；特殊控件仅通过前端白名单 Renderer 扩展
 - 远程下拉由 `remote_source` Schema 驱动并在首次聚焦时加载；只接受后端注册的同源 API，选项接口必须返回受当前用户权限和租户约束的数据
 - 动态表单仅在字段声明 `allow_custom_values` 时开放多选自定义项；其他多选仍保持注册选项白名单
