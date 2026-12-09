@@ -280,6 +280,9 @@ func detachedTaskUserText(task *BackgroundTask) string {
 		case TaskCancelled:
 			return aimodelruntime.VideoFailureSummary("cancelled")
 		default:
+			if task.SafeSummary != "" {
+				return task.SafeSummary
+			}
 			return aimodelruntime.VideoFailureSummary(task.ErrorCategory)
 		}
 	}

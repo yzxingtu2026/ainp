@@ -250,3 +250,33 @@ func TestLiveAssistantVideoSlot(t *testing.T) {
 		t.Fatalf("生成任务未交付附件: %v", err)
 	}
 }
+
+type ratioGuardVideoRuntime struct{}
+
+func (ratioGuardVideoRuntime) Submit(context.Context, aimodelruntime.VideoGenerateRequest) (aimodelruntime.VideoTaskHandle, error) {
+	return aimodelruntime.VideoTaskHandle{}, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Stage: "resolve", Message: "Seedance 2.5 首帧/首尾帧生视频仅支持 ratio=adaptive，请移除指定宽高比或设为 adaptive。"}
+}
+func (ratioGuardVideoRuntime) Poll(context.Context, aimodelruntime.VideoTaskHandle) (aimodelruntime.VideoTaskStatus, error) {
+	return aimodelruntime.VideoTaskStatus{}, nil
+}
+func (ratioGuardVideoRuntime) Fetch(context.Context, aimodelruntime.VideoTaskHandle) (*aimodelruntime.VideoGenerateResponse, error) {
+	return nil, nil
+}
+
+func TestVideoExecutorKeepsParameterGuidanceSummary(t *testing.T) {
+	settings, _ := newVideoTestSettings(t)
+	slot := videogeneration.New(settings, nil, nil)
+	ctx := videoToolContext()
+	result, err := slot.Execute(ctx, aitool.LoadedTool{}, json.RawMessage(`{"prompt":"一艘红色纸船在平静的蓝色湖面上缓缓漂浮，无人。","duration":5,"ratio":"16:9"}`))
+	if err != nil || result.Status != aitool.ResultStatusBackgroundTaskRequested {
+		t.Fatalf("video task not started: %v", err)
+	}
+	executor := slot.Executor(ratioGuardVideoRuntime{}, func(context.Context, string) (*aimodelruntime.ContentPart, error) { return nil, nil }, func(context.Context, string, string, string, []byte) (string, string, error) {
+		return "", "", nil
+	})
+	_, _, err = executor(job.WithTaskID(ctx, "guard-video"), result.Data.(aitool.BackgroundTaskRequest).Payload, nil)
+	category, stage, summary := job.ErrorFacts(err)
+	if category != "invalid_request" || stage != "resolve" || summary != "Seedance 2.5 首帧/首尾帧生视频仅支持 ratio=adaptive，请移除指定宽高比或设为 adaptive。" {
+		t.Fatalf("parameter guidance lost: category=%s stage=%s summary=%q", category, stage, summary)
+	}
+}

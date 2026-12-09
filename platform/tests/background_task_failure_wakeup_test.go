@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
@@ -66,6 +67,9 @@ func TestDetachedFailureWakeupDeferredUntilRunTerminalPostgres(t *testing.T) {
 	if err := ai.RegisterTaskExecutor(taskType, fakeTaskExecutor); err != nil {
 		t.Fatal(err)
 	}
+	if err := ai.RegisterTaskExecutor(aimodelruntime.VideoGenerationTaskType, fakeTaskExecutor); err != nil {
+		t.Fatal(err)
+	}
 	if err := fixture.Exec(`INSERT INTO ai_agents (id,tenant_id,code,name,source,visibility,status,current_version,revision,created_at,updated_at) VALUES ('agent-a','tenant-a','fake-wake-agent','Wake agent','custom','private','enabled',1,1,now(),now())`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +90,7 @@ func TestDetachedFailureWakeupDeferredUntilRunTerminalPostgres(t *testing.T) {
 	}
 	newFailedTask := func(suffix string, conv ai.Conversation, run ai.AgentRun) *ai.BackgroundTask {
 		t.Helper()
-		task, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: conv.ID, RunID: run.ID, Deadline: time.Now().Add(time.Hour)})
+		task, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: aimodelruntime.VideoGenerationTaskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: conv.ID, RunID: run.ID, Deadline: time.Now().Add(time.Hour)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,6 +133,13 @@ func TestDetachedFailureWakeupDeferredUntilRunTerminalPostgres(t *testing.T) {
 	}
 	if messages, followups, _ := counts(conv.ID, task.ID); messages != 1 || followups != 1 {
 		t.Fatalf("failure wakeup missing after run terminal: messages=%d followups=%d", messages, followups)
+	}
+	var notice ai.ConversationMessage
+	if err := fresh().Where("conversation_id=? AND idempotency_key=?", conv.ID, "background-task:"+task.ID).First(&notice).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(notice.Content), "视频模型所在供应商的协议不支持视频生成。") {
+		t.Fatalf("failure notice must carry the controlled safe summary: %s", notice.Content)
 	}
 
 	// 更新的用户 run 活跃时失败唤醒不再被静默跳过，等其终态后补投。

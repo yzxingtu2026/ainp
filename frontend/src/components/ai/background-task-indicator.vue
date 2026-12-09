@@ -56,6 +56,7 @@ function isActive(task: Api.AI.BackgroundTask) {
 }
 
 function errorText(task: Api.AI.BackgroundTask) {
+  if (task.safe_summary) return task.safe_summary;
   const category = task.error_category || '';
   const key = category && te(`page.aiWorkspace.taskError.${category}`) ? category : 'fallback';
   return t(`page.aiWorkspace.taskError.${key}`);
