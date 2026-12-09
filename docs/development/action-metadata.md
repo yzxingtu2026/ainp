@@ -33,7 +33,7 @@ Agent 只读要点：`.agents/rules/action-metadata.md`。本文档为 Phase 1 �
 
 `risk=high|critical`，或 `side_effect=write|external|paid|destructive` 的暴露 Action 必须显式设置 `RequiresConfirmation=true`，否则注册失败。即使运行时会根据风险和副作用兜底触发确认，注册元数据仍必须完整表达安全契约。
 
-包含密码、Token 或 Provider 密钥的现有请求 DTO 不能直接用作 Tool 输入 Schema。必须先设计不让敏感值进入模型上下文、确认参数和调用日志的安全 DTO；完成前使用 `sensitive-credential-boundary` 排除。例如当前用户创建和密码重置 Action 均包含明文密码，因此不参与第二批投影。
+包含密码、Provider 密钥等凭证的现有请求 DTO 不能直接用作 Tool 输入 Schema。接收明文凭证的 Action 必须使用 `sensitive-credential-boundary` 排除；仅签发短时、一次性且绑定当前主体的传输令牌，可在显式声明风险与逐次确认并验证隔离边界后暴露，例如 `system.attachment_upload_prepare`。其下载对应项 `system.attachment_download_prepare` 仍保持排除。MCP 仅向已授权调用者原样返回上传令牌以完成独立 HTTP 传输；内部 Agent 结果经 `aitool.SanitizeData` 脱敏为 `[REDACTED]`，且内部 Agent 无法传输字节，因此提示用户通过界面上传。
 
 运维状态变更 Action 必须使用最小引用输入：Job 取消/重试只接受 `id`，Outbox 重试只接受 `event_id`，通知投递重试只接受 `id`。禁止把原始 Job/Event payload、metadata、任务类型或通知正文放入 mutation 输入 Schema；重试必须由领域服务读取并复用已持久化事实。Job 状态变更至少为 `medium/write`，可能重新发布事件或触达外部渠道的重试使用 `high/write|external`，全部强制单次确认。运维只读 Action 仍需保持租户隔离，不能因 Tool 投影扩大日志、事件、投递或审计记录的可见范围。
 
@@ -51,7 +51,7 @@ Provider 列表和详情只有在响应经过统一脱敏后才可暴露。接�
 - `public-authentication-entry`：登录、挑战、刷新等公共认证入口；
 - `installation-operation`：安装状态、环境检查、数据库测试和初始化；
 - `internal-runtime-operation`：Tool / Agent / 索引 / 恢复等内部运行时能力；
-- `sensitive-credential-boundary`：会接收或处理密码、Token、Provider 密钥等敏感凭证。
+- `sensitive-credential-boundary`：会接收明文密码、Token、Provider 密钥等敏感凭证，或签发但未建立短时、一次性、主体绑定及调用确认边界的令牌。
 
 新增原因必须表达稳定的架构边界，不能使用临时 Issue 编号或个人备注。`platform/tests/action_ai_architecture_test.go` 扫描生产模块的元数据声明，并按模块汇总漏分类位置；`demo` 与测试夹具按明确规则不进入生产清单。
 

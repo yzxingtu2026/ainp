@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
@@ -28,6 +29,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/mcpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/middleware"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
@@ -158,6 +160,7 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 		}),
 	)
 	system.RegisterAttachmentTransferRoutes(router, svc)
+	assertMCPAttachmentUploadLifecycle(t, application, router, ctxA)
 
 	uploadReq := httptest.NewRequest(http.MethodPut, prep.UploadURL, bytes.NewReader(payload))
 	uploadReq.Header.Set("Authorization", "Bearer "+prep.Token)
@@ -1147,6 +1150,111 @@ func TestAttachmentExpiredPendingCleanup(t *testing.T) {
 	counts, err := tenant.SystemRaw[struct{ Count int64 }](systemDB, "SELECT COUNT(*) AS count FROM attachments WHERE id = ? AND deleted_at IS NOT NULL", id)
 	if err != nil || len(counts) != 1 || counts[0].Count != 1 {
 		t.Fatalf("soft-deleted counts=%v err=%v", counts, err)
+	}
+}
+
+func assertMCPAttachmentUploadLifecycle(t *testing.T, application *app.App, router http.Handler, base context.Context) {
+	t.Helper()
+	identity := *auth.MustFromContext(base)
+	identity.Client = "mcp"
+	identity.MCPClientID = "attachment-test-client"
+	identity.MCPGrantID = "attachment-test-grant"
+	identity.ClientSurface = auth.TenantConsoleSurface
+	identity.Audience = auth.TenantAudience
+	server := mcpserver.NewActionServer(application.Actions, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "attachment-test", Version: "1"}, nil)
+	readCtx := auth.WithContext(context.Background(), &identity)
+	readCtx = mcpserver.ContextWithPrincipalForTest(readCtx, map[string]bool{mcpserver.ScopeRead: true})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(readCtx, serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readSession, err := client.Connect(readCtx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := readSession.ListTools(readCtx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name == mcpserver.MCPToolName(system.ActionAttachmentUploadPrepare) {
+			t.Fatal("read-only MCP grant must not see upload_prepare")
+		}
+	}
+	denied, err := readSession.CallTool(readCtx, &mcp.CallToolParams{Name: mcpserver.MCPToolName(system.ActionAttachmentUploadPrepare), Arguments: map[string]any{"original_name": "denied.txt", "content_type": "text/plain", "size": 1}})
+	if err != nil || !denied.IsError {
+		t.Fatalf("read-only MCP grant call must be unavailable: result=%#v err=%v", denied, err)
+	}
+	_ = readSession.Close()
+	_ = serverSession.Close()
+
+	for _, transport := range []string{"raw", "multipart"} {
+		arguments := map[string]any{"original_name": "mcp-" + transport + ".txt", "content_type": "text/plain", "size": float64(20)}
+		if transport == "multipart" {
+			arguments["transport"] = transport
+		}
+		ctx := auth.WithContext(context.Background(), &identity)
+		ctx = mcpserver.ContextWithPrincipalForTest(ctx, map[string]bool{mcpserver.ScopeWrite: true})
+		serverTransport, clientTransport := mcp.NewInMemoryTransports()
+		mcpServerSession, err := server.Connect(ctx, serverTransport, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := client.Connect(ctx, clientTransport, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, err := session.ListTools(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, tool := range listed.Tools {
+			found = found || tool.Name == mcpserver.MCPToolName(system.ActionAttachmentUploadPrepare)
+		}
+		if !found {
+			t.Fatal("write-scope MCP grant must see upload_prepare")
+		}
+		prepared, err := session.CallTool(ctx, &mcp.CallToolParams{Name: mcpserver.MCPToolName(system.ActionAttachmentUploadPrepare), Arguments: arguments})
+		if err != nil || prepared.IsError {
+			t.Fatalf("MCP %s upload prepare failed: result=%#v err=%v", transport, prepared, err)
+		}
+		encoded, err := json.Marshal(prepared.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var view system.TransferPrepareView
+		if err := json.Unmarshal(encoded, &view); err != nil || view.Token == "" || view.UploadURL == "" || view.Method == "" || view.Transport != transport {
+			t.Fatalf("MCP %s prepare omitted transfer contract: view=%#v err=%v", transport, view, err)
+		}
+		payload := []byte("mcp-transfer-payload")
+		var body []byte
+		contentType := "text/plain"
+		if transport == "multipart" {
+			body, contentType = multipartFileBody(t, view.FieldName, "client.txt", "text/plain", payload)
+		} else {
+			body = payload
+		}
+		upload := httptest.NewRequest(view.Method, view.UploadURL, bytes.NewReader(body))
+		upload.Header.Set("Authorization", "Bearer "+view.Token)
+		upload.Header.Set("Content-Type", contentType)
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, upload)
+		if envelopeCode(response.Body.Bytes()) != 0 {
+			t.Fatalf("MCP %s transfer failed: %s", transport, response.Body.String())
+		}
+		bound, err := session.CallTool(ctx, &mcp.CallToolParams{Name: mcpserver.MCPToolName(system.ActionAttachmentBind), Arguments: map[string]any{"attachment_id": view.Attachment.ID, "resource_type": "demo.task", "resource_id": "task-mcp-" + transport, "field": "file"}})
+		if err != nil || bound.IsError {
+			t.Fatalf("MCP %s attachment bind failed: result=%#v err=%v", transport, bound, err)
+		}
+		redacted, _ := aitool.SanitizeData(map[string]any{"token": view.Token}, 4096)
+		if strings.Contains(fmt.Sprint(redacted), view.Token) || !strings.Contains(fmt.Sprint(redacted), "[REDACTED]") {
+			t.Fatal("internal Agent result sanitizer must redact transfer token")
+		}
+		_ = session.Close()
+		_ = mcpServerSession.Close()
 	}
 }
 
