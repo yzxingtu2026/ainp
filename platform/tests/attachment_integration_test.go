@@ -13,22 +13,26 @@ import (
 	"net/http/httptest"
 	"net/textproto"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
+	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/mcpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/middleware"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
@@ -160,8 +164,6 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 		}),
 	)
 	system.RegisterAttachmentTransferRoutes(router, svc)
-	assertMCPAttachmentUploadLifecycle(t, application, router, ctxA)
-
 	uploadReq := httptest.NewRequest(http.MethodPut, prep.UploadURL, bytes.NewReader(payload))
 	uploadReq.Header.Set("Authorization", "Bearer "+prep.Token)
 	uploadReq.Header.Set("Content-Type", "text/plain")
@@ -300,6 +302,19 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 		ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, Realm: string(auth.RealmTenant), SessionID: toolScopeActor.SessionID, AgentRunID: &runID, ConversationID: &conversationID,
 		AllowedSourcesJSON: json.RawMessage(`["action"]`), AllowedCapabilitiesJSON: json.RawMessage(`["system"]`), AllowedToolsJSON: json.RawMessage(`[]`), LoadedToolsJSON: json.RawMessage(`[]`), ExpiresAt: time.Now().Add(time.Hour),
 	}
+	if err := prompt.LoadDir("../prompts"); err != nil {
+		t.Fatal(err)
+	}
+	contracts, err := aimodule.NewBuiltinAgentContractRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	contract, ok := contracts.Get("system.operations", "1.0.0")
+	if !ok {
+		t.Fatal("system.operations contract is not registered")
+	}
+	toolScope.AllowedSourcesJSON, _ = json.Marshal(contract.AllowedToolSources)
+	toolScope.AllowedCapabilitiesJSON, _ = json.Marshal(contract.AllowedToolCapabilities)
 	if err = tenant.GuardedDB(testDB).WithContext(toolCtx).Create(&toolScope).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -317,6 +332,20 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 	}
 	if !foundInspectTool {
 		t.Fatalf("system.operations scope did not discover %s: %#v", inspectToolID, searchedTools)
+	}
+	uploadPrepareToolID := "action:" + system.ActionAttachmentUploadPrepare
+	uploadSearch, err := toolService.Search(toolCtx, aimodule.ToolSearchRequest{ScopeID: toolScope.ID, Query: uploadPrepareToolID, Capability: "system", Source: aitool.SourceAction, Limit: 10})
+	if err != nil || !registryHasMatch(uploadSearch.(aimodule.ToolSearchResponse).Items, func(item aitool.Candidate) bool { return item.ID == uploadPrepareToolID }) {
+		t.Fatalf("system.operations Contract scope did not discover %s: %#v %v", uploadPrepareToolID, uploadSearch, err)
+	}
+	bindToolID := "action:" + system.ActionAttachmentBind
+	bindSearch, err := toolService.Search(toolCtx, aimodule.ToolSearchRequest{ScopeID: toolScope.ID, Query: bindToolID, Capability: "system", Source: aitool.SourceAction, Limit: 10})
+	if err != nil || !registryHasMatch(bindSearch.(aimodule.ToolSearchResponse).Items, func(item aitool.Candidate) bool { return item.ID == bindToolID }) {
+		t.Fatalf("authorized binding tool missing: %#v %v", bindSearch, err)
+	}
+	deniedScopeResult, deniedScopeErr := toolService.Search(deniedToolCtx, aimodule.ToolSearchRequest{ScopeID: toolScope.ID, Query: bindToolID, Capability: "system", Source: aitool.SourceAction, Limit: 10})
+	if deniedScopeErr != nil || registryHasMatch(deniedScopeResult.(aimodule.ToolSearchResponse).Items, func(item aitool.Candidate) bool { return item.ID == "action:"+system.ActionAttachmentBind }) {
+		t.Fatalf("Contract ToolScope leaked a permission-protected Action: result=%#v err=%v", deniedScopeResult, deniedScopeErr)
 	}
 	loadedTools, err := toolService.Load(toolCtx, aimodule.ToolLoadRequest{ScopeID: toolScope.ID, ToolIDs: []string{inspectToolID}})
 	if err != nil {
@@ -716,6 +745,108 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 	audioAppErr, _ := errs.AsAppError(err)
 	if audioAppErr == nil || audioAppErr.Code != errs.CodeValidation || !strings.Contains(audioAppErr.Message, "音频") || !strings.Contains(audioAppErr.Message, "agent-vision") {
 		t.Fatalf("audio rejection must stay recoverable with actionable guidance, err=%v", err)
+	}
+}
+
+func TestMCPAttachmentUploadTransferContract(t *testing.T) {
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("AINP_TEST_DATABASE_DSN is not set")
+	}
+	db, err := database.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "ainp_mcp_attach_" + uuid.NewString()[:8]
+	if err := db.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
+	testDB, err := database.Open(dsn + " search_path=" + schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := system.AutoMigrate(testDB); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []tenant.Tenant{{ID: "tenant-a", Name: "A", Status: status.ActivationEnabled}, {ID: "tenant-b", Name: "B", Status: status.ActivationEnabled}} {
+		if err := testDB.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, row := range []model.TenantAccount{{ID: "user-a", TenantID: "tenant-a", Username: "admin-a", PasswordHash: "x", Status: status.ActivationEnabled}, {ID: "user-b", TenantID: "tenant-b", Username: "admin-b", PasswordHash: "x", Status: status.ActivationEnabled}} {
+		if err := testDB.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	auditor := audit.NewGormRecorder(testDB)
+	if err := auditor.AutoMigrate(); err != nil {
+		t.Fatal(err)
+	}
+	application := app.New(&config.Config{}, testDB, auditor, nil)
+	attachStorage(t, application)
+	if err := application.AttachmentPolicies.Register(attachment.FuncPolicy{Type: "demo.task", Fn: func(context.Context, string, string, string, string) error { return nil }}); err != nil {
+		t.Fatal(err)
+	}
+	if err := system.Register(application); err != nil {
+		t.Fatal(err)
+	}
+	svc := system.NewAttachmentService(testDB, application.Storage, application.TransferTokens, application.AttachmentPolicies, nil)
+	ctx := auth.WithContext(context.Background(), &auth.Context{TenantID: "tenant-a", PrincipalID: "user-a", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "user-a"}, Realm: auth.RealmTenant, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, Authenticated: true, Permissions: []string{system.ActionAttachmentBind}})
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	system.RegisterAttachmentTransferRoutes(router, svc)
+	if err := mcpserver.AutoMigrate(testDB); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "mcp-attachment.jsonl")
+	logSink := logging.InitConfig(logging.Config{Level: "info", Format: "json", Outputs: []string{"file"}, Service: "api-test", File: logging.FileConfig{Path: logPath, MaxSizeMB: 1}})
+	t.Cleanup(func() { _ = logSink.Close(); logging.Init("info", "text") })
+	tokens := assertMCPAttachmentUploadLifecycle(t, application, router, ctx)
+	logBytes, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(logBytes, []byte(system.ActionAttachmentUploadPrepare)) {
+		t.Fatal("Action execution log was not captured")
+	}
+	for _, token := range tokens {
+		if bytes.Contains(logBytes, []byte(token)) {
+			t.Fatal("execution log contains a full transfer token")
+		}
+	}
+	var auditRecords []audit.Record
+	if err := testDB.Where("action_id = ?", system.ActionAttachmentUploadPrepare).Find(&auditRecords).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(auditRecords) == 0 {
+		t.Fatal("MCP upload_prepare must write its enabled Action audit record")
+	}
+	for _, record := range auditRecords {
+		if strings.Contains(record.Summary, "eyJ") {
+			t.Fatalf("audit summary contains a serialized token: %#v", record)
+		}
+		encoded, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, token := range tokens {
+			if bytes.Contains(encoded, []byte(token)) {
+				t.Fatal("Action audit record contains a full transfer token")
+			}
+		}
+	}
+	platformCtx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmPlatform, IsSystemOperator: true, PrincipalID: "test"})
+	systemDB, err := tenant.SystemDB(platformCtx, testDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var confirmationCount int64
+	if err := systemDB.WithContext(platformCtx).Model(&mcpserver.Confirmation{}).Where("action_id = ?", system.ActionAttachmentUploadPrepare).Count(&confirmationCount).Error; err != nil {
+		t.Fatal(err)
+	}
+	if confirmationCount != 0 {
+		t.Fatalf("ordinary write was unexpectedly converted to MCP confirmation: %d", confirmationCount)
 	}
 }
 
@@ -1153,15 +1284,17 @@ func TestAttachmentExpiredPendingCleanup(t *testing.T) {
 	}
 }
 
-func assertMCPAttachmentUploadLifecycle(t *testing.T, application *app.App, router http.Handler, base context.Context) {
+func assertMCPAttachmentUploadLifecycle(t *testing.T, application *app.App, router http.Handler, base context.Context) []string {
 	t.Helper()
+	var issuedTokens []string
 	identity := *auth.MustFromContext(base)
 	identity.Client = "mcp"
 	identity.MCPClientID = "attachment-test-client"
 	identity.MCPGrantID = "attachment-test-grant"
 	identity.ClientSurface = auth.TenantConsoleSurface
 	identity.Audience = auth.TenantAudience
-	server := mcpserver.NewActionServer(application.Actions, nil)
+	confirmations := mcpserver.NewService(application.DB, application.Authorization, "test-mcp-secret", "ainp", "http://localhost")
+	server := mcpserver.NewActionServer(application.Actions, confirmations)
 	client := mcp.NewClient(&mcp.Implementation{Name: "attachment-test", Version: "1"}, nil)
 	readCtx := auth.WithContext(context.Background(), &identity)
 	readCtx = mcpserver.ContextWithPrincipalForTest(readCtx, map[string]bool{mcpserver.ScopeRead: true})
@@ -1225,10 +1358,17 @@ func assertMCPAttachmentUploadLifecycle(t *testing.T, application *app.App, rout
 		if err != nil {
 			t.Fatal(err)
 		}
-		var view system.TransferPrepareView
-		if err := json.Unmarshal(encoded, &view); err != nil || view.Token == "" || view.UploadURL == "" || view.Method == "" || view.Transport != transport {
-			t.Fatalf("MCP %s prepare omitted transfer contract: view=%#v err=%v", transport, view, err)
+		var structured struct {
+			Result system.TransferPrepareView `json:"result"`
 		}
+		if err := json.Unmarshal(encoded, &structured); err != nil {
+			t.Fatal(err)
+		}
+		view := structured.Result
+		if view.Token == "" || view.UploadURL == "" || view.Method == "" || view.ExpiresAt == "" || view.Attachment.Status != string(status.AttachmentPending) || view.Transport != transport {
+			t.Fatalf("MCP %s prepare omitted transfer contract", transport)
+		}
+		issuedTokens = append(issuedTokens, view.Token)
 		payload := []byte("mcp-transfer-payload")
 		var body []byte
 		contentType := "text/plain"
@@ -1236,6 +1376,36 @@ func assertMCPAttachmentUploadLifecycle(t *testing.T, application *app.App, rout
 			body, contentType = multipartFileBody(t, view.FieldName, "client.txt", "text/plain", payload)
 		} else {
 			body = payload
+		}
+		crossUserToken, _, _, err := application.TransferTokens.Issue(attachment.IssueTransferInput{TenantID: "tenant-a", PrincipalID: "other-user", PrincipalKind: string(auth.PrincipalKindAccount), ClientSurface: auth.TenantConsoleSurface, SourceAudience: auth.TenantAudience, AttachmentID: view.Attachment.ID, Op: attachment.OpUpload, Transport: transport, Size: int64(len(payload)), TTL: time.Minute})
+		if err != nil {
+			t.Fatal(err)
+		}
+		crossUserReq := httptest.NewRequest(view.Method, view.UploadURL, bytes.NewReader(body))
+		crossUserReq.Header.Set("Authorization", "Bearer "+crossUserToken)
+		crossUserReq.Header.Set("Content-Type", contentType)
+		crossUserResp := httptest.NewRecorder()
+		router.ServeHTTP(crossUserResp, crossUserReq)
+		if envelopeCode(crossUserResp.Body.Bytes()) == 0 || !strings.Contains(crossUserResp.Body.String(), "forbidden") {
+			t.Fatalf("MCP %s cross-user token was not rejected by owner binding: %s", transport, crossUserResp.Body.String())
+		}
+		claims, err := application.TransferTokens.Parse(view.Token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mismatchedClaims := *claims
+		mismatchedClaims.JTI, mismatchedClaims.ID = "already-used-jti", "already-used-jti"
+		mismatchedToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, mismatchedClaims).SignedString([]byte("test-secret-for-attachments"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mismatchedReq := httptest.NewRequest(view.Method, view.UploadURL, bytes.NewReader(body))
+		mismatchedReq.Header.Set("Authorization", "Bearer "+mismatchedToken)
+		mismatchedReq.Header.Set("Content-Type", contentType)
+		mismatchedResp := httptest.NewRecorder()
+		router.ServeHTTP(mismatchedResp, mismatchedReq)
+		if envelopeCode(mismatchedResp.Body.Bytes()) == 0 || envelopeMessageKey(mismatchedResp.Body.Bytes()) != "attachment.token_replay" {
+			t.Fatalf("MCP %s JTI mismatch must report token_replay: %s", transport, mismatchedResp.Body.String())
 		}
 		upload := httptest.NewRequest(view.Method, view.UploadURL, bytes.NewReader(body))
 		upload.Header.Set("Authorization", "Bearer "+view.Token)
@@ -1245,17 +1415,40 @@ func assertMCPAttachmentUploadLifecycle(t *testing.T, application *app.App, rout
 		if envelopeCode(response.Body.Bytes()) != 0 {
 			t.Fatalf("MCP %s transfer failed: %s", transport, response.Body.String())
 		}
+		expiredClaims := *claims
+		expiredClaims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Minute))
+		expiredToken, err := jwt.NewWithClaims(jwt.SigningMethodHS256, expiredClaims).SignedString([]byte("test-secret-for-attachments"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		expiredReq := httptest.NewRequest(view.Method, view.UploadURL, bytes.NewReader(body))
+		expiredReq.Header.Set("Authorization", "Bearer "+expiredToken)
+		expiredReq.Header.Set("Content-Type", contentType)
+		expiredResp := httptest.NewRecorder()
+		router.ServeHTTP(expiredResp, expiredReq)
+		if envelopeCode(expiredResp.Body.Bytes()) == 0 {
+			t.Fatalf("MCP %s expired token was accepted", transport)
+		}
+		replay := httptest.NewRequest(view.Method, view.UploadURL, bytes.NewReader(body))
+		replay.Header.Set("Authorization", "Bearer "+view.Token)
+		replay.Header.Set("Content-Type", contentType)
+		replayResponse := httptest.NewRecorder()
+		router.ServeHTTP(replayResponse, replay)
+		if envelopeCode(replayResponse.Body.Bytes()) == 0 || (!strings.Contains(replayResponse.Body.String(), "token_replay") && !strings.Contains(replayResponse.Body.String(), "not_pending")) {
+			t.Fatalf("MCP %s token replay must be rejected: %s", transport, replayResponse.Body.String())
+		}
 		bound, err := session.CallTool(ctx, &mcp.CallToolParams{Name: mcpserver.MCPToolName(system.ActionAttachmentBind), Arguments: map[string]any{"attachment_id": view.Attachment.ID, "resource_type": "demo.task", "resource_id": "task-mcp-" + transport, "field": "file"}})
 		if err != nil || bound.IsError {
 			t.Fatalf("MCP %s attachment bind failed: result=%#v err=%v", transport, bound, err)
 		}
-		redacted, _ := aitool.SanitizeData(map[string]any{"token": view.Token}, 4096)
+		redacted, _ := aitool.SanitizeData(view, 4096)
 		if strings.Contains(fmt.Sprint(redacted), view.Token) || !strings.Contains(fmt.Sprint(redacted), "[REDACTED]") {
 			t.Fatal("internal Agent result sanitizer must redact transfer token")
 		}
 		_ = session.Close()
 		_ = mcpServerSession.Close()
 	}
+	return issuedTokens
 }
 
 func envelopeCode(body []byte) int {
