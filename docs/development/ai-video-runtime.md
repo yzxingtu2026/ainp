@@ -6,7 +6,7 @@
 
 `VideoRuntime` 的 `Submit` 创建任务并返回任务 ID 与 Invocation ID；`Poll` 每次只查询一次，状态为 `queued`、`running`、`succeeded`、`failed`、`cancelled` 或 `expired`；`Fetch` 取得视频字节、媒体类型与 Usage。`RunVideoTask` 在运行时层串联三段，持有轮询间隔和截止时间，adapter 仅映射供应商协议并安全下载。后台任务执行器应从 `aimodelruntime.VideoTaskTimeout` 读取租户设置后调用它。默认 900 秒，可在管理端设置为 60–3600 秒；设置读取或类型异常必须失败，不得私自降级为默认值。
 
-VideoAdapterRegistry 已注册独立协议 `ark_video` 与 `dashscope_video`；未知协议直接失败。方舟视频与生图可使用同一端点、同一 API Key，但视频 Provider 须选择 `ark_video`；百炼视频需建立使用 `dashscope_video` 协议的 Provider，可复用生图 API Key 的值和域名（凭证仍经统一加密存储），不改变现有生图 Provider。Deployment `config.video_profile` 可在网关场景显式钉为 `ark` 或 `bailian`。未识别的 host 仅允许公共保守集。显式传入 profile 不支持的意图时返回 `capability_not_supported`，不静默丢弃。模型解析强制租户、Provider 与 Deployment enabled、`model_type=video`、`video_generation`、视频输出及参考图输入能力。
+VideoAdapterRegistry 已注册独立协议 `ark_video` 与 `dashscope_video`；未知协议直接失败。方舟视频与生图可使用同一端点、同一 API Key，但视频 Provider 须选择 `ark_video`；百炼视频需建立使用 `dashscope_video` 协议的 Provider，可复用生图 API Key 的值和域名（凭证仍经统一加密存储），不改变现有生图 Provider。`openai_compatible` 不声明视频能力，视频 Deployment 收录（含启用与别名绑定复核）时即拒绝并引导建立专用视频供应商，避免提交期才暴露协议不支持。Deployment `config.video_profile` 可在网关场景显式钉为 `ark` 或 `bailian`。未识别的 host 仅允许公共保守集。显式传入 profile 不支持的意图时返回 `capability_not_supported`，不静默丢弃。模型解析强制租户、Provider 与 Deployment enabled、`model_type=video`、`video_generation`、视频输出及参考图输入能力。
 
 ## 方舟 Seedance（ark_video）
 

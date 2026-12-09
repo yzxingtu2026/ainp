@@ -3,10 +3,8 @@ package ai
 import (
 	"encoding/json"
 	"regexp"
-	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
-	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
 	"gorm.io/gorm"
@@ -16,16 +14,6 @@ var codePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
 
 func statusOK(v string) bool        { return v == "enabled" || v == "disabled" }
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return json.RawMessage(b) }
-func dbError(err error, what string) error {
-	if err == nil {
-		return nil
-	}
-	s := strings.ToLower(err.Error())
-	if strings.Contains(s, "duplicate") || strings.Contains(s, "unique") {
-		return errs.New(errs.CodeConflict, what+" already exists")
-	}
-	return errs.Wrap(errs.CodeInternal, what+" failed", err)
-}
 
 // Deprecated: new code should import modules/ai/modelruntime directly.
 type (

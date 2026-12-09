@@ -55,8 +55,10 @@ func VideoFailureSummary(category string) string {
 	switch category {
 	case "invalid_request":
 		return "视频生成参数无效，请检查提示词、时长、分辨率和参考帧。"
-	case "capability_not_supported", "model_protocol_unsupported":
+	case "capability_not_supported":
 		return "当前视频模型不支持所选参数或参考帧，请调整参数或更换默认视频模型。"
+	case "model_protocol_unsupported":
+		return "视频模型所在供应商的协议不支持视频生成，请改用 ark_video 或 dashscope_video 类型供应商收录视频模型。"
 	case "model_unavailable", "model_not_found", "authentication_failed", "permission_denied":
 		return "视频模型不可用，请检查租户的默认视频模型和服务配置。"
 	case "attachment_unavailable":

@@ -82,7 +82,7 @@ func (r *ProviderTypeRegistry) List() []ProviderType {
 
 func RegisterBuiltinProviderTypes(r *ProviderTypeRegistry) error {
 	chat := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage, ModalityAudio, ModalityFile}, OutputModalities: []Modality{ModalityText, ModalityImage, ModalityAudio}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureParallelToolCalls, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration, FeatureAudioInput, FeatureAudioOutput}}
-	compatible := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityText, ModalityImage, ModalityVideo}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration, FeatureVideoGeneration}}
+	compatible := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityText, ModalityImage}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureStructuredOutput, FeatureVision, FeatureReasoning, FeatureEmbeddings, FeatureImageGeneration}}
 	image := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityImage}, Features: []Feature{FeatureImageGeneration}}
 	video := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityVideo}, Features: []Feature{FeatureVideoGeneration}}
 	arkVideo := ProviderType{Protocol: ProtocolArkVideo, Name: "Ark Seedance Video", ConfigSchema: []ConfigField{{Key: "video_profile", Type: "string"}, {Key: "video_model_family", Type: "string"}}, Capabilities: video}

@@ -476,7 +476,7 @@ const local: App.I18n.Schema = {
         attachment_unavailable: 'Reference image unavailable or updated',
         invalid_request: 'Invalid generation request parameters',
         capability_not_supported: 'The current generation model does not support this request',
-        model_protocol_unsupported: 'The current generation model does not support this request',
+        model_protocol_unsupported: 'The provider protocol does not support this generation request; check the provider type of the model',
         generation_failed: 'Generation failed. Try again later',
         fallback: 'Task failed; try again later'
       },
