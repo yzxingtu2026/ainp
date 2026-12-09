@@ -140,6 +140,21 @@ func TestMCPReverseProxyHostDoesNotTripSDKLocalhostProtection(t *testing.T) {
 		t.Fatalf("initialize via reverse-proxy host failed: %v", err)
 	}
 	defer session.Close()
+	request, err := http.NewRequest(http.MethodPost, testServer.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":2,"method":"initialize","params":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Host = publicHost
+	request.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+	request.Header.Set("Origin", "https://evil.example")
+	response, err := testServer.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign Origin must remain blocked after disabling SDK protection, status=%d", response.StatusCode)
+	}
 	result, err := session.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatalf("tools/list via reverse-proxy host failed: %v", err)
