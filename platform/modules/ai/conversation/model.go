@@ -44,6 +44,7 @@ type ConversationMessage struct {
 	IdempotencyKey   string          `gorm:"size:191;not null;uniqueIndex:ux_ai_message_idem,priority:3" json:"-"`
 	CreatedAt        time.Time       `json:"created_at"`
 	CommittedAt      *time.Time      `json:"committed_at,omitempty"`
+	Interject        bool            `gorm:"not null;default:false" json:"interject"`
 
 	ToolPermissionMode aitool.PermissionMode `gorm:"size:16;not null;default:'ask';check:ck_ai_messages_tool_permission_mode,tool_permission_mode IN ('ask','auto','full')" json:"-"`
 }

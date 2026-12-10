@@ -97,6 +97,7 @@ export const archiveAIConversation = (id: string, revision: number) =>
 export const restoreAIConversation = (id: string, revision: number) =>
   post<Api.AI.Conversation>('conversations/restore', { id, revision });
 export const cancelAIQueuedMessage = (id: string) => post<Api.AI.ConversationMessage>('messages/queue/cancel', { id });
+export const interjectAIQueuedMessage = (id: string) => post<Api.AI.ConversationMessage>('messages/queue/interject', { id });
 export const fetchAIMessages = (conversationId: string, afterSequence = 0, limit = 50, status: 'committed' | 'queued' = 'committed') =>
   post<Api.AI.MessageCursorPage>('messages/list', {
     status,

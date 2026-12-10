@@ -191,6 +191,13 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	if err != nil || interjection.Status != "queued" {
 		t.Fatalf("during wait: message=%#v err=%v", interjection, err)
 	}
+	if _, err := conversations.InterjectQueuedMessage(ownerCtx, ai.MessageGetRequest{ID: interjection.ID}); err != nil {
+		t.Fatalf("mark interjection: %v", err)
+	}
+	held, err := enqueueText("Hold for next run")
+	if err != nil || held.Status != "queued" || held.Interject {
+		t.Fatalf("unmarked queue item: %#v err=%v", held, err)
+	}
 	worker(waitTask.ID, false)
 	answer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -204,15 +211,18 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		paired, included := false, false
+		paired, included, heldLeaked := false, false, false
 		for _, message := range request.Messages {
 			if message.Role == "user" && strings.Contains(string(message.Content), "Include pending orders") {
 				included = paired
 			}
+			if message.Role == "user" && strings.Contains(string(message.Content), "Hold for next run") {
+				heldLeaked = true
+			}
 			paired = paired || message.Role == "tool" && message.ToolCallID == "call-wait"
 		}
-		if !paired || !included {
-			t.Error("wait Tool Result was not paired on resume")
+		if !paired || !included || heldLeaked {
+			t.Error("wait Tool Result was not paired on resume, or unmarked queue drained early")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -259,7 +269,7 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	if err := fresh().Where("id=?", link.Next).First(&followUp).Error; err != nil || followUp.Status != "queued" {
 		t.Fatalf("successor=%#v err=%v", followUp, err)
 	}
-	nextTrigger, err := enqueueText("Prepare the next report")
+	nextTrigger, err := enqueueText("Hold for next run")
 	if err != nil || nextTrigger.Status != "committed" || nextTrigger.ID != followUp.TriggerMessageID {
 		t.Fatalf("late trigger=%#v err=%v", nextTrigger, err)
 	}

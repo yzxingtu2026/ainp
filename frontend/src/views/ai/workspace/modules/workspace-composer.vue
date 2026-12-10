@@ -55,7 +55,12 @@ function selectPermission(mode: Api.AI.ToolPermissionMode) {
   permissionButton.value?.focus();
 }
 
-const emit = defineEmits<{ send: []; stop: []; withdraw: [message: Api.AI.ConversationMessage, edit: boolean] }>();
+const emit = defineEmits<{
+  send: [];
+  stop: [];
+  withdraw: [message: Api.AI.ConversationMessage, edit: boolean];
+  interject: [message: Api.AI.ConversationMessage];
+}>();
 
 const pickerVisible = ref(false);
 const previewVisible = ref(false);
@@ -164,6 +169,8 @@ function selectAttachments(items: Api.Attachment.Item[]) {
       <li v-for="message in queuedMessages" :key="message.id" class="max-w-full flex items-center gap-2 rounded-lg bg-action px-2 py-1 text-sm">
         <SvgIcon v-if="message.content.some(part => part.image_attachment_id || part.file_attachment_id)" icon="mdi:paperclip" :aria-label="$t('page.aiWorkspace.addAttachment')" />
         <span class="truncate">{{ message.content.filter(part => part.text).map(part => part.text).join(' ') || $t('page.aiWorkspace.queuedAttachment') }}</span>
+        <button v-if="!message.interject" type="button" :disabled="disabled" :title="$t('page.aiWorkspace.interjectQueued')" :aria-label="$t('page.aiWorkspace.interjectQueued')" @click="emit('interject', message)"><SvgIcon icon="mdi:comment-plus-outline" /></button>
+        <SvgIcon v-else icon="mdi:comment-check-outline" :title="$t('page.aiWorkspace.interjectPending')" :aria-label="$t('page.aiWorkspace.interjectPending')" />
         <button type="button" :disabled="disabled" :aria-label="$t('page.aiWorkspace.editQueued')" @click="emit('withdraw', message, true)"><SvgIcon icon="mdi:pencil-outline" /></button>
         <button type="button" :disabled="disabled" :aria-label="$t('page.aiWorkspace.removeQueued')" @click="emit('withdraw', message, false)"><SvgIcon icon="mdi:close" /></button>
       </li>

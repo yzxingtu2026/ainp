@@ -314,6 +314,11 @@ describe('WorkspaceComposer aurora states and controls', () => {
     await wrapper.get('button[aria-label="page.aiWorkspace.editQueued"]').trigger('click');
     await wrapper.get('button[aria-label="page.aiWorkspace.removeQueued"]').trigger('click');
     expect(wrapper.emitted('withdraw')).toEqual([[message, true], [message, false]]);
+    await wrapper.get('button[aria-label="page.aiWorkspace.interjectQueued"]').trigger('click');
+    expect(wrapper.emitted('interject')).toEqual([[message]]);
+    await wrapper.setProps({ queuedMessages: [{ ...message, interject: true } as Api.AI.ConversationMessage] });
+    expect(wrapper.find('button[aria-label="page.aiWorkspace.interjectQueued"]').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="page.aiWorkspace.interjectPending"]').exists()).toBe(true);
     await wrapper.setProps({ active: false, queuedMessages: [], modelValue: '' });
     expect(primary.attributes('title')).toBe('page.aiWorkspace.send');
     expect(wrapper.find('li').exists()).toBe(false);

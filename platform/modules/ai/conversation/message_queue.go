@@ -50,9 +50,50 @@ func (s *ConversationService) CancelQueuedMessage(ctx context.Context, r Message
 	return message, nil
 }
 
+func (s *ConversationService) InterjectQueuedMessage(ctx context.Context, r MessageGetRequest) (any, error) {
+	ac, err := conversationActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var message ConversationMessage
+	db := s.db.WithContext(ctx)
+	if err := db.Where("id=? AND author_user_id=? AND status=?", r.ID, ac.PrincipalID, "queued").First(&message).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, errs.New(errs.CodeNotFound, "queued message not found")
+		}
+		return nil, err
+	}
+	if _, _, err := s.get(ctx, message.ConversationID, true); err != nil {
+		return nil, err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := dblock.LockForTenant(tx, "ai_conversations", ac.TenantID, message.ConversationID); err != nil {
+			return err
+		}
+		res := tx.Model(&ConversationMessage{}).Where("id=? AND author_user_id=? AND status=?", r.ID, ac.PrincipalID, "queued").Update("interject", true)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errs.New(errs.CodeConflict, "message already consumed or withdrawn")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	message.Interject = true
+	return message, nil
+}
+
 // The caller holds the conversation lock shared with enqueue and withdrawal.
-func commitMessageQueue(tx *gorm.DB, conversation *Conversation, now time.Time) ([]string, error) {
+// interjectOnly limits the commit to messages the author explicitly marked for
+// mid-run interjection; terminal follow-up and supersede commit the whole queue.
+func commitMessageQueue(tx *gorm.DB, conversation *Conversation, now time.Time, interjectOnly bool) ([]string, error) {
 	queue := tx.Model(&ConversationMessage{}).Where("conversation_id=? AND status=?", conversation.ID, "queued")
+	if interjectOnly {
+		queue = queue.Where("interject=?", true)
+	}
 	var ids []string
 	if err := queue.Session(&gorm.Session{}).Order("sequence ASC").Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return nil, err
@@ -82,7 +123,7 @@ func (s *AgentRuntimeService) drainAtTurnBoundary(ctx context.Context, run *Agen
 		if err != nil {
 			return err
 		}
-		ids, err := commitMessageQueue(tx, conversation, s.now())
+		ids, err := commitMessageQueue(tx, conversation, s.now(), true)
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -104,7 +145,7 @@ func (s *AgentRuntimeService) startQueuedFollowUp(ctx context.Context, tx *gorm.
 	if err != nil {
 		return "", err
 	}
-	ids, err := commitMessageQueue(tx, conversation, s.now())
+	ids, err := commitMessageQueue(tx, conversation, s.now(), false)
 	if err != nil || len(ids) == 0 {
 		return "", err
 	}

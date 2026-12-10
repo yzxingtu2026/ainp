@@ -277,6 +277,7 @@ onBeforeUnmount(() => {
         :active="Boolean(controller.activeRunId.value)"
         :queued-messages="controller.queuedMessages.value"
         @withdraw="controller.withdrawQueuedMessage"
+        @interject="controller.interjectQueuedMessage"
         :draft-key="controller.conversation.value?.id || 'new'"
         :density="density"
         @send="controller.send"

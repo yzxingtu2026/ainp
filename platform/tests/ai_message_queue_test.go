@@ -66,6 +66,19 @@ func TestMessageQueueTransitionsPostgres(t *testing.T) {
 			if send("withdraw").Status != "cancelled" {
 				t.Fatal("replay requeued a cancelled message")
 			}
+			if _, err := messages.InterjectQueuedMessage(auth.WithContext(context.Background(), &other), ai.MessageGetRequest{ID: first.ID}); err == nil {
+				t.Fatal("different author marked a message for interjection")
+			}
+			marked, err := messages.InterjectQueuedMessage(actor, ai.MessageGetRequest{ID: first.ID})
+			if err != nil || !marked.(ai.ConversationMessage).Interject {
+				t.Fatalf("interject mark: %#v %v", marked, err)
+			}
+			if _, err := messages.InterjectQueuedMessage(actor, ai.MessageGetRequest{ID: first.ID}); err != nil {
+				t.Fatalf("repeat interject mark: %v", err)
+			}
+			if _, err := messages.InterjectQueuedMessage(actor, ai.MessageGetRequest{ID: removed.ID}); err == nil {
+				t.Fatal("withdrawn message marked for interjection")
+			}
 			list := func(status string) []ai.ConversationMessage {
 				t.Helper()
 				value, err := messages.ListMessages(actor, ai.MessageListRequest{ConversationID: conv, Status: status})

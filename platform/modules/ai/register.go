@@ -102,6 +102,7 @@ const (
 	ActionMessageList                  = "ai.message_list"
 	ActionMessageGet                   = "ai.message_get"
 	ActionMessageQueueCancel           = "ai.message_queue_cancel"
+	ActionMessageQueueInterject        = "ai.message_queue_interject"
 	ActionMessageCreate                = "ai.message_create"
 	ActionContextCompactionDiagnostics = "ai.context_compaction_diagnostics"
 	ActionAgentRunStart                = "ai.agent_run_start"
@@ -124,7 +125,7 @@ func isAuthenticatedAssistantAction(id string) bool {
 		ActionAgentSlotPreferenceGet, ActionAgentSlotPreferenceUpdate, ActionAgentSlotPreferenceReset,
 		ActionConversationList, ActionConversationGet, ActionConversationCreate, ActionConversationCreateForSlot,
 		ActionConversationUpdate, ActionConversationArchive, ActionConversationRestore,
-		ActionMessageList, ActionMessageGet, ActionMessageQueueCancel:
+		ActionMessageList, ActionMessageGet, ActionMessageQueueCancel, ActionMessageQueueInterject:
 		return true
 	default:
 		return false
@@ -475,6 +476,7 @@ func Register(a *app.App) error {
 		{ActionConversationRestore, "/api/v1/ai/conversations/restore", "恢复会话", "ai.conversation", "AI 会话", action.JSON(conversations.Restore), mutationAIMeta("恢复当前用户已归档的 AI 会话", "恢复 AI 会话", "恢复当前用户已归档的 AI 会话", "AI 会话已恢复", "medium", "write", action.InputSchemaFor[ConversationStateRequest](), nil, "AI", "会话", "恢复")},
 		{ActionMessageList, "/api/v1/ai/messages/list", "消息列表", "ai.conversation", "AI 会话", action.JSON(conversations.ListMessages), readAIMeta("查询指定会话的消息列表", "查询 AI 会话消息", "查询指定会话的消息列表", "已返回 AI 会话消息", action.InputSchemaFor[MessageListRequest](), nil, "AI", "会话", "消息")},
 		{ActionMessageQueueCancel, "/api/v1/ai/messages/queue/cancel", "撤回排队消息", "ai.conversation", "AI 会话", action.JSON(conversations.CancelQueuedMessage), action.ExcludeFromAI(action.AIExcludeInternalRuntime)},
+		{ActionMessageQueueInterject, "/api/v1/ai/messages/queue/interject", "插话排队消息", "ai.conversation", "AI 会话", action.JSON(conversations.InterjectQueuedMessage), action.ExcludeFromAI(action.AIExcludeInternalRuntime)},
 		{ActionMessageGet, "/api/v1/ai/messages/get", "消息详情", "ai.conversation", "AI 会话", action.JSON(conversations.GetMessage), readAIMeta("按 ID 查询可见会话消息详情", "查询 AI 消息详情", "按 ID 查询可见会话消息详情", "已返回 AI 消息详情", action.InputSchemaFor[MessageGetRequest](), nil, "AI", "会话", "消息详情")},
 		{ActionContextCompactionDiagnostics, "/api/v1/ai/context-compaction/diagnostics", "上下文压缩诊断", "ai.conversation", "AI 会话", action.JSON(compactions.Diagnostics), nil},
 	}

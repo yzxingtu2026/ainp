@@ -579,6 +579,8 @@ const local: App.I18n.Schema = {
       queuedAttachment: 'Attachment',
       editQueued: 'Withdraw and edit',
       removeQueued: 'Remove queued message',
+      interjectQueued: 'Interject',
+      interjectPending: 'Interjection pending',
       queueAttachmentUnavailable: 'The original attachment is no longer available.',
       attachmentLimit: 'You can add up to 4 images and documents in total',
       attachmentUnsupported: 'Only JPG, PNG, GIF, WebP, PDF, XLSX, DOCX, TXT, and MD files up to 10 MiB are supported',
