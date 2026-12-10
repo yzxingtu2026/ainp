@@ -83,7 +83,7 @@ func (h *WorkerHost) Close() error {
 }
 
 func (h *WorkerHost) sweepRunnerHeartbeats(ctx context.Context) {
-	ticker := time.NewTicker(min(h.Platform.Config.SandboxRunner.TTL(), 30*time.Second))
+	ticker := time.NewTicker(min(h.Platform.Config.SandboxRunner.TTL(), h.Platform.Config.SandboxRunner.LeaseDuration()/3, time.Second))
 	defer ticker.Stop()
 	for {
 		if err := h.Platform.App.SweepRunners(ctx); err != nil && ctx.Err() == nil {

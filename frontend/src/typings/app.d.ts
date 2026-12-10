@@ -1240,6 +1240,14 @@ declare namespace App {
         filterPlaceholder: string;
       };
       runners: {
+      jobRecords: string;
+      noJobs: string;
+      duration: string;
+      durationSeconds: string;
+      failureCategory: string;
+      viewRun: string;
+      exitCode: string;
+
         refresh: string;
         credentials: string;
         generate: string;

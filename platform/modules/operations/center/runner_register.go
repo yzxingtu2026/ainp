@@ -9,10 +9,12 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/modules/operations/runners"
 )
 
@@ -35,8 +37,24 @@ func registerRunnerActions(a *app.App) error {
 	if err != nil {
 		return err
 	}
+	svc.ConfigureJobs(runners.JobOptions{Config: cfg, Cipher: a.CredentialCipher, Settings: a.SettingValues, Registry: a.Settings, Events: func() protocol.RunEvents { return a.SandboxRunEvents }})
+	a.SandboxJobs = svc
+	if err := a.RegisterCodeSet(codeset.CodeSet{Key: "operations.sandbox_job_status", Name: "沙箱作业状态", NameKey: "codeset.operations.sandbox_job_status.name", Surface: auth.RealmTenant, Permission: "operations.runner_job_list", Items: []codeset.CodeItem{
+		{Value: protocol.Queued, LabelKey: "codeset.operations.sandbox_job_status.queued", Semantic: codeset.SemanticMuted},
+		{Value: protocol.Running, LabelKey: "codeset.operations.sandbox_job_status.running", Semantic: codeset.SemanticInfo},
+		{Value: protocol.Completed, LabelKey: "codeset.operations.sandbox_job_status.completed", Semantic: codeset.SemanticSuccess},
+		{Value: protocol.Failed, LabelKey: "codeset.operations.sandbox_job_status.failed", Semantic: codeset.SemanticDanger},
+		{Value: protocol.Cancelled, LabelKey: "codeset.operations.sandbox_job_status.cancelled", Semantic: codeset.SemanticWarning},
+	}}); err != nil {
+		return err
+	}
 	a.RunnerDirectory = svc
-	a.SweepRunners = svc.Sweep
+	a.SweepRunners = func(ctx context.Context) error {
+		if err := svc.Sweep(ctx); err != nil {
+			return err
+		}
+		return svc.SweepJobs(ctx)
+	}
 	prior := a.OnHTTP
 	a.OnHTTP = func(engine *gin.Engine) {
 		if prior != nil {
@@ -76,6 +94,7 @@ func registerRunnerActions(a *app.App) error {
 		input, output                       json.RawMessage
 		write                               bool
 	}{
+		{"runner_job_list", "jobs/list", "作业记录", "查询当前租户运行器的作业状态、耗时与失败原因", ops, action.JSON(func(ctx context.Context, page runners.JobPageRequest) (any, error) { return svc.Jobs(ctx, page) }), action.InputSchemaFor[runners.JobPageRequest](), action.SchemaFor[pagination.Result[protocol.Receipt]](), false},
 		{"runner_list", "list", "运行器列表", "查询节点、协议和当前在线状态", ops, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Nodes(ctx, page) }), listSchema, action.SchemaFor[runners.NodePage](), false},
 		{"runner_force_offline", "force-offline", "强制下线", "停止指定节点继续发送心跳", ops, mutate("sandbox_runner", svc.ForceOffline), idSchema, action.SchemaFor[operationIDResult](), true},
 		{"runner_token_list", "tokens/list", "凭据列表", "查询脱敏凭据和吊销状态", credentials, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Tokens(ctx, page) }), listSchema, action.SchemaFor[pagination.Result[runners.Token]](), false},

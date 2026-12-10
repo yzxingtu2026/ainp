@@ -295,6 +295,14 @@ const local: App.I18n.Schema = {
     setup: 'Setup'
   },
   runners: {
+    jobRecords: "Job records",
+    noJobs: "No jobs for this runner",
+    duration: "Duration",
+    durationSeconds: "{seconds} seconds",
+    failureCategory: "Failure category",
+    viewRun: "View conversation run",
+    exitCode: "Exit code",
+
     refresh: "Refresh",
     credentials: "Credentials",
     generate: "Generate secret",

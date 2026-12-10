@@ -1,0 +1,521 @@
+package tests
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/httpserver"
+	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
+	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/framework/state"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/host"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
+	"github.com/yzxingtu2026/ainp/platform/modules/operations/runners"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
+	"gorm.io/gorm"
+)
+
+func sandboxEnvDefinition(t *testing.T, p *host.Platform) {
+	t.Helper()
+	if err := p.App.Settings.RegisterCategory(setting.Category{Key: "sandbox_test", Title: "sandbox test", Surface: auth.RealmTenant, Icon: "mdi:console"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.App.Settings.RegisterDefinition(setting.Definition{Key: runners.SandboxEnvSetting, CategoryKey: "sandbox_test", Title: "sandbox env", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: "variables", Type: setting.FieldSecret, Label: "variables"}}}); err != nil {
+		t.Fatal(err)
+	}
+}
+func sandboxRunFixture(t *testing.T, db *gorm.DB) (string, func() string) {
+	t.Helper()
+	for _, sql := range []string{
+		`INSERT INTO ai_agents (id,tenant_id,code,name,source,visibility,status) VALUES ('agent-a','tenant-a','sandbox-test','Sandbox test','tenant','private','enabled')`,
+		`INSERT INTO ai_agent_versions (id,tenant_id,agent_id,version,kind,model_alias,generation_config,tool_policy,memory_policy,created_by) VALUES ('version-a','tenant-a','agent-a',1,'release','test','{}','{}','{}','user-a')`,
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	createConversationDocumentFixture(t, db, nil)
+	runID := uuid.NewString()
+	fixture, _ := tenant.MigrationDB(db)
+	run := ai.AgentRun{ID: runID, TenantID: "tenant-a", UserID: "user-a", ConversationID: "conversation-document", ConversationRevision: 1, TriggerMessageID: "message-document", AgentVersionID: "version-a", SessionID: "test", AuthVersion: 1, Status: "running", BudgetJSON: json.RawMessage(`{}`), IdempotencyKey: runID, Revision: 1}
+	if err := fixture.Create(&run).Error; err != nil {
+		t.Fatal(err)
+	}
+	scope := tooling.ToolScope{ID: uuid.NewString(), TenantID: "tenant-a", PrincipalID: "user-a", Realm: "tenant", SessionID: "test", AuthVersion: 1, AgentRunID: &runID, ExpiresAt: time.Now().Add(time.Hour)}
+	fixture, _ = tenant.MigrationDB(db)
+	if err := fixture.Create(&scope).Error; err != nil {
+		t.Fatal(err)
+	}
+	return runID, func() string {
+		id := uuid.NewString()
+		fixture, _ := tenant.MigrationDB(db)
+		inv := tooling.ToolInvocation{ID: id, TenantID: "tenant-a", PrincipalID: "user-a", ScopeID: scope.ID, AgentRunID: &runID, ToolCallID: id, ToolID: "sandbox.exec", Source: "local", Risk: "high", SideEffect: "write", Status: tooling.ToolInvocationRunning, StartedAt: time.Now(), ResultJSON: json.RawMessage(`{}`)}
+		if err := fixture.Create(&inv).Error; err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+}
+func TestSandboxJobs(t *testing.T) {
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("PostgreSQL fixture required")
+	}
+	root, err := database.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "sandbox_jobs_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err = root.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Exec("DROP SCHEMA " + schema + " CASCADE"); sql, _ := root.DB(); sql.Close() })
+	dir := t.TempDir()
+	cfg := hostTestConfig(dsn+" search_path="+schema, dir)
+	cfg.SandboxRunner.PollTimeout = 5 * time.Millisecond
+	cfg.SandboxRunner.LeaseTTL = time.Second
+	p, err := host.OpenInstalled(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.App.Outbox = nil; p.Close() })
+	for _, id := range []string{"tenant-a", "tenant-b"} {
+		if err = p.DB.Create(&tenant.Tenant{ID: id, Name: id}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	runID, newInvocation := sandboxRunFixture(t, p.DB)
+	ac := &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a", AgentRunID: runID, SessionID: "test", AuthVersion: 1}
+	ctx := auth.WithContext(context.Background(), ac)
+	a := p.App
+	server := httptest.NewServer(httpserver.New(httpserver.Options{Mode: "test", Installed: &a.Installed, DevTokenEnabled: true, Tokens: a.Tokens, Authorization: a.Authorization, ClientSurfaces: a.ClientSurfaces, Actions: a.Actions, Menus: a.Menus, OnHTTP: a.OnHTTP}))
+	defer server.Close()
+	post := func(path, token string, body any) runnerReply {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, server.URL+path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+		response, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		var result runnerReply
+		if err = json.NewDecoder(response.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	expect := func(reply runnerReply, key string) {
+		t.Helper()
+		if (key != "" && reply.Key != key) || (key == "" && reply.Code != 0) {
+			t.Fatalf("code=%d category=%s want=%s", reply.Code, reply.Key, key)
+		}
+	}
+	mint := func(tenantID string) string {
+		admin := "dev:" + tenantID + ":user-a:*"
+		r := post("/api/v1/operations/runners/tokens/create", admin, map[string]string{"name": "test"})
+		expect(r, "")
+		var id struct {
+			ID string `json:"id"`
+		}
+		json.Unmarshal(r.Data, &id)
+		r = post("/api/v1/operations/runners/tokens/issue", admin, map[string]string{"id": id.ID})
+		expect(r, "")
+		var secret struct {
+			Token string `json:"token"`
+		}
+		json.Unmarshal(r.Data, &secret)
+		return secret.Token
+	}
+	secret, foreign := mint("tenant-a"), mint("tenant-b")
+	h := protocol.Handshake{ProtocolVersion: protocol.ProtocolVersion, TenantID: "tenant-a"}
+	declared := post(protocol.DeclarePath, secret, protocol.Declare{Handshake: h, Name: "fake", Capacity: 2})
+	expect(declared, "")
+	var node protocol.Acknowledgement
+	json.Unmarshal(declared.Data, &node)
+	hb := protocol.Heartbeat{Handshake: h, RunnerID: node.RunnerID}
+	expect(post(protocol.HeartbeatPath, secret, hb), "")
+	submit := func(timeout time.Duration) protocol.Receipt {
+		t.Helper()
+		r, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: node.RunnerID, RunID: runID, InvocationID: newInvocation(), Command: "printf test", Timeout: timeout})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	first := submit(0) // missing sandbox_env definition means empty env
+	expect(post(protocol.PollPath, foreign, protocol.Poll{Heartbeat: hb}), protocol.TenantMismatch)
+	expect(post(protocol.ClaimPath, foreign, protocol.Claim{Heartbeat: hb, JobID: first.ID}), protocol.TenantMismatch)
+	foreignHB := hb
+	foreignHB.TenantID = "tenant-b"
+	expect(post(protocol.PollPath, foreign, protocol.Poll{Heartbeat: foreignHB}), protocol.NodeUnavailable)
+	reply := post(protocol.PollPath, secret, protocol.Poll{Heartbeat: hb})
+	expect(reply, "")
+	if !bytes.Contains(reply.Data, []byte(first.ID)) {
+		t.Fatal("poll did not find job")
+	}
+	claimReq := protocol.Claim{Heartbeat: hb, JobID: first.ID}
+	var claims [2]runnerReply
+	var wg sync.WaitGroup
+	for i := range claims {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); claims[i] = post(protocol.ClaimPath, secret, claimReq) }(i)
+	}
+	wg.Wait()
+	var claimed protocol.ClaimedJob
+	success := 0
+	for _, r := range claims {
+		if r.Code == 0 {
+			success++
+			json.Unmarshal(r.Data, &claimed)
+		} else {
+			expect(r, protocol.LeaseConflict)
+		}
+	}
+	if success != 1 || len(claimed.Env) != 0 {
+		t.Fatal("claim must be exclusive with empty env")
+	}
+	lease := protocol.Lease{Claim: claimReq, LeaseID: claimed.LeaseID}
+	bad := lease
+	bad.LeaseID = uuid.NewString()
+	expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: bad, Sequence: 1, Stream: "stdout", Data: "bad"}), protocol.LeaseConflict)
+	expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: lease, Sequence: 2, Stream: "stdout", Data: "gap"}), protocol.InvalidSequence)
+	expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: lease, Sequence: 1, Stream: "stdout", Data: "hello"}), "")
+	expect(post(protocol.TerminalPath, secret, protocol.Terminal{Lease: lease, Sequence: 2}), "")
+	expect(post(protocol.TerminalPath, secret, protocol.Terminal{Lease: lease, Sequence: 2}), "")
+	got, err := a.SandboxJobs.GetJob(ctx, first.ID)
+	if err != nil || got.Status != protocol.Completed || got.Stdout != "hello" {
+		t.Fatal("terminal result missing", err)
+	}
+	same, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: node.RunnerID, RunID: runID, InvocationID: first.InvocationID, Command: "printf test"})
+	if err != nil || same.ID != first.ID || same.Status != protocol.Completed {
+		t.Fatal("invocation replay created new execution")
+	}
+	expect(post(protocol.ClaimPath, secret, claimReq), protocol.LeaseConflict)
+	// Same tenant but different token cannot claim another runner's job.
+	secondSecret := mint("tenant-a")
+	r := post(protocol.DeclarePath, secondSecret, protocol.Declare{Handshake: h, Name: "second", Capacity: 1})
+	expect(r, "")
+	var node2 protocol.Acknowledgement
+	json.Unmarshal(r.Data, &node2)
+	queued := submit(0)
+	otherClaim := protocol.Claim{Heartbeat: protocol.Heartbeat{Handshake: h, RunnerID: node2.RunnerID}, JobID: queued.ID}
+	expect(post(protocol.ClaimPath, secondSecret, otherClaim), protocol.JobNotFound)
+	if _, err = a.SandboxJobs.GetJob(auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-b"}), first.ID); err == nil {
+		t.Fatal("cross-tenant job read")
+	}
+	for _, test := range []struct {
+		name   string
+		expire bool
+	}{{"deadline", true}, {"lease", false}} {
+		t.Run(test.name, func(t *testing.T) {
+			row := submit(0)
+			claim := protocol.Claim{Heartbeat: hb, JobID: row.ID}
+			response := post(protocol.ClaimPath, secret, claim)
+			expect(response, "")
+			var claimed protocol.ClaimedJob
+			json.Unmarshal(response.Data, &claimed)
+			column := "lease_expires_at"
+			category := protocol.LeaseExpired
+			if test.expire {
+				column = "deadline"
+				category = protocol.JobTimeout
+			}
+			if err := p.DB.Exec("UPDATE sandbox_jobs SET "+column+"=now()-interval '1 second' WHERE id=?", row.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := a.SweepRunners(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			result, err := a.SandboxJobs.GetJob(ctx, row.ID)
+			if err != nil || result.Status != protocol.Failed || result.FailureCategory != category {
+				t.Fatalf("failed terminal category=%s err=%v", result.FailureCategory, err)
+			}
+			expect(post(protocol.ClaimPath, secret, claim), protocol.LeaseConflict)
+		})
+	}
+	// Cancellation is terminal, including queued jobs, and never requeues.
+	if err = a.SandboxJobs.CancelJob(ctx, queued.ID); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("chunked_ndjson", func(t *testing.T) {
+		row := submit(0)
+		claim := protocol.Claim{Heartbeat: hb, JobID: row.ID}
+		response := post(protocol.ClaimPath, secret, claim)
+		expect(response, "")
+		var claimed protocol.ClaimedJob
+		json.Unmarshal(response.Data, &claimed)
+		lease := protocol.Lease{Claim: claim, LeaseID: claimed.LeaseID}
+		reader, writer := io.Pipe()
+		defer reader.Close()
+		defer writer.Close()
+		req, _ := http.NewRequest(http.MethodPost, server.URL+protocol.StreamPath, reader)
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/x-ndjson")
+		done := make(chan error, 1)
+		go func() {
+			response, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- err
+				return
+			}
+			defer response.Body.Close()
+			var reply runnerReply
+			err = json.NewDecoder(response.Body).Decode(&reply)
+			if err == nil && reply.Code != 0 {
+				err = fmt.Errorf("stream category %s", reply.Key)
+			}
+			done <- err
+		}()
+		encoder := json.NewEncoder(writer)
+		if err := encoder.Encode(protocol.Chunk{Lease: lease, Sequence: 1, Stream: "stdout", Data: "before EOF"}); err != nil {
+			t.Fatal(err)
+		}
+		// The first output is persisted while the request body remains open.
+		until := time.Now().Add(2 * time.Second)
+		for {
+			result, err := a.SandboxJobs.GetJob(ctx, row.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Stdout == "before EOF" {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("stream buffered until EOF")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if err := encoder.Encode(protocol.Chunk{Lease: lease, Sequence: 2, Stream: "stderr", Data: "streamed"}); err != nil {
+			t.Fatal(err)
+		}
+		writer.Close()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("stream response timed out")
+		}
+		expect(post(protocol.TerminalPath, secret, protocol.Terminal{Lease: lease, Sequence: 3}), "")
+	})
+	t.Run("output_limit", func(t *testing.T) {
+		row := submit(0)
+		claim := protocol.Claim{Heartbeat: hb, JobID: row.ID}
+		response := post(protocol.ClaimPath, secret, claim)
+		expect(response, "")
+		var claimed protocol.ClaimedJob
+		json.Unmarshal(response.Data, &claimed)
+		lease := protocol.Lease{Claim: claim, LeaseID: claimed.LeaseID}
+		for sequence := int64(1); sequence <= 32; sequence++ {
+			expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: lease, Sequence: sequence, Stream: "stdout", Data: strings.Repeat("x", 32768)}), "")
+		}
+		expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: lease, Sequence: 33, Stream: "stderr", Data: "overflow"}), protocol.OutputLimit)
+		result, err := a.SandboxJobs.GetJob(ctx, row.ID)
+		if err != nil || result.Status != protocol.Failed || result.FailureCategory != protocol.OutputLimit || len(result.Stdout) > 8192 {
+			t.Fatal("output bound failed", err)
+		}
+	})
+	t.Run("cancel_wait", func(t *testing.T) {
+		row := submit(0)
+		canceled, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+		result, err := a.SandboxJobs.Wait(canceled, row.ID)
+
+		if err != nil || result.Status != protocol.Cancelled {
+			t.Fatal("job cancellation failed", err)
+		}
+		expect(post(protocol.ClaimPath, secret, protocol.Claim{Heartbeat: hb, JobID: row.ID}), protocol.LeaseConflict)
+	})
+	t.Run("job_record_permissions", func(t *testing.T) {
+		path := "/api/v1/operations/runners/jobs/list"
+		request := map[string]any{"runner_id": node.RunnerID, "page": 1, "page_size": 20}
+		if post(path, "dev:tenant-a:user-a:operations.runner_list", request).Code == 0 {
+			t.Fatal("job records exposed without permission")
+		}
+		expect(post(path, "dev:tenant-a:user-a:operations.runner_job_list", request), "")
+		response := post(path, "dev:tenant-b:user-a:operations.runner_job_list", request)
+		expect(response, "")
+		var data struct {
+			Items []protocol.Receipt `json:"items"`
+		}
+		json.Unmarshal(response.Data, &data)
+		if len(data.Items) != 0 {
+			t.Fatal("job records crossed tenant boundary")
+		}
+	})
+	t.Run("separate_worker_dispatch_env_events", func(t *testing.T) {
+		addr := os.Getenv("AINP_TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("Redis fixture required")
+		}
+		sandboxEnvDefinition(t, p)
+		secretValue := "fixture-only-tenant-secret-118"
+		envJSON, _ := json.Marshal(map[string]string{"API_TOKEN": secretValue})
+		encrypted, err := a.CredentialCipher.Encrypt(ctx, string(envJSON), setting.SecretAAD("tenant-a", runners.SandboxEnvSetting, "variables", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = settings.NewSettingValueStore(p.DB).Put(ctx, "tenant-a", runners.SandboxEnvSetting, 0, 1, map[string]any{"variables": encrypted}, "user-a"); err != nil {
+			t.Fatal(err)
+		}
+		stateFile := filepath.Join(dir, "worker.yaml")
+		enabled := true
+		if err = state.Save(stateFile, &state.State{Installed: true, Redis: state.Redis{Addr: addr}, Jobs: state.Jobs{Enabled: &enabled}}); err != nil {
+			t.Fatal(err)
+		}
+		invocation := newInvocation()
+		receiptFile := filepath.Join(dir, "receipt.json")
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSandboxJobsWorkerProcess$")
+		cmd.Env = append(os.Environ(), "SANDBOX_JOB_TEST_STATE="+stateFile, "SANDBOX_JOB_TEST_SCHEMA="+schema, "SANDBOX_JOB_TEST_RUN="+runID, "SANDBOX_JOB_TEST_INVOCATION="+invocation, "SANDBOX_JOB_TEST_RUNNER="+node.RunnerID, "SANDBOX_JOB_TEST_RECEIPT="+receiptFile)
+		input, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var childOutput bytes.Buffer
+		cmd.Stderr = &childOutput
+		cmd.Stdout = &childOutput
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			input.Close()
+			timer := time.AfterFunc(10*time.Second, func() { cmd.Process.Kill() })
+			defer timer.Stop()
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("worker failed: %v\n%s", err, childOutput.String())
+			}
+		}()
+		var receipt protocol.Receipt
+		wait := func(fn func() bool) {
+			t.Helper()
+			until := time.Now().Add(15 * time.Second)
+			for time.Now().Before(until) {
+				if fn() {
+					return
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+			t.Fatal("worker condition timed out")
+		}
+		wait(func() bool {
+			raw, e := os.ReadFile(receiptFile)
+			return e == nil && json.Unmarshal(raw, &receipt) == nil
+		})
+		claim := protocol.Claim{Heartbeat: hb, JobID: receipt.ID}
+		response := post(protocol.ClaimPath, secret, claim)
+		expect(response, "")
+		var claimed protocol.ClaimedJob
+		json.Unmarshal(response.Data, &claimed)
+		if claimed.Env["API_TOKEN"] != secretValue {
+			t.Fatal("encrypted tenant env was not delivered")
+		}
+		lease := protocol.Lease{Claim: claim, LeaseID: claimed.LeaseID}
+		// Split credentials across separate HTTP requests to verify durable redaction.
+		expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: lease, Sequence: 1, Stream: "stdout", Data: "before " + secretValue[:10]}), "")
+		expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: lease, Sequence: 2, Stream: "stdout", Data: secretValue[10:] + " after"}), "")
+		expect(post(protocol.StreamPath, secret, protocol.Chunk{Lease: lease, Sequence: 3, Stream: "stderr", Data: secretValue}), "")
+		expect(post(protocol.TerminalPath, secret, protocol.Terminal{Lease: lease, Sequence: 4, ExitCode: 7}), "")
+		wait(func() bool {
+			var n int64
+			p.DB.Raw("SELECT count(*) FROM ai_agent_run_events WHERE run_id=? AND type='run.sandbox_terminal' AND payload->>'job_id'=?", runID, receipt.ID).Scan(&n)
+			return n == 1
+		})
+		result, err := a.SandboxJobs.GetJob(ctx, receipt.ID)
+		if err != nil || result.Status != protocol.Failed || result.Stdout != "before [REDACTED] after" || result.Stderr != "[REDACTED]" {
+			t.Fatal("redacted result missing", err)
+		}
+		for _, table := range []string{"sandbox_jobs", "sandbox_job_events", "audit_logs", "ai_agent_run_events"} {
+			var n int64
+			if err = p.DB.Raw(fmt.Sprintf("SELECT count(*) FROM %s t WHERE row_to_json(t)::text LIKE ?", table), "%"+secretValue+"%").Scan(&n).Error; err != nil || n != 0 {
+				t.Fatalf("secret persisted in %s", table)
+			}
+		}
+		// A repeated sweep cannot duplicate run events or terminal audit records.
+		if err = a.SweepRunners(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		p.DB.Raw("SELECT count(*) FROM audit_logs WHERE action_id='operations.runner_job_terminal' AND resource_id=?", receipt.ID).Scan(&n)
+		if n != 1 {
+			t.Fatal("terminal audit duplicated")
+		}
+		if strings.Contains(childOutput.String(), secretValue) {
+			t.Fatal("secret leaked in worker logs")
+		}
+	})
+	t.Run("disconnect_no_retry", func(t *testing.T) {
+		row := submit(0)
+		if err := p.DB.Exec("UPDATE sandbox_runners SET last_heartbeat_at=now()-interval '5 minutes' WHERE id=?", node.RunnerID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := a.SweepRunners(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		got, err := a.SandboxJobs.GetJob(ctx, row.ID)
+		if err != nil || got.FailureCategory != protocol.RunnerDisconnected || got.Status != protocol.Failed {
+			t.Fatal("disconnect did not fail closed", err)
+		}
+	})
+	var invalidAudit int64
+	if err := p.DB.Raw("SELECT count(*) FROM audit_logs WHERE action_id='operations.runner_job_terminal' AND (result NOT IN ('success','failure') OR request_id='' OR agent_run_id IS NULL OR tool_invocation_id IS NULL)").Scan(&invalidAudit).Error; err != nil || invalidAudit != 0 {
+		t.Fatalf("invalid job terminal audit metadata count=%d err=%v", invalidAudit, err)
+	}
+
+}
+
+func TestSandboxJobsWorkerProcess(t *testing.T) {
+	path := os.Getenv("SANDBOX_JOB_TEST_STATE")
+	if path == "" {
+		t.Skip("subprocess only")
+	}
+	cfg := hostTestConfig(os.Getenv("AINP_TEST_DATABASE_DSN")+" search_path="+os.Getenv("SANDBOX_JOB_TEST_SCHEMA"), t.TempDir())
+	cfg.StateFile = path
+	cfg.Jobs.ShutdownTimeout = "1s"
+	cfg.Outbox.ShutdownTimeout = "1s"
+	disabled := false
+	cfg.Database.AutoMigrate = &disabled
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	worker, err := host.OpenWorker(ctx, cfg, job.WorkerProfile{Concurrency: 1, Queues: map[string]int{job.QueueAI: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.Close()
+	sandboxEnvDefinition(t, worker.Platform)
+	actor := auth.WithContext(ctx, &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a", AgentRunID: os.Getenv("SANDBOX_JOB_TEST_RUN"), SessionID: "test", AuthVersion: 1})
+	receipt, err := worker.Platform.App.SandboxJobs.Create(actor, protocol.Submit{RunnerID: os.Getenv("SANDBOX_JOB_TEST_RUNNER"), RunID: os.Getenv("SANDBOX_JOB_TEST_RUN"), InvocationID: os.Getenv("SANDBOX_JOB_TEST_INVOCATION"), Command: "printf test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(receipt)
+	if err = os.WriteFile(os.Getenv("SANDBOX_JOB_TEST_RECEIPT"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
+	if err = worker.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

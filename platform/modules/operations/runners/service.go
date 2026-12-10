@@ -24,6 +24,7 @@ type Service struct {
 	system  func(context.Context) (tenant.SystemDatabase, error)
 	auditor audit.Recorder
 	ttl     time.Duration
+	jobs    JobOptions
 }
 
 func New(db *gorm.DB, auditor audit.Recorder, ttl time.Duration) (*Service, error) {

@@ -44,3 +44,23 @@ export const issueCredential = (id: string) =>
   request<{ token: string }>({ url: root + '/tokens/issue', method: 'post', data: { id } });
 export const revokeCredential = (id: string) => request({ url: root + '/tokens/revoke', method: 'post', data: { id } });
 export const forceOffline = (id: string) => request({ url: root + '/force-offline', method: 'post', data: { id } });
+
+export interface RunnerJob {
+  id: string;
+  runner_id: string;
+  run_id: string;
+  invocation_id: string;
+  conversation_id: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  deadline: string;
+  stdout: string;
+  stderr: string;
+  exit_code: number | null;
+  failure_category: string;
+  summary: string;
+}
+export const listRunnerJobs = (data: ListPageQuery & { runner_id: string }) =>
+  request<ListPageResult<RunnerJob>>({ url: root + '/jobs/list', method: 'post', data });

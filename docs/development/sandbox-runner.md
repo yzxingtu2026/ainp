@@ -15,7 +15,7 @@
 
 ## 在线状态与审计
 
-`config.yaml` 中的 `sandbox_runner.heartbeat_ttl` 默认 `90s`，API 与 ai-worker 应使用相同设置。建议节点每 30 秒心跳一次。列表与 `App.RunnerDirectory.OnlineRunners(ctx, tenantID)` 在读取时核对期限，后者还核对调用方已认证租户。消费 `ai` 队列的独立 worker 在启动时以及每隔 `min(TTL, 30s)` 将过期行标为离线。普通心跳超时可由下次心跳恢复。强制下线的节点须换新凭据注册。吊销凭据与关联节点下线在同一事务提交。
+`config.yaml` 中的 `sandbox_runner.heartbeat_ttl` 默认 `90s`，API 与 ai-worker 应使用相同设置。建议节点每 30 秒心跳一次。列表与 `App.RunnerDirectory.OnlineRunners(ctx, tenantID)` 在读取时核对期限，后者还核对调用方已认证租户。消费 `ai` 队列的独立 worker 在启动时以及每隔 `min(TTL, lease_ttl/3, 1s)` 将过期行标为离线。普通心跳超时可由下次心跳恢复。强制下线的节点须换新凭据注册。吊销凭据与关联节点下线在同一事务提交。
 
 首次成功注册与审计记录同事务写入。签发、领取、强制下线、吊销经 Action 执行链审计，记录资源 ID。平台运维助手使用现有 `system.operations` Contract 按调用者权限发现治理工具。签发工具经确认后返回待领取记录 ID，明文领取仅通过后台会话，独立于工具输出和幂等缓存。
 
@@ -29,3 +29,40 @@
 ## 验证
 
 后端在 `platform/` 下运行 `go test -v ./tests -run '^TestSandboxRunnerGovernance$'`。设置 `AINP_TEST_DATABASE_DSN` 以使用临时 PostgreSQL schema，同时设置 `AINP_TEST_REDIS_ADDR` 以启动独立 ai-worker 子进程。测试客户端经真实 HTTP 发起声明、心跳和治理请求，并从数据库验证周期下线。前端在 `frontend/` 下运行 `pnpm test:runners` 和 `pnpm test:menu`。
+
+## 作业派发与结果通道（#118）
+
+`App.SandboxJobs` 是 ai-worker 内部接口。`Create` 接收 runner/run/invocation、命令及超时；`GetJob`、`Wait`、`CancelJob` 查询或终止作业。它不注册为管理 Action，也不新增 exec 工具（工具投影归 #113）。派发校验当前 authenticated tenant/principal、运行中的 Run 与工具 Invocation 的关联；确认与权限模式由既有工具运行时负责。相同 `(tenant_id, invocation_id)` 只产生一条作业，worker 恢复后再次提交返回原记录，任何终态均不重新入队。更换命令不代表可以重用 Invocation。
+
+API 和 ai-worker 共用 PostgreSQL；API 负责节点协议，ai-worker 周期处理超时、断线和向既有 Run 事件通道转发输出。事件使用 `(job_id, job_sequence)` 去重，持久化转发游标；worker 在事件已写入但游标未提交时崩溃，恢复后也不会重复写 Run 事件。迁移 `0088_sandbox_jobs.sql` 新增两张租户表及 tenant/runner/run/invocation 复合约束，生产升级使用版本迁移，开发自动建表使用同一 SQL。
+
+| config.yaml 键 | 默认 | 约束及含义 |
+| --- | --- | --- |
+| `sandbox_runner.poll_timeout` | `20s` | 长轮询等待上限，配置最大 `1m` |
+| `sandbox_runner.job_timeout` | `10m` | 排队加执行总超时上限，配置最大 `1h`；每个作业可缩短 |
+| `sandbox_runner.lease_ttl` | `30s` | claim 后租约，至少 `1s`；输出或空数据帧延长，但不越过总 deadline |
+
+无新增环境变量；命令和租户 env 的临时载荷使用已有 Credential Cipher 及包含 tenant/job/field 的 AAD 加密持久化，终态清除密文载荷。所有节点端点复用 runner Bearer 鉴权、协议版本和 tenant 绑定；节点编号还须属于当前凭据，节点必须在线且未吊销。claim 通过事务序列化并检查节点容量，失效租约不可重新领取。
+
+| POST 路径（前缀 `/api/v1/sandbox-runners`） | 请求与返回 |
+| --- | --- |
+| `/jobs/poll` | Handshake + runner_id；只返回 `job_ids`，没有命令/env |
+| `/jobs/claim` | 上述字段 + job_id；原子领取并返回 command/env/lease_id/lease_expires_at/deadline |
+| `/jobs/stream` | NDJSON Chunk 帧（也支持单帧 JSON）；每帧包含 Handshake、runner_id、job_id、lease_id、sequence、stream、data；响应为最后确认的 sequence 与 lease_expires_at |
+| `/jobs/terminal` | Lease 字段 + 下一 sequence + exit_code；零为 completed，非零为 failed；相同终态帧重发幂等 |
+
+`sequence` 从 1 开始，在 stdout/stderr 之间共用且连续递增。回传失败时应停止发送并核对错误，不能重跑命令；新批次从上一批确认序号继续。单帧 data 最大 32KiB、单请求最大 4MiB/4096 帧、作业输出总计最大 1MiB，stdout/stderr 摘要各保留前 8KiB。可发送空 data 维持租约；节点须在本地 deadline、lease 或服务端拒绝时停止执行。HTTP 断开允许在原 lease 内恢复传输，lease 过期或节点离线后 failed，永不自动执行重试。服务端不能保证已断线远程进程已结束，中文终态明确提示执行结果不确定。
+
+stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`、`run.sandbox_terminal`，不是另建回放页面。env 值在输出中精确脱敏；跨分片可能命中 secret 的尾部仅以密文暂存，在后续分片或终态处理。命令/env 不进入管理 DTO、工具参数、审计与日志；job 终态审计仅记录状态和资源标识，不记录输出。变形/编码后的 secret 无法靠精确匹配识别，runner 本地隔离与输出策略仍由节点负责。
+
+### sandbox_env 预留契约
+
+设置组命名空间键为 `ai.sandbox_env`（遵循统一设置键要求），本期不注册管理 Definition 或 UI。缺少 Definition 时按空 env 创建作业。后续通过统一 Settings 注册该 Definition，使用 secret 字段 `variables` 存 JSON 字符串，例如变量名到字符串值的对象。Provider 负责解密，类型化读取器检查变量名、数量（64）、值长（8KiB）、总 JSON 大小（64KiB）；解密、结构或类型异常必须阻止派发。该字段保留大写 env 名，不能将每个变量名直接当成设置字段 key。禁止业务代码直接读取设置表。
+
+### 记录与验证
+
+「AI运行器」行操作的「作业记录」需 `operations.runner_job_list` 权限，分页 drawer 使用统一 CodeTag 展示 queued/running/completed/failed/cancelled、耗时、中文失败摘要、退出码与会话 Run 链接。会话详情继续执行 owner/visibility 鉴权。无重试入口。
+
+在 `platform/` 下执行 `go test ./tests -run 'TestSandboxJobs|TestSandboxRunner|TestTenantDataAccessArchitecture' -v -count=1`，必须提供 `AINP_TEST_DATABASE_DSN` 和 `AINP_TEST_REDIS_ADDR`。`TestSandboxJobs/separate_worker_dispatch_env_events` 真实启动独立 ai-worker 子进程，在该进程创建作业，API 进程承载 HTTP claim/stream/terminal，验证加密设置下发、跨分片脱敏、Run 事件与终态审计去重。其他用例覆盖跨租户、并发 claim、租约与超时、断线不重试。缺少夹具时测试跳过，不算完成集成验收。
+
+前端执行 `pnpm test:runners`（Vitest + Node 两套 runner）、`pnpm typecheck`、`pnpm build`。UI 最终由用户逐项自查验收。

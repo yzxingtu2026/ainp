@@ -105,4 +105,7 @@ jobs:
   # WORKER_CONCURRENCY=10；AI Worker 使用 WORKER_QUEUES=ai=1
 
 sandbox_runner:
+  poll_timeout: 20s
+  job_timeout: 10m
+  lease_ttl: 30s
   heartbeat_ttl: 90s

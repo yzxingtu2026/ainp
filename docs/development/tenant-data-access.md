@@ -221,3 +221,5 @@ tenant-owned 表必须具备：
 - [ ] Worker 先恢复 AuthContext，再获取 TenantDB。
 - [ ] 更新 inventory、本文和 Agent 规则。
 - [ ] `go test ./...`、`go vet ./...`、PostgreSQL 集成测试、规则检查和 `git diff --check` 通过。
+
+沙箱执行通道：`sandbox_jobs`、`sandbox_job_events` 注册为 TenantOwned（允许受控 SystemAccess 巡检）。迁移 0088 为作业建立 tenant/runner/run/invocation 复合约束，事件以 `(tenant_id,job_id)` 关联。管理读取经租户 Repository，节点 claim/stream 经凭据恢复的 tenant GuardedDB，worker 仅从 SystemDB 持久化作业事实恢复租户上下文。详见 `sandbox-runner.md`，隔离矩阵见 `platform/tests/sandbox_jobs_test.go`。
