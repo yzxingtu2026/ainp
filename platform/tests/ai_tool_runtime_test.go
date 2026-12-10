@@ -866,7 +866,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 		t.Fatalf("confirmation was not consumed: %#v %v", consumed, err)
 	}
 	var confirmedInvocation ai.ToolInvocation
-	if err = guarded.WithContext(ctx).Where("id=?", confirmation.InvocationID).First(&confirmedInvocation).Error; err != nil || confirmedInvocation.Status != "completed" {
+	if err = guarded.WithContext(ctx).Where("id=?", confirmation.InvocationID).First(&confirmedInvocation).Error; err != nil || confirmedInvocation.Status != "completed" || confirmedInvocation.ToolPermissionMode != aitool.PermissionAsk || confirmedInvocation.AutoApproved {
 		t.Fatalf("confirmed invocation was not completed: %#v %v", confirmedInvocation, err)
 	}
 	if err = guarded.WithContext(ctx).Where("id=?", workingSet.ID).First(&workingSet).Error; err != nil || workingSet.UseCount != 2 {

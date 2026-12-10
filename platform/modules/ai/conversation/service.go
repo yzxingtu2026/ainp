@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
@@ -242,11 +243,31 @@ type MessageGetRequest struct {
 	ID string `json:"id" validate:"required"`
 }
 type MessageCreateRequest struct {
-	ConversationID   string                       `json:"conversation_id" validate:"required"`
-	Role             string                       `json:"role"`
-	Content          []aimodelruntime.ContentPart `json:"content" validate:"required,min=1"`
-	ReplyToMessageID *string                      `json:"reply_to_message_id"`
+	ToolPermissionMode *aitool.PermissionMode       `json:"tool_permission_mode,omitempty"`
+	ConversationID     string                       `json:"conversation_id" validate:"required"`
+	Role               string                       `json:"role"`
+	Content            []aimodelruntime.ContentPart `json:"content" validate:"required,min=1"`
+	ReplyToMessageID   *string                      `json:"reply_to_message_id"`
 }
+
+func (r MessageCreateRequest) Validate(context.Context) error {
+	return validateToolPermissionMode(r.ToolPermissionMode)
+}
+
+func validateToolPermissionMode(mode *aitool.PermissionMode) error {
+	if mode != nil && !mode.Valid() {
+		return errs.New(errs.CodeValidation, "invalid tool_permission_mode")
+	}
+	return nil
+}
+
+func (m *ConversationMessage) permissionModeFor(actor string) aitool.PermissionMode {
+	if m.AuthorUserID != nil && *m.AuthorUserID == actor && m.ToolPermissionMode.Valid() {
+		return m.ToolPermissionMode
+	}
+	return aitool.PermissionAsk
+}
+
 type SnapshotCreateRequest struct {
 	ConversationID, ModelDeploymentID, Kind, PolicyVersion, IdempotencyKey      string
 	SchemaVersion, PromptVersion, SummarizerDeploymentID, Reason, QualityStatus string
@@ -504,6 +525,9 @@ func documentRuntimeCategory(err error) string {
 }
 
 func (s *ConversationService) CreateMessage(ctx context.Context, r MessageCreateRequest) (any, error) {
+	if err := r.Validate(ctx); err != nil {
+		return nil, err
+	}
 	row, ac, err := s.get(ctx, r.ConversationID, true)
 	if err != nil {
 		return nil, err
@@ -549,6 +573,9 @@ func (s *ConversationService) CreateMessage(ctx context.Context, r MessageCreate
 		now := time.Now().UTC()
 		author := ac.PrincipalID
 		result = ConversationMessage{ID: uuid.NewString(), TenantID: ac.TenantID, ConversationID: row.ID, Role: "user", Status: "committed", Sequence: last + 1, ReplyToMessageID: r.ReplyToMessageID, AuthorUserID: &author, Content: payload, IdempotencyKey: key, CommittedAt: &now}
+		if r.ToolPermissionMode != nil {
+			result.ToolPermissionMode = *r.ToolPermissionMode
+		}
 		var active int64
 		if e := tx.Model(&AgentRun{}).Where("conversation_id=? AND status IN ?", row.ID, unfinishedRunStatuses).Count(&active).Error; e != nil {
 			return e

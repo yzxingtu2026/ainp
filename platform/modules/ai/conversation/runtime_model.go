@@ -3,6 +3,8 @@ package conversation
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 )
 
 type AgentRun struct {
@@ -65,6 +67,8 @@ type AgentRun struct {
 	UpdatedAt                      time.Time       `json:"updated_at"`
 	StartedAt                      *time.Time      `json:"started_at,omitempty"`
 	FinishedAt                     *time.Time      `json:"finished_at,omitempty"`
+
+	ToolPermissionMode aitool.PermissionMode `gorm:"size:16;not null;default:'ask';check:ck_ai_agent_runs_tool_permission_mode,tool_permission_mode IN ('ask','auto','full')" json:"tool_permission_mode"`
 }
 
 func (AgentRun) TableName() string { return "ai_agent_runs" }

@@ -44,6 +44,17 @@ const text = defineModel<string>({ default: '' });
 const attachments = defineModel<Api.Attachment.Item[]>('attachments', { default: () => [] });
 const modelAlias = defineModel<string>('modelAlias', { default: '' });
 const reasoningEffort = defineModel<ReasoningEffort>('reasoningEffort', { default: '' });
+const toolPermissionMode = defineModel<Api.AI.ToolPermissionMode>('toolPermissionMode', { default: 'ask' });
+const permissionModes = ['ask', 'auto', 'full'] as const;
+const permissionOpen = ref(false);
+const permissionButton = ref<HTMLButtonElement>();
+
+function selectPermission(mode: Api.AI.ToolPermissionMode) {
+  toolPermissionMode.value = mode;
+  permissionOpen.value = false;
+  permissionButton.value?.focus();
+}
+
 const emit = defineEmits<{ send: []; stop: []; withdraw: [message: Api.AI.ConversationMessage, edit: boolean] }>();
 
 const pickerVisible = ref(false);
@@ -296,6 +307,36 @@ function selectAttachments(items: Api.Attachment.Item[]) {
           :compact="density === 'sidebar'"
         />
         <div class="workspace-composer__toolbar-right">
+          <NPopover v-model:show="permissionOpen" trigger="click" placement="top-end" :disabled="disabled">
+            <template #trigger>
+              <button
+                ref="permissionButton"
+                type="button"
+                class="workspace-composer__permission"
+                :class="{ 'workspace-composer__permission--full': toolPermissionMode === 'full' }"
+                :disabled="disabled"
+                :aria-expanded="permissionOpen"
+                :aria-label="`${$t('page.aiWorkspace.toolPermissions')} · ${$t(`page.aiWorkspace.permissionMode.${toolPermissionMode}`)}`"
+                @keydown.esc="permissionOpen = false"
+              >
+                <SvgIcon icon="mdi:shield-account-outline" />
+                <span>{{ $t(`page.aiWorkspace.permissionMode.${toolPermissionMode}`) }}</span>
+              </button>
+            </template>
+            <div class="workspace-composer__permissions" role="group" :aria-label="$t('page.aiWorkspace.toolPermissions')" @keydown.esc.stop="selectPermission(toolPermissionMode)">
+              <button
+                v-for="mode in permissionModes"
+                :key="mode"
+                type="button"
+                :aria-pressed="toolPermissionMode === mode"
+                :class="{ 'workspace-composer__permission--full': mode === 'full' }"
+                @click="selectPermission(mode)"
+              >
+                <strong>{{ $t(`page.aiWorkspace.permissionMode.${mode}`) }}</strong>
+                <small>{{ $t(`page.aiWorkspace.permissionHint.${mode}`) }}</small>
+              </button>
+            </div>
+          </NPopover>
           <RunModelOptions
             v-model:model-alias="modelAlias"
             v-model:reasoning-effort="reasoningEffort"
@@ -576,8 +617,42 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   width: 100%;
 }
 
+.workspace-composer__permission {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px;
+  white-space: nowrap;
+  border-radius: 6px;
+}
+
+.workspace-composer__permissions {
+  display: grid;
+  max-width: min(280px, 75vw);
+}
+
+.workspace-composer__permissions button {
+  padding: 8px;
+  text-align: start;
+  border-radius: 6px;
+}
+
+.workspace-composer__permissions small {
+  display: block;
+}
+
+.workspace-composer__permissions button:hover,
+.workspace-composer__permissions button[aria-pressed='true'] {
+  background: rgb(var(--primary-color) / 10%);
+}
+
+.workspace-composer__permission--full {
+  color: rgb(var(--error-color));
+}
+
 .workspace-composer__toolbar-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;

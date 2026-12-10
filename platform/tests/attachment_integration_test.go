@@ -315,6 +315,10 @@ func TestAttachmentUploadBindDownloadRangeAndIsolation(t *testing.T) {
 	}
 	toolScope.AllowedSourcesJSON, _ = json.Marshal(contract.AllowedToolSources)
 	toolScope.AllowedCapabilitiesJSON, _ = json.Marshal(contract.AllowedToolCapabilities)
+	scopeRun := aimodule.AgentRun{ID: runID, TenantID: toolScope.TenantID, UserID: toolScope.PrincipalID, SessionID: toolScope.SessionID, ConversationID: conversationID, AgentVersionID: "attachment-test-version", Status: "running", BudgetJSON: json.RawMessage(`{}`), IdempotencyKey: runID}
+	if err = tenant.GuardedDB(testDB).WithContext(toolCtx).Create(&scopeRun).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err = tenant.GuardedDB(testDB).WithContext(toolCtx).Create(&toolScope).Error; err != nil {
 		t.Fatal(err)
 	}

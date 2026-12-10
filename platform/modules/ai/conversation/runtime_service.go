@@ -128,14 +128,18 @@ const (
 )
 
 type AgentRunStartRequest struct {
-	ConversationID   string                `json:"conversation_id" validate:"required"`
-	TriggerMessageID string                `json:"trigger_message_id" validate:"required"`
-	PageContext      *pagecontext.Envelope `json:"page_context,omitempty"`
-	ModelAlias       string                `json:"model_alias,omitempty"`
-	ReasoningEffort  string                `json:"reasoning_effort,omitempty"`
+	ToolPermissionMode *aitool.PermissionMode `json:"tool_permission_mode,omitempty"`
+	ConversationID     string                 `json:"conversation_id" validate:"required"`
+	TriggerMessageID   string                 `json:"trigger_message_id" validate:"required"`
+	PageContext        *pagecontext.Envelope  `json:"page_context,omitempty"`
+	ModelAlias         string                 `json:"model_alias,omitempty"`
+	ReasoningEffort    string                 `json:"reasoning_effort,omitempty"`
 }
 
 func (r AgentRunStartRequest) Validate(context.Context) error {
+	if err := validateToolPermissionMode(r.ToolPermissionMode); err != nil {
+		return err
+	}
 	if r.ReasoningEffort != "" && r.ReasoningEffort != "off" && r.ReasoningEffort != "low" && r.ReasoningEffort != "medium" && r.ReasoningEffort != "high" {
 		return errs.New(errs.CodeValidation, "invalid reasoning_effort")
 	}
@@ -286,11 +290,15 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 		}
 		run.ConversationRevision = locked.Revision
 		var trigger ConversationMessage
-		if err := tx.Select("id").Where("conversation_id=? AND id=? AND role=? AND status=?", locked.ID, r.TriggerMessageID, "user", "committed").First(&trigger).Error; err != nil {
+		if err := tx.Select("id", "author_user_id", "tool_permission_mode").Where("conversation_id=? AND id=? AND role=? AND status=?", locked.ID, r.TriggerMessageID, "user", "committed").First(&trigger).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errs.New(errs.CodeNotFound, "trigger message not found")
 			}
 			return err
+		}
+		run.ToolPermissionMode = trigger.permissionModeFor(ac.PrincipalID)
+		if r.ToolPermissionMode != nil {
+			run.ToolPermissionMode = *r.ToolPermissionMode
 		}
 		var previous []AgentRun
 		if e := tx.Where("conversation_id=? AND user_id=? AND status IN ?", conversation.ID, ac.PrincipalID,

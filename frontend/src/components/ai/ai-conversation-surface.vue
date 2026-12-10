@@ -265,6 +265,7 @@ onBeforeUnmount(() => {
         v-model="controller.input.value"
         v-model:attachments="controller.attachments.value"
         v-model:model-alias="controller.modelOptions.modelAlias.value"
+        v-model:tool-permission-mode="controller.modelOptions.toolPermissionMode.value"
         v-model:reasoning-effort="controller.modelOptions.reasoningEffort.value"
         :available-models="controller.modelOptions.models.value"
         :default-model-alias="controller.slot.value?.agent_version?.model_alias || ''"

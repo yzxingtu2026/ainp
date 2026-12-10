@@ -483,6 +483,13 @@ const local: App.I18n.Schema = {
       locateMessage: 'Locate message',
       runOptions: 'Run model options',
       modelChoice: 'Model',
+      toolPermissions: 'Tool permissions',
+      permissionMode: { ask: 'Ask each time', auto: 'Auto-approve', full: 'Full access' },
+      permissionHint: {
+        ask: 'Ask before writes, external calls, paid actions and other operations requiring approval.',
+        auto: 'Ask only before destructive operations.',
+        full: 'Even destructive operations run without confirmation.',
+      },
       reasoningEffort: 'Reasoning',
       effortDefault: 'Default',
       effortOff: 'Off',

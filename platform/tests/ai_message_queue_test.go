@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
@@ -39,7 +40,8 @@ func TestMessageQueueTransitionsPostgres(t *testing.T) {
 			}
 			send := func(key string) ai.ConversationMessage {
 				t.Helper()
-				value, err := messages.CreateMessage(conversationDocumentContext(key), ai.MessageCreateRequest{ConversationID: conv, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: key}}})
+				mode := aitool.PermissionFull
+				value, err := messages.CreateMessage(conversationDocumentContext(key), ai.MessageCreateRequest{ToolPermissionMode: &mode, ConversationID: conv, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: key}}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -95,7 +97,7 @@ func TestMessageQueueTransitionsPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			next, err := tenantdata.TenantRaw[ai.AgentRun](tdb, "SELECT * FROM ai_agent_runs WHERE tenant_id=? AND conversation_id=? AND status='queued'", conv)
-			if err != nil || len(next) != 1 || next[0].ConversationRevision != 2 {
+			if err != nil || len(next) != 1 || next[0].ConversationRevision != 2 || next[0].ToolPermissionMode != aitool.PermissionFull {
 				t.Fatalf("successor=%#v err=%v", next, err)
 			}
 			terminal, err := tenantdata.TenantRaw[ai.AgentRunEvent](tdb, "SELECT * FROM ai_agent_run_events WHERE tenant_id=? AND run_id=? ORDER BY sequence DESC LIMIT 1", run.ID)

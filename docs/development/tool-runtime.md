@@ -70,7 +70,15 @@ Action Tool 的输入在创建 confirmation 前按完整 JSON Schema 校验，�
 
 领域批量 Presenter 可使用 `aitool.SummarizeBatchForConfirmation` 统一应用最多 10 项的展示预算，再生成本地化、安全的数量、可读标识和 omitted 提示。Presenter 输入应先完成 tenant/permission 只读解析；摘要 helper 只裁剪展示副本，不修改原 arguments。`atomic` Tool Result 必须按请求顺序返回 `created_count + items`，任一项失败时不得把未提交项目描述为成功。
 
-写入、外部、付费、破坏性、高风险工具默认单次确认，critical 默认禁止。确认绑定不可变 arguments hash；批准后重新校验全部安全条件并单次消费，不提供“始终允许”。
+全局助手按会话保存工具权限选项。每次调用 `ai.message_create` 或 `ai.agent_run_start` 可传 `tool_permission_mode`。启动 Run 时优先使用显式选项，其次使用当前操作者触发消息的选项，默认 `ask`。排队消息进入当前 Run 时沿用当前快照，触发新 Run 时使用首条触发消息的选项。后台任务续跑沿用来源 Run 的快照。
+
+| Run 权限模式 | 需要单次确认的工具 |
+| --- | --- |
+| `ask`（默认，无 Run 时适用） | 声明确认、高风险、写入、对外调用、付费或破坏性操作 |
+| `auto` | 破坏性操作 |
+| `full` | 无 |
+
+三档都禁止 `critical`。Worker 在执行时按当前租户和操作者读取 Run 快照。Invocation 记录当次 `tool_permission_mode`，只有依此豁免原本需要的确认时才记录 `auto_approved=true`。人工确认绑定不可变 arguments hash，批准后重新校验权限并单次消费。
 
 Assistant Tool Call 创建时从当前投影 Definition 固化 `ToolPresentation{title,description}` 快照。模型协议仍保留 `tool_name` / `tool_call_id`，但前端主视图只消费展示快照；历史消息没有快照时才降级显示原始工具名。Definition 后续改名不得改变历史消息，前端禁止解析 `action__...`、`meta__...` 或维护具体 Tool ID 名称映射。
 
@@ -82,7 +90,7 @@ Action Tool 的 `TitleForHuman` 必须来自注册处显式声明的 `AIMeta.Too
 
 前端确认卡片默认显示标题、描述、摘要、结构化 Details、风险和副作用；原始 Tool ID、Tool Call ID 与脱敏参数摘要进入默认折叠的技术详情。`PresentationVersion=0` 或快照为空表示历史数据，必须兼容读取且不得阻断批准流程。
 
-同一模型响应含多个 Tool Call 时按顺序执行。任一调用进入确认后必须立即停止执行同批后续调用，并为每个未执行调用追加配对的 `deferred_for_confirmation` Tool Result。首项确认成功后由 Runtime 按原顺序逐项生成稳定的新 Call ID，并为每项重新创建独立 Confirmation；不得依赖模型决定是否继续，不得一次确认自动批准后续项。Canonical 保留原/retry 全部事实，retry Call 以 `retry_of_tool_call_id` 关联原 Call；拒绝、过期、取消、执行失败、revision 变化和预算耗尽均停止队列。原子批量业务仍应实现一个强类型 atomic Action、一个 Tool Call、一次确认和一个事务，独立 Tool Call 队列不提供跨调用原子性。
+同一模型响应含多个 Tool Call 时按顺序执行。任一调用进入确认后必须立即停止执行同批后续调用，并为每个未执行调用追加配对的 `deferred_for_confirmation` Tool Result。首项确认成功后由 Runtime 按原顺序逐项生成稳定的新 Call ID，并按本 Run 的权限快照为仍需确认的项创建独立 Confirmation；不得依赖模型决定是否继续，不得一次确认自动批准后续项。Canonical 保留原/retry 全部事实，retry Call 以 `retry_of_tool_call_id` 关联原 Call；拒绝、过期、取消、执行失败、revision 变化和预算耗尽均停止队列。原子批量业务仍应实现一个强类型 atomic Action、一个 Tool Call、一次确认和一个事务，独立 Tool Call 队列不提供跨调用原子性。
 
 Runtime 必须先完成同批全部 canonical Tool Result，再固定最终 Conversation revision，最后将 Run 转为 `waiting_confirmation` 并发布等待事件。批准前必须校验 Agent Run 仍在等待该确认、Conversation 仍 active 且 revision 等于批次收口后的快照；用户新增消息、归档或其他可信外部变化必须在 Action 副作用前 fail-closed。
 

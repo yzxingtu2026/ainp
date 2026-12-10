@@ -75,6 +75,11 @@ function mountComposer(props: Record<string, unknown> = {}) {
     },
     global: {
       stubs: {
+        NPopover: {
+          props: ['show'],
+          emits: ['update:show'],
+          template: `<div><div @click="$emit('update:show', !show)"><slot name="trigger"/></div><slot v-if="show"/></div>`
+        },
         AttachmentPicker: true,
         NSpin: true,
         SvgIcon: true
@@ -143,6 +148,23 @@ function queuedAttachment(status: 'uploading' | 'failed'): AttachmentQueueItem {
 }
 
 describe('WorkspaceComposer aurora states and controls', () => {
+  it('selects the tool permission for the next run while the current run is active', async () => {
+    const wrapper = mountComposer({ active: true });
+    const trigger = wrapper.get('.workspace-composer__permission');
+    expect(trigger.text()).toContain('permissionMode.ask');
+    for (const mode of ['auto', 'full', 'ask']) {
+      await trigger.trigger('click');
+      const choices = wrapper.findAll('.workspace-composer__permissions button');
+      expect(choices).toHaveLength(3);
+      const choice = choices.find(item => item.text().includes(`permissionHint.${mode}`))!;
+      if (mode === 'full') expect(choice.classes()).toContain('workspace-composer__permission--full');
+      await choice.trigger('click');
+      expect(wrapper.emitted('update:toolPermissionMode')?.at(-1)).toEqual([mode]);
+      expect(trigger.text()).toContain(`permissionMode.${mode}`);
+      expect(trigger.attributes('aria-expanded')).toBe('false');
+    }
+  });
+
   it.each(['workspace', 'sidebar'] as const)('tracks content without changing the %s layout', async density => {
     const wrapper = mountComposer({ density, canSend: false });
     expect(wrapper.classes()).toContain(`workspace-composer--${density}`);

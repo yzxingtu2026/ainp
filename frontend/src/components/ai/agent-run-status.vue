@@ -20,6 +20,10 @@ const retryable = computed(() => props.run.retryable ?? true);
       <span class="text-12px text-gray-500">
         {{ t('page.aiRun.progress', { step: run.current_step, model: run.model_calls, tool: run.tool_calls }) }}
       </span>
+      <span class="text-12px">
+        {{ t('page.aiWorkspace.toolPermissions') }} ·
+        {{ t(`page.aiWorkspace.permissionMode.${run.tool_permission_mode || 'ask'}`) }}
+      </span>
       <NText v-if="terminalNotice" type="error">
         {{ t(`page.aiRun.terminal.${terminalNotice}`) }}
       </NText>

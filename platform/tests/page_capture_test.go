@@ -737,7 +737,13 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 	}
 
 	// Verify MaxCallsPerRun=3 budget enforcement in ToolService.
-	budgetRunID := "run-budget-check"
+	budgetActor := *auth.MustFromContext(ownerCtx)
+	budgetActor.IdempotencyKey = "budget-check"
+	budgetRun, err := runtimeSvc.Start(auth.WithContext(context.Background(), &budgetActor), ai.AgentRunStartRequest{ConversationID: conv.ID, TriggerMessageID: userMsg.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	budgetRunID := budgetRun.(ai.AgentRun).ID
 	budgetScope := tooling.ToolScope{
 		ID:               "scope-budget-check",
 		TenantID:         "tenant-a",
