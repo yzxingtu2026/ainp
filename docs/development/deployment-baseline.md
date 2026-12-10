@@ -85,3 +85,9 @@ recover 先检查全部文件仍处于旧/期望新状态，再恢复旧文件�
 上游 Python 测试覆盖两个版本新增/修改/删除、幂等、未托管冲突、字节/模式漂移、来源失败、恶意路径、私有配置保护和失败恢复。独立 Linux fixture 使用 backend/admin、自己的仓库标识、应用单 Tag 和三个业务 composition 入口，执行真实 PDF/CJK 与 API/Worker/migrate/Web 构建。PR fixture 可以显式连接当前源码以验证尚未发布的新能力；这不是正式来源接入，正式 plan/apply 仍只接受已发布版本。
 
 fixture 通过仅证明同步与构建契约，不证明任意现有下游的生产部署、Secrets/OIDC/OSS、数据库、Worker 实际任务、多实例 HA 或灾备已验收。
+
+### 可选沙箱节点
+
+项目可在 `deploy/linux/build.json` 声明 `"runner_dir": "runner"`，指向包含 `go.mod` 和 `cmd/ainp-sandbox-runner/main.go` 的仓内模块。native-build 运行 runner 格式检查和单测，按同一 BuildInfo 构建；发布 manifest 对 `bin/ainp-sandbox-runner` 与 `bin/install-sandbox-runner.sh` 成对校验。下游省略该字段时继续生成原三项服务二进制。安装脚本随 deployment-baseline 的公共脚本清单分发，项目配置归下游所有。
+
+平台仍发布同提交的根 Tag 与 platform Tag。runner 的开发 workspace 位于 `runner/go.work`；平台配对发布用临时 modfile 将 platform 依赖固定到发布版本并引用该提交的源码，独立下游以自身 go.mod/go.sum 构建。每日与发布流程会用已打包的节点验证跨进程协议。节点环境与安装步骤见 [沙箱节点运维](sandbox-runner.md)。

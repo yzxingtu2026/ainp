@@ -2,6 +2,7 @@
   "schema": 1,
   "project": "ainp",
   "go_dir": "platform",
+  "runner_dir": "runner",
   "frontend_dir": "frontend",
   "commands": {
     "api": "./cmd/ainp",

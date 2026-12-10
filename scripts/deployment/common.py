@@ -122,6 +122,8 @@ def validate_manifest(m):
         key(p)
         digest(h)
     require({"bin/api", "bin/worker", "bin/migrate", "web/index.html", "web/build.json"} <= m["files"].keys(), "incomplete release")
+    optional = {"bin/ainp-sandbox-runner", "bin/install-sandbox-runner.sh"}
+    require(not optional.intersection(m["files"]) or optional <= m["files"].keys(), "incomplete sandbox runner package")
     web_apps(m)
     return m
 

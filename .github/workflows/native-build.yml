@@ -33,6 +33,8 @@ permissions:
   contents: read
 jobs:
   package:
+    outputs:
+      sandbox-integration: ${{ steps.project.outputs.sandbox-integration }}
     runs-on: ubuntu-22.04
     env:
       GOPROXY: https://goproxy.cn,direct
@@ -143,3 +145,58 @@ jobs:
           path: dist-release/
           if-no-files-found: error
           retention-days: 14
+
+  sandbox-integration:
+    needs: package
+    if: needs.package.outputs.sandbox-integration == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: ainp
+          POSTGRES_PASSWORD: ainp
+          POSTGRES_DB: ainp_test
+        ports:
+          - 5432/tcp
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379/tcp
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: platform/go.mod
+          cache-dependency-path: platform/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact-name }}
+          path: dist-release
+      - name: Verify packaged runner with API and independent AI worker
+        env:
+          PG_PORT: ${{ job.services.postgres.ports[5432] }}
+          REDIS_PORT: ${{ job.services.redis.ports[6379] }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts/deployment")
+          from common import extract_verified, read_json
+          archive = Path("dist-release/release.tar.gz")
+          extract_verified(archive, Path(os.environ["RUNNER_TEMP"]) / "sandbox-release",
+                           read_json(archive.with_name("reference.json"))["sha256"])
+          PYTHON
+          pg_host=127.0.0.1
+          redis_host=127.0.0.1
+          if getent hosts postgres >/dev/null; then pg_host=postgres; PG_PORT=5432; fi
+          if getent hosts redis >/dev/null; then redis_host=redis; REDIS_PORT=6379; fi
+          export AINP_TEST_SANDBOX_RUNNER_BIN_DIR="$RUNNER_TEMP/sandbox-release/bin"
+          export AINP_TEST_DATABASE_DSN="host=$pg_host port=$PG_PORT user=ainp password=ainp dbname=ainp_test sslmode=disable"
+          export AINP_TEST_REDIS_ADDR="$redis_host:$REDIS_PORT"
+          cd platform
+          go test ./tests -run '^TestSandboxJobs$/^separate_worker_dispatch_env_events$' -count=1 -v

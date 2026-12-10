@@ -430,10 +430,28 @@ func TestSandboxJobs(t *testing.T) {
 		if err = state.Save(stateFile, &state.State{Installed: true, Redis: state.Redis{Addr: addr}, Jobs: state.Jobs{Enabled: &enabled}}); err != nil {
 			t.Fatal(err)
 		}
+		runnerID := node.RunnerID
+		var stub *sandboxStubProcess
+		if binDir := os.Getenv("AINP_TEST_SANDBOX_RUNNER_BIN_DIR"); binDir != "" {
+			stub = installSandboxStub(t, binDir, server.URL, mint("tenant-a"))
+			waitSandboxStub(t, func() bool {
+				nodes, err := a.RunnerDirectory.OnlineRunners(ctx, "tenant-a")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, registered := range nodes {
+					if registered.Name == stub.name {
+						runnerID = registered.ID
+						return true
+					}
+				}
+				return false
+			})
+		}
 		invocation := newInvocation()
 		receiptFile := filepath.Join(dir, "receipt.json")
 		cmd := exec.Command(os.Args[0], "-test.run=^TestSandboxJobsWorkerProcess$")
-		cmd.Env = append(os.Environ(), "SANDBOX_JOB_TEST_STATE="+stateFile, "SANDBOX_JOB_TEST_SCHEMA="+schema, "SANDBOX_JOB_TEST_RUN="+runID, "SANDBOX_JOB_TEST_INVOCATION="+invocation, "SANDBOX_JOB_TEST_RUNNER="+node.RunnerID, "SANDBOX_JOB_TEST_RECEIPT="+receiptFile)
+		cmd.Env = append(os.Environ(), "SANDBOX_JOB_TEST_STATE="+stateFile, "SANDBOX_JOB_TEST_SCHEMA="+schema, "SANDBOX_JOB_TEST_RUN="+runID, "SANDBOX_JOB_TEST_INVOCATION="+invocation, "SANDBOX_JOB_TEST_RUNNER="+runnerID, "SANDBOX_JOB_TEST_RECEIPT="+receiptFile)
 		input, err := cmd.StdinPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -472,6 +490,21 @@ func TestSandboxJobs(t *testing.T) {
 		var exposesWorkdir bool
 		if err := p.DB.Raw("SELECT strpos(row_to_json(j)::text, ?) > 0 FROM sandbox_jobs j WHERE id = ?", workerWorkdir, receipt.ID).Scan(&exposesWorkdir).Error; err != nil || exposesWorkdir {
 			t.Fatalf("workdir plaintext in stored job: %t, err=%v", exposesWorkdir, err)
+		}
+		if stub != nil {
+			waitSandboxStub(t, func() bool {
+				result, err := a.SandboxJobs.GetJob(ctx, receipt.ID)
+				return err == nil && result.Status == protocol.Completed && result.ExitCode != nil && *result.ExitCode == 0 &&
+					result.Stdout == "[AINP sandbox stub] no command executed\n" && result.Stderr == ""
+			})
+			waitSandboxStub(t, func() bool {
+				var n int64
+				err := p.DB.Raw("SELECT count(*) FROM ai_agent_run_events WHERE run_id=? AND type IN (?,?) AND payload->>'job_id'=?",
+					runID, protocol.JobOutputEvent, protocol.JobTerminalEvent, receipt.ID).Scan(&n).Error
+				return err == nil && n == 2
+			})
+			stub.verify(t, workerWorkdir, secretValue)
+			return
 		}
 		poll := post(protocol.PollPath, secret, protocol.Poll{Heartbeat: hb})
 		expect(poll, "")

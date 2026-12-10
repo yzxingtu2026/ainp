@@ -2,7 +2,7 @@
 
 租户管理员从 AI → AI运行器签发凭据，每个节点使用独立凭据。页面先创建待领取记录，再由创建者领取一次明文。此后平台仅保存 SHA-256 摘要和掩码前缀。若领取时断网且明文已发出，请吊销原凭据并生成新密钥。
 
-## 节点协议 v1
+## 节点协议 v2
 
 客户端与 Host 共用 `platform/framework/sandboxrunner`。在部署的 HTTPS API 基地址上发起 POST，请求头携带 `Authorization: Bearer <节点凭据>`。租户身份来自凭据哈希查出的有效租户。可选 `tenant_id` 用于核对绑定。服务端使用平台收包时间记录心跳。
 
@@ -72,3 +72,43 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 在 `platform/` 下执行 `go test ./tests -run 'TestSandboxJobs|TestSandboxRunner|TestTenantDataAccessArchitecture' -v -count=1`，必须提供 `AINP_TEST_DATABASE_DSN` 和 `AINP_TEST_REDIS_ADDR`。`TestSandboxJobs/separate_worker_dispatch_env_events` 真实启动独立 ai-worker 子进程，在该进程创建作业，API 进程承载 HTTP claim/stream/terminal，验证加密设置下发、跨分片脱敏、Run 事件与终态审计去重。其他用例覆盖跨租户、并发 claim、租约与超时、断线不重试。缺少夹具时测试跳过，不算完成集成验收。
 
 前端执行 `pnpm test:runners`（Vitest + Node 两套 runner）、`pnpm typecheck`、`pnpm build`。UI 最终由用户逐项自查验收。
+
+## 安装 Linux stub 节点
+
+协议 v2 的节点容量为 1。成功领取作业后，节点准备所属用户的工作目录，用独立输出帧发送固定文本 `[AINP sandbox stub] no command executed` 和换行，再发送退出码 0。作业文本和租户环境不会启动本地进程。真实执行的隔离、进程 UID 映射与限额执行由 #123 负责。
+
+1. 使用节点专用 Linux 服务账户。为它准备独占的 `/var/lib/ainp-sandbox`，属主为该账户，权限为 `0700`。也可用 `AINP_SANDBOX_STATE_DIR` 指定该账户拥有的绝对路径。该目录及其父路径由管理员控制。
+2. 从已校验 SHA256 并按 manifest 解包的同版本发布目录安装。平台项目声明 `runner_dir` 后，包内提供 `bin/ainp-sandbox-runner` 和 `bin/install-sandbox-runner.sh`。
+3. 准备下表中的节点环境，运行 `sh bin/install-sandbox-runner.sh --start`。脚本会将二进制原子安装到 `$HOME/.local/bin` 并前台启动。重复安装复用相同文件，已运行进程持有状态目录锁。也可以省略 `--start` 只安装，之后用管理页复制的命令或进程管理器启动。管理页脚本自带节点 token，请使用环境变量凭据模式，并把安装目录加入 PATH。
+
+| 变量 | 设置 |
+| --- | --- |
+| `AINP_SANDBOX_API_BASE` | 平台 HTTPS 基地址，协议客户端在此地址后追加表中的完整路径。本机夹具可用回环 IP 的 HTTP 地址。 |
+| `AINP_SANDBOX_RUNNER_TOKEN_FILE` 或 `AINP_SANDBOX_RUNNER_TOKEN` | 二选一。推荐通过凭据挂载提供私有普通文件（如 0400），内容为管理页领取的节点 token。 |
+| `AINP_SANDBOX_ROOTFS_URL` | 版本固定的 OSS tar.gz 对象 HTTPS 地址。可使用同地域内网 endpoint。私有对象支持预签名查询参数，节点拒绝重定向。 |
+| `AINP_SANDBOX_ROOTFS_SHA256` | 该压缩对象的完整小写 SHA256，由发布工具链的一方通过可信渠道提供。 |
+| `AINP_SANDBOX_STATE_DIR`、`AINP_SANDBOX_BIN_DIR` | 分别覆盖节点数据根和安装脚本的二进制目标目录。 |
+
+### 准备与验证 rootfs
+
+工具链维护者须将固定版本的 python3、pip、node、npm、pnpm、git、curl 及其所需库打包，并保留各工具版本与压缩包摘要的对应记录。包根使用 `bin/<工具名>`；七个入口均须为带执行位的普通文件。归档可包含目录和普通文件。制作便携包时须展开链接。压缩包最大 1 GiB，展开最大 4 GiB。二进制发布包和工具链对象单独分发。
+
+首启先下载、校验压缩字节，再在私有临时目录解包、核对入口，最后同文件系统原子安装到 `rootfs/<SHA256>`。只有成功后才注册节点。热启动复用完整版本目录，可离线复用；首次下载失败、摘要不符或缺少工具时会给出中文提示。排查对象地址、内网路由、签名有效期及摘要后重启。若本地缓存损坏，停节点并将该摘要对应的目录移出缓存，再从同一已核实对象安装。
+
+### 工作目录、限额与停机
+
+节点从 claim 的 `tenant_id`、`user_id` 定位 `workspaces/<tenant_id>/<user_id>/`，保留 `skills/`。相对 workdir 逐段打开并拒绝符号链接、上级路径及非私有目录。stub 的宿主目录统一映射到节点服务账户的有效 UID，按已验证的租户与用户分目录。作业 env 只进入内存中的 `exec.Request.Env`；日志和本地状态均不记录命令、env 或请求体。
+
+`-disk-bytes` 默认 1 GiB，准备目录时检查每用户已有占用。默认永久保留工作目录；可显式设置 `-retention 720h` 在启动时清理闲置超过 30 天的用户目录。最近使用时间在每次准备成功时刷新。进程预算默认 `-cpu-seconds 60 -memory-bytes 536870912 -pids 64`，由执行契约携带，stub 只写固定输出。`-heartbeat` 默认 30s，须短于平台 TTL。
+
+收到 SIGTERM 时，节点停止领取，已发出的 claim、输出和终态可在租约期限内收尾。临时网络错误按指数退避；响应丢失时，在同一租约上重发原序号。若断线直至租约耗尽，ai-worker 会将作业写为失败终态。运维回滚时先 drain，替换与目标平台配套的发布包，再注册。v1 与 v2 握手会返回 `runner.version_mismatch`，出现升级提示时核对两端版本。
+
+### 验收
+
+在 `runner/` 执行 `go test -race ./...`，覆盖摘要、缓存复用、目录隔离、stub 请求、丢响应重连与 drain。在 `platform/` 设置 `AINP_TEST_DATABASE_DSN`（PostgreSQL + pgvector）、`AINP_TEST_REDIS_ADDR` 以及 `AINP_TEST_SANDBOX_RUNNER_BIN_DIR`（解包后的 bin 绝对路径），执行：
+
+```sh
+go test ./tests -run '^TestSandboxJobs$/^separate_worker_dispatch_env_events$' -count=1 -v
+```
+
+最后一个变量启用发布安装器及真实 runner 子进程。临时 HTTP 对象服务提供带摘要的测试归档；API 与独立 ai-worker 使用真实 PostgreSQL、Redis。断言覆盖在线投影、固定输出、退出码、Run 输出与终态事件、私有工作目录和 env 落盘边界。每日和发布构建复用 native-build 执行此验收。

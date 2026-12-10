@@ -76,6 +76,36 @@ def pack(stage, output, identity, epoch):
     return manifest
 
 
+def build_runner(root, cfg, stage, env, flags, paired_version=None):
+    if "runner_dir" not in cfg:
+        return
+    module = root / cfg["runner_dir"]
+    runner_env = dict(env, CGO_ENABLED="0", GOWORK="off")
+    formatted = subprocess.check_output(["gofmt", "-l", "."], cwd=module, text=True)
+    require(not formatted.strip(), "runner sources require gofmt")
+    binary = stage / "bin/ainp-sandbox-runner"
+    with tempfile.TemporaryDirectory() as temp:
+        options = ["-mod=readonly"]
+        if paired_version:
+            # Both platform tags point at this checkout. Bind the temporary release
+            # modfile to that exact version without editing tracked files or fetching a mirror.
+            modfile = Path(temp) / "release.mod"
+            shutil.copyfile(module / "go.mod", modfile)
+            if (module / "go.sum").exists():
+                shutil.copyfile(module / "go.sum", modfile.with_suffix(".sum"))
+            option = f"-modfile={modfile}"
+            platform_module = "github.com/yzxingtu2026/ainp/platform"
+            platform_source = os.path.relpath(root / cfg["go_dir"], module)
+            run(["go", "mod", "edit", option, f"-require={platform_module}@{paired_version}",
+                 f"-replace={platform_module}@{paired_version}={platform_source}"], module, runner_env)
+            options.append(option)
+        run(["go", "test", *options, "-count=1", "./..."], module, runner_env)
+        run(["go", "build", *options, "-trimpath", "-ldflags", flags, "-o", str(binary),
+             "./cmd/ainp-sandbox-runner"], module, runner_env)
+    run([str(binary), "-version"], root, runner_env)
+    shutil.copy2(root / "scripts/deployment/install-sandbox-runner.sh", binary.with_name("install-sandbox-runner.sh"))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--config", default="deploy/linux/build.json")
@@ -123,6 +153,7 @@ def main():
             libraries = subprocess.check_output(["ldd", str(binary)], text=True)
             print(libraries)
             require("not found" not in libraries, "unresolved shared library in native binary")
+        build_runner(root, cfg, stage, env, flags, args.version if project_cfg["tag_strategy"] == "platform-pair" else None)
         for app in normalized_apps:
             build_web(root / app["source_dir"], stage, env, identity, cfg, app["output_dir"], app["build_command"], app["build_env"], app["health_path"])
         if cfg.get("pre_build_hook"):
