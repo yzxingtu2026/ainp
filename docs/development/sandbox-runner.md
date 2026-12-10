@@ -47,13 +47,15 @@ API 和 ai-worker 共用 PostgreSQL；API 负责节点协议，ai-worker 周期�
 | POST 路径（前缀 `/api/v1/sandbox-runners`） | 请求与返回 |
 | --- | --- |
 | `/jobs/poll` | Handshake + runner_id；只返回 `job_ids`，没有命令/env |
-| `/jobs/claim` | 上述字段 + job_id；原子领取并返回 command/env/lease_id/lease_expires_at/deadline，以及可选的 workdir |
+| `/jobs/claim` | 上述字段 + job_id；原子领取并返回 tenant_id/user_id/command/env/lease_id/lease_expires_at/deadline，以及可选的 workdir |
 | `/jobs/stream` | NDJSON Chunk 帧（也支持单帧 JSON）；每帧包含 Handshake、runner_id、job_id、lease_id、sequence、stream、data；响应为最后确认的 sequence 与 lease_expires_at |
 | `/jobs/terminal` | Lease 字段 + 下一 sequence + exit_code；零为 completed，非零为 failed；相同终态帧重发幂等 |
 
 作业的 `workdir` 与命令一同写入加密载荷。空值或省略字段（包括升级前的载荷）表示租户内该用户的工作目录根。非空时使用 UTF-8 相对路径和 `/` 分隔符，最长 512 字节。派发时拒绝绝对路径、盘符前缀、反斜杠、NUL 和任何完整的 `..` 路径段。
 
-runner（#114）须从受信的作业身份确定 `<root>/<tenant>/<user>`，在该根下解析工作目录。应在打开目录时核实实际解析结果仍位于该根内，包含符号链接和并发替换的情形。无法确认身份、目录或归属时须拒绝执行。
+claim 中的 `tenant_id` 来自作业行，`user_id` 来自派发时验证过的 Run，与 workdir 一同加密持久化。内部 Submit 可传 user_id 核对身份。升级前缺少 user_id 的排队作业无法安全确定用户目录，claim 会拒绝领取，作业按原 deadline 超时。
+
+runner（#114）须从 claim 返回的身份确定 `<root>/<tenant>/<user>`，在该根下解析工作目录。应在打开目录时核实实际解析结果仍位于该根内，包含符号链接和并发替换的情形。无法确认身份、目录或归属时须拒绝执行。
 
 `sequence` 从 1 开始，在 stdout/stderr 之间共用且连续递增。回传失败时应停止发送并核对错误，不能重跑命令；新批次从上一批确认序号继续。单帧 data 最大 32KiB、单请求最大 4MiB/4096 帧、作业输出总计最大 1MiB，stdout/stderr 摘要各保留前 8KiB。可发送空 data 维持租约；节点须在本地 deadline、lease 或服务端拒绝时停止执行。HTTP 断开允许在原 lease 内恢复传输，lease 过期或节点离线后 failed，永不自动执行重试。服务端不能保证已断线远程进程已结束，中文终态明确提示执行结果不确定。
 

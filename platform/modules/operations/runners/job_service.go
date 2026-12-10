@@ -45,6 +45,7 @@ func (s *Service) events() protocol.RunEvents {
 }
 
 type jobPayload struct {
+	UserID  string            `json:"user_id"`
 	Command string            `json:"command"`
 	Workdir string            `json:"workdir,omitempty"`
 	Env     map[string]string `json:"env"`
@@ -146,6 +147,9 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
+	if req.UserID != "" && req.UserID != auth.MustFromContext(ctx).PrincipalID {
+		return protocol.Receipt{}, errs.New(errs.CodeForbidden, "作业用户与当前身份不符")
+	}
 	// The invocation is a durable idempotency identity, including after a worker restart.
 	existing, err := repo.First("invocation_id = ?", req.InvocationID)
 	if err == nil {
@@ -161,7 +165,7 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	if sink == nil {
 		return protocol.Receipt{}, errors.New("sandbox run events unavailable")
 	}
-	conversation, err := sink.ValidateJob(ctx, req.RunID, req.InvocationID)
+	owner, err := sink.ValidateJob(ctx, req.RunID, req.InvocationID)
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
@@ -192,8 +196,8 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	}
 	timeout = min(timeout, s.jobs.Config.JobDuration())
 	now := time.Now().UTC()
-	row := Job{Receipt: protocol.Receipt{ID: uuid.NewString(), RunnerID: req.RunnerID, RunID: req.RunID, InvocationID: req.InvocationID, ConversationID: conversation, Status: protocol.Queued, CreatedAt: now, Deadline: now.Add(timeout)}}
-	payload, _ := json.Marshal(jobPayload{Command: req.Command, Workdir: req.Workdir, Env: env})
+	row := Job{Receipt: protocol.Receipt{ID: uuid.NewString(), RunnerID: req.RunnerID, RunID: req.RunID, InvocationID: req.InvocationID, ConversationID: owner.ConversationID, Status: protocol.Queued, CreatedAt: now, Deadline: now.Add(timeout)}}
+	payload, _ := json.Marshal(jobPayload{UserID: owner.UserID, Command: req.Command, Workdir: req.Workdir, Env: env})
 	row.PayloadCipher, err = s.jobs.Cipher.Encrypt(ctx, string(payload), s.jobAAD(ctx, row.ID, "payload"))
 	if err != nil {
 		return protocol.Receipt{}, jobError(protocol.EnvUnavailable)

@@ -165,6 +165,33 @@ func TestSandboxJobs(t *testing.T) {
 		}
 		return r
 	}
+	t.Run("legacy_payload_without_owner", func(t *testing.T) {
+		row := submit(0)
+		payload, err := a.CredentialCipher.Encrypt(ctx, `{"command":"printf test","env":{}}`, []byte("sandbox_job\x00tenant-a\x00"+row.ID+"\x00payload"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.DB.Exec("UPDATE sandbox_jobs SET payload_cipher = ? WHERE id = ?", payload, row.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		reply := post(protocol.ClaimPath, secret, protocol.Claim{Heartbeat: hb, JobID: row.ID})
+		if reply.Code != errs.CodeForbidden {
+			t.Fatalf("legacy claim code = %d", reply.Code)
+		}
+		got, err := a.SandboxJobs.GetJob(ctx, row.ID)
+		if err != nil || got.Status != protocol.Queued || got.StartedAt != nil {
+			t.Fatalf("legacy claim changed job: status=%q err=%v", got.Status, err)
+		}
+		if err := a.SandboxJobs.CancelJob(ctx, row.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("conflicting_user_id", func(t *testing.T) {
+		_, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: node.RunnerID, RunID: runID, InvocationID: newInvocation(), UserID: "other-user", Command: "printf test"})
+		if e, ok := errs.AsAppError(err); !ok || e.Code != errs.CodeForbidden {
+			t.Fatalf("expected conflicting user ID to be rejected, got %v", err)
+		}
+	})
 	t.Run("invalid_workdir", func(t *testing.T) {
 		inv := newInvocation()
 		for _, dir := range []string{"/absolute", "../other", "a/../b", `a\..\b`, "C:/other", `\\server\share`, "a\x00b", strings.Repeat("a", 513)} {
@@ -452,10 +479,14 @@ func TestSandboxJobs(t *testing.T) {
 			t.Fatal("poll must advertise job ID without workdir")
 		}
 		claim := protocol.Claim{Heartbeat: hb, JobID: receipt.ID}
+		claim.TenantID = "" // The response tenant is independent of the optional handshake assertion.
 		response := post(protocol.ClaimPath, secret, claim)
 		expect(response, "")
 		var claimed protocol.ClaimedJob
 		json.Unmarshal(response.Data, &claimed)
+		if claimed.TenantID != "tenant-a" || claimed.UserID != "user-a" {
+			t.Fatalf("unexpected claim owner: tenant=%q user=%q", claimed.TenantID, claimed.UserID)
+		}
 		if claimed.Workdir != workerWorkdir {
 			t.Fatalf("worker workdir did not reach claim: %q", claimed.Workdir)
 		}

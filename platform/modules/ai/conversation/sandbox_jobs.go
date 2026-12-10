@@ -16,20 +16,20 @@ import (
 
 // ValidateJob binds the internal dispatch to an existing running tool invocation
 // in the same run, principal and tenant. Approval remains owned by tool runtime.
-func (s *AgentRuntimeService) ValidateJob(ctx context.Context, runID, invocationID string) (string, error) {
+func (s *AgentRuntimeService) ValidateJob(ctx context.Context, runID, invocationID string) (protocol.JobOwner, error) {
 	var run AgentRun
 	if err := s.db.WithContext(ctx).Where("id = ?", runID).First(&run).Error; err != nil {
-		return "", errs.New(errs.CodeNotFound, "Agent Run 不存在")
+		return protocol.JobOwner{}, errs.New(errs.CodeNotFound, "Agent Run 不存在")
 	}
 	ac := auth.MustFromContext(ctx)
-	if run.UserID != ac.PrincipalID || (ac.AgentRunID != "" && ac.AgentRunID != runID) || run.Status != string(aiagentruntime.RunRunning) {
-		return "", errs.New(errs.CodeForbidden, "作业必须属于当前运行中的 Agent Run")
+	if run.UserID == "" || run.UserID != ac.PrincipalID || (ac.AgentRunID != "" && ac.AgentRunID != runID) || run.Status != string(aiagentruntime.RunRunning) {
+		return protocol.JobOwner{}, errs.New(errs.CodeForbidden, "作业必须属于当前运行中的 Agent Run")
 	}
 	var invocation tooling.ToolInvocation
 	if err := s.db.WithContext(ctx).Where("id = ? AND agent_run_id = ? AND principal_id = ? AND status = ?", invocationID, runID, ac.PrincipalID, tooling.ToolInvocationRunning).First(&invocation).Error; err != nil {
-		return "", errs.New(errs.CodeForbidden, "作业必须关联当前已授权的工具调用")
+		return protocol.JobOwner{}, errs.New(errs.CodeForbidden, "作业必须关联当前已授权的工具调用")
 	}
-	return run.ConversationID, nil
+	return protocol.JobOwner{ConversationID: run.ConversationID, UserID: run.UserID}, nil
 }
 func (s *AgentRuntimeService) DeliverJobEvent(ctx context.Context, event protocol.Event) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

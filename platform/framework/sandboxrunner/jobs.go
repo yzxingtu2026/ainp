@@ -48,6 +48,8 @@ type Lease struct {
 	LeaseID string `json:"lease_id" validate:"required,uuid"`
 }
 type ClaimedJob struct {
+	TenantID       string            `json:"tenant_id"`
+	UserID         string            `json:"user_id"`
 	JobID          string            `json:"job_id"`
 	LeaseID        string            `json:"lease_id"`
 	LeaseExpiresAt time.Time         `json:"lease_expires_at"`
@@ -78,6 +80,7 @@ type StreamAck struct {
 // Submit is an internal ai-worker contract, never an Action/tool DTO. The caller
 // supplies a confirmed tool invocation, not environment values or credentials.
 type Submit struct {
+	UserID       string // Optional assertion; the persisted owner comes from the validated Run.
 	RunnerID     string
 	RunID        string
 	InvocationID string
@@ -139,7 +142,14 @@ type Event struct {
 	Summary         string `json:"summary,omitempty"`
 	FailureCategory string `json:"failure_category,omitempty"`
 }
+
+// JobOwner is the trusted Run identity returned by the dispatch authorization check.
+type JobOwner struct {
+	ConversationID string
+	UserID         string
+}
+
 type RunEvents interface {
-	ValidateJob(context.Context, string, string) (string, error)
+	ValidateJob(context.Context, string, string) (JobOwner, error)
 	DeliverJobEvent(context.Context, Event) error
 }
