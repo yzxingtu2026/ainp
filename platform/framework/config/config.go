@@ -11,19 +11,31 @@ import (
 )
 
 type Config struct {
-	Server                  ServerConfig   `yaml:"server"`
-	Database                DatabaseConfig `yaml:"database"`
-	Logging                 LoggingConfig  `yaml:"logging"`
-	Auth                    AuthConfig     `yaml:"auth"`
-	MCP                     MCPConfig      `yaml:"mcp"`
-	I18n                    I18nConfig     `yaml:"i18n"`
-	Storage                 StorageConfig  `yaml:"storage"`
-	Outbox                  OutboxConfig   `yaml:"outbox"`
-	Redis                   RedisConfig    `yaml:"redis"`
-	Jobs                    JobsConfig     `yaml:"jobs"`
-	AI                      AIConfig       `yaml:"ai"`
-	CredentialEncryptionKey string         `yaml:"credential_encryption_key"`
-	StateFile               string         `yaml:"state_file"` // 安装状态文件路径，默认 configs/state.yaml
+	SandboxRunner           SandboxRunnerConfig `yaml:"sandbox_runner"`
+	Server                  ServerConfig        `yaml:"server"`
+	Database                DatabaseConfig      `yaml:"database"`
+	Logging                 LoggingConfig       `yaml:"logging"`
+	Auth                    AuthConfig          `yaml:"auth"`
+	MCP                     MCPConfig           `yaml:"mcp"`
+	I18n                    I18nConfig          `yaml:"i18n"`
+	Storage                 StorageConfig       `yaml:"storage"`
+	Outbox                  OutboxConfig        `yaml:"outbox"`
+	Redis                   RedisConfig         `yaml:"redis"`
+	Jobs                    JobsConfig          `yaml:"jobs"`
+	AI                      AIConfig            `yaml:"ai"`
+	CredentialEncryptionKey string              `yaml:"credential_encryption_key"`
+	StateFile               string              `yaml:"state_file"` // 安装状态文件路径，默认 configs/state.yaml
+}
+
+type SandboxRunnerConfig struct {
+	HeartbeatTTL time.Duration `yaml:"heartbeat_ttl"`
+}
+
+func (c SandboxRunnerConfig) TTL() time.Duration {
+	if c.HeartbeatTTL > 0 {
+		return c.HeartbeatTTL
+	}
+	return 90 * time.Second
 }
 
 type MCPConfig struct {
@@ -410,6 +422,9 @@ func (c *Config) DeprecationWarnings() []string {
 
 // Validate 校验必填项；setup 模式（DSN 可为空）由调用方在 Load 后自行判断。
 func (c *Config) Validate(requireDSN bool) error {
+	if c.SandboxRunner.HeartbeatTTL < 0 {
+		return fmt.Errorf("sandbox_runner.heartbeat_ttl must be positive")
+	}
 	if requireDSN && c.Database.DSN == "" {
 		return fmt.Errorf("database.dsn is required")
 	}

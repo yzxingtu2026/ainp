@@ -785,3 +785,24 @@ ai.knowledge.retrieval_requires_enabled: Enable the knowledge base before testin
 ai.knowledge.retrieval_index_not_ready: The current knowledge index is not ready
 menu.ai.knowledge.title: Knowledge Bases
 menu.ai.workspace.title: AI Workspace
+
+runner.version_mismatch: "Protocol version mismatch. Upgrade the runner and try again."
+runner.invalid_token: "Invalid runner credential. Check the node secret."
+runner.revoked_token: "Credential revoked. Issue a new secret."
+runner.tenant_mismatch: "The credential belongs to a different tenant."
+runner.node_unavailable: "Node unavailable. Check the credential and node ID."
+permission_group.operations.runner_operations: "Sandbox node operations"
+permission_group.operations.runner_configuration: "Sandbox node credentials"
+menu.ai.runners.title: "AI runners"
+action.operations.runner_list.name: "List runners"
+action.operations.runner_list.description: "List nodes, protocols and online status"
+action.operations.runner_force_offline.name: "Force offline"
+action.operations.runner_force_offline.description: "Prevent this node from sending heartbeats"
+action.operations.runner_token_list.name: "List credentials"
+action.operations.runner_token_list.description: "List masked credentials and revocation status"
+action.operations.runner_token_create.name: "Generate credential"
+action.operations.runner_token_create.description: "Reserve a node credential for one-time collection by its creator"
+action.operations.runner_token_issue.name: "Collect secret"
+action.operations.runner_token_issue.description: "Collect your node credential once"
+action.operations.runner_token_revoke.name: "Revoke credential"
+action.operations.runner_token_revoke.description: "Revoke this credential and disconnect its node"

@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"fmt"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
+	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/asynqadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
@@ -14,6 +16,7 @@ import (
 type WorkerHost struct {
 	Platform *Platform
 	runner   *asynqadapter.Runner
+	aiQueue  bool
 }
 
 func OpenWorker(ctx context.Context, cfg *config.Config, profile job.WorkerProfile, options ...Option) (*WorkerHost, error) {
@@ -47,7 +50,7 @@ func (c *Composition) OpenWorker(ctx context.Context, cfg *config.Config, profil
 		platform.App.Jobs.Registry,
 		platform.App.Jobs.Store,
 	)
-	return &WorkerHost{Platform: platform, runner: runner}, nil
+	return &WorkerHost{Platform: platform, runner: runner, aiQueue: profile.Queues[job.QueueAI] > 0}, nil
 }
 
 func (h *WorkerHost) Run(ctx context.Context) error {
@@ -64,6 +67,9 @@ func (h *WorkerHost) Run(ctx context.Context) error {
 	if h.Platform.App.Jobs != nil {
 		h.Platform.App.Jobs.StartRecovery(ctx, h.Platform.Config.Jobs.RecoveryIntervalDuration())
 	}
+	if h.aiQueue && h.Platform.App.SweepRunners != nil {
+		go h.sweepRunnerHeartbeats(ctx)
+	}
 	h.runner.Start(ctx)
 	<-ctx.Done()
 	return h.runner.Shutdown(h.Platform.Config.Jobs.ShutdownTimeoutDuration())
@@ -74,4 +80,19 @@ func (h *WorkerHost) Close() error {
 		return nil
 	}
 	return h.Platform.Close()
+}
+
+func (h *WorkerHost) sweepRunnerHeartbeats(ctx context.Context) {
+	ticker := time.NewTicker(min(h.Platform.Config.SandboxRunner.TTL(), 30*time.Second))
+	defer ticker.Stop()
+	for {
+		if err := h.Platform.App.SweepRunners(ctx); err != nil && ctx.Err() == nil {
+			logging.Error(ctx, "runner heartbeat sweep failed", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }

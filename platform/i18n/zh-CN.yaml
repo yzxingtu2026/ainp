@@ -785,3 +785,24 @@ ai.knowledge.retrieval_requires_enabled: 请先启用知识库再进行检索测
 ai.knowledge.retrieval_index_not_ready: 知识库当前索引尚未就绪
 menu.ai.knowledge.title: 知识库
 menu.ai.workspace.title: AI 工作台
+
+runner.version_mismatch: "协议版本不匹配，请升级节点上的运行器后重试。"
+runner.invalid_token: "凭据无效，请核对节点密钥。"
+runner.revoked_token: "凭据已吊销，请签发新密钥。"
+runner.tenant_mismatch: "凭据与请求租户不匹配。"
+runner.node_unavailable: "节点不可用，请核对凭据与节点编号。"
+permission_group.operations.runner_operations: "沙箱节点运维"
+permission_group.operations.runner_configuration: "沙箱节点配置"
+menu.ai.runners.title: "AI运行器"
+action.operations.runner_list.name: "运行器列表"
+action.operations.runner_list.description: "查询节点、协议和当前在线状态"
+action.operations.runner_force_offline.name: "强制下线"
+action.operations.runner_force_offline.description: "停止指定节点继续发送心跳"
+action.operations.runner_token_list.name: "凭据列表"
+action.operations.runner_token_list.description: "查询脱敏凭据和吊销状态"
+action.operations.runner_token_create.name: "生成新密钥"
+action.operations.runner_token_create.description: "创建节点凭据，由签发人在后台一次性领取密钥"
+action.operations.runner_token_issue.name: "领取密钥"
+action.operations.runner_token_issue.description: "一次性领取本人创建的节点凭据"
+action.operations.runner_token_revoke.name: "吊销凭据"
+action.operations.runner_token_revoke.description: "吊销凭据并将关联节点下线"

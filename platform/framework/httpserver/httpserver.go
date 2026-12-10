@@ -22,6 +22,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
 	"github.com/yzxingtu2026/ainp/platform/framework/middleware"
 	"github.com/yzxingtu2026/ainp/platform/framework/response"
+	"github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"gorm.io/gorm"
 )
 
@@ -55,7 +56,7 @@ func New(opts Options) *gin.Engine {
 			Tokens:               opts.Tokens,
 			Authorization:        opts.Authorization,
 			ClientSurfaces:       opts.ClientSurfaces,
-			DedicatedBearerPaths: []string{"/mcp"},
+			DedicatedBearerPaths: []string{"/mcp", sandboxrunner.DeclarePath, sandboxrunner.HeartbeatPath},
 			DevTokenEnabled:      opts.DevTokenEnabled,
 		}),
 		middleware.IdempotencyKey(),
