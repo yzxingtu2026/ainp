@@ -139,7 +139,8 @@ func TestJailExecIsolationEnv(t *testing.T) {
 	if !strings.Contains(stdout, "sh\n") || strings.Contains(stdout, "root:") {
 		t.Fatalf("pid namespace or host filesystem leaked: %q", stdout)
 	}
-	for _, entry := range []string{"home", "var", "etc", "root"} {
+	// /etc may exist as a curated rootfs tree (CA bundle); host passwd must never leak (NOHOST above).
+	for _, entry := range []string{"home", "var", "root"} {
 		if strings.Contains(stdout, entry+"\n") {
 			t.Fatalf("host directory visible in jail root: %q", stdout)
 		}

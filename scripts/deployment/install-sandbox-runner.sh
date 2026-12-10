@@ -39,7 +39,7 @@ if [ ! -x "$src" ]; then
   fi
   case "$binurl" in https://*) ;; *) echo "二进制下载地址须为 HTTPS" >&2; exit 1 ;; esac
   if [ -z "$binsha" ]; then
-    if ! shasum=$(curl -fsSL --retry 3 "$binurl.sha256"); then
+    if ! shasum=$(curl -4 -fsSL --retry 3 --max-time 300 "$binurl.sha256"); then
       echo "校验和下载失败，请检查 Release 地址与网络" >&2; exit 1
     fi
     binsha=$(printf '%s' "$shasum" | awk '{print $1}')
@@ -48,7 +48,7 @@ if [ ! -x "$src" ]; then
   dl=$(mktemp "$dst/.ainp-download.XXXXXX")
   src=$dl
   echo "正在下载节点二进制…" >&2
-  curl -fsSL --retry 3 -o "$src" "$binurl" || { echo "二进制下载失败，请检查 Release 地址与网络" >&2; exit 1; }
+  curl -4 -fsSL --retry 3 --max-time 300 -o "$src" "$binurl" || { echo "二进制下载失败，请检查 Release 地址与网络" >&2; exit 1; }
   got=$(sha256sum "$src" | awk '{print $1}')
   [ "$got" = "$binsha" ] || { echo "二进制 SHA256 校验失败，拒绝安装" >&2; exit 1; }
 fi
@@ -103,7 +103,7 @@ elif [ -z "${AINP_SANDBOX_ROOTFS_DIR:-}" ] || [ ! -e "${AINP_SANDBOX_ROOTFS_DIR}
   builder=$(dirname "$0")/build-sandbox-rootfs.sh
   if [ ! -f "$builder" ]; then
     builder=$state/build-sandbox-rootfs.sh
-    curl -fsSL --retry 3 -o "$builder" "${AINP_SANDBOX_RELEASE_BASE:-https://github.com/yzxingtu2026/ainp/releases/latest/download}/build-sandbox-rootfs.sh" \
+    curl -4 -fsSL --retry 3 --max-time 300 -o "$builder" "${AINP_SANDBOX_RELEASE_BASE:-https://github.com/yzxingtu2026/ainp/releases/latest/download}/build-sandbox-rootfs.sh" \
       || { echo "rootfs 构造脚本下载失败，请检查 Release 地址与网络" >&2; exit 1; }
   fi
   AINP_SANDBOX_ROOTFS_DIR="$state/rootfs"

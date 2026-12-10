@@ -31,7 +31,7 @@ case "$ID" in
   *) suites="$codename main" ;;
 esac
 printf 'deb %s %s\n' "$mirror" "$suites" > "$tmp/sources.list"
-apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=$tmp/lists -o Dir::Cache::archives=$tmp/debs -o Dir::Cache=$tmp/cache"
+apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=$tmp/lists -o Dir::Cache::archives=$tmp/debs -o Dir::Cache=$tmp/cache -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2"
 echo "正在从 apt 镜像拉取工具链（$mirror $codename $arch）…" >&2
 # shellcheck disable=SC2086
 apt-get $apt_opts update >&2
@@ -60,7 +60,7 @@ fi
 nodemirror=${AINP_ROOTFS_NODE_MIRROR:-https://npmmirror.com/mirrors/node}
 nodever=${AINP_ROOTFS_NODE_VERSION:-v22.14.0}
 echo "正在拉取 node $nodever（$nodemirror）…" >&2
-curl -fsSL --retry 3 -o "$tmp/node.tar.xz" "$nodemirror/$nodever/node-$nodever-linux-$nodearch.tar.xz" \
+curl -4 -fsSL --retry 3 --max-time 300 -o "$tmp/node.tar.xz" "$nodemirror/$nodever/node-$nodever-linux-$nodearch.tar.xz" \
   || { echo "node 下载失败，可设 AINP_ROOTFS_NODE_MIRROR 换源" >&2; exit 1; }
 tar -xJf "$tmp/node.tar.xz" -C "$tmp"
 cp -a "$tmp/node-$nodever-linux-$nodearch/bin/." "$target/bin/"
