@@ -731,7 +731,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   min-height: 56px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   border: 1px solid rgba(var(--aurora-indigo), 0.3);
   border-radius: 28px;
   background: rgb(var(--container-bg-color));
@@ -748,6 +748,8 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  border-top: 1px solid rgba(127, 127, 127, 0.16);
+  padding-top: 7px;
 }
 
 .workspace-composer__permission {
@@ -761,17 +763,25 @@ function selectAttachments(items: Api.Attachment.Item[]) {
 
 .workspace-composer__permissions {
   display: grid;
+  gap: 4px;
   max-width: min(280px, 75vw);
 }
 
 .workspace-composer__permissions button {
-  padding: 8px;
+  padding: 5px 8px;
   text-align: start;
   border-radius: 6px;
 }
 
+.workspace-composer__permissions strong {
+  line-height: 1.35;
+}
+
 .workspace-composer__permissions small {
   display: block;
+  color: rgba(127, 127, 127, 0.86);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
 .workspace-composer__permissions button:hover,
