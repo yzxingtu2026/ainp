@@ -85,13 +85,13 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 验证：`go test ./tests -run 'TestSandboxExec' -v -count=1`（需 `AINP_TEST_DATABASE_DSN`）。覆盖动态可见性与搜索、目录重建幂等、无 runner 中文引导、输入校验、ValidateJob 三选一授权、ask 批准→派发→流式→唤醒全链路（真实 Run/确认/后台任务/独立 runner HTTP）、auto 免确认、超时 fail-closed 不重试、MCP 排除。分进程派发与脱敏回归见 `TestSandboxJobs`。真实模型实测须真实登录环境（dev token 驱动不了 agent run 的既知前置）。
 
-## 安装 Linux stub 节点
+## 安装 Linux 节点
 
-协议 v2 的节点容量为 1。成功领取作业后，节点准备所属用户的工作目录，用独立输出帧发送固定文本 `[AINP sandbox stub] no command executed` 和换行，再发送退出码 0。作业文本和租户环境不会启动本地进程。真实执行的隔离、进程 UID 映射与限额执行由 #123 负责。
+协议 v2 的节点容量为 1。成功领取作业后，节点准备所属用户的工作目录，再交给执行后端。默认后端为 `jail`：在每作业独立的 Linux 命名空间内真实执行命令并流式回传输出与退出码（见下「jail 执行后端」）。`-backend stub` 为非执行后端，用独立输出帧发送固定文本 `[AINP sandbox stub] no command executed` 和换行、退出码 0，不启动任何本地进程，供无特权 CI 与回滚使用。
 
 1. 使用节点专用 Linux 服务账户。为它准备独占的 `/var/lib/ainp-sandbox`，属主为该账户，权限为 `0700`。也可用 `AINP_SANDBOX_STATE_DIR` 指定该账户拥有的绝对路径。该目录及其父路径由管理员控制。
 2. 从已校验 SHA256 并按 manifest 解包的同版本发布目录安装。平台项目声明 `runner_dir` 后，包内提供 `bin/ainp-sandbox-runner` 和 `bin/install-sandbox-runner.sh`。
-3. 准备下表中的节点环境，运行 `sh bin/install-sandbox-runner.sh --start`。脚本会将二进制原子安装到 `$HOME/.local/bin` 并前台启动。重复安装复用相同文件，已运行进程持有状态目录锁。也可以省略 `--start` 只安装，之后用管理页复制的命令或进程管理器启动。管理页脚本自带节点 token，请使用环境变量凭据模式，并把安装目录加入 PATH。
+3. 准备下表中的节点环境，运行 `sh bin/install-sandbox-runner.sh --start`。脚本会将二进制原子安装到 `$HOME/.local/bin` 并前台启动。重复安装复用相同文件，已运行进程持有状态目录锁。也可以省略 `--start` 只安装，之后用管理页复制的命令或进程管理器启动。管理页脚本自带节点 token，请使用环境变量凭据模式，并把安装目录加入 PATH。`--start` 之后的参数原样传给节点，例如 `sh bin/install-sandbox-runner.sh --start -backend stub` 或附加限额 flag。
 
 | 变量 | 设置 |
 | --- | --- |
@@ -105,22 +105,46 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 工具链维护者须将固定版本的 python3、pip、node、npm、pnpm、git、curl 及其所需库打包，并保留各工具版本与压缩包摘要的对应记录。包根使用 `bin/<工具名>`；七个入口均须为带执行位的普通文件。归档可包含目录和普通文件。制作便携包时须展开链接。压缩包最大 1 GiB，展开最大 4 GiB。二进制发布包和工具链对象单独分发。
 
+`jail` 后端额外要求 `bin/sh` 为带执行位的普通文件（静态或自包含 shell），作为作业命令的解释器；缺失时节点启动即 fail-closed 中文引导。jail 把整个 rootfs 只读绑定为 `/usr`，并建立 `bin→usr/bin`、`lib→usr/lib`、`lib64→usr/lib64` 等 merged-usr 链接，因此工具链须按 FHS 布局携带各工具及其共享库（含 ELF 解释器），脚本 shebang 建议指向 `/usr/bin/env` 或 `/bin/sh`。`stub` 后端不执行命令，无此要求。
+
 首启先下载、校验压缩字节，再在私有临时目录解包、核对入口，最后同文件系统原子安装到 `rootfs/<SHA256>`。只有成功后才注册节点。热启动复用完整版本目录，可离线复用；首次下载失败、摘要不符或缺少工具时会给出中文提示。排查对象地址、内网路由、签名有效期及摘要后重启。若本地缓存损坏，停节点并将该摘要对应的目录移出缓存，再从同一已核实对象安装。
 
 ### 工作目录、限额与停机
 
-节点从 claim 的 `tenant_id`、`user_id` 定位 `workspaces/<tenant_id>/<user_id>/`，保留 `skills/`。相对 workdir 逐段打开并拒绝符号链接、上级路径及非私有目录。stub 的宿主目录统一映射到节点服务账户的有效 UID，按已验证的租户与用户分目录。作业 env 只进入内存中的 `exec.Request.Env`；日志和本地状态均不记录命令、env 或请求体。
+节点从 claim 的 `tenant_id`、`user_id` 定位 `workspaces/<tenant_id>/<user_id>/`，保留 `skills/`。相对 workdir 逐段打开并拒绝符号链接、上级路径及非私有目录。宿主目录统一归属节点服务账户的有效 UID，按已验证的租户与用户分目录；jail 内经用户命名空间把该 UID 映射为容器内 root，仅绑定当前用户目录为 `/work`。作业 env 只进入内存中的 `exec.Request.Env`，经 execve 精确注入 jail 进程；日志和本地状态均不记录命令、env 或请求体。
 
-`-disk-bytes` 默认 1 GiB，准备目录时检查每用户已有占用。默认永久保留工作目录；可显式设置 `-retention 720h` 在启动时清理闲置超过 30 天的用户目录。最近使用时间在每次准备成功时刷新。进程预算默认 `-cpu-seconds 60 -memory-bytes 536870912 -pids 64`，由执行契约携带，stub 只写固定输出。`-heartbeat` 默认 30s，须短于平台 TTL。
+`-disk-bytes` 默认 1 GiB，准备目录时检查每用户已有占用。默认永久保留工作目录；可显式设置 `-retention 720h` 在启动时清理闲置超过 30 天的用户目录。最近使用时间在每次准备成功时刷新。进程预算默认 `-cpu-seconds 60 -memory-bytes 536870912 -pids 64`，由执行契约携带：stub 只写固定输出，jail 据此执行 rlimits 与可选 cgroup 限额。`-heartbeat` 默认 30s，须短于平台 TTL。
 
 收到 SIGTERM 时，节点停止领取，已发出的 claim、输出和终态可在租约期限内收尾。临时网络错误按指数退避；响应丢失时，在同一租约上重发原序号。若断线直至租约耗尽，ai-worker 会将作业写为失败终态。运维回滚时先 drain，替换与目标平台配套的发布包，再注册。v1 与 v2 握手会返回 `runner.version_mismatch`，出现升级提示时核对两端版本。
 
+## jail 执行后端
+
+`jail`（`runner/internal/jail`，Linux amd64/arm64）是默认执行后端，以非 root 服务账户运行，无 docker daemon、无 socket。节点启动时先探测非特权用户命名空间可用性并核对 rootfs 的 `bin/sh`，任一不满足即 fail-closed 中文引导，不降级执行。
+
+**每作业隔离**：节点 re-exec 自身进入子进程，`clone` 建立 user/mount/pid/ipc/uts 命名空间（共享宿主网络，见下），把服务账户 UID/GID 映射为容器内 root。子进程在私有挂载命名空间内以 tmpfs 为新根，只读绑定不可变 rootfs 为 `/usr`、读写绑定当前用户目录为 `/work`，另挂 `/tmp`、`/dev`（仅 null/zero/full/random/urandom/tty 与 shm）、全新 `/proc`，`pivot_root` 后 `MNT_DETACH` 分离宿主文件系统。jail 内进程看不到宿主目录或其他租户目录，`/proc` 仅含本作业进程。命令经 `execve("/bin/sh", ["sh","-c",command], env)` 执行，租户 env 由匿名管道传入后精确注入，不经 shell 插值、不落盘、不进日志、不出现在 argv 或子进程初始环境。
+
+**网络边界（产品决策）**：jail 共享宿主网络命名空间，egress 开放，pip/pnpm 等可联网。这是租户管理员自有节点上的明示产品决策，而非隔离疏漏；需要强网络隔离的部署应走独立沙箱主机。
+
+**资源限额**：rlimits 始终生效——`RLIMIT_CPU`（CPU 秒）、`RLIMIT_AS`（内存）、`RLIMIT_FSIZE`（单文件磁盘）、`RLIMIT_NPROC`（进程数，按服务 UID 宿主级计数并留节点余量）、`RLIMIT_CORE=0`。超限进程被信号终止，退出码映射为 `128+信号`，终态稳定为 failed。超时由节点按作业 deadline 杀死 jail init（PID 命名空间 init 死亡即清理全组）。可选 `-cgroup-root <已委派目录>` 启用 cgroup v2 精确限额：节点在该委派子树为每作业建 cgroup，写入 `pids.max`、`memory.max`、`cpu.max`（单核速率上限，总量仍由 RLIMIT_CPU 约束）并把 jail init 移入后再放行执行，内存超限触发 OOM kill。委派须由管理员预先准备（见下 SOP）。
+
+**seccomp**：安装 `NO_NEW_PRIVS` 与 BPF 过滤器，拒绝 mount/umount/pivot_root/chroot、unshare/setns、新挂载 API、ptrace/process_vm_*、bpf/perf_event_open/userfaultfd/io_uring、kexec/模块加载、mknod、keyctl、时钟/主机名设置等危险 syscall（返回 EPERM），架构不符直接 kill；其余放行以保证工具链可用。命名空间已限定可达范围。
+
+**监护与回滚**：jail init 在 execve 前 fork 一个仅用裸 syscall 的监护进程，监视节点管道；节点进程死亡（管道 EOF）即杀死 jail init，避免孤儿作业。运维回滚把 backend 切回 stub（`-backend stub`）即停用真实执行，fail-closed，不影响 runner 其余功能。
+
+**隔离边界（务必明示）**：jail 共享宿主内核，隔离弱于真容器/微虚机；内核漏洞可被利用逃逸。强隔离长线走独立沙箱主机、gVisor 或 docker/Kata 等 VM 级 runtime，不在本后端范围。
+
+### 委派 cgroup v2 SOP（可选，启用精确限额）
+
+非 root 节点写 cgroup 需管理员预先委派一棵子树。以 systemd 为例，为节点服务账户的 unit 设 `Delegate=yes`（或手工 chown 一棵子树），确保父级 `cgroup.subtree_control` 启用 `pids memory cpu`，且委派目录遵循 no-internal-process（节点进程置于其子 cgroup）。然后把该目录绝对路径传给 `-cgroup-root`。节点会在委派目录幂等启用子级控制器并为每作业建/删 cgroup。未提供 `-cgroup-root` 时仅用 rlimits，功能正常。
+
 ### 验收
 
-在 `runner/` 执行 `go test -race ./...`，覆盖摘要、缓存复用、目录隔离、stub 请求、丢响应重连与 drain。在 `platform/` 设置 `AINP_TEST_DATABASE_DSN`（PostgreSQL + pgvector）、`AINP_TEST_REDIS_ADDR` 以及 `AINP_TEST_SANDBOX_RUNNER_BIN_DIR`（解包后的 bin 绝对路径），执行：
+在 `runner/` 执行 `go test ./... -count=1`，覆盖摘要、缓存复用、目录隔离、stub 请求、丢响应重连、drain 与 jail 集成。jail 集成测试会 re-exec 测试二进制作为 jail 子进程，故全量套件不带 `-race`（ThreadSanitizer 影子内存超出 `RLIMIT_AS`）；纯单元测试可另以 `go test -race ./tests -run 'TestOwnerAndStub|TestDrainReconnect|TestVersionMismatch|TestProvision'` 运行。jail 集成测试（`TestJail*`）照 Postgres 夹具先例：非 Linux/amd64/arm64 或无特权用户命名空间不可用时静默 skip 并记录原因，验收须真跑留证。覆盖命令执行与退出码、env 注入且节点磁盘无明文、工作目录持久与宿主/跨租户隔离、PID 命名空间、超时/CPU/磁盘/内存超限被杀、seccomp 拒绝 mount、jail 全协议链路；设 `AINP_TEST_SANDBOX_CGROUP_ROOT` 指向已委派 cgroup v2 子树时额外验证 OOM kill。注意 Apple Silicon 上 `--platform linux/amd64` 走 Rosetta 翻译，其 mmap/seccomp 限制会导致 jail 测试假失败，真实 amd64 验收须在原生 x86_64 Linux 主机执行。
+
+在 `platform/` 设置 `AINP_TEST_DATABASE_DSN`（PostgreSQL + pgvector）、`AINP_TEST_REDIS_ADDR` 以及 `AINP_TEST_SANDBOX_RUNNER_BIN_DIR`（解包后的 bin 绝对路径），执行：
 
 ```sh
 go test ./tests -run '^TestSandboxJobs$/^separate_worker_dispatch_env_events$' -count=1 -v
 ```
 
-最后一个变量启用发布安装器及真实 runner 子进程。临时 HTTP 对象服务提供带摘要的测试归档；API 与独立 ai-worker 使用真实 PostgreSQL、Redis。断言覆盖在线投影、固定输出、退出码、Run 输出与终态事件、私有工作目录和 env 落盘边界。每日和发布构建复用 native-build 执行此验收。
+最后一个变量启用发布安装器及真实 runner 子进程（该全链路用例显式 `-backend stub`，验证协议与落盘边界，不执行真实命令）。临时 HTTP 对象服务提供带摘要的测试归档；API 与独立 ai-worker 使用真实 PostgreSQL、Redis。断言覆盖在线投影、固定输出、退出码、Run 输出与终态事件、私有工作目录和 env 落盘边界。每日和发布构建复用 native-build 执行此验收。真实命令执行（jail 内 python/node/pip/pnpm）的端到端验收在公司测试服务器以真实 rootfs 工具链留证。

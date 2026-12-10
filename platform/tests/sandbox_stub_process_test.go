@@ -75,7 +75,7 @@ func installSandboxStub(t *testing.T, bin, base, token string) *sandboxStubProce
 	if err = install.Run(); err != nil {
 		t.Fatal(err)
 	}
-	node.cmd = exec.Command("sh", script, "--start")
+	node.cmd = exec.Command("sh", script, "--start", "-backend", "stub")
 	node.cmd.Env = env
 	node.cmd.Stdout = &node.log
 	node.cmd.Stderr = &node.log

@@ -17,6 +17,7 @@ type Node struct {
 	Dirs      workdir.Store
 	Limits    exec.Limits
 	Heartbeat time.Duration
+	Executor  exec.Executor
 }
 
 type output func([]byte) (int, error)
@@ -37,7 +38,7 @@ func (n Node) Run(shutdown context.Context) error {
 		return errors.New("声明握手失败，请升级节点")
 	}
 	hb := p.Heartbeat{Handshake: h, RunnerID: ack.RunnerID}
-	logging.Info(shutdown, "stub 节点已注册", "runner_id", hb.RunnerID)
+	logging.Info(shutdown, "节点已注册", "runner_id", hb.RunnerID)
 	live, stop := context.WithCancelCause(context.Background())
 	poll, cancelPoll := context.WithCancel(shutdown)
 	defer cancelPoll()
@@ -116,7 +117,7 @@ func (n Node) beat(ctx context.Context, hb p.Heartbeat) error {
 	return nil
 }
 
-// Request derives the stub's local view from authenticated claim fields.
+// Request derives the executor's local view from authenticated claim fields.
 func (n Node) Request(job p.ClaimedJob) (exec.Request, error) {
 	dir, err := n.Dirs.Prepare(job.TenantID, job.UserID, job.Workdir)
 	if err != nil {
@@ -169,8 +170,7 @@ func (n Node) finish(live context.Context, claim p.Claim, job p.ClaimedJob) erro
 	}
 	exitCode := 1
 	if err == nil {
-		// The shipped node has a concrete non-executing backend.
-		exitCode, err = (exec.Stub{}).Run(ctx, req, writer("stdout"), writer("stderr"))
+		exitCode, err = n.Executor.Run(ctx, req, writer("stdout"), writer("stderr"))
 		if err != nil {
 			return err
 		}
