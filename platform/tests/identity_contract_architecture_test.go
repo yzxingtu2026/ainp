@@ -36,6 +36,11 @@ func TestFrameworkAndSystemAccessUserIdentityFieldsAreClassified(t *testing.T) {
 		deleteWhen string
 	}
 	exceptions := map[string]exception{
+		"framework/sandboxrunner/jobs.go": {
+			allowed:    map[string]int{"UserID": 3, "user_id": 1},
+			reason:     "沙箱工作目录按 AI Run 所属业务用户隔离，领取协议传递服务端验证的目录所有者",
+			deleteWhen: "运行器协议停用按 Run 用户隔离的工作目录或完成所有者字段迁移",
+		},
 		"framework/auth/jwt.go": {
 			allowed:    map[string]int{"LegacyUserID": 5},
 			reason:     "兼容读取和同源双写旧租户会话 JWT uid",

@@ -16,6 +16,8 @@
 - Audit、Outbox、Job、设置变更与运行日志中的操作发起者使用 `ActorID/actor_id`；运行日志当前认证上下文使用 `principal_id`。
 - AI memory 的 `user_id` 是当前保留的业务域字段，不得据此向 framework 或 system access 新增同名账号字段。
 
+沙箱作业领取协议的 `user_id` 表示 AI Run 所属业务用户，与作业租户共同确定隔离工作目录。值来自已校验的 Run。
+
 ## 后台账号公开面
 
 - canonical Action：`system.account_list|get|create|update|status_update|roles_update|password_reset`。
