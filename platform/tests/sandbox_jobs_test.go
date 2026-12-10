@@ -479,6 +479,11 @@ func TestSandboxJobs(t *testing.T) {
 			t.Fatal("disconnect did not fail closed", err)
 		}
 	})
+	var invalidAudit int64
+	if err := p.DB.Raw("SELECT count(*) FROM audit_logs WHERE action_id='operations.runner_job_terminal' AND (result NOT IN ('success','failure') OR request_id='' OR agent_run_id IS NULL OR tool_invocation_id IS NULL)").Scan(&invalidAudit).Error; err != nil || invalidAudit != 0 {
+		t.Fatalf("invalid job terminal audit metadata count=%d err=%v", invalidAudit, err)
+	}
+
 }
 
 func TestSandboxJobsWorkerProcess(t *testing.T) {

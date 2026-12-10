@@ -320,7 +320,23 @@ func (s *Service) finish(ctx context.Context, tx *gorm.DB, row *Job, status, cat
 	if !ok {
 		return errors.New("sandbox terminal requires transactional audit")
 	}
-	return recorder.WithDB(tx).Write(ctx, audit.Record{TenantID: auth.MustFromContext(ctx).TenantID, Realm: "tenant", ActorType: "runner", ActorID: row.RunnerID, ActionID: "operations.runner_job_terminal", Result: status, Client: "sandbox-runner", ResourceType: "sandbox_job", ResourceID: row.ID})
+	ac := auth.MustFromContext(ctx)
+	result := "success"
+	if status == protocol.Failed {
+		result = "failure"
+	}
+	actorType, actorID, client := "runner", row.RunnerID, "sandbox-runner"
+	if ac.Client != "sandbox-runner" {
+		actorType, actorID, client = "agent", ac.PrincipalID, "agent"
+		if ac.IsSystemOperator {
+			actorType, client = "system", "ai-worker"
+		}
+	}
+	requestID := ac.RequestID
+	if requestID == "" {
+		requestID = "sandbox-job:" + row.ID
+	}
+	return recorder.WithDB(tx).Write(ctx, audit.Record{TenantID: ac.TenantID, Realm: "tenant", ActorType: actorType, ActorID: actorID, ActionID: "operations.runner_job_terminal", Result: result, Client: client, ResourceType: "sandbox_job", ResourceID: row.ID, RequestID: requestID, AgentRunID: &row.RunID, ToolInvocationID: &row.InvocationID, Summary: "status=" + status + " category=" + category})
 }
 
 type JobPageRequest struct {
