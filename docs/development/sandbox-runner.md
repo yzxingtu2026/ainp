@@ -133,6 +133,8 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 **隔离边界（务必明示）**：jail 共享宿主内核，隔离弱于真容器/微虚机；内核漏洞可被利用逃逸。强隔离长线走独立沙箱主机、gVisor 或 docker/Kata 等 VM 级 runtime，不在本后端范围。
 
+**Ubuntu 24.04 AppArmor 前置**：24.04 默认 `kernel.apparmor_restrict_unprivileged_userns=1`，会给创建非特权 userns 的进程套 `unprivileged_userns` profile，剥掉 CAP_SYS_ADMIN（禁挂载）并拦截 `/proc/self/exe` re-exec，jail 因此 fail-closed 起不来（kern.log 见 `capability=21 sys_admin` 与 `exec /proc/self/exe` DENIED）。22.04 目标机无此限制。24.04 上常驻 jail 节点二选一：为 runner 二进制配允许 userns 的 AppArmor profile（生产推荐），或经管理员评估后设 `kernel.apparmor_restrict_unprivileged_userns=0`（放宽全局防护，共享机慎用）。验收可临时置 0、验毕恢复 1。
+
 ### 委派 cgroup v2 SOP（可选，启用精确限额）
 
 非 root 节点写 cgroup 需管理员预先委派一棵子树。以 systemd 为例，为节点服务账户的 unit 设 `Delegate=yes`（或手工 chown 一棵子树），确保父级 `cgroup.subtree_control` 启用 `pids memory cpu`，且委派目录遵循 no-internal-process（节点进程置于其子 cgroup）。然后把该目录绝对路径传给 `-cgroup-root`。节点会在委派目录幂等启用子级控制器并为每作业建/删 cgroup。未提供 `-cgroup-root` 时仅用 rlimits，功能正常。
