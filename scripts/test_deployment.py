@@ -75,6 +75,8 @@ class WebBuildTest(unittest.TestCase):
                 package.main()
             manifest = json.loads((root / "dist-release/release.json").read_text())
             self.assertEqual([app["mount"] for app in manifest["web_apps"]], ["/", "/bigscreen/"])
+            self.assertNotIn("bin/ainp-sandbox-runner", manifest["files"])
+            self.assertNotIn("bin/install-sandbox-runner.sh", manifest["files"])
             with tarfile.open(root / "dist-release/release.tar.gz") as archive:
                 self.assertEqual(archive.extractfile("web/index.html").read(), b"admin")
                 self.assertEqual(archive.extractfile("web/bigscreen/index.html").read(), b"screen")
@@ -195,6 +197,20 @@ class ArchiveTest(unittest.TestCase):
         for p in ("out", "out/bin", "out/web", "out/bin/api"):
             self.assertEqual((self.root / p).stat().st_mode & 0o777, 0o755)
         self.assertEqual((self.root / "out/web/index.html").stat().st_mode & 0o777, 0o644)
+
+    def test_optional_runner_and_installer_are_verified_together(self):
+        binary = "bin/ainp-sandbox-runner"
+        installer = "bin/install-sandbox-runner.sh"
+        self.assertNotIn(binary, self.manifest["files"])
+        (self.stage / "release.json").unlink()
+        (self.stage / binary).write_bytes(b"runner fixture")
+        with self.assertRaisesRegex(common.DeployError, "incomplete sandbox runner"):
+            package.pack(self.stage, self.archive, self.identity, 1)
+        (self.stage / installer).write_text("fixture")
+        manifest = package.pack(self.stage, self.archive, self.identity, 1)
+        self.assertEqual(self.extract(), manifest)
+        for name in (binary, installer):
+            self.assertEqual(common.sha256(self.root / "out" / name), manifest["files"][name])
 
     def test_multi_web_manifest_round_trip(self):
         (self.stage / "web/bigscreen/index.html").parent.mkdir(parents=True)

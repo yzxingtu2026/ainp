@@ -2,8 +2,10 @@ package runners
 
 import (
 	"context"
-	"github.com/google/uuid"
 	"time"
+
+	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"gorm.io/gorm"
@@ -95,6 +97,9 @@ func (s *Service) Claim(ctx context.Context, req protocol.Claim) (protocol.Claim
 		if err != nil {
 			return err
 		}
+		if payload.UserID == "" || row.TenantID == "" {
+			return errs.New(errs.CodeForbidden, "无法确认沙箱作业的工作目录归属")
+		}
 		row.LeaseID = uuid.NewString()
 		row.LeaseOwner = node.ID
 		row.Status = protocol.Running
@@ -104,7 +109,11 @@ func (s *Service) Claim(ctx context.Context, req protocol.Claim) (protocol.Claim
 		if err = tx.Model(row).Select("lease_id", "lease_owner", "status", "started_at", "lease_expires_at").Updates(row).Error; err != nil {
 			return err
 		}
-		result = protocol.ClaimedJob{JobID: row.ID, LeaseID: row.LeaseID, LeaseExpiresAt: expires, Deadline: row.Deadline, Command: payload.Command, Env: payload.Env}
+		result = protocol.ClaimedJob{
+			JobID: row.ID, LeaseID: row.LeaseID, LeaseExpiresAt: expires, Deadline: row.Deadline,
+			TenantID: row.TenantID, UserID: payload.UserID,
+			Command: payload.Command, Workdir: payload.Workdir, Env: payload.Env,
+		}
 		return nil
 	})
 	return result, err

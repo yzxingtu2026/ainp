@@ -2,7 +2,10 @@ package sandboxrunner
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -45,11 +48,14 @@ type Lease struct {
 	LeaseID string `json:"lease_id" validate:"required,uuid"`
 }
 type ClaimedJob struct {
+	TenantID       string            `json:"tenant_id"`
+	UserID         string            `json:"user_id"`
 	JobID          string            `json:"job_id"`
 	LeaseID        string            `json:"lease_id"`
 	LeaseExpiresAt time.Time         `json:"lease_expires_at"`
 	Deadline       time.Time         `json:"deadline"`
 	Command        string            `json:"command"`
+	Workdir        string            `json:"workdir,omitempty"`
 	Env            map[string]string `json:"env"`
 }
 
@@ -74,12 +80,27 @@ type StreamAck struct {
 // Submit is an internal ai-worker contract, never an Action/tool DTO. The caller
 // supplies a confirmed tool invocation, not environment values or credentials.
 type Submit struct {
+	UserID       string // Optional assertion; the persisted owner comes from the validated Run.
 	RunnerID     string
 	RunID        string
 	InvocationID string
 	Command      string
+	Workdir      string
 	Timeout      time.Duration
 }
+
+// ValidWorkdir checks the portable slash-separated path on the wire. The runner
+// must also enforce containment when opening the directory on its filesystem.
+func ValidWorkdir(dir string) bool {
+	if len(dir) > 512 || !utf8.ValidString(dir) || strings.HasPrefix(dir, "/") || strings.ContainsAny(dir, "\\\x00") {
+		return false
+	}
+	if len(dir) >= 2 && dir[1] == ':' && ((dir[0] >= 'a' && dir[0] <= 'z') || (dir[0] >= 'A' && dir[0] <= 'Z')) {
+		return false
+	}
+	return !slices.Contains(strings.Split(dir, "/"), "..")
+}
+
 type Receipt struct {
 	ID              string     `json:"id"`
 	RunnerID        string     `json:"runner_id"`
@@ -121,7 +142,14 @@ type Event struct {
 	Summary         string `json:"summary,omitempty"`
 	FailureCategory string `json:"failure_category,omitempty"`
 }
+
+// JobOwner is the trusted Run identity returned by the dispatch authorization check.
+type JobOwner struct {
+	ConversationID string
+	UserID         string
+}
+
 type RunEvents interface {
-	ValidateJob(context.Context, string, string) (string, error)
+	ValidateJob(context.Context, string, string) (JobOwner, error)
 	DeliverJobEvent(context.Context, Event) error
 }
