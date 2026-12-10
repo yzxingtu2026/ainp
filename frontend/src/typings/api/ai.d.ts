@@ -180,6 +180,7 @@ declare namespace Api.AI {
     next_sequence: number;
     has_more: boolean;
   }
+  type ToolPermissionMode = 'ask' | 'auto' | 'full';
   type AgentRunStatus = 'queued' | 'running' | 'waiting_confirmation' | 'paused' | 'completed' | 'failed' | 'cancelled';
   type AgentRunFinalizationMode = 'model' | 'template' | 'notice_only' | 'none';
   interface PageContextResourceRef {
@@ -210,6 +211,7 @@ declare namespace Api.AI {
     trigger_message_id: string;
     agent_version_id: string;
     model_alias?: string;
+    tool_permission_mode?: ToolPermissionMode;
     reasoning_effort?: 'off' | 'low' | 'medium' | 'high';
     context_snapshot_id?: string;
     status: AgentRunStatus;

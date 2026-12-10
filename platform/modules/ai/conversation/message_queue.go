@@ -108,8 +108,13 @@ func (s *AgentRuntimeService) startQueuedFollowUp(ctx context.Context, tx *gorm.
 	if err != nil || len(ids) == 0 {
 		return "", err
 	}
+	var trigger ConversationMessage
+	if err := tx.Select("author_user_id", "tool_permission_mode").Where("id=?", ids[0]).First(&trigger).Error; err != nil {
+		return "", err
+	}
 	run := AgentRun{
-		ID: uuid.NewString(), TenantID: source.TenantID, UserID: source.UserID, PrincipalKind: source.PrincipalKind,
+		ToolPermissionMode: trigger.permissionModeFor(source.UserID),
+		ID:                 uuid.NewString(), TenantID: source.TenantID, UserID: source.UserID, PrincipalKind: source.PrincipalKind,
 		SessionID: source.SessionID, AuthVersion: source.AuthVersion, ClientSurface: source.ClientSurface, Audience: source.Audience,
 		OriginRequestID: source.OriginRequestID, TraceID: source.TraceID, ConversationID: conversation.ID, ConversationRevision: conversation.Revision,
 		TriggerMessageID: ids[0], AgentVersionID: conversation.AgentVersionID, ModelAliasOverride: source.ModelAliasOverride, ReasoningEffort: source.ReasoningEffort,

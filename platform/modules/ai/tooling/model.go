@@ -205,6 +205,9 @@ type ToolInvocation struct {
 	TraceID        string          `gorm:"size:64;index" json:"trace_id,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
 	UpdatedAt      time.Time       `json:"updated_at"`
+
+	ToolPermissionMode aitool.PermissionMode `gorm:"size:16;not null;default:'ask';check:ck_ai_tool_invocations_tool_permission_mode,tool_permission_mode IN ('ask','auto','full')" json:"tool_permission_mode"`
+	AutoApproved       bool                  `gorm:"not null;default:false" json:"auto_approved"`
 }
 
 func (ToolInvocation) TableName() string { return "ai_tool_invocations" }

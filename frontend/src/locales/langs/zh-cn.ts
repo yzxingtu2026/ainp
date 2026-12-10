@@ -479,6 +479,13 @@ const local: App.I18n.Schema = {
       locateMessage: '定位到消息',
       runOptions: '本次对话模型选项',
       modelChoice: '模型',
+      toolPermissions: '工具权限',
+      permissionMode: { ask: '每次询问', auto: '自动审批', full: '完全访问' },
+      permissionHint: {
+        ask: '写入、对外调用、付费及其他需确认的操作会先询问。',
+        auto: '仅在执行破坏性操作前询问。',
+        full: '破坏性操作也会直接执行。',
+      },
       reasoningEffort: '推理强度',
       effortDefault: '默认',
       effortOff: '关闭',

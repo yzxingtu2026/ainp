@@ -818,6 +818,25 @@ func (s *ToolService) ListConfirmations(ctx context.Context, r ToolConfirmationL
 	return rows, nil
 }
 
+func (s *ToolService) permissionMode(ctx context.Context, scope *ToolScope) (aitool.PermissionMode, error) {
+	if scope.AgentRunID == nil || *scope.AgentRunID == "" {
+		return aitool.PermissionAsk, nil
+	}
+	tdb, err := s.db.Tenant(ctx)
+	if err != nil {
+		return "", err
+	}
+	rows, err := tenantdata.TenantRaw[struct{ ToolPermissionMode aitool.PermissionMode }](tdb,
+		`SELECT tool_permission_mode FROM ai_agent_runs WHERE tenant_id=? AND id=? AND user_id=?`, *scope.AgentRunID, scope.PrincipalID)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) != 1 || !rows[0].ToolPermissionMode.Valid() {
+		return "", errs.New(errs.CodeForbidden, "run tool permission unavailable")
+	}
+	return rows[0].ToolPermissionMode, nil
+}
+
 func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *ToolScope, loaded aitool.LoadedTool, callID string, args json.RawMessage, approved *ToolConfirmation) (any, error) {
 	d := loaded.Definition
 	if failure, err := s.validateDynamicReferences(ctx, scope, d, args); err != nil {
@@ -835,16 +854,26 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 		}
 		return failure, nil
 	}
-	needs := d.RequiresConfirmation || d.Risk == aitool.RiskHigh || d.SideEffect == aitool.SideEffectWrite || d.SideEffect == aitool.SideEffectExternal || d.SideEffect == aitool.SideEffectPaid || d.SideEffect == aitool.SideEffectDestructive
 	if d.Risk == aitool.RiskCritical {
 		return nil, errs.New(errs.CodeForbidden, "critical tool execution is disabled")
 	}
 	now := time.Now().UTC()
 	var inv ToolInvocation
+	var needs bool
 	if approved == nil {
-		inv = ToolInvocation{ID: uuid.NewString(), TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, ScopeID: scope.ID, AgentRunID: scope.AgentRunID, ToolCallID: callID, ToolID: d.ID, Source: string(d.Source), TargetAction: d.RuntimeRef, Risk: string(d.Risk), SideEffect: string(d.SideEffect), Status: ToolInvocationRunning, StartedAt: now, RequestID: ac.RequestID, TraceID: ac.TraceID}
+		mode, err := s.permissionMode(ctx, scope)
+		if err != nil {
+			return nil, err
+		}
+		inv = ToolInvocation{
+			ID: uuid.NewString(), TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, ScopeID: scope.ID,
+			AgentRunID: scope.AgentRunID, ToolCallID: callID, ToolID: d.ID, Source: string(d.Source), TargetAction: d.RuntimeRef,
+			ToolPermissionMode: mode, Risk: string(d.Risk), SideEffect: string(d.SideEffect),
+			Status: ToolInvocationRunning, StartedAt: now, RequestID: ac.RequestID, TraceID: ac.TraceID,
+		}
+		needs, inv.AutoApproved = mode.Confirmation(d)
 	}
-	if approved == nil && needs {
+	if needs {
 		hash := hashJSON(args)
 		summary := redactArguments(args)
 		c := ToolConfirmation{ID: uuid.NewString(), TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, ScopeID: scope.ID, InvocationID: inv.ID, ToolCallID: callID, ToolID: d.ID, SchemaHash: d.SchemaHash, ArgumentsHash: hash, ArgumentsJSON: append(json.RawMessage(nil), args...), ArgumentsSummaryJSON: summary, Risk: string(d.Risk), SideEffect: string(d.SideEffect), Status: ToolConfirmationPending, ExpiresAt: now.Add(10 * time.Minute)}

@@ -660,7 +660,7 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	// consume the user's decision before its next model turn.
 	writeTool := toolFixture("action:demo.write", "Write", "Write a test record")
 	writeTool.InputSchema = json.RawMessage(`{"type":"object"}`)
-	writeTool.Risk, writeTool.SideEffect, writeTool.RequiresConfirmation = aitool.RiskHigh, aitool.SideEffectWrite, true
+	writeTool.Risk, writeTool.SideEffect, writeTool.RequiresConfirmation = aitool.RiskHigh, aitool.SideEffectDestructive, true
 	registry := aitool.NewRegistry()
 	writeExecutor := &fakeToolExecutor{}
 	if err := registry.RegisterProvider(&fakeToolProvider{source: aitool.SourceAction, tools: []aitool.Definition{writeTool}}, writeExecutor); err != nil {
@@ -681,6 +681,9 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 	toolService.SetConfirmationApproveHook(decisionRuntime.OnConfirmationApprove)
 	for _, decision := range []string{"reject", "approve"} {
 		conv, source := newRun("confirmation-"+decision, "completed")
+		if err := fresh().Model(&ai.AgentRun{}).Where("id=?", source.ID).Update("tool_permission_mode", aitool.PermissionAuto).Error; err != nil {
+			t.Fatal(err)
+		}
 		task, err := api.StartBackgroundTask(ctx, ai.BackgroundTaskStart{TaskType: taskType, Payload: json.RawMessage(`{}`), DeliveryMode: "detached", ConversationID: conv.ID, RunID: source.ID, Deadline: time.Now().Add(time.Hour)})
 		if err != nil {
 			t.Fatal(err)
@@ -728,7 +731,7 @@ func TestBackgroundTaskRunDeliveryAcrossWorkerProcessesPostgres(t *testing.T) {
 			t.Fatalf("follow-up bypassed confirmation: status=%s category=%s calls=%d/%d requests=%d err=%v", waiting.Status, waiting.ErrorCategory, writeExecutor.calls.Load(), before, len(stream.requests), err)
 		}
 		var invocation tooling.ToolInvocation
-		if err := fresh().Where("agent_run_id=? AND tool_call_id=?", run.ID, callID).First(&invocation).Error; err != nil || invocation.ConfirmationID == nil {
+		if err := fresh().Where("agent_run_id=? AND tool_call_id=?", run.ID, callID).First(&invocation).Error; err != nil || invocation.ConfirmationID == nil || invocation.ToolPermissionMode != aitool.PermissionAuto || invocation.AutoApproved {
 			t.Fatalf("follow-up confirmation missing: %#v %v", invocation, err)
 		}
 		var decideErr error

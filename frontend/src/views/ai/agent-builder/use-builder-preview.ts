@@ -470,7 +470,7 @@ export function useBuilderPreview(options: {
   async function send() {
     if (!canSend.value) return;
     const selection = runOptions.snapshot();
-    const requestedModelOptions = runOptions.requestOptions();
+    const requestedModelOptions = runOptions.requestOptions({ includeToolPermission: false });
     const text = input.value.trim();
     const selectedImages = [...images.value];
     if (!text && selectedImages.length === 0) return;

@@ -628,6 +628,9 @@ declare namespace App {
           locateMessage: string;
           runOptions: string;
           modelChoice: string;
+          toolPermissions: string;
+          permissionMode: Record<Api.AI.ToolPermissionMode, string>;
+          permissionHint: Record<Api.AI.ToolPermissionMode, string>;
           reasoningEffort: string;
           effortDefault: string;
           effortOff: string;

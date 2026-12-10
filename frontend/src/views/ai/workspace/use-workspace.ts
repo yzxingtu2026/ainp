@@ -708,7 +708,7 @@ function createAiConversationController() {
         }
       }
       const { data: userMessage, error: messageError } = await createAIMessage(
-        { conversation_id: current.id, role: 'user', content },
+        { conversation_id: current.id, role: 'user', content, tool_permission_mode: selection.toolPermissionMode },
         idempotencyKey('workspace-message')
       );
       if (messageError || !userMessage) throw messageError || new Error($t('page.aiWorkspace.sendFailed'));
