@@ -400,6 +400,14 @@ func (s *AgentRuntimeService) settleBackgroundTask(ctx context.Context, task *Ba
 		}
 		if locked.DeliveryMode == TaskDeliveryWait && locked.InvocationID != nil {
 			result := taskToolResult(&locked, status, ref, summary, category)
+			// Executors may persist a full bounded result (e.g. sandbox output)
+			// that exceeds the 255-byte task summary; prefer it for the model.
+			var persisted aitool.Result
+			if len(locked.ResultJSON) > 0 && json.Unmarshal(locked.ResultJSON, &persisted) == nil && persisted.Status != "" {
+				persisted.CallID = locked.ToolCallID
+				aitool.SanitizeResult(&persisted, aitool.DefaultResultBudgetBytes)
+				result = &persisted
+			}
 			if err := s.tools.CompleteClientFulfillment(ctx, tx, *locked.InvocationID, result); err != nil {
 				return err
 			}

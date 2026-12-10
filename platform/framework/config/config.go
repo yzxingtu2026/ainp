@@ -28,10 +28,26 @@ type Config struct {
 }
 
 type SandboxRunnerConfig struct {
-	HeartbeatTTL time.Duration `yaml:"heartbeat_ttl"`
-	PollTimeout  time.Duration `yaml:"poll_timeout"`
-	JobTimeout   time.Duration `yaml:"job_timeout"`
-	LeaseTTL     time.Duration `yaml:"lease_ttl"`
+	HeartbeatTTL       time.Duration `yaml:"heartbeat_ttl"`
+	PollTimeout        time.Duration `yaml:"poll_timeout"`
+	JobTimeout         time.Duration `yaml:"job_timeout"`
+	LeaseTTL           time.Duration `yaml:"lease_ttl"`
+	ExecDefaultTimeout time.Duration `yaml:"exec_default_timeout"`
+	ExecMaxTimeout     time.Duration `yaml:"exec_max_timeout"`
+}
+
+func (c SandboxRunnerConfig) ExecDefaultDuration() time.Duration {
+	if c.ExecDefaultTimeout > 0 {
+		return c.ExecDefaultTimeout
+	}
+	return time.Minute
+}
+
+func (c SandboxRunnerConfig) ExecMaxDuration() time.Duration {
+	if c.ExecMaxTimeout > 0 {
+		return c.ExecMaxTimeout
+	}
+	return 10 * time.Minute
 }
 
 func (c SandboxRunnerConfig) TTL() time.Duration {

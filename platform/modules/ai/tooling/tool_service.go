@@ -941,6 +941,11 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 	if current, ok := auth.FromContext(ctx); ok && current != nil {
 		invocationContext := *current
 		invocationContext.ToolInvocationID = inv.ID
+		// The approval path enters from a user request without run scope; the
+		// trusted ToolScope carries the run binding for executors and dispatch.
+		if scope.AgentRunID != nil {
+			invocationContext.AgentRunID = *scope.AgentRunID
+		}
 		if approved != nil {
 			invocationContext.IdempotencyKey = "tool-invocation:" + inv.ID
 		}

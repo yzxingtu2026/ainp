@@ -1,0 +1,1 @@
+ALTER TABLE ai_background_tasks ADD COLUMN IF NOT EXISTS result_json jsonb NOT NULL DEFAULT '{}';
