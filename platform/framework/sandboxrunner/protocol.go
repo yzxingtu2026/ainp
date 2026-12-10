@@ -4,7 +4,7 @@ package sandboxrunner
 import "context"
 
 const (
-	ProtocolVersion = 1
+	ProtocolVersion = 2
 	BasePath        = "/api/v1/sandbox-runners"
 	DeclarePath     = BasePath + "/declare"
 	HeartbeatPath   = BasePath + "/heartbeat"
