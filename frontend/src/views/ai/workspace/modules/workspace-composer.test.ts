@@ -329,6 +329,21 @@ describe('WorkspaceComposer aurora states and controls', () => {
     expect(wrapper.find('li').exists()).toBe(false);
   });
 
+  it('marks the active permission option with a check', async () => {
+    const wrapper = mountComposer();
+    await wrapper.get('.workspace-composer__permission').trigger('click');
+    const options = wrapper.findAll('.workspace-composer__permissions button');
+    expect(options).toHaveLength(3);
+    const pressed = wrapper.get('.workspace-composer__permissions button[aria-pressed="true"]');
+    expect(pressed.find('svg-icon-stub[icon="mdi:check"]').exists()).toBe(true);
+    expect(wrapper.findAll('.workspace-composer__permissions svg-icon-stub[icon="mdi:check"]')).toHaveLength(1);
+    await options[2].trigger('click');
+    await wrapper.get('.workspace-composer__permission').trigger('click');
+    const pressedFull = wrapper.get('.workspace-composer__permissions button[aria-pressed="true"]');
+    expect(pressedFull.classes()).toContain('workspace-composer__permission--full');
+    expect(pressedFull.find('svg-icon-stub[icon="mdi:check"]').exists()).toBe(true);
+  });
+
   it('keeps focus in the prompt after sending from the primary button', async () => {
     const wrapper = mountComposer();
     document.body.appendChild(wrapper.element);

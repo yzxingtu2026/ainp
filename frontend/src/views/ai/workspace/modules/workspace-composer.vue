@@ -360,8 +360,11 @@ function selectAttachments(items: Api.Attachment.Item[]) {
                 :class="{ 'workspace-composer__permission--full': mode === 'full' }"
                 @click="selectPermission(mode)"
               >
-                <strong>{{ $t(`page.aiWorkspace.permissionMode.${mode}`) }}</strong>
-                <small>{{ $t(`page.aiWorkspace.permissionHint.${mode}`) }}</small>
+                <span class="workspace-composer__permission-option">
+                  <strong>{{ $t(`page.aiWorkspace.permissionMode.${mode}`) }}</strong>
+                  <small>{{ $t(`page.aiWorkspace.permissionHint.${mode}`) }}</small>
+                </span>
+                <SvgIcon v-if="toolPermissionMode === mode" icon="mdi:check" class="workspace-composer__permission-check" aria-hidden="true" />
               </button>
             </div>
           </NPopover>
@@ -768,12 +771,43 @@ function selectAttachments(items: Api.Attachment.Item[]) {
 }
 
 .workspace-composer__permissions button {
-  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
   text-align: start;
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.workspace-composer__permissions button:hover {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.workspace-composer__permissions button[aria-pressed='true'] {
+  background: rgb(var(--primary-color) / 8%);
+  border-color: rgb(var(--primary-color) / 35%);
+}
+
+.workspace-composer__permissions button.workspace-composer__permission--full[aria-pressed='true'] {
+  background: rgb(var(--error-color) / 8%);
+  border-color: rgb(var(--error-color) / 35%);
+}
+
+.workspace-composer__permission-option {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .workspace-composer__permissions strong {
+  font-size: 12.5px;
+  font-weight: 600;
   line-height: 1.35;
 }
 
@@ -784,9 +818,10 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   line-height: 1.35;
 }
 
-.workspace-composer__permissions button:hover,
-.workspace-composer__permissions button[aria-pressed='true'] {
-  background: rgb(var(--primary-color) / 10%);
+.workspace-composer__permission-check {
+  flex: none;
+  color: inherit;
+  font-size: 16px;
 }
 
 .workspace-composer__permission--full {
@@ -1017,6 +1052,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   .workspace-composer__attachment,
   .workspace-composer__queue-item,
   .workspace-composer__queue-actions button,
+  .workspace-composer__permissions button,
   .workspace-composer__icon,
   .workspace-composer__primary {
     transition: none;
