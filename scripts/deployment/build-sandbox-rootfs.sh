@@ -31,7 +31,7 @@ case "$ID" in
   *) suites="$codename main" ;;
 esac
 printf 'deb %s %s\n' "$mirror" "$suites" > "$tmp/sources.list"
-apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=$tmp/lists -o Dir::Cache::archives=$tmp/debs -o Dir::Cache=$tmp/cache -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2"
+apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=$tmp/lists -o Dir::State::extended_states=$tmp/extended_states -o Dir::Cache::archives=$tmp/debs -o Dir::Cache=$tmp/cache -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2"
 echo "正在从 apt 镜像拉取工具链（$mirror $codename $arch）…" >&2
 # shellcheck disable=SC2086
 apt-get $apt_opts update >&2
