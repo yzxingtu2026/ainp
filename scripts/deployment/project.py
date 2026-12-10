@@ -140,12 +140,17 @@ def build_config(cfg, root):
     build = json.loads(path.read_text())
     require(build.get("schema") == 1 and build.get("project") == cfg["project"], "build/project identity mismatch")
     required = {"schema", "project", "go_dir", "commands", "buildinfo_package", "cjk_test_package", "node_version", "pnpm_version", "admin_application", "admin_modules", "go_private"}
-    require(required <= set(build) <= required | {"frontend_dir", "web_apps", "pre_build_hook"}, "invalid build configuration fields")
-    for field in ("go_dir", "frontend_dir"):
+    require(required <= set(build) <= required | {"frontend_dir", "web_apps", "pre_build_hook", "runner_dir"}, "invalid build configuration fields")
+    for field in ("go_dir", "frontend_dir", "runner_dir"):
         if field not in build:
             continue
         relative_path(build[field])
         require((root / build[field]).resolve().is_relative_to(root), f"{field} escapes repository")
+    if "runner_dir" in build:
+        runner = root / build["runner_dir"]
+        for entry in ("go.mod", "cmd/ainp-sandbox-runner/main.go"):
+            require((runner / entry).resolve().is_relative_to(root) and (runner / entry).is_file(),
+                    f"missing or unsafe runner module entry: {entry}")
     apps = build_web_apps(build, root)
     hook = build.get("pre_build_hook")
     if hook is not None:
@@ -191,6 +196,7 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             for key, value in {
                 "build-config": cfg["build_config"],
+                "sandbox-integration": str("runner_dir" in build and cfg["tag_strategy"] == "platform-pair").lower(),
                 "go-version-file": build["go_dir"] + "/go.mod",
                 "go-sum-file": build["go_dir"] + "/go.sum",
                 "node-version": build["node_version"],

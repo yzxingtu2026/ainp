@@ -1,0 +1,6 @@
+github.com/golang-jwt/jwt/v5 v5.3.1 h1:kYf81DTWFe7t+1VvL7eS+jKFVWaUnK9cB1qbwn63YCY=
+github.com/golang-jwt/jwt/v5 v5.3.1/go.mod h1:fxCRLWMO43lRc8nhHWY6LGqRcf+1gQWArsqaEUEa5bE=
+github.com/yzxingtu2026/ainp/platform v0.7.4-0.20261210043956-537a54d1d6df h1:zdlyKNiMUWemN1/QOxPiL3DmvaSe01zYRFWhte+R6yQ=
+github.com/yzxingtu2026/ainp/platform v0.7.4-0.20261210043956-537a54d1d6df/go.mod h1:atkyn95DSfrn3wQkDz84MAL2rjIJ7Rlb7hHwaTxA/A0=
+gopkg.in/natefinch/lumberjack.v2 v2.2.1 h1:bBRl1b0OH9s/DuPhuXpNl+VtCaJXFZ5/uEFST95x9zc=
+gopkg.in/natefinch/lumberjack.v2 v2.2.1/go.mod h1:YD8tP3GAjkrDg1eZH7EGmyESg/lsYskCTPBJVb9jqSc=
