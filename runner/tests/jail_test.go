@@ -120,6 +120,25 @@ func runJail(t *testing.T, e jail.Executor, req exec.Request) (int, string, stri
 	return code, stdout.String(), stderr.String()
 }
 
+func TestJailProvidedRootfs(t *testing.T) {
+	root := os.Getenv("AINP_TEST_ROOTFS")
+	if root == "" {
+		t.Skip("set AINP_TEST_ROOTFS to a provisioned rootfs to validate toolchain and CA in jail")
+	}
+	requireJail(t)
+	e := jail.Executor{Rootfs: root, StateDir: t.TempDir()}
+	req := exec.Request{
+		Command: `python3 -c "print('py-ok')"; node -e "console.log('node-ok')"; git --version; curl -4 -s -o /dev/null -w "%{http_code}" https://mirrors.aliyun.com/ubuntu/dists/noble/Release`,
+		Workdir: t.TempDir(),
+		Timeout: 60 * time.Second,
+		Limits:  jailLimits(),
+	}
+	code, stdout, stderr := runJail(t, e, req)
+	if code != 0 || !strings.Contains(stdout, "py-ok") || !strings.Contains(stdout, "node-ok") || !strings.Contains(stdout, "git version") || !strings.Contains(stdout, "200") {
+		t.Fatalf("provided rootfs toolchain/CA failed code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
 func TestJailExecIsolationEnv(t *testing.T) {
 	requireJail(t)
 	e, state := jailFixture(t)
