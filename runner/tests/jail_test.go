@@ -120,6 +120,42 @@ func runJail(t *testing.T, e jail.Executor, req exec.Request) (int, string, stri
 	return code, stdout.String(), stderr.String()
 }
 
+func TestJailProvidedRootfs(t *testing.T) {
+	root := os.Getenv("AINP_TEST_ROOTFS")
+	if root == "" {
+		t.Skip("set AINP_TEST_ROOTFS to a provisioned rootfs to validate toolchain and CA in jail")
+	}
+	requireJail(t)
+	e := jail.Executor{Rootfs: root, StateDir: t.TempDir()}
+	req := exec.Request{
+		Command: `python3 -c "print('py-ok')" && node -e "console.log('node-ok')" && npm --version && pnpm --version && git --version && curl -4 -s -o /dev/null -w "%{http_code}" https://mirrors.aliyun.com/ubuntu/dists/noble/Release`,
+		Workdir: t.TempDir(),
+		Timeout: 60 * time.Second,
+		Limits:  jailLimits(),
+	}
+	code, stdout, stderr := runJail(t, e, req)
+	if code != 0 || !strings.Contains(stdout, "py-ok") || !strings.Contains(stdout, "node-ok") || !strings.Contains(stdout, "git version") || !strings.Contains(stdout, "200") {
+		t.Fatalf("provided rootfs toolchain/CA failed code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+}
+
+func TestBuiltRootfsInJail(t *testing.T) {
+	if os.Getenv("AINP_TEST_BUILD_ROOTFS") != "1" {
+		t.Skip("set AINP_TEST_BUILD_ROOTFS=1 to build rootfs from mirrors and verify it in jail")
+	}
+	requireJail(t)
+	root := filepath.Join(t.TempDir(), "rootfs")
+	cmd := osexec.Command("sh", "../../scripts/deployment/build-sandbox-rootfs.sh", root)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("rootfs builder failed: %v: %s", err, output)
+	}
+	if err := jail.CheckRootfs(root); err != nil {
+		t.Fatalf("built rootfs rejected: %v", err)
+	}
+	t.Setenv("AINP_TEST_ROOTFS", root)
+	TestJailProvidedRootfs(t)
+}
+
 func TestJailExecIsolationEnv(t *testing.T) {
 	requireJail(t)
 	e, state := jailFixture(t)
@@ -139,7 +175,8 @@ func TestJailExecIsolationEnv(t *testing.T) {
 	if !strings.Contains(stdout, "sh\n") || strings.Contains(stdout, "root:") {
 		t.Fatalf("pid namespace or host filesystem leaked: %q", stdout)
 	}
-	for _, entry := range []string{"home", "var", "etc", "root"} {
+	// /etc may exist as a curated rootfs tree (CA bundle); host passwd must never leak (NOHOST above).
+	for _, entry := range []string{"home", "var", "root"} {
 		if strings.Contains(stdout, entry+"\n") {
 			t.Fatalf("host directory visible in jail root: %q", stdout)
 		}

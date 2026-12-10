@@ -96,12 +96,32 @@ func run(ctx context.Context) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("此数据目录已有节点进程或不支持文件锁")
 	}
-	rootfs, err := provision.Ensure(ctx, filepath.Join(root, "rootfs"), os.Getenv("AINP_SANDBOX_ROOTFS_URL"), os.Getenv("AINP_SANDBOX_ROOTFS_SHA256"))
-	if err != nil {
-		return err
+	rootfs := os.Getenv("AINP_SANDBOX_ROOTFS_DIR")
+	if rootfs != "" {
+		if !filepath.IsAbs(rootfs) {
+			return errors.New("AINP_SANDBOX_ROOTFS_DIR 须为绝对路径")
+		}
+		resolvedRootfs, rootfsErr := filepath.EvalSymlinks(rootfs)
+		resolvedState, stateErr := filepath.EvalSymlinks(root)
+		if rootfsErr != nil || stateErr != nil {
+			return errors.New("无法解析 rootfs 或节点数据目录")
+		}
+		rel, err := filepath.Rel(resolvedRootfs, resolvedState)
+		if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return errors.New("AINP_SANDBOX_ROOTFS_DIR 不得为节点数据目录或其祖先目录")
+		}
+	} else {
+		var err error
+		rootfs, err = provision.Ensure(ctx, filepath.Join(root, "rootfs"), os.Getenv("AINP_SANDBOX_ROOTFS_URL"), os.Getenv("AINP_SANDBOX_ROOTFS_SHA256"))
+		if err != nil {
+			return err
+		}
 	}
 	var executor exec.Executor = exec.Stub{}
 	if *backend == "jail" {
+		if err := provision.CheckTools(rootfs); err != nil {
+			return err
+		}
 		if err := jail.Probe(); err != nil {
 			return err
 		}

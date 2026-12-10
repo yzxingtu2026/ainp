@@ -46,6 +46,18 @@ func toolsPresent(dir string) bool {
 	return true
 }
 
+// CheckTools applies the same required-tool contract to local and downloaded rootfs trees.
+func CheckTools(dir string) error {
+	for _, name := range required {
+		entry := filepath.Join(dir, "bin", name)
+		info, err := os.Lstat(entry)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&0100 == 0 {
+			return errors.New("rootfs 目录 " + dir + " 缺少可执行入口 bin/" + name)
+		}
+	}
+	return nil
+}
+
 func unpack(src io.Reader, stage string) error {
 	gz, err := gzip.NewReader(src)
 	if err != nil {

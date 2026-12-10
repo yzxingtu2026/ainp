@@ -91,6 +91,7 @@ jobs:
           import os
           from scripts.deployment import project
           from scripts.deployment.gitea import Client, GiteaNotFound
+          from scripts.deployment.common import RUNNER_RELEASE_ASSETS
           cfg = project.load()
           client = Client(cfg["forge"]["server"])
           tag = os.environ["GITHUB_REF_NAME"]
@@ -100,6 +101,8 @@ jobs:
                   expected = {"reference.json", "release.json", "SHA256SUMS"}
                   if os.environ["GITHUB_REPOSITORY"] in ("yzxingtu/ainp", "yzxingtu2026/ainp"):
                       expected.add("deployment-baseline.json")
+                  if set(RUNNER_RELEASE_ASSETS) & {asset.get("name") for asset in release.get("assets", [])}:
+                      expected.update(RUNNER_RELEASE_ASSETS)
                   client.validate_published_release(release, tag, expected)
                   print("true")
               else:
@@ -274,16 +277,19 @@ jobs:
           import os
           from pathlib import Path
           from scripts.deployment import project
+          from scripts.deployment.common import RUNNER_RELEASE_ASSETS
           from scripts.deployment.gitea import Client
           cfg = project.load()
           client = Client(cfg["forge"]["server"])
           repository, tag = os.environ["GITHUB_REPOSITORY"], os.environ["RELEASE_TAG"]
           release = client.ensure_draft_release(repository, tag, tag, Path("release-notes.md").read_text())
           assets = {}
-          for name in ("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json"):
+          for name in ("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json", *RUNNER_RELEASE_ASSETS):
               path = Path("dist-release") / name
               if path.is_file():
                   assets[name] = path.read_bytes()
+              elif name in RUNNER_RELEASE_ASSETS and repository in ("yzxingtu/ainp", "yzxingtu2026/ainp"):
+                  raise RuntimeError(f"missing required runner release asset: {name}")
           client.replace_managed_assets(repository, release, assets)
           client.publish_release(repository, release["id"])
           published = client.release(repository, tag)
@@ -296,11 +302,30 @@ jobs:
             else
               gh release create "$RELEASE_TAG" --verify-tag --draft --title "$RELEASE_TAG" --notes-file release-notes.md
             fi
-            gh release upload "$GITHUB_REF_NAME" dist-release/reference.json dist-release/release.json dist-release/SHA256SUMS --clobber
+            gh release upload "$RELEASE_TAG" dist-release/reference.json dist-release/release.json dist-release/SHA256SUMS --clobber
             if [ -f dist-release/deployment-baseline.json ]; then
-              gh release upload "$GITHUB_REF_NAME" dist-release/deployment-baseline.json --clobber
+              gh release upload "$RELEASE_TAG" dist-release/deployment-baseline.json --clobber
             fi
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false
+            if [ "$GITHUB_REPOSITORY" = yzxingtu/ainp ] || [ "$GITHUB_REPOSITORY" = yzxingtu2026/ainp ]; then
+              for asset in $(python3 -c 'from scripts.deployment.common import RUNNER_RELEASE_ASSETS; print(" ".join(RUNNER_RELEASE_ASSETS))'); do
+                test -f "dist-release/$asset" || { echo "missing runner release asset: $asset" >&2; exit 1; }
+                gh release upload "$RELEASE_TAG" "dist-release/$asset" --clobber
+              done
+            fi
+            latest_tag="$(python3 - <<'PY'
+          import json, os, subprocess
+          from scripts.deployment.github_mirror import version_tuple
+          tags = [os.environ["RELEASE_TAG"]]
+          for page in range(1, 101):
+              data = json.loads(subprocess.check_output(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100&page={page}"], text=True))
+              tags.extend(release["tag_name"] for release in data if not release["draft"] and not release["prerelease"])
+              if len(data) < 100:
+                  break
+          print(max((tag for tag in tags if version_tuple(tag) is not None), key=version_tuple))
+          PY
+            )"
+            if [ "$latest_tag" = "$RELEASE_TAG" ]; then latest=true; else latest=false; fi
+            gh release edit "$RELEASE_TAG" --draft=false --latest="$latest"
           fi
   # The github.com module path is served by the public GitHub mirror; keep its
   # branch, tags and Release metadata in parity after every successful (or

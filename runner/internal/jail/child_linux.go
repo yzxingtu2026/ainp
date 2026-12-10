@@ -133,6 +133,15 @@ func buildJail(spec jobSpec) error {
 			return errors.New("jail 目录链接创建失败")
 		}
 	}
+	// CA bundle / resolver config live in the rootfs etc tree when present.
+	if _, err := os.Stat(filepath.Join(spec.Rootfs, "etc")); err == nil {
+		if err := os.MkdirAll(filepath.Join(root, "etc"), 0755); err != nil {
+			return errors.New("jail 目录创建失败")
+		}
+		if err := bind(filepath.Join(spec.Rootfs, "etc"), filepath.Join(root, "etc"), true); err != nil {
+			return errors.New("jail 配置挂载失败")
+		}
+	}
 	if err := bind(spec.Workdir, filepath.Join(root, "work"), false); err != nil {
 		return errors.New("jail 工作目录挂载失败")
 	}

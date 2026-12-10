@@ -201,16 +201,55 @@ class ArchiveTest(unittest.TestCase):
     def test_optional_runner_and_installer_are_verified_together(self):
         binary = "bin/ainp-sandbox-runner"
         installer = "bin/install-sandbox-runner.sh"
+        builder = "bin/build-sandbox-rootfs.sh"
         self.assertNotIn(binary, self.manifest["files"])
         (self.stage / "release.json").unlink()
         (self.stage / binary).write_bytes(b"runner fixture")
         with self.assertRaisesRegex(common.DeployError, "incomplete sandbox runner"):
             package.pack(self.stage, self.archive, self.identity, 1)
         (self.stage / installer).write_text("fixture")
+        with self.assertRaisesRegex(common.DeployError, "incomplete sandbox runner"):
+            package.pack(self.stage, self.archive, self.identity, 1)
+        (self.stage / builder).write_text("fixture")
         manifest = package.pack(self.stage, self.archive, self.identity, 1)
         self.assertEqual(self.extract(), manifest)
-        for name in (binary, installer):
+        for name in (binary, installer, builder):
             self.assertEqual(common.sha256(self.root / "out" / name), manifest["files"][name])
+
+    def test_runner_oneclick_assets_dual_arch_and_sidecars(self):
+        module = self.root / "runner"
+        module.mkdir()
+        (module / "go.mod").write_text("module runner\n")
+        cfg = {"runner_dir": "runner", "go_dir": "platform"}
+        out = self.root / "oneclick"
+        out.mkdir()
+        (self.stage / "bin").mkdir(parents=True, exist_ok=True)
+        installer_src = self.root / "scripts/deployment/install-sandbox-runner.sh"
+        installer_src.parent.mkdir(parents=True, exist_ok=True)
+        installer_src.write_bytes(b"#!/bin/sh\n# fixture installer\n")
+        builder_src = self.root / "scripts/deployment/build-sandbox-rootfs.sh"
+        builder_src.write_bytes(b"#!/bin/sh\n# fixture builder\n")
+
+        def fake_run(args, cwd, env):
+            if "-o" in args:
+                target = Path(args[args.index("-o") + 1])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"bin-" + env.get("GOARCH", "amd64").encode())
+
+        with mock.patch.object(package.subprocess, "check_output", return_value=""), \
+             mock.patch.object(package, "run", side_effect=fake_run) as run:
+            package.build_runner(self.root, cfg, self.stage, {"GOARCH": "amd64"}, "-s -w", None, out)
+        installer = installer_src.read_bytes()
+        self.assertEqual((out / "install-sandbox-runner.sh").read_bytes(), installer)
+        self.assertEqual((self.stage / "bin/install-sandbox-runner.sh").read_bytes(), installer)
+        builder = out / "build-sandbox-rootfs.sh"
+        self.assertEqual((out / "build-sandbox-rootfs.sh.sha256").read_text(), f"{common.sha256(builder)}  {builder.name}\n")
+        for arch in ("amd64", "arm64"):
+            asset = out / f"ainp-sandbox-runner-linux-{arch}"
+            self.assertEqual(asset.read_bytes(), b"bin-" + arch.encode())
+            self.assertEqual((out / f"{asset.name}.sha256").read_text(), f"{common.sha256(asset)}  {asset.name}\n")
+        cross = [c for c in run.call_args_list if c.args[2].get("GOARCH") == "arm64"]
+        self.assertEqual(len(cross), 1)
 
     def test_multi_web_manifest_round_trip(self):
         (self.stage / "web/bigscreen/index.html").parent.mkdir(parents=True)

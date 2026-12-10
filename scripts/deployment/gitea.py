@@ -12,12 +12,13 @@ import urllib.request
 import uuid
 
 try:
-    from .common import DeployError, require
+    from .common import DeployError, RUNNER_RELEASE_ASSETS, require
 except ImportError:
-    from common import DeployError, require
+    from common import DeployError, RUNNER_RELEASE_ASSETS, require
 
 MAX_RESPONSE = 2 * 1024 * 1024
-MANAGED_RELEASE_ASSETS = frozenset(("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json"))
+MAX_ASSET_RESPONSE = 128 * 1024 * 1024
+MANAGED_RELEASE_ASSETS = frozenset(("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json")) | set(RUNNER_RELEASE_ASSETS)
 
 
 class GiteaNotFound(DeployError):
@@ -68,7 +69,7 @@ class Client:
         self.server = server.rstrip("/")
         self.auth = _credential(self.server)
 
-    def _request(self, method: str, path: str, *, body: bytes | None = None, accept: str = "application/json", content_type: str | None = None):
+    def _request(self, method: str, path: str, *, body: bytes | None = None, accept: str = "application/json", content_type: str | None = None, limit: int = MAX_RESPONSE, timeout: int = 60):
         require(path.startswith("/") and ".." not in path.split("/"), "unsafe Gitea API path")
         headers = {"Accept": accept, "User-Agent": "ainp-release-tool"}
         if content_type:
@@ -78,15 +79,15 @@ class Client:
         request = urllib.request.Request(self.server + path, data=body, method=method, headers=headers)
         try:
             opener = urllib.request.build_opener(_SameOriginRedirectHandler())
-            with opener.open(request, timeout=60) as response:
-                raw = response.read(MAX_RESPONSE + 1)
+            with opener.open(request, timeout=timeout) as response:
+                raw = response.read(limit + 1)
         except urllib.error.HTTPError as error:
             if error.code == 404:
                 raise GiteaNotFound("Gitea resource not found") from error
             raise DeployError(f"Gitea API request failed with HTTP {error.code}; check credentials and server status") from error
         except (OSError, urllib.error.URLError, TimeoutError) as error:
             raise DeployError("Gitea API request failed; check server, credentials and repository access") from error
-        require(len(raw) <= MAX_RESPONSE, "Gitea API response exceeds limit")
+        require(len(raw) <= limit, "Gitea API response exceeds limit")
         return raw
 
     def json(self, path: str):
@@ -111,7 +112,7 @@ class Client:
                 and parsed.port == expected.port and not parsed.username
                 and not parsed.password and not parsed.fragment, "untrusted Gitea release asset download URL")
         path = urllib.parse.urlunsplit(("", "", parsed.path, parsed.query, ""))
-        return self._request("GET", path, accept="application/octet-stream")
+        return self._request("GET", path, accept="application/octet-stream", limit=MAX_ASSET_RESPONSE, timeout=300)
 
     def tag_commit(self, repository: str, tag: str) -> str:
         value = self.json(self.repo_path(repository, "/git/refs/tags/" + urllib.parse.quote(tag, safe="")))
