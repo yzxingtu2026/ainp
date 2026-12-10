@@ -110,6 +110,9 @@ func run(ctx context.Context) error {
 	}
 	var executor exec.Executor = exec.Stub{}
 	if *backend == "jail" {
+		if err := provision.CheckTools(rootfs); err != nil {
+			return err
+		}
 		if err := jail.Probe(); err != nil {
 			return err
 		}

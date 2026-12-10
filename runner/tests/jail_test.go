@@ -139,6 +139,23 @@ func TestJailProvidedRootfs(t *testing.T) {
 	}
 }
 
+func TestBuiltRootfsInJail(t *testing.T) {
+	if os.Getenv("AINP_TEST_BUILD_ROOTFS") != "1" {
+		t.Skip("set AINP_TEST_BUILD_ROOTFS=1 to build rootfs from mirrors and verify it in jail")
+	}
+	requireJail(t)
+	root := filepath.Join(t.TempDir(), "rootfs")
+	cmd := osexec.Command("sh", "../../scripts/deployment/build-sandbox-rootfs.sh", root)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("rootfs builder failed: %v: %s", err, output)
+	}
+	if err := jail.CheckRootfs(root); err != nil {
+		t.Fatalf("built rootfs rejected: %v", err)
+	}
+	t.Setenv("AINP_TEST_ROOTFS", root)
+	TestJailProvidedRootfs(t)
+}
+
 func TestJailExecIsolationEnv(t *testing.T) {
 	requireJail(t)
 	e, state := jailFixture(t)

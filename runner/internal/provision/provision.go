@@ -46,6 +46,14 @@ func toolsPresent(dir string) bool {
 	return true
 }
 
+// CheckTools applies the same required-tool contract to local and downloaded rootfs trees.
+func CheckTools(dir string) error {
+	if !toolsPresent(dir) {
+		return invalid
+	}
+	return nil
+}
+
 func unpack(src io.Reader, stage string) error {
 	gz, err := gzip.NewReader(src)
 	if err != nil {

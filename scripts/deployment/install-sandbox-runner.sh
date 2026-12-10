@@ -18,6 +18,11 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
+if [ -n "$binsha" ]; then
+  printf '%s' "$binsha" | grep -Eq '^[0-9a-f]{64}$' || { echo "二进制 SHA256 须为 64 位小写十六进制" >&2; exit 1; }
+fi
+explicit_download=no
+[ -z "$binurl$binsha" ] || explicit_download=yes
 
 dst=${AINP_SANDBOX_BIN_DIR:-"$HOME/.local/bin"}
 state=${AINP_SANDBOX_STATE_DIR:-/var/lib/ainp-sandbox}
@@ -25,9 +30,16 @@ mkdir -p "$dst" "$state" || { echo "请为服务账户准备可写的安装目�
 
 tmp=""
 dl=""
-trap 'rm -f "$tmp" "$dl"' EXIT
-src=$(dirname "$0")/ainp-sandbox-runner
-if [ ! -x "$src" ]; then
+tty_state=""
+cleanup() {
+  if [ -n "$tty_state" ]; then stty "$tty_state" </dev/tty 2>/dev/null || true; fi
+  rm -f "$tmp" "$dl"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+case "$0" in */*) src=$(dirname "$0")/ainp-sandbox-runner ;; *) src="" ;; esac
+if [ "$explicit_download" = yes ] || [ -z "$src" ] || [ ! -x "$src" ]; then
   # 无本地发布包：从 Release 下载。默认 latest 固定地址+自动架构；校验和自动拉同址 .sha256，无需手填。
   if [ -z "$binurl" ]; then
     case "$(uname -m)" in
@@ -60,6 +72,7 @@ if ! cmp -s "$src" "$dst/ainp-sandbox-runner"; then
   tmp=""
 fi
 echo "节点已安装到 $dst/ainp-sandbox-runner"
+if [ -n "$dl" ]; then rm -f "$dl"; dl=""; fi
 
 # 节点配置：host url 交互引导（env 优先）；rootfs 默认自动从镜像源构造，URL+SHA 为可选集中式覆盖。
 envfile="$state/node.env"
@@ -81,21 +94,19 @@ ask() { # $1=变量名 $2=提示语；读入全局 REPLY
     exit 1
   fi
 }
+valid_url() {
+  case "$1" in *[[:space:]]*) return 1 ;; https://?*) return 0 ;; esac
+  printf '%s' "$1" | grep -Eq '^http://(127[.]0[.]0[.]1|localhost)(:[0-9]{1,5})?([/?#]|$)'
+}
 if [ -z "${AINP_SANDBOX_API_BASE:-}" ]; then
   ask AINP_SANDBOX_API_BASE "请输入平台地址 AINP_SANDBOX_API_BASE（HTTPS，如 https://ainp.example.com）："
   AINP_SANDBOX_API_BASE=$REPLY
 fi
-case "$AINP_SANDBOX_API_BASE" in
-  https://*|http://127.0.0.1*|http://localhost*) ;;
-  *) echo "平台地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1 ;;
-esac
+valid_url "$AINP_SANDBOX_API_BASE" || { echo "平台地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1; }
 if [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then
   # 集中式覆盖：URL+SHA 须成对提供，节点自行下载校验。
   [ -n "${AINP_SANDBOX_ROOTFS_SHA256:-}" ] || { echo "集中式 rootfs 须同时提供 AINP_SANDBOX_ROOTFS_SHA256" >&2; exit 1; }
-  case "$AINP_SANDBOX_ROOTFS_URL" in
-    https://*|http://127.0.0.1*|http://localhost*) ;;
-    *) echo "rootfs 地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1 ;;
-  esac
+  valid_url "$AINP_SANDBOX_ROOTFS_URL" || { echo "rootfs 地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1; }
   printf '%s' "$AINP_SANDBOX_ROOTFS_SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "rootfs SHA256 须为 64 位小写十六进制" >&2; exit 1; }
   unset AINP_SANDBOX_ROOTFS_DIR
 elif [ -z "${AINP_SANDBOX_ROOTFS_DIR:-}" ] || [ ! -e "${AINP_SANDBOX_ROOTFS_DIR}/bin/sh" ]; then
@@ -125,26 +136,26 @@ if [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then export AINP_SANDBOX_ROOTFS_URL AI
 
 # 凭据：env 注入免交互；否则交互引导，落 0400 私有文件供 --start 与后续服务复用。
 tokenfile="$state/runner-token"
+valid_token() { printf '%s' "$1" | grep -Eq '^sr_[A-Za-z0-9_-]{43}$'; }
 if [ -n "${AINP_SANDBOX_RUNNER_TOKEN:-}" ]; then
-  :
+  valid_token "$AINP_SANDBOX_RUNNER_TOKEN" || { echo "token 须为 46 字符的 sr_ 凭据" >&2; exit 1; }
 elif [ -n "${AINP_SANDBOX_RUNNER_TOKEN_FILE:-}" ]; then
-  :
+  valid_token "$(cat "$AINP_SANDBOX_RUNNER_TOKEN_FILE")" || { echo "token 文件内容无效" >&2; exit 1; }
 elif [ -f "$tokenfile" ]; then
+  valid_token "$(cat "$tokenfile")" || { echo "已保存的 token 无效" >&2; exit 1; }
   export AINP_SANDBOX_RUNNER_TOKEN_FILE="$tokenfile"
 else
   echo "请输入节点 token（管理页「AI运行器」领取，sr_ 开头；输入不回显）：" >&2
-  stty -echo 2>/dev/null || true
+  tty_state=$(stty -g </dev/tty 2>/dev/null) || { echo "无法关闭终端回显，请设置 token 环境变量后重试" >&2; exit 1; }
+  stty -echo </dev/tty 2>/dev/null || { echo "无法关闭终端回显，请设置 token 环境变量后重试" >&2; exit 1; }
   if ! IFS= read -r token </dev/tty 2>/dev/null; then
-    stty echo 2>/dev/null || true
     echo "无交互终端或读取失败，请设置 AINP_SANDBOX_RUNNER_TOKEN 或 _FILE 后重试" >&2
     exit 1
   fi
-  stty echo 2>/dev/null || true
+  stty "$tty_state" </dev/tty 2>/dev/null || true
+  tty_state=""
   echo >&2
-  case "$token" in
-    sr_*) ;;
-    *) echo "token 须以 sr_ 开头，请重新运行安装" >&2; exit 1 ;;
-  esac
+  valid_token "$token" || { echo "token 须为 46 字符的 sr_ 凭据" >&2; exit 1; }
   printf '%s' "$token" > "$tokenfile"
   chmod 0400 "$tokenfile"
   unset token

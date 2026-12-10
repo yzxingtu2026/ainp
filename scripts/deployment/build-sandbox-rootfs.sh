@@ -5,6 +5,18 @@
 set -eu
 umask 022
 target=${1:?用法: build-sandbox-rootfs.sh <target-dir>}
+case "$target" in /*) ;; *) echo "target 须为绝对路径" >&2; exit 1 ;; esac
+if [ -L "$target" ]; then echo "target 不能是符号链接" >&2; exit 1; fi
+target=$(realpath -m -- "$target")
+final=$target
+case "$target" in
+  /|/bin|/sbin|/lib|/lib64|/usr|/etc|/var|/boot|/dev|/proc|/sys|/tmp|/root|/home|/opt|/run|/media|/mnt|/srv|/usr/*|/etc/*|/bin/*|/sbin/*|/lib/*|/lib64/*|/boot/*|/dev/*|/proc/*|/sys/*)
+    echo "拒绝覆盖系统目录" >&2; exit 1 ;;
+esac
+case "$target" in *'/../'*|*'/./'*|*'/..'|*'/.'|*'//'*) echo "target 路径不能包含跳转" >&2; exit 1 ;; esac
+if [ -e "$target" ] || [ -L "$target" ]; then
+  [ -d "$target" ] && [ ! -L "$target" ] && [ -z "$(ls -A "$target")" ] || { echo "target 必须不存在或为空目录" >&2; exit 1; }
+fi
 case "$(uname -m)" in
   x86_64) arch=amd64; nodearch=x64 ;;
   aarch64|arm64) arch=arm64; nodearch=arm64 ;;
@@ -14,7 +26,8 @@ command -v apt-get >/dev/null && command -v dpkg-deb >/dev/null || { echo "构�
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/lists/partial" "$tmp/debs/partial" "$tmp/cache" "$target"
+mkdir -p "$tmp/lists/partial" "$tmp/debs/partial" "$tmp/cache" "$tmp/root" "$tmp/target"
+: > "$tmp/status"
 
 # apt 源：优先宿主已有 sources，否则按发行版选镜像（默认国内镜像，可覆盖为官方）。
 . /etc/os-release
@@ -31,13 +44,13 @@ case "$ID" in
   *) suites="$codename main" ;;
 esac
 printf 'deb %s %s\n' "$mirror" "$suites" > "$tmp/sources.list"
-apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=$tmp/lists -o Dir::State::extended_states=$tmp/extended_states -o Dir::Cache::archives=$tmp/debs -o Dir::Cache=$tmp/cache -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2"
+apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=$tmp/lists -o Dir::State::status=$tmp/status -o Dir::State::extended_states=$tmp/extended_states -o Dir::Cache::archives=$tmp/debs -o Dir::Cache=$tmp/cache -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2"
 echo "正在从 apt 镜像拉取工具链（$mirror $codename $arch）…" >&2
 # shellcheck disable=SC2086
 apt-get $apt_opts update >&2
 # --print-uris 走模拟解析依赖，不取 dpkg 锁（免 root）；再自行下载 deb。
 # shellcheck disable=SC2086
-apt-get $apt_opts install --print-uris -y dash coreutils python3 python3-pip git curl ca-certificates > "$tmp/uris" 2>"$tmp/uris.err" \
+apt-get $apt_opts install --print-uris --no-install-recommends -y dash coreutils python3 python3-pip git curl ca-certificates > "$tmp/uris" 2>"$tmp/uris.err" \
   || { cat "$tmp/uris.err" >&2; echo "apt 依赖解析失败" >&2; exit 1; }
 grep -E "^'(http|https)://" "$tmp/uris" | cut -d"'" -f2 > "$tmp/urls"
 [ -s "$tmp/urls" ] || { echo "apt 未解析出任何 deb 地址" >&2; exit 1; }
@@ -45,17 +58,33 @@ while IFS= read -r url; do
   curl -4 -fsSL --retry 3 --max-time 300 -o "$tmp/debs/$(basename "$url")" "$url" \
     || { echo "deb 下载失败：$url" >&2; exit 1; }
 done < "$tmp/urls"
-for deb in "$tmp/debs"/*.deb; do
+set -- "$tmp/debs"/*.deb
+[ -f "$1" ] || { echo "apt 未下载任何 deb" >&2; exit 1; }
+for deb do
   dpkg-deb -x "$deb" "$tmp/root"
 done
-# deb 为 merged-usr 布局；rootfs 采用 bin/lib/lib64 顶层布局（与 jail 绑定契约一致）。
-cp -a "$tmp/root/usr/." "$target/" 2>/dev/null || { echo "apt 解包失败" >&2; exit 1; }
-rm -rf "$target/usr"
+# jail 把本目录挂到 /usr，并将 /bin、/lib 等链接到 /usr 下。
+# 同时接纳旧 Debian/Ubuntu 的顶层布局和 merged-usr 布局。
+target=$tmp/target
+[ -d "$tmp/root/usr" ] || { echo "apt 解包缺少 usr 目录" >&2; exit 1; }
+cp -a "$tmp/root/usr/." "$target/"
+for dir in bin sbin lib lib64; do
+  if [ -d "$tmp/root/$dir" ]; then
+    mkdir -p "$target/$dir"
+    cp -a "$tmp/root/$dir/." "$target/$dir/"
+  fi
+done
 # TLS 信任锚：复用宿主已生成的 CA bundle（解引用为真实文件），供 jail 内 https 使用。
 if [ -d /etc/ssl/certs ]; then
   mkdir -p "$target/etc/ssl"
   cp -aL /etc/ssl/certs "$target/etc/ssl/certs"
 fi
+mkdir -p "$target/etc"
+for cfg in resolv.conf hosts nsswitch.conf; do
+  if [ -f "/etc/$cfg" ]; then
+    cp -L "/etc/$cfg" "$target/etc/$cfg"
+  fi
+done
 
 # deb 解包不跑 postinst：补齐 sh / python3 入口符号链接。
 if [ ! -e "$target/bin/sh" ] && [ -e "$target/bin/dash" ]; then ln -s dash "$target/bin/sh"; fi
@@ -87,5 +116,16 @@ if [ -f "$target/bin/pip3" ] && [ ! -e "$target/bin/pip" ]; then
 fi
 for t in sh python3 pip node npm pnpm git curl; do
   [ -e "$target/bin/$t" ] || { echo "rootfs 缺少入口 $t" >&2; exit 1; }
+  if [ -L "$target/bin/$t" ]; then
+    cp -L "$target/bin/$t" "$tmp/$t.entry"
+    chmod 0755 "$tmp/$t.entry"
+    mv "$tmp/$t.entry" "$target/bin/$t"
+  fi
 done
-echo "rootfs 构造完成：$target" >&2
+mkdir -p "$(dirname "$final")"
+if [ -e "$final" ]; then
+  [ -d "$final" ] && [ ! -L "$final" ] && [ -z "$(ls -A "$final")" ] || { echo "target 在构造期间变为非空" >&2; exit 1; }
+  rmdir "$final"
+fi
+mv "$target" "$final"
+echo "rootfs 构造完成：$final" >&2

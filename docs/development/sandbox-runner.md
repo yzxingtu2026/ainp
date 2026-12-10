@@ -146,6 +146,8 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 在 `runner/` 执行 `go test ./... -count=1`，覆盖摘要、缓存复用、目录隔离、stub 请求、丢响应重连、drain 与 jail 集成。jail 集成测试会 re-exec 测试二进制作为 jail 子进程，故全量套件不带 `-race`（ThreadSanitizer 影子内存超出 `RLIMIT_AS`）；纯单元测试可另以 `go test -race ./tests -run 'TestOwnerAndStub|TestDrainReconnect|TestVersionMismatch|TestProvision'` 运行。jail 集成测试（`TestJail*`）照 Postgres 夹具先例：非 Linux/amd64/arm64 或无特权用户命名空间不可用时静默 skip 并记录原因，验收须真跑留证。覆盖命令执行与退出码、env 注入且节点磁盘无明文、工作目录持久与宿主/跨租户隔离、PID 命名空间、超时/CPU/磁盘/内存超限被杀、seccomp 拒绝 mount、jail 全协议链路；设 `AINP_TEST_SANDBOX_CGROUP_ROOT` 指向已委派 cgroup v2 子树时额外验证 OOM kill。注意 Apple Silicon 上 `--platform linux/amd64` 走 Rosetta 翻译，其 mmap/seccomp 限制会导致 jail 测试假失败，真实 amd64 验收须在原生 x86_64 Linux 主机执行。
 
+默认镜像源构造链路在具备 apt/dpkg、镜像访问及非特权 user namespace 的原生 Linux 主机上执行 `AINP_TEST_BUILD_ROOTFS=1 go test ./tests -run '^TestBuiltRootfsInJail$' -count=1 -v`，验证 builder 产物通过 `CheckRootfs` 后可在 jail 内运行 python/node/git 与域名 HTTPS 请求。构造器仅接受不存在或空的绝对目标目录，拒绝系统目录；本地 `AINP_SANDBOX_ROOTFS_DIR` 与下载包遵循同一组必需工具入口校验。
+
 在 `platform/` 设置 `AINP_TEST_DATABASE_DSN`（PostgreSQL + pgvector）、`AINP_TEST_REDIS_ADDR` 以及 `AINP_TEST_SANDBOX_RUNNER_BIN_DIR`（解包后的 bin 绝对路径），执行：
 
 ```sh
