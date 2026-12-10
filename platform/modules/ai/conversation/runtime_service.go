@@ -285,7 +285,7 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
 			return e
 		}
-		if _, err := commitMessageQueue(tx, &locked, s.now(), false); err != nil {
+		if _, err := commitMessageQueue(tx, &locked, s.now(), false, 0); err != nil {
 			return err
 		}
 		run.ConversationRevision = locked.Revision

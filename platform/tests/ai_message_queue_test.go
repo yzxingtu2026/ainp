@@ -102,8 +102,12 @@ func TestMessageQueueTransitionsPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(list("queued")) != 0 || len(list("committed")) != 3 {
-				t.Fatal("remaining queue was not committed")
+			wantQueued, wantCommitted := 1, 2
+			if tc.finish == "supersede" {
+				wantQueued, wantCommitted = 0, 3
+			}
+			if len(list("queued")) != wantQueued || len(list("committed")) != wantCommitted {
+				t.Fatal("queue consumption did not take one message at a time")
 			}
 			tdb, err := tenantdata.TenantDB(actor, db)
 			if err != nil {

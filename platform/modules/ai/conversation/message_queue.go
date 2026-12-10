@@ -87,18 +87,24 @@ func (s *ConversationService) InterjectQueuedMessage(ctx context.Context, r Mess
 }
 
 // The caller holds the conversation lock shared with enqueue and withdrawal.
-// interjectOnly limits the commit to messages the author explicitly marked for
-// mid-run interjection; terminal follow-up and supersede commit the whole queue.
-func commitMessageQueue(tx *gorm.DB, conversation *Conversation, now time.Time, interjectOnly bool) ([]string, error) {
+// interjectOnly limits selection to messages the author explicitly marked for
+// mid-run interjection. limit caps how many messages one consumption event
+// commits (queue drains and follow-up runs take one message at a time); 0
+// commits the whole selection, used by explicit Start supersede.
+func commitMessageQueue(tx *gorm.DB, conversation *Conversation, now time.Time, interjectOnly bool, limit int) ([]string, error) {
 	queue := tx.Model(&ConversationMessage{}).Where("conversation_id=? AND status=?", conversation.ID, "queued")
 	if interjectOnly {
 		queue = queue.Where("interject=?", true)
 	}
 	var ids []string
-	if err := queue.Session(&gorm.Session{}).Order("sequence ASC").Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+	head := queue.Session(&gorm.Session{}).Order("sequence ASC")
+	if limit > 0 {
+		head = head.Limit(limit)
+	}
+	if err := head.Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	if err := queue.Updates(map[string]any{"status": "committed", "committed_at": now}).Error; err != nil {
+	if err := tx.Model(&ConversationMessage{}).Where("id IN ?", ids).Updates(map[string]any{"status": "committed", "committed_at": now}).Error; err != nil {
 		return nil, err
 	}
 	conversation.Revision++
@@ -123,7 +129,7 @@ func (s *AgentRuntimeService) drainAtTurnBoundary(ctx context.Context, run *Agen
 		if err != nil {
 			return err
 		}
-		ids, err := commitMessageQueue(tx, conversation, s.now(), true)
+		ids, err := commitMessageQueue(tx, conversation, s.now(), true, 1)
 		if err != nil || len(ids) == 0 {
 			return err
 		}
@@ -145,7 +151,7 @@ func (s *AgentRuntimeService) startQueuedFollowUp(ctx context.Context, tx *gorm.
 	if err != nil {
 		return "", err
 	}
-	ids, err := commitMessageQueue(tx, conversation, s.now(), false)
+	ids, err := commitMessageQueue(tx, conversation, s.now(), false, 1)
 	if err != nil || len(ids) == 0 {
 		return "", err
 	}

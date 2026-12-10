@@ -198,6 +198,9 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	if err != nil || held.Status != "queued" || held.Interject {
 		t.Fatalf("unmarked queue item: %#v err=%v", held, err)
 	}
+	if _, err := conversations.InterjectQueuedMessage(ownerCtx, ai.MessageGetRequest{ID: held.ID}); err != nil {
+		t.Fatalf("mark held interjection: %v", err)
+	}
 	worker(waitTask.ID, false)
 	answer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -272,6 +275,10 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	nextTrigger, err := enqueueText("Hold for next run")
 	if err != nil || nextTrigger.Status != "committed" || nextTrigger.ID != followUp.TriggerMessageID {
 		t.Fatalf("late trigger=%#v err=%v", nextTrigger, err)
+	}
+	lateReplay, err := enqueueText("Prepare the next report")
+	if err != nil || lateReplay.Status != "queued" {
+		t.Fatalf("follow-up committed more than the queue head: %#v err=%v", lateReplay, err)
 	}
 
 	detachedRun := startRun(aitool.AsyncDetached)
