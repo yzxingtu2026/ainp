@@ -35,8 +35,16 @@ apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -
 echo "正在从 apt 镜像拉取工具链（$mirror $codename $arch）…" >&2
 # shellcheck disable=SC2086
 apt-get $apt_opts update >&2
+# --print-uris 走模拟解析依赖，不取 dpkg 锁（免 root）；再自行下载 deb。
 # shellcheck disable=SC2086
-apt-get $apt_opts install --download-only -y dash coreutils python3 python3-pip git curl ca-certificates >&2
+apt-get $apt_opts install --print-uris -y dash coreutils python3 python3-pip git curl ca-certificates > "$tmp/uris" 2>"$tmp/uris.err" \
+  || { cat "$tmp/uris.err" >&2; echo "apt 依赖解析失败" >&2; exit 1; }
+grep -E "^'(http|https)://" "$tmp/uris" | cut -d"'" -f2 > "$tmp/urls"
+[ -s "$tmp/urls" ] || { echo "apt 未解析出任何 deb 地址" >&2; exit 1; }
+while IFS= read -r url; do
+  curl -4 -fsSL --retry 3 --max-time 300 -o "$tmp/debs/$(basename "$url")" "$url" \
+    || { echo "deb 下载失败：$url" >&2; exit 1; }
+done < "$tmp/urls"
 for deb in "$tmp/debs"/*.deb; do
   dpkg-deb -x "$deb" "$tmp/root"
 done
