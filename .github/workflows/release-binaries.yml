@@ -312,7 +312,18 @@ jobs:
                 gh release upload "$RELEASE_TAG" "dist-release/$asset" --clobber
               done
             fi
-            latest_tag="$(python3 -c 'import os,subprocess; from scripts.deployment.github_mirror import version_tuple; tags=subprocess.check_output(["git","tag","--list"],text=True).splitlines()+[os.environ["RELEASE_TAG"]]; print(max((tag for tag in tags if version_tuple(tag) is not None), key=version_tuple))')"
+            latest_tag="$(python3 - <<'PY'
+          import json, os, subprocess
+          from scripts.deployment.github_mirror import version_tuple
+          tags = [os.environ["RELEASE_TAG"]]
+          for page in range(1, 101):
+              data = json.loads(subprocess.check_output(["gh", "api", f"repos/{os.environ['GITHUB_REPOSITORY']}/releases?per_page=100&page={page}"], text=True))
+              tags.extend(release["tag_name"] for release in data if not release["draft"] and not release["prerelease"])
+              if len(data) < 100:
+                  break
+          print(max((tag for tag in tags if version_tuple(tag) is not None), key=version_tuple))
+          PY
+            )"
             if [ "$latest_tag" = "$RELEASE_TAG" ]; then latest=true; else latest=false; fi
             gh release edit "$RELEASE_TAG" --draft=false --latest="$latest"
           fi

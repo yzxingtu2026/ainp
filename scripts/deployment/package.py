@@ -113,6 +113,8 @@ def build_runner(root, cfg, stage, env, flags, paired_version=None, output=None)
         # One-click install assets: installer + per-arch binaries + same-origin sha256 sidecars.
         shutil.copy2(root / "scripts/deployment/install-sandbox-runner.sh", output / "install-sandbox-runner.sh")
         shutil.copy2(root / "scripts/deployment/build-sandbox-rootfs.sh", output / "build-sandbox-rootfs.sh")
+        builder = output / "build-sandbox-rootfs.sh"
+        (output / "build-sandbox-rootfs.sh.sha256").write_text(f"{sha256(builder)}  {builder.name}\n")
         shutil.copy2(binary, output / "ainp-sandbox-runner-linux-amd64")
         for arch in ("amd64", "arm64"):
             asset = output / f"ainp-sandbox-runner-linux-{arch}"

@@ -31,16 +31,17 @@ mkdir -p "$tmp/lists/partial" "$tmp/debs/partial" "$tmp/cache" "$tmp/root" "$tmp
 
 # apt 源：优先宿主已有 sources，否则按发行版选镜像（默认国内镜像，可覆盖为官方）。
 . /etc/os-release
-codename=${VERSION_CODENAME:-stable}
+codename=${UBUNTU_CODENAME:-${VERSION_CODENAME:-stable}}
 if [ -n "${AINP_ROOTFS_APT_MIRROR:-}" ]; then
   mirror=$AINP_ROOTFS_APT_MIRROR
-elif [ "$ID" = ubuntu ]; then
+elif [ "$ID" = ubuntu ] || [ "${ID_LIKE:-}" = ubuntu ]; then
   mirror=https://mirrors.aliyun.com/ubuntu
 else
   mirror=https://mirrors.aliyun.com/debian
 fi
-case "$ID" in
-  ubuntu) suites="$codename main restricted universe multiverse" ;;
+case "$mirror" in https://*) ;; *) echo "apt 镜像地址须为 HTTPS" >&2; exit 1 ;; esac
+case " $ID ${ID_LIKE:-} " in
+  *' ubuntu '*) suites="$codename main restricted universe multiverse" ;;
   *) suites="$codename main" ;;
 esac
 printf 'deb %s %s\n' "$mirror" "$suites" > "$tmp/sources.list"
@@ -50,13 +51,40 @@ echo "正在从 apt 镜像拉取工具链（$mirror $codename $arch）…" >&2
 apt-get $apt_opts update >&2
 # --print-uris 走模拟解析依赖，不取 dpkg 锁（免 root）；再自行下载 deb。
 # shellcheck disable=SC2086
-apt-get $apt_opts install --print-uris --no-install-recommends -y dash coreutils python3 python3-pip git curl ca-certificates > "$tmp/uris" 2>"$tmp/uris.err" \
+apt-get $apt_opts install --print-uris --no-install-recommends -y dash coreutils python3 python3-pip git curl ca-certificates libstdc++6 libgcc-s1 > "$tmp/uris" 2>"$tmp/uris.err" \
   || { cat "$tmp/uris.err" >&2; echo "apt 依赖解析失败" >&2; exit 1; }
-grep -E "^'(http|https)://" "$tmp/uris" | cut -d"'" -f2 > "$tmp/urls"
-[ -s "$tmp/urls" ] || { echo "apt 未解析出任何 deb 地址" >&2; exit 1; }
-while IFS= read -r url; do
-  curl -4 -fsSL --retry 3 --max-time 300 -o "$tmp/debs/$(basename "$url")" "$url" \
+# apt --print-uris 在部分版本只输出 MD5Sum；SHA256 必须从已验签的 apt 索引按 Filename 精确匹配。
+awk '/^\047https:\/\// {gsub(/^\047|\047$/, "", $1); print $1, $2}' "$tmp/uris" > "$tmp/urls"
+expected=$(grep -Ec "^'(http|https)://" "$tmp/uris" || true)
+actual=$(wc -l < "$tmp/urls")
+[ "$actual" -gt 0 ] && [ "$actual" -eq "$expected" ] || { echo "apt 地址须为 HTTPS" >&2; exit 1; }
+while read -r url filename; do
+  pkg=${filename%%_*}
+  indexed_filename=$(basename "${url%%\?*}")
+  # shellcheck disable=SC2086
+  digest=$(apt-cache $apt_opts show "$pkg" | awk -v encoded="$indexed_filename" '
+    function hex(c) {return index("0123456789abcdef", tolower(c))-1}
+    function decode(s, out,i,a,b) {
+      for (i=1; i<=length(s); i++) {
+        if (substr(s,i,1)=="%" && i+2<=length(s)) {
+          a=hex(substr(s,i+1,1)); b=hex(substr(s,i+2,1))
+          if (a>=0 && b>=0) {out=out sprintf("%c",a*16+b); i+=2; continue}
+        }
+        out=out substr(s,i,1)
+      }
+      return out
+    }
+    BEGIN {file=decode(encoded)}
+    NF == 0 {matched=0}
+    $1 == "Filename:" && substr($2, length($2)-length(file)) == "/" file {matched=1}
+    matched && $1 == "SHA256:" {print $2; exit}
+  ')
+  [ ${#digest} -eq 64 ] || { echo "apt 索引缺少 $filename 的 SHA256" >&2; exit 1; }
+  deb="$tmp/debs/$filename"
+  curl -4 -fsSL --retry 3 --max-time 300 -o "$deb" "$url" \
     || { echo "deb 下载失败：$url" >&2; exit 1; }
+  got=$(sha256sum "$deb" | cut -d' ' -f1)
+  [ "$got" = "$digest" ] || { echo "deb SHA256 校验失败：$url" >&2; exit 1; }
 done < "$tmp/urls"
 set -- "$tmp/debs"/*.deb
 [ -f "$1" ] || { echo "apt 未下载任何 deb" >&2; exit 1; }
@@ -95,10 +123,17 @@ if [ ! -e "$target/bin/python3" ]; then
 fi
 # node + npm：官方/镜像 tarball。
 nodemirror=${AINP_ROOTFS_NODE_MIRROR:-https://npmmirror.com/mirrors/node}
+case "$nodemirror" in https://*) ;; *) echo "node 镜像地址须为 HTTPS" >&2; exit 1 ;; esac
 nodever=${AINP_ROOTFS_NODE_VERSION:-v22.14.0}
 echo "正在拉取 node $nodever（$nodemirror）…" >&2
 curl -4 -fsSL --retry 3 --max-time 300 -o "$tmp/node.tar.xz" "$nodemirror/$nodever/node-$nodever-linux-$nodearch.tar.xz" \
   || { echo "node 下载失败，可设 AINP_ROOTFS_NODE_MIRROR 换源" >&2; exit 1; }
+curl -4 -fsSL --retry 3 --max-time 300 -o "$tmp/SHASUMS256.txt" "$nodemirror/$nodever/SHASUMS256.txt" \
+  || { echo "node 校验清单下载失败" >&2; exit 1; }
+nodefile="node-$nodever-linux-$nodearch.tar.xz"
+expected=$(awk -v file="$nodefile" '$2 == file && $1 ~ /^[0-9a-fA-F]+$/ && length($1) == 64 {print $1}' "$tmp/SHASUMS256.txt")
+[ -n "$expected" ] && [ "$(sha256sum "$tmp/node.tar.xz" | cut -d' ' -f1)" = "$expected" ] \
+  || { echo "node SHA256 校验失败" >&2; exit 1; }
 tar -xJf "$tmp/node.tar.xz" -C "$tmp"
 cp -a "$tmp/node-$nodever-linux-$nodearch/bin/." "$target/bin/"
 cp -a "$tmp/node-$nodever-linux-$nodearch/lib/." "$target/lib/"
@@ -117,9 +152,15 @@ fi
 for t in sh python3 pip node npm pnpm git curl; do
   [ -e "$target/bin/$t" ] || { echo "rootfs 缺少入口 $t" >&2; exit 1; }
   if [ -L "$target/bin/$t" ]; then
-    cp -L "$target/bin/$t" "$tmp/$t.entry"
-    chmod 0755 "$tmp/$t.entry"
-    mv "$tmp/$t.entry" "$target/bin/$t"
+    if [ "$t" = npm ]; then
+      rm "$target/bin/npm"
+      printf '#!/bin/sh\nexec /bin/node /usr/lib/node_modules/npm/bin/npm-cli.js "$@"\n' > "$target/bin/npm"
+      chmod 0755 "$target/bin/npm"
+    else
+      cp -L "$target/bin/$t" "$tmp/$t.entry"
+      chmod 0755 "$tmp/$t.entry"
+      mv "$tmp/$t.entry" "$target/bin/$t"
+    fi
   fi
 done
 mkdir -p "$(dirname "$final")"

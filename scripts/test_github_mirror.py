@@ -40,7 +40,7 @@ class MirrorReleaseTest(unittest.TestCase):
         self.assertEqual(github_mirror.mirror_release(destination, "owner/repo", "v1.2.3", "notes", contents), "skipped")
         client.create_draft_release.assert_not_called()
         client.replace_managed_assets.assert_not_called()
-        client.publish_release.assert_not_called()
+        client.publish_release.assert_called_once_with("owner/repo", 7, "v1.2.3", True)
 
     def test_publishes_missing_mirror_release_from_source_metadata(self):
         contents = assets()
@@ -61,7 +61,7 @@ class MirrorReleaseTest(unittest.TestCase):
         contents = {name: value for name, value in assets().items() if name not in github_mirror.RUNNER_RELEASE_ASSETS}
         destination, client = self.destination([published_release("v1.2.3", contents)])
         self.assertEqual(github_mirror.mirror_release(destination, "owner/repo", "v1.2.3", "notes", contents), "skipped")
-        client.publish_release.assert_not_called()
+        client.publish_release.assert_called_once_with("owner/repo", 7, "v1.2.3", True)
 
     def test_rejects_incomplete_asset_set(self):
         destination, _ = self.destination([])

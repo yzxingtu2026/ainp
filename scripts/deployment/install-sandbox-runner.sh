@@ -13,8 +13,11 @@ binsha=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --start) start=yes; shift ;;
-    --bin-url) binurl=${2:-}; shift 2 ;;
-    --bin-sha256) binsha=${2:-}; shift 2 ;;
+    --bin-url|--bin-sha256)
+      option=$1
+      [ $# -ge 2 ] && [ -n "$2" ] && [ "${2#--}" = "$2" ] || { echo "$option 缺少值" >&2; exit 1; }
+      if [ "$option" = --bin-url ]; then binurl=$2; else binsha=$2; fi
+      shift 2 ;;
     *) break ;;
   esac
 done
@@ -31,14 +34,15 @@ mkdir -p "$dst" "$state" || { echo "请为服务账户准备可写的安装目�
 tmp=""
 dl=""
 tty_state=""
+builder_tmp=""
 cleanup() {
   if [ -n "$tty_state" ]; then stty "$tty_state" </dev/tty 2>/dev/null || true; fi
-  rm -f "$tmp" "$dl"
+  rm -f "$tmp" "$dl" "$builder_tmp"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-case "$0" in */*) src=$(dirname "$0")/ainp-sandbox-runner ;; *) src="" ;; esac
+if [ "$0" != sh ] && [ -f "$0" ]; then src=$(dirname "$0")/ainp-sandbox-runner; else src=""; fi
 if [ "$explicit_download" = yes ] || [ -z "$src" ] || [ ! -x "$src" ]; then
   # 无本地发布包：从 Release 下载。默认 latest 固定地址+自动架构；校验和自动拉同址 .sha256，无需手填。
   if [ -z "$binurl" ]; then
@@ -83,10 +87,15 @@ env_url=${AINP_SANDBOX_ROOTFS_URL:-}
 env_sha=${AINP_SANDBOX_ROOTFS_SHA256:-}
 if [ -f "$envfile" ]; then
   [ -n "$env_api" ] || AINP_SANDBOX_API_BASE=$(read_cfg AINP_SANDBOX_API_BASE)
-  [ -n "$env_dir" ] || AINP_SANDBOX_ROOTFS_DIR=$(read_cfg AINP_SANDBOX_ROOTFS_DIR)
-  [ -n "$env_url" ] || AINP_SANDBOX_ROOTFS_URL=$(read_cfg AINP_SANDBOX_ROOTFS_URL)
-  [ -n "$env_sha" ] || AINP_SANDBOX_ROOTFS_SHA256=$(read_cfg AINP_SANDBOX_ROOTFS_SHA256)
+  if [ -z "$env_dir" ] && [ -z "$env_url" ]; then AINP_SANDBOX_ROOTFS_DIR=$(read_cfg AINP_SANDBOX_ROOTFS_DIR); fi
+  if [ -z "$env_dir" ]; then
+    [ -n "$env_url" ] || AINP_SANDBOX_ROOTFS_URL=$(read_cfg AINP_SANDBOX_ROOTFS_URL)
+    [ -n "$env_sha" ] || AINP_SANDBOX_ROOTFS_SHA256=$(read_cfg AINP_SANDBOX_ROOTFS_SHA256)
+  elif [ -n "$env_dir" ]; then
+    unset AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256
+  fi
 fi
+if [ -n "$env_url" ]; then unset AINP_SANDBOX_ROOTFS_DIR; fi
 ask() { # $1=变量名 $2=提示语；读入全局 REPLY
   printf '%s' "$2" >&2
   if ! IFS= read -r REPLY </dev/tty 2>/dev/null; then
@@ -95,27 +104,52 @@ ask() { # $1=变量名 $2=提示语；读入全局 REPLY
   fi
 }
 valid_url() {
-  case "$1" in *[[:space:]]*) return 1 ;; https://?*) return 0 ;; esac
-  printf '%s' "$1" | grep -Eq '^http://(127[.]0[.]0[.]1|localhost)(:[0-9]{1,5})?([/?#]|$)'
+  case "$1" in *[[:space:]@\#]*) return 1 ;; esac
+  case "$1" in
+    https://*) printf '%s' "$1" | grep -Eq '^https://([A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(:[0-9]{1,5})?([/?].*)?$' ;;
+    http://*) printf '%s' "$1" | grep -Eq '^http://(127[.]0[.]0[.]1|\[::1\])(:[0-9]{1,5})?([/?].*)?$' ;;
+    *) return 1 ;;
+  esac
 }
 if [ -z "${AINP_SANDBOX_API_BASE:-}" ]; then
   ask AINP_SANDBOX_API_BASE "请输入平台地址 AINP_SANDBOX_API_BASE（HTTPS，如 https://ainp.example.com）："
   AINP_SANDBOX_API_BASE=$REPLY
 fi
 valid_url "$AINP_SANDBOX_API_BASE" || { echo "平台地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1; }
-if [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then
+case "$AINP_SANDBOX_API_BASE" in *'?'*) echo "平台 API 基地址不能带查询参数" >&2; exit 1 ;; esac
+if [ -n "$env_dir" ]; then
+  AINP_SANDBOX_ROOTFS_DIR=$env_dir
+  unset AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256
+fi
+if [ -n "${AINP_SANDBOX_ROOTFS_DIR:-}" ]; then
+  for tool in sh python3 pip node npm pnpm git curl; do
+    entry="$AINP_SANDBOX_ROOTFS_DIR/bin/$tool"
+    [ -f "$entry" ] && [ -x "$entry" ] || { echo "rootfs 目录 $AINP_SANDBOX_ROOTFS_DIR 缺少可执行入口 bin/$tool" >&2; exit 1; }
+  done
+  unset AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256
+elif [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then
   # 集中式覆盖：URL+SHA 须成对提供，节点自行下载校验。
   [ -n "${AINP_SANDBOX_ROOTFS_SHA256:-}" ] || { echo "集中式 rootfs 须同时提供 AINP_SANDBOX_ROOTFS_SHA256" >&2; exit 1; }
   valid_url "$AINP_SANDBOX_ROOTFS_URL" || { echo "rootfs 地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1; }
   printf '%s' "$AINP_SANDBOX_ROOTFS_SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "rootfs SHA256 须为 64 位小写十六进制" >&2; exit 1; }
   unset AINP_SANDBOX_ROOTFS_DIR
-elif [ -z "${AINP_SANDBOX_ROOTFS_DIR:-}" ] || [ ! -e "${AINP_SANDBOX_ROOTFS_DIR}/bin/sh" ]; then
+else
   # 默认：自动从官方/镜像源拉取工具链构造本地 rootfs（无需手填地址）。
-  builder=$(dirname "$0")/build-sandbox-rootfs.sh
-  if [ ! -f "$builder" ]; then
-    builder=$state/build-sandbox-rootfs.sh
-    curl -4 -fsSL --retry 3 --max-time 300 -o "$builder" "${AINP_SANDBOX_RELEASE_BASE:-https://github.com/yzxingtu2026/ainp/releases/latest/download}/build-sandbox-rootfs.sh" \
+  builder=""
+  if [ "$0" != sh ] && [ -f "$0" ]; then builder=$(dirname "$0")/build-sandbox-rootfs.sh; fi
+  if [ -z "$builder" ] || [ ! -f "$builder" ]; then
+    builder_tmp=$(mktemp "$state/.ainp-builder.XXXXXX")
+    builder=$builder_tmp
+    if [ -n "$binurl" ]; then builder_base=${binurl%/*}; else builder_base=${AINP_SANDBOX_RELEASE_BASE:-https://github.com/yzxingtu2026/ainp/releases/latest/download}; fi
+    builder_url=$builder_base/build-sandbox-rootfs.sh
+    case "$builder_url" in https://*) ;; *) echo "rootfs 构造脚本地址须为 HTTPS" >&2; exit 1 ;; esac
+    builder_sha=$(curl -4 -fsSL --retry 3 --max-time 300 "$builder_url.sha256" | awk '{print $1}') \
+      || { echo "rootfs 构造脚本校验和下载失败" >&2; exit 1; }
+    printf '%s' "$builder_sha" | grep -Eq '^[0-9a-f]{64}$' || { echo "rootfs 构造脚本校验和无效" >&2; exit 1; }
+    curl -4 -fsSL --retry 3 --max-time 300 -o "$builder" "$builder_url" \
       || { echo "rootfs 构造脚本下载失败，请检查 Release 地址与网络" >&2; exit 1; }
+    [ "$(sha256sum "$builder" | cut -d' ' -f1)" = "$builder_sha" ] \
+      || { echo "rootfs 构造脚本 SHA256 校验失败" >&2; exit 1; }
   fi
   AINP_SANDBOX_ROOTFS_DIR="$state/rootfs"
   sh "$builder" "$AINP_SANDBOX_ROOTFS_DIR" || { echo "rootfs 构造失败，可设 AINP_ROOTFS_APT_MIRROR/NODE_MIRROR 换源后重试" >&2; exit 1; }

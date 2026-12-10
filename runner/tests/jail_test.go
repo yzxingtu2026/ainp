@@ -128,7 +128,7 @@ func TestJailProvidedRootfs(t *testing.T) {
 	requireJail(t)
 	e := jail.Executor{Rootfs: root, StateDir: t.TempDir()}
 	req := exec.Request{
-		Command: `python3 -c "print('py-ok')"; node -e "console.log('node-ok')"; git --version; curl -4 -s -o /dev/null -w "%{http_code}" https://mirrors.aliyun.com/ubuntu/dists/noble/Release`,
+		Command: `python3 -c "print('py-ok')" && node -e "console.log('node-ok')" && npm --version && pnpm --version && git --version && curl -4 -s -o /dev/null -w "%{http_code}" https://mirrors.aliyun.com/ubuntu/dists/noble/Release`,
 		Workdir: t.TempDir(),
 		Timeout: 60 * time.Second,
 		Limits:  jailLimits(),

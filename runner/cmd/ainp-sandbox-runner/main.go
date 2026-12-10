@@ -101,6 +101,15 @@ func run(ctx context.Context) error {
 		if !filepath.IsAbs(rootfs) {
 			return errors.New("AINP_SANDBOX_ROOTFS_DIR 须为绝对路径")
 		}
+		resolvedRootfs, rootfsErr := filepath.EvalSymlinks(rootfs)
+		resolvedState, stateErr := filepath.EvalSymlinks(root)
+		if rootfsErr != nil || stateErr != nil {
+			return errors.New("无法解析 rootfs 或节点数据目录")
+		}
+		rel, err := filepath.Rel(resolvedRootfs, resolvedState)
+		if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return errors.New("AINP_SANDBOX_ROOTFS_DIR 不得为节点数据目录或其祖先目录")
+		}
 	} else {
 		var err error
 		rootfs, err = provision.Ensure(ctx, filepath.Join(root, "rootfs"), os.Getenv("AINP_SANDBOX_ROOTFS_URL"), os.Getenv("AINP_SANDBOX_ROOTFS_SHA256"))

@@ -143,6 +143,10 @@ def mirror_release(destination, repository, tag, notes, assets):
         existing = destination.create_draft_release(repository, tag, notes)
     if existing.get("draft") is False:
         destination.validate_published_release(existing, tag, assets)
+        current = version_tuple(tag)
+        latest = destination.highest_published_version(repository)
+        if current is not None and (latest is None or current >= latest):
+            destination.publish_release(repository, existing["id"], tag, True)
         return "skipped"
     destination.update_draft_notes(repository, existing["id"], notes)
     destination.replace_managed_assets(repository, existing, assets)

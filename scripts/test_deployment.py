@@ -201,15 +201,19 @@ class ArchiveTest(unittest.TestCase):
     def test_optional_runner_and_installer_are_verified_together(self):
         binary = "bin/ainp-sandbox-runner"
         installer = "bin/install-sandbox-runner.sh"
+        builder = "bin/build-sandbox-rootfs.sh"
         self.assertNotIn(binary, self.manifest["files"])
         (self.stage / "release.json").unlink()
         (self.stage / binary).write_bytes(b"runner fixture")
         with self.assertRaisesRegex(common.DeployError, "incomplete sandbox runner"):
             package.pack(self.stage, self.archive, self.identity, 1)
         (self.stage / installer).write_text("fixture")
+        with self.assertRaisesRegex(common.DeployError, "incomplete sandbox runner"):
+            package.pack(self.stage, self.archive, self.identity, 1)
+        (self.stage / builder).write_text("fixture")
         manifest = package.pack(self.stage, self.archive, self.identity, 1)
         self.assertEqual(self.extract(), manifest)
-        for name in (binary, installer):
+        for name in (binary, installer, builder):
             self.assertEqual(common.sha256(self.root / "out" / name), manifest["files"][name])
 
     def test_runner_oneclick_assets_dual_arch_and_sidecars(self):
@@ -238,6 +242,8 @@ class ArchiveTest(unittest.TestCase):
         installer = installer_src.read_bytes()
         self.assertEqual((out / "install-sandbox-runner.sh").read_bytes(), installer)
         self.assertEqual((self.stage / "bin/install-sandbox-runner.sh").read_bytes(), installer)
+        builder = out / "build-sandbox-rootfs.sh"
+        self.assertEqual((out / "build-sandbox-rootfs.sh.sha256").read_text(), f"{common.sha256(builder)}  {builder.name}\n")
         for arch in ("amd64", "arm64"):
             asset = out / f"ainp-sandbox-runner-linux-{arch}"
             self.assertEqual(asset.read_bytes(), b"bin-" + arch.encode())

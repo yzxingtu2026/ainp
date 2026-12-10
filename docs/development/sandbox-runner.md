@@ -92,14 +92,14 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 1. 使用节点专用 Linux 服务账户。为它准备独占的 `/var/lib/ainp-sandbox`，属主为该账户，权限为 `0700`。也可用 `AINP_SANDBOX_STATE_DIR` 指定该账户拥有的绝对路径。该目录及其父路径由管理员控制。
 2. 安装来源二选一。其一：从已校验 SHA256 并按 manifest 解包的同版本发布目录安装，平台项目声明 `runner_dir` 后包内提供 `bin/ainp-sandbox-runner` 和 `bin/install-sandbox-runner.sh`。其二（一键）：直接拉 GitHub Release 的安装器并运行，无需手填校验和——
    `curl -fsSL https://github.com/yzxingtu2026/ainp/releases/latest/download/install-sandbox-runner.sh | sh -s -- --start`。
-   安装器按 `uname -m` 自动选 amd64/arm64，从同址 `.sha256` 自动下载校验和并校验后原子安装；`--bin-url`/`--bin-sha256` 可覆盖来源或钉死校验和。Release 以独立 asset 发布安装器、双架构二进制及各自 `.sha256`。
+   安装器按 `uname -m` 自动选 amd64/arm64，从同址 `.sha256` 自动下载校验和并校验后原子安装；`--bin-url`/`--bin-sha256` 可覆盖来源或钉死校验和。远程构造脚本也从同一 Release 下载并用 `.sha256` 校验，显式 `--bin-url` 时从其目录派生构造脚本地址。Release 以独立 asset 发布安装器、构造脚本及其 `.sha256`、双架构二进制及各自 `.sha256`。
 3. 准备下表中的节点环境后启动。本地包来源运行 `sh bin/install-sandbox-runner.sh --start`；一键来源已在上一条启动。host url 与 token 优先环境变量（免交互），缺失时交互引导（token 不回显）。rootfs **默认自动构造**：安装器运行 `build-sandbox-rootfs.sh` 从 apt 镜像源拉取 deb、从 node 镜像拉取 tarball 并解包出本地工具链树（无需宿主已装工具、无需手填地址），节点经 `AINP_SANDBOX_ROOTFS_DIR` 直接使用；镜像可用 `AINP_ROOTFS_APT_MIRROR`/`AINP_ROOTFS_NODE_MIRROR`/`AINP_ROOTFS_NPM_REGISTRY` 换源。集中式固定版本部署可改设 `AINP_SANDBOX_ROOTFS_URL`+`AINP_SANDBOX_ROOTFS_SHA256`（成对提供）由节点下载校验。配置与凭据落 `0400` 私有文件（`node.env` 与 `runner-token`）供后续复用——重复安装/启动不再询问、不重复构造。脚本将二进制原子安装到 `$HOME/.local/bin` 并前台启动。重复安装复用相同文件，已运行进程持有状态目录锁。也可以省略 `--start` 只安装，之后用管理页复制的命令或进程管理器启动（管理页脚本会复用 `node.env` 的 rootfs 配置）。管理页脚本自带节点 token，请使用环境变量凭据模式，并把安装目录加入 PATH。`--start` 之后的参数原样传给节点，例如 `sh bin/install-sandbox-runner.sh --start -backend stub` 或附加限额 flag。
 
 | 变量 | 设置 |
 | --- | --- |
 | `AINP_SANDBOX_API_BASE` | 平台 HTTPS 基地址，协议客户端在此地址后追加表中的完整路径。本机夹具可用回环 IP 的 HTTP 地址。 |
 | `AINP_SANDBOX_RUNNER_TOKEN_FILE` 或 `AINP_SANDBOX_RUNNER_TOKEN` | 二选一。推荐通过凭据挂载提供私有普通文件（如 0400），内容为管理页领取的节点 token。 |
-| `AINP_SANDBOX_ROOTFS_DIR` | 本地 rootfs 目录绝对路径（默认由安装器自动构造于 `$STATE_DIR/rootfs`）。设置后节点直接使用，不再下载。 |
+| `AINP_SANDBOX_ROOTFS_DIR` | 本地 rootfs 目录绝对路径（默认由安装器自动构造于 `$STATE_DIR/rootfs`）。显式设置优先于已保存的 URL；安装器检查必需工具入口，节点拒绝状态目录及其祖先目录，防止将宿主目录挂进 jail。 |
 | `AINP_SANDBOX_ROOTFS_URL` | 可选集中式覆盖：版本固定的 tar.gz 对象 HTTPS 地址（须与 SHA256 成对提供）。可使用同地域内网 endpoint；私有对象支持预签名查询参数，节点拒绝重定向。 |
 | `AINP_SANDBOX_ROOTFS_SHA256` | 集中式覆盖时该压缩对象的完整小写 SHA256，由发布工具链的一方通过可信渠道提供。 |
 | `AINP_SANDBOX_STATE_DIR`、`AINP_SANDBOX_BIN_DIR` | 分别覆盖节点数据根和安装脚本的二进制目标目录。 |
