@@ -316,12 +316,27 @@ describe('WorkspaceComposer aurora states and controls', () => {
     expect(wrapper.emitted('withdraw')).toEqual([[message, true], [message, false]]);
     await wrapper.get('button[aria-label="page.aiWorkspace.interjectQueued"]').trigger('click');
     expect(wrapper.emitted('interject')).toEqual([[message]]);
-    await wrapper.setProps({ queuedMessages: [{ ...message, interject: true } as Api.AI.ConversationMessage] });
+    await wrapper.setProps({ queuedMessages: [{ ...message, interject: true }] as Api.AI.ConversationMessage[] });
     expect(wrapper.find('button[aria-label="page.aiWorkspace.interjectQueued"]').exists()).toBe(false);
     expect(wrapper.find('[aria-label="page.aiWorkspace.interjectPending"]').exists()).toBe(true);
+    await wrapper.setProps({
+      queuedMessages: [{ ...message, interject: true }, { ...message, id: 'queued-2' }] as Api.AI.ConversationMessage[]
+    });
+    expect(wrapper.get('ol').findAll('li')).toHaveLength(2);
+    expect(wrapper.findAll('.workspace-composer__queue-index').map(node => node.text())).toEqual(['1', '2']);
     await wrapper.setProps({ active: false, queuedMessages: [], modelValue: '' });
     expect(primary.attributes('title')).toBe('page.aiWorkspace.send');
     expect(wrapper.find('li').exists()).toBe(false);
+  });
+
+  it('keeps focus in the prompt after sending from the primary button', async () => {
+    const wrapper = mountComposer();
+    document.body.appendChild(wrapper.element);
+    await wrapper.setProps({ modelValue: 'hello' });
+    await wrapper.get('.workspace-composer__primary').trigger('click');
+    expect(wrapper.emitted('send')).toHaveLength(1);
+    expect(document.activeElement).toBe(wrapper.get('textarea').element);
+    wrapper.element.remove();
   });
 
   it('queues pasted images both before and during a run', async () => {
