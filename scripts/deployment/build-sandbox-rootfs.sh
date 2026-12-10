@@ -25,25 +25,35 @@ esac
 command -v apt-get >/dev/null && command -v dpkg-deb >/dev/null || { echo "构造 rootfs 需要 apt/dpkg（Debian/Ubuntu 节点）" >&2; exit 1; }
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+stage=""
+cleanup() {
+  rm -rf "$tmp"
+  [ -z "$stage" ] || rm -rf "$stage"
+}
+trap cleanup EXIT
 mkdir -p "$tmp/lists/partial" "$tmp/debs/partial" "$tmp/cache" "$tmp/root" "$tmp/target"
 : > "$tmp/status"
 
 # apt 源：优先宿主已有 sources，否则按发行版选镜像（默认国内镜像，可覆盖为官方）。
 . /etc/os-release
 codename=${UBUNTU_CODENAME:-${VERSION_CODENAME:-stable}}
+case " $ID ${ID_LIKE:-} " in
+  *' ubuntu '*) ubuntu_like=yes ;;
+  *) ubuntu_like=no ;;
+esac
 if [ -n "${AINP_ROOTFS_APT_MIRROR:-}" ]; then
   mirror=$AINP_ROOTFS_APT_MIRROR
-elif [ "$ID" = ubuntu ] || [ "${ID_LIKE:-}" = ubuntu ]; then
+elif [ "$ubuntu_like" = yes ]; then
   mirror=https://mirrors.aliyun.com/ubuntu
 else
   mirror=https://mirrors.aliyun.com/debian
 fi
 case "$mirror" in https://*) ;; *) echo "apt 镜像地址须为 HTTPS" >&2; exit 1 ;; esac
-case " $ID ${ID_LIKE:-} " in
-  *' ubuntu '*) suites="$codename main restricted universe multiverse" ;;
-  *) suites="$codename main" ;;
-esac
+if [ "$ubuntu_like" = yes ]; then
+  suites="$codename main restricted universe multiverse"
+else
+  suites="$codename main"
+fi
 printf 'deb %s %s\n' "$mirror" "$suites" > "$tmp/sources.list"
 apt_opts="-o Dir::Etc::sourcelist=$tmp/sources.list -o Dir::Etc::sourceparts=- -o Dir::State::lists=$tmp/lists -o Dir::State::status=$tmp/status -o Dir::State::extended_states=$tmp/extended_states -o Dir::Cache::archives=$tmp/debs -o Dir::Cache=$tmp/cache -o Acquire::ForceIPv4=true -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2"
 echo "正在从 apt 镜像拉取工具链（$mirror $codename $arch）…" >&2
@@ -168,5 +178,10 @@ if [ -e "$final" ]; then
   [ -d "$final" ] && [ ! -L "$final" ] && [ -z "$(ls -A "$final")" ] || { echo "target 在构造期间变为非空" >&2; exit 1; }
   rmdir "$final"
 fi
-mv "$target" "$final"
+# 先在同一文件系统落盘再原子改名，避免跨盘 mv 中断留下非空半成品 target。
+stage=$(mktemp -d "$(dirname "$final")/.ainp-rootfs.XXXXXX") || { echo "无法创建 rootfs 暂存目录" >&2; exit 1; }
+chmod 0755 "$stage"
+cp -a "$target/." "$stage/" || { echo "rootfs 落盘失败" >&2; exit 1; }
+mv "$stage" "$final" || { echo "rootfs 落盘失败" >&2; exit 1; }
+stage=""
 echo "rootfs 构造完成：$final" >&2
