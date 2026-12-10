@@ -28,6 +28,7 @@ type agentRunJobPayload struct {
 }
 
 func RegisterAgentRuntime(a *app.App, runtime *AgentRuntimeService) error {
+	a.SandboxRunEvents = runtime
 	auditOn := true
 	actions := []action.Action{
 		{ID: ActionAgentRunStart, Handler: action.JSON(runtime.Start), Meta: action.Metadata{Capability: "ai", Access: action.AccessAuthenticated, Name: "启动 Agent Run", NameKey: "action." + ActionAgentRunStart + ".name", Description: "幂等创建并排队 Agent Run", DescriptionKey: "action." + ActionAgentRunStart + ".description", PermissionGroup: "ai.agent_runtime", PermissionGroupName: "Agent Runtime", PermissionGroupNameKey: "permission_group.ai.agent_runtime", Audit: &auditOn, AI: action.ExcludeFromAI(action.AIExcludeInternalRuntime), Idempotency: &action.IdempotencyMeta{Mode: "required"}, HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/ai/agent-runs/start"}}},

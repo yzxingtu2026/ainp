@@ -69,6 +69,8 @@ var tenantModelClassifications = map[string]tenantModelClassification{
 	"modules/ai/memory/model.go:MemoryCurrentProfile":                                  {Registered: true},
 	"modules/ai/memory/model.go:MemoryEvaluation":                                      {Registered: true},
 	"modules/ai/memory/model.go:MemoryGovernanceDecision":                              {Registered: true},
+	"modules/operations/runners/job_model.go:Job":                                      {Registered: true},
+	"modules/operations/runners/job_model.go:JobEvent":                                 {Registered: true},
 	"modules/operations/runners/model.go:Runner":                                       {Registered: true},
 	"modules/operations/runners/model.go:Token":                                        {Registered: true},
 	"modules/ai/memory/model.go:MemoryRelation":                                        {Registered: true},

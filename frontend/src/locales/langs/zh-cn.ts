@@ -291,6 +291,14 @@ const local: App.I18n.Schema = {
     setup: '安装向导'
   },
   runners: {
+    jobRecords: "作业记录",
+    noJobs: "此运行器暂无作业记录",
+    duration: "耗时",
+    durationSeconds: "{seconds} 秒",
+    failureCategory: "失败原因",
+    viewRun: "查看会话 Run",
+    exitCode: "退出码",
+
     refresh: "刷新",
     credentials: "凭据",
     generate: "生成新密钥",

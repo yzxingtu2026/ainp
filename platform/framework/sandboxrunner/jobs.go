@@ -1,0 +1,127 @@
+package sandboxrunner
+
+import (
+	"context"
+	"time"
+)
+
+const (
+	JobOutputEvent     = "run.sandbox_output"
+	JobTerminalEvent   = "run.sandbox_terminal"
+	PollPath           = BasePath + "/jobs/poll"
+	ClaimPath          = BasePath + "/jobs/claim"
+	StreamPath         = BasePath + "/jobs/stream"
+	TerminalPath       = BasePath + "/jobs/terminal"
+	Queued             = "queued"
+	Running            = "running"
+	Completed          = "completed"
+	Failed             = "failed"
+	Cancelled          = "cancelled"
+	JobNotFound        = "runner.job_not_found"
+	LeaseConflict      = "runner.lease_conflict"
+	LeaseExpired       = "runner.lease_expired"
+	InvalidSequence    = "runner.invalid_sequence"
+	JobTimeout         = "runner.job_timeout"
+	RunnerDisconnected = "runner.disconnected"
+	ExecutionFailed    = "runner.execution_failed"
+	OutputLimit        = "runner.output_limit"
+	JobCancelled       = "runner.job_cancelled"
+	EnvUnavailable     = "runner.env_unavailable"
+)
+
+// Poll advertises IDs only. Secrets are returned exclusively by an atomic claim.
+type Poll struct {
+	Heartbeat
+}
+type PollResult struct {
+	JobIDs []string `json:"job_ids"`
+}
+type Claim struct {
+	Heartbeat
+	JobID string `json:"job_id" validate:"required,uuid"`
+}
+type Lease struct {
+	Claim
+	LeaseID string `json:"lease_id" validate:"required,uuid"`
+}
+type ClaimedJob struct {
+	JobID          string            `json:"job_id"`
+	LeaseID        string            `json:"lease_id"`
+	LeaseExpiresAt time.Time         `json:"lease_expires_at"`
+	Deadline       time.Time         `json:"deadline"`
+	Command        string            `json:"command"`
+	Env            map[string]string `json:"env"`
+}
+
+// Chunk is one NDJSON frame. Sequence starts at one and is global across both
+// streams; empty data is a lease keepalive. Reconnects resume at the next sequence.
+type Chunk struct {
+	Lease
+	Sequence int64  `json:"sequence" validate:"min=1"`
+	Stream   string `json:"stream" validate:"required,oneof=stdout stderr"`
+	Data     string `json:"data" validate:"max=32768"`
+}
+type Terminal struct {
+	Lease
+	Sequence int64 `json:"sequence" validate:"min=1"`
+	ExitCode int   `json:"exit_code"`
+}
+type StreamAck struct {
+	Sequence       int64     `json:"sequence"`
+	LeaseExpiresAt time.Time `json:"lease_expires_at"`
+}
+
+// Submit is an internal ai-worker contract, never an Action/tool DTO. The caller
+// supplies a confirmed tool invocation, not environment values or credentials.
+type Submit struct {
+	RunnerID     string
+	RunID        string
+	InvocationID string
+	Command      string
+	Timeout      time.Duration
+}
+type Receipt struct {
+	ID              string     `json:"id"`
+	RunnerID        string     `json:"runner_id"`
+	RunID           string     `json:"run_id"`
+	InvocationID    string     `json:"invocation_id"`
+	ConversationID  string     `json:"conversation_id"`
+	Status          string     `json:"status"`
+	CreatedAt       time.Time  `json:"created_at"`
+	StartedAt       *time.Time `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at"`
+	Deadline        time.Time  `json:"deadline"`
+	Stdout          string     `json:"stdout"`
+	Stderr          string     `json:"stderr"`
+	ExitCode        *int       `json:"exit_code"`
+	FailureCategory string     `json:"failure_category"`
+	Summary         string     `json:"summary"`
+}
+
+func (r Receipt) IsTerminal() bool {
+	return r.Status == Completed || r.Status == Failed || r.Status == Cancelled
+}
+
+type Dispatcher interface {
+	Create(context.Context, Submit) (Receipt, error)
+	GetJob(context.Context, string) (Receipt, error)
+	Wait(context.Context, string) (Receipt, error)
+	CancelJob(context.Context, string) error
+}
+
+// Event identity (JobID, Sequence) is durable and must be deduplicated by the sink.
+type Event struct {
+	JobID           string `json:"job_id"`
+	RunID           string `json:"run_id"`
+	InvocationID    string `json:"invocation_id"`
+	Sequence        int64  `json:"job_sequence"`
+	Stream          string `json:"stream,omitempty"`
+	Data            string `json:"data,omitempty"`
+	Status          string `json:"status,omitempty"`
+	Summary         string `json:"summary,omitempty"`
+	FailureCategory string `json:"failure_category,omitempty"`
+}
+type RunEvents interface {
+	ValidateJob(context.Context, string, string) (string, error)
+	DeliverJobEvent(context.Context, Event) error
+}

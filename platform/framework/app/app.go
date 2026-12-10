@@ -50,6 +50,8 @@ import (
 
 type App struct {
 	RunnerDirectory            sandboxrunner.Directory
+	SandboxJobs                sandboxrunner.Dispatcher
+	SandboxRunEvents           sandboxrunner.RunEvents
 	SweepRunners               func(context.Context) error
 	Config                     *config.Config
 	DB                         *gorm.DB

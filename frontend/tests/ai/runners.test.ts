@@ -14,6 +14,7 @@ vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@/components/ai/clipboard', () => ({ copyPlainText: vi.fn(async () => true) }));
 vi.mock('@/service/api/runners', () => ({
   listNodes: vi.fn(),
+  listRunnerJobs: vi.fn(),
   listCredentials: vi.fn(),
   createCredential: vi.fn(),
   issueCredential: vi.fn(),
@@ -185,4 +186,20 @@ describe('runner governance', () => {
     expect(api.revokeCredential).toHaveBeenCalledWith('key');
     page.unmount();
   });
+});
+
+
+it('shows job records only with the job read permission', async () => {
+  vi.mocked(api.listNodes).mockResolvedValue(nodePage([row], true));
+  let page = renderPage();
+  await flushPromises();
+  expect(page.text()).not.toContain('runners.jobRecords');
+  page.unmount();
+  grants.add('operations.runner_job_list');
+  vi.mocked(api.listRunnerJobs).mockResolvedValue({ data: { items: [], total: 0, page: 1, page_size: 20 }, error: null } as unknown as Awaited<ReturnType<typeof api.listRunnerJobs>>);
+  page = renderPage();
+  await flushPromises();
+  await click(page, 'runners.jobRecords');
+  expect(api.listRunnerJobs).toHaveBeenCalledWith({ runner_id: row.id, page: 1, page_size: 20 });
+  page.unmount();
 });

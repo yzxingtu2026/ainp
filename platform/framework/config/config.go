@@ -29,6 +29,9 @@ type Config struct {
 
 type SandboxRunnerConfig struct {
 	HeartbeatTTL time.Duration `yaml:"heartbeat_ttl"`
+	PollTimeout  time.Duration `yaml:"poll_timeout"`
+	JobTimeout   time.Duration `yaml:"job_timeout"`
+	LeaseTTL     time.Duration `yaml:"lease_ttl"`
 }
 
 func (c SandboxRunnerConfig) TTL() time.Duration {
@@ -36,6 +39,25 @@ func (c SandboxRunnerConfig) TTL() time.Duration {
 		return c.HeartbeatTTL
 	}
 	return 90 * time.Second
+}
+
+func (c SandboxRunnerConfig) PollDuration() time.Duration {
+	if c.PollTimeout > 0 {
+		return c.PollTimeout
+	}
+	return 20 * time.Second
+}
+func (c SandboxRunnerConfig) JobDuration() time.Duration {
+	if c.JobTimeout > 0 {
+		return c.JobTimeout
+	}
+	return 10 * time.Minute
+}
+func (c SandboxRunnerConfig) LeaseDuration() time.Duration {
+	if c.LeaseTTL > 0 {
+		return c.LeaseTTL
+	}
+	return 30 * time.Second
 }
 
 type MCPConfig struct {
@@ -422,6 +444,9 @@ func (c *Config) DeprecationWarnings() []string {
 
 // Validate 校验必填项；setup 模式（DSN 可为空）由调用方在 Load 后自行判断。
 func (c *Config) Validate(requireDSN bool) error {
+	if c.SandboxRunner.PollTimeout < 0 || c.SandboxRunner.PollTimeout > time.Minute || c.SandboxRunner.JobTimeout < 0 || c.SandboxRunner.JobTimeout > time.Hour || c.SandboxRunner.LeaseTTL < 0 || (c.SandboxRunner.LeaseTTL > 0 && c.SandboxRunner.LeaseTTL < time.Second) {
+		return fmt.Errorf("invalid sandbox_runner poll/job/lease duration")
+	}
 	if c.SandboxRunner.HeartbeatTTL < 0 {
 		return fmt.Errorf("sandbox_runner.heartbeat_ttl must be positive")
 	}

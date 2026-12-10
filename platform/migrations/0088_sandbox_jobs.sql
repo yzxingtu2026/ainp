@@ -1,0 +1,50 @@
+CREATE TABLE IF NOT EXISTS sandbox_jobs (
+ id varchar(64) PRIMARY KEY,
+ tenant_id varchar(64) NOT NULL REFERENCES tenants(id),
+ runner_id varchar(64) NOT NULL,
+ run_id varchar(64) NOT NULL,
+ invocation_id varchar(64) NOT NULL,
+ conversation_id varchar(64) NOT NULL,
+ status varchar(16) NOT NULL CHECK (status IN ('queued','running','completed','failed','cancelled')),
+ created_at timestamptz NOT NULL,
+ started_at timestamptz,
+ finished_at timestamptz,
+ deadline timestamptz NOT NULL,
+ stdout text NOT NULL DEFAULT '',
+ stderr text NOT NULL DEFAULT '',
+ exit_code integer,
+ failure_category varchar(64) NOT NULL DEFAULT '',
+ summary text NOT NULL DEFAULT '',
+ payload_cipher text NOT NULL,
+ pending_cipher text NOT NULL DEFAULT '',
+ lease_owner varchar(64) NOT NULL DEFAULT '',
+ lease_id varchar(64) NOT NULL DEFAULT '',
+ lease_expires_at timestamptz,
+ last_sequence bigint NOT NULL DEFAULT 0,
+ output_bytes integer NOT NULL DEFAULT 0,
+ event_sequence bigint NOT NULL DEFAULT 0,
+ forwarded_sequence bigint NOT NULL DEFAULT 0,
+ UNIQUE (tenant_id,id),
+ UNIQUE (tenant_id,invocation_id),
+ FOREIGN KEY (tenant_id,runner_id) REFERENCES sandbox_runners(tenant_id,id),
+ FOREIGN KEY (tenant_id,run_id) REFERENCES ai_agent_runs(tenant_id,id),
+ FOREIGN KEY (tenant_id,invocation_id) REFERENCES ai_tool_invocations(tenant_id,id)
+);
+CREATE INDEX IF NOT EXISTS idx_sandbox_jobs_poll ON sandbox_jobs(tenant_id,runner_id,created_at,id) WHERE status='queued';
+CREATE INDEX IF NOT EXISTS idx_sandbox_jobs_expiry ON sandbox_jobs(deadline,lease_expires_at) WHERE status IN ('queued','running');
+CREATE INDEX IF NOT EXISTS idx_sandbox_jobs_records ON sandbox_jobs(tenant_id,runner_id,created_at DESC,id);
+CREATE TABLE IF NOT EXISTS sandbox_job_events (
+ id varchar(64) PRIMARY KEY,
+ tenant_id varchar(64) NOT NULL,
+ job_id varchar(64) NOT NULL,
+ sequence bigint NOT NULL,
+ stream varchar(8) NOT NULL DEFAULT '',
+ data text NOT NULL DEFAULT '',
+ status varchar(16) NOT NULL DEFAULT '',
+ summary text NOT NULL DEFAULT '',
+ failure_category varchar(64) NOT NULL DEFAULT '',
+ created_at timestamptz NOT NULL,
+ UNIQUE(tenant_id,id),
+ UNIQUE(tenant_id,job_id,sequence),
+ FOREIGN KEY(tenant_id,job_id) REFERENCES sandbox_jobs(tenant_id,id)
+);

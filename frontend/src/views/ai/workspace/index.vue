@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onScopeDispose, ref, watch } from 'vue';
+import { useRouter, useRoute } from 'vue-router';
+import { fetchAIConversation, fetchAIAgentRun } from '@/service/api/ai';
 import CodeTag from '@/components/common/code-tag.vue';
 import DateTimeText from '@/components/common/datetime-text.vue';
 import BackgroundTaskIndicator from '@/components/ai/background-task-indicator.vue';
@@ -15,6 +16,7 @@ defineOptions({ name: 'AIWorkspace' });
 const appStore = useAppStore();
 const router = useRouter();
 const workspace = useWorkspace();
+const route = useRoute();
 
 const conversationsVisible = ref(false);
 const conversationPanelCollapsed = ref(true);
@@ -22,6 +24,31 @@ const detailsVisible = ref(false);
 const renameVisible = ref(false);
 const renameTitle = ref('');
 const renameTarget = ref<Api.AI.Conversation | null>(null);
+const linkedRunDetail = ref<Api.AI.AgentRunDetail | null>(null);
+const displayedRunDetail = computed(() => linkedRunDetail.value || workspace.runDetail.value);
+function openCurrentRun() { linkedRunDetail.value = null; detailsVisible.value = true; }
+
+let linkGeneration = 0;
+onScopeDispose(() => { linkGeneration++; });
+watch(() => workspace.conversation.value?.id, () => { linkedRunDetail.value = null; });
+
+watch(() => [route.query.conversation, route.query.run], async ([conversationId, runId]) => {
+  const generation = ++linkGeneration;
+  linkedRunDetail.value = null;
+  if (typeof conversationId !== 'string' || typeof runId !== 'string') return;
+  await workspace.initialize();
+  if (generation !== linkGeneration) return;
+  const { data } = await fetchAIConversation(conversationId);
+  if (!data || generation !== linkGeneration) return;
+  await workspace.selectConversation(data);
+  if (generation !== linkGeneration) return;
+  const { data: detail } = await fetchAIAgentRun(runId);
+  if (detail?.run.id === runId && detail.run.conversation_id === conversationId && workspace.conversation.value?.id === conversationId && generation === linkGeneration) {
+    linkedRunDetail.value = detail;
+    detailsVisible.value = true;
+  }
+}, { immediate: true });
+
 
 const agentName = computed(() => workspace.slot.value?.agent?.name || $t('page.aiWorkspace.assistant'));
 const healthy = computed(() => Boolean(workspace.slot.value?.healthy));
@@ -152,7 +179,7 @@ async function confirmRename() {
               :class="{ 'ai-workspace__header-button--active': detailsVisible }"
               :title="$t('page.aiWorkspace.runDetails')"
               :aria-label="$t('page.aiWorkspace.runDetails')"
-              @click="detailsVisible = true"
+              @click="openCurrentRun"
             >
               <SvgIcon icon="mdi:timeline-clock-outline" />
             </button>
@@ -176,7 +203,7 @@ async function confirmRename() {
         </NTooltip>
       </header>
 
-      <AiConversationSurface density="workspace" @open-run="detailsVisible = true" />
+      <AiConversationSurface density="workspace" @open-run="openCurrentRun" />
     </main>
 
     <NDrawer v-model:show="conversationsVisible" placement="left" width="min(88vw, 320px)">
@@ -199,33 +226,33 @@ async function confirmRename() {
 
     <NDrawer v-model:show="detailsVisible" placement="right" width="min(92vw, 440px)">
       <NDrawerContent :title="$t('page.aiWorkspace.runDetails')" closable>
-        <NEmpty v-if="!workspace.runDetail.value" :description="$t('page.aiWorkspace.noRun')" />
+        <NEmpty v-if="!displayedRunDetail" :description="$t('page.aiWorkspace.noRun')" />
         <template v-else>
           <div class="workspace-run-card">
             <AgentRunStatus
-              :run="workspace.runDetail.value.run"
+              :run="displayedRunDetail.run"
               @cancel="workspace.stop"
               @resume="workspace.resumeRun"
-              @retry="workspace.retryRun(workspace.runDetail.value.run.id)"
+              @retry="workspace.retryRun(displayedRunDetail.run.id)"
             />
           </div>
           <div class="workspace-run-metrics">
             <div class="workspace-run-metric">
               <span>{{ $t('page.aiWorkspace.steps') }}</span>
-              <strong>{{ workspace.runDetail.value.run.current_step }}</strong>
+              <strong>{{ displayedRunDetail.run.current_step }}</strong>
             </div>
             <div class="workspace-run-metric">
               <span>{{ $t('page.aiWorkspace.modelCalls') }}</span>
-              <strong>{{ workspace.runDetail.value.run.model_calls }}</strong>
+              <strong>{{ displayedRunDetail.run.model_calls }}</strong>
             </div>
             <div class="workspace-run-metric">
               <span>{{ $t('page.aiWorkspace.toolCalls') }}</span>
-              <strong>{{ workspace.runDetail.value.run.tool_calls }}</strong>
+              <strong>{{ displayedRunDetail.run.tool_calls }}</strong>
             </div>
           </div>
           <NTimeline class="mt-20px">
             <NTimelineItem
-              v-for="step in workspace.runDetail.value.steps"
+              v-for="step in displayedRunDetail.steps"
               :key="step.id"
               :type="step.status === 'failed' ? 'error' : step.status === 'completed' ? 'success' : 'info'"
             >

@@ -39,7 +39,7 @@ type Runner struct {
 func (Runner) TableName() string { return "sandbox_runners" }
 
 var registerModels = sync.OnceValue(func() error {
-	for _, model := range []any{Token{}, Runner{}} {
+	for _, model := range []any{Token{}, Runner{}, Job{}, JobEvent{}} {
 		if err := tenant.DefaultRegistry.Register(model, tenant.ModelOptions{Kind: tenant.TenantOwned, InjectOnCreate: true, SystemAccess: true}); err != nil {
 			return err
 		}

@@ -1,4 +1,4 @@
-// Package sandboxrunner defines the node governance protocol shared with tenant runners.
+// Package sandboxrunner defines the governance and job protocol shared with tenant runners.
 package sandboxrunner
 
 import "context"

@@ -17,12 +17,15 @@ import { useAuthStore } from '@/store/modules/auth';
 import { formatDateTime } from '@/utils/datetime';
 import { useIdempotentAction } from '@/utils/idempotency';
 import { nodeScript } from './node-script';
+import JobRecords from './job-records.vue';
 
 const { hasAuth } = useAuth();
 const auth = useAuthStore();
 const canCreate = computed(() => hasAuth('operations.runner_token_create'));
 const canList = computed(() => hasAuth('operations.runner_token_list'));
 const canRevoke = computed(() => hasAuth('operations.runner_token_revoke'));
+const canJobs = computed(() => hasAuth('operations.runner_job_list'));
+const jobsRunner = ref<string | null>(null);
 const canDisconnect = computed(() => hasAuth('operations.runner_force_offline'));
 const nodePage = ref(1);
 const tokenPage = ref(1);
@@ -131,6 +134,7 @@ function resetView() {
   nodes.value = [];
   credentials.value = [];
   drawer.value = false;
+  jobsRunner.value = null;
   nodePage.value = 1;
   tokenPage.value = 1;
 }
@@ -175,7 +179,7 @@ onScopeDispose(resetView);
             <th>{{ $t('runners.capacity') }}</th>
             <th>{{ $t('runners.labels') }}</th>
             <th>{{ $t('runners.registered') }}</th>
-            <th v-if="canDisconnect">{{ $t('common.action') }}</th>
+            <th v-if="canDisconnect || canJobs">{{ $t('common.action') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -193,8 +197,9 @@ onScopeDispose(resetView);
             <td>{{ node.capacity }}</td>
             <td>{{ node.labels.join(', ') || '—' }}</td>
             <td>{{ formatDateTime(node.created_at) }}</td>
-            <td v-if="canDisconnect">
-              <NPopconfirm v-if="!node.revoked_at" @positive-click="disconnect(node.id)">
+            <td v-if="canDisconnect || canJobs">
+              <NButton v-if="canJobs" size="small" class="mr-8px" @click="jobsRunner = node.id">{{ $t('runners.jobRecords') }}</NButton>
+              <NPopconfirm v-if="canDisconnect && !node.revoked_at" @positive-click="disconnect(node.id)">
                 <template #trigger>
                   <NButton size="small">{{ $t('runners.disconnect') }}</NButton>
                 </template>
@@ -214,6 +219,8 @@ onScopeDispose(resetView);
       :page-size="size"
     />
   </NCard>
+
+  <JobRecords v-if="canJobs" :runner-id="jobsRunner" @close="jobsRunner = null" />
 
   <NDrawer v-model:show="drawer" :width="540" class="max-w-100vw">
     <NDrawerContent :title="$t('runners.credentials')" closable>
