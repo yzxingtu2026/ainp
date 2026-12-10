@@ -280,6 +280,20 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	if err != nil || lateReplay.Status != "queued" {
 		t.Fatalf("follow-up committed more than the queue head: %#v err=%v", lateReplay, err)
 	}
+	var history []ai.ConversationMessage
+	if err := fresh().Where("conversation_id=? AND status=?", waitRun.ConversationID, "committed").Order("sequence ASC").Find(&history).Error; err != nil {
+		t.Fatal(err)
+	}
+	position, answerAt := map[string]int{}, -1
+	for i, message := range history {
+		position[message.ID] = i
+		if message.Role == "assistant" && strings.Contains(string(message.Content), "The task is complete") {
+			answerAt = i
+		}
+	}
+	if answerAt < 0 || position[interjection.ID] >= answerAt || position[held.ID] <= answerAt {
+		t.Fatalf("history order interleaves wrong: answer=%d interjection=%d held=%d", answerAt, position[interjection.ID], position[held.ID])
+	}
 
 	detachedRun := startRun(aitool.AsyncDetached)
 	runtime.SetModelRuntime(migratedRuntimeModelFactory{source: stream(aitool.AsyncDetached, true)})

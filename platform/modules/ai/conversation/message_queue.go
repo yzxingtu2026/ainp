@@ -104,8 +104,17 @@ func commitMessageQueue(tx *gorm.DB, conversation *Conversation, now time.Time, 
 	if err := head.Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return nil, err
 	}
-	if err := tx.Model(&ConversationMessage{}).Where("id IN ?", ids).Updates(map[string]any{"status": "committed", "committed_at": now}).Error; err != nil {
+	// Enqueue-time sequences only order the queue; history must follow commit
+	// order so a queued user message never precedes an earlier assistant reply.
+	var last uint64
+	if err := tx.Model(&ConversationMessage{}).Where("conversation_id=?", conversation.ID).Select("COALESCE(MAX(sequence),0)").Scan(&last).Error; err != nil {
 		return nil, err
+	}
+	for _, id := range ids {
+		last++
+		if err := tx.Model(&ConversationMessage{}).Where("id=?", id).Updates(map[string]any{"status": "committed", "committed_at": now, "sequence": last}).Error; err != nil {
+			return nil, err
+		}
 	}
 	conversation.Revision++
 	if err := tx.Model(&Conversation{}).Where("id=?", conversation.ID).Updates(map[string]any{"revision": conversation.Revision, "last_message_at": now}).Error; err != nil {
