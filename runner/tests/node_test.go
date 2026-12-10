@@ -151,7 +151,7 @@ func TestDrainReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := client.Node{Client: c, Name: "test", Heartbeat: 10 * time.Millisecond, Dirs: workdir.Store{Root: filepath.Join(t.TempDir(), "work")}}
+	n := client.Node{Client: c, Name: "test", Heartbeat: 10 * time.Millisecond, Dirs: workdir.Store{Root: filepath.Join(t.TempDir(), "work")}, Executor: exec.Stub{}}
 	done := make(chan error, 1)
 	go func() { done <- n.Run(ctx) }()
 	select {

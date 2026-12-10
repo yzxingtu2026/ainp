@@ -16,6 +16,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/runner/internal/client"
 	"github.com/yzxingtu2026/ainp/runner/internal/exec"
+	"github.com/yzxingtu2026/ainp/runner/internal/jail"
 	"github.com/yzxingtu2026/ainp/runner/internal/provision"
 	"github.com/yzxingtu2026/ainp/runner/internal/workdir"
 )
@@ -53,6 +54,8 @@ func run(ctx context.Context) error {
 	flag.IntVar(&limits.PIDs, "pids", 64, "作业进程数预算")
 	flag.Int64Var(&limits.MemoryBytes, "memory-bytes", 512<<20, "作业内存预算")
 	flag.Int64Var(&limits.DiskBytes, "disk-bytes", 1<<30, "每用户磁盘预算")
+	backend := flag.String("backend", exec.Backend, "执行后端：jail 真实隔离执行，stub 固定输出不执行")
+	cgroupRoot := flag.String("cgroup-root", "", "可选的已委派 cgroup v2 目录，启用精确 pids/内存/CPU 限额")
 	version := flag.Bool("version", false, "显示构建身份")
 	flag.Parse()
 	if *version {
@@ -60,10 +63,13 @@ func run(ctx context.Context) error {
 		fmt.Println(v.Version, v.Commit, v.BuildTime)
 		return nil
 	}
-	if exec.Backend != "stub" {
+	if exec.Backend == "docker" {
 		return errors.New("Docker 后端尚不可用")
 	}
-	if !filepath.IsAbs(root) || *heartbeat <= 0 || *retain < 0 || limits.CPUSeconds <= 0 || limits.PIDs <= 0 || limits.MemoryBytes <= 0 || limits.DiskBytes <= 0 || *name == "" || len(*name) > 128 || flag.NArg() != 0 {
+	if *backend != "jail" && *backend != "stub" {
+		return errors.New("未知执行后端，可选 jail 或 stub")
+	}
+	if !filepath.IsAbs(root) || *heartbeat <= 0 || *retain < 0 || limits.CPUSeconds <= 0 || limits.PIDs <= 0 || limits.MemoryBytes <= 0 || limits.DiskBytes <= 0 || *name == "" || len(*name) > 128 || flag.NArg() != 0 || (*cgroupRoot != "" && !filepath.IsAbs(*cgroupRoot)) {
 		return errors.New("节点配置无效，请检查名称、路径、心跳和资源预算")
 	}
 	secret, err := token()
@@ -90,18 +96,32 @@ func run(ctx context.Context) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("此数据目录已有节点进程或不支持文件锁")
 	}
-	_, err = provision.Ensure(ctx, filepath.Join(root, "rootfs"), os.Getenv("AINP_SANDBOX_ROOTFS_URL"), os.Getenv("AINP_SANDBOX_ROOTFS_SHA256"))
+	rootfs, err := provision.Ensure(ctx, filepath.Join(root, "rootfs"), os.Getenv("AINP_SANDBOX_ROOTFS_URL"), os.Getenv("AINP_SANDBOX_ROOTFS_SHA256"))
 	if err != nil {
 		return err
+	}
+	var executor exec.Executor = exec.Stub{}
+	if *backend == "jail" {
+		if err := jail.Probe(); err != nil {
+			return err
+		}
+		if err := jail.CheckRootfs(rootfs); err != nil {
+			return err
+		}
+		executor = jail.Executor{Rootfs: rootfs, StateDir: root, CgroupRoot: *cgroupRoot}
 	}
 	dirs := workdir.Store{Root: filepath.Join(root, "workspaces"), Quota: limits.DiskBytes, Retention: *retain}
 	if err := dirs.Prune(time.Now()); err != nil {
 		return err
 	}
-	return (client.Node{Client: c, Name: *name, Dirs: dirs, Limits: limits, Heartbeat: *heartbeat}).Run(ctx)
+	return (client.Node{Client: c, Name: *name, Dirs: dirs, Limits: limits, Heartbeat: *heartbeat, Executor: executor}).Run(ctx)
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == jail.ChildArg {
+		jail.ChildMain()
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx); err != nil && !errors.Is(err, context.Canceled) {

@@ -1,4 +1,4 @@
-// Package exec defines the node-local interface. This release has a fixed-output stub.
+// Package exec defines the node-local execution contract and the non-executing stub.
 package exec
 
 import (
