@@ -30,6 +30,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
+	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
@@ -63,6 +64,7 @@ type AgentRuntimeService struct {
 	pageContexts       *pagecontext.Registry
 	memoryRetriever    MemoryRecallFunc
 	contracts          *aiagent.Registry
+	settings           *setting.Provider
 	videoLookup        aimodelruntime.VideoAttachmentLookup
 	captureAssets      aimodelruntime.AssetResolver
 	attachmentLinker   attachment.ResourceLinker
@@ -83,6 +85,10 @@ type AgentRuntimeService struct {
 
 func (s *AgentRuntimeService) SetMemoryRetriever(retriever MemoryRecallFunc) {
 	s.memoryRetriever = retriever
+}
+
+func (s *AgentRuntimeService) SetSettingProvider(provider *setting.Provider) {
+	s.settings = provider
 }
 
 func (s *AgentRuntimeService) SetAgentContracts(contracts *aiagent.Registry) {
@@ -1098,6 +1104,10 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	_ = resumedPageCapture
 	_ = resumedTask
 	_ = queuedToolResultsPending
+	effective, err := agentpkg.ResolveInstructions(ctx, s.contracts, s.settings, &agentRow, version.TenantInstructions)
+	if err != nil {
+		return s.fail(ctx, run, "agent_contract_unavailable")
+	}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
 			return false, err
@@ -1116,10 +1126,6 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			return false, s.finalizeSafeFailure(ctx, run, documentRuntimeCategory(err), version.ModelAlias, startedAt)
 		}
 		snapshotID := run.ContextSnapshotID
-		effective, err := aiagent.ResolveInstructions(s.contracts, agentRow.ContractKey, agentRow.ContractVersion, version.TenantInstructions)
-		if err != nil {
-			return false, s.fail(ctx, run, "agent_contract_unavailable")
-		}
 		metadata := map[string]string{"agent_id": agentRow.ID, "agent_run_id": run.ID, "has_tenant_supplement": fmt.Sprint(effective.HasTenantSupplement)}
 		if effective.ContractKey != "" {
 			metadata["contract_key"], metadata["contract_version"] = effective.ContractKey, effective.ContractVersion

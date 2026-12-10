@@ -81,8 +81,8 @@ func registerRichtextDemoSetting(a *app.App) error {
 }
 
 const (
-	SettingKeyBrand         = "general.brand"
-	SettingFieldBrandName   = "name"
+	SettingKeyBrand         = setting.KeyBrand
+	SettingFieldBrandName   = setting.FieldBrandName
 	SettingFieldBrandLogoID = "logo_attachment_id"
 )
 

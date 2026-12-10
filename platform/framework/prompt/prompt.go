@@ -154,17 +154,29 @@ func MetadataFor(key string) (Metadata, bool) {
 
 // Render executes a loaded prompt as a Go text/template and panics on failure.
 func Render(key string, data any) string {
+	body, err := RenderVersion(key, "", data)
+	if err != nil {
+		panic(err.Error())
+	}
+	return body
+}
+
+// RenderVersion renders the same entry whose version was checked. An empty version accepts the current entry.
+func RenderVersion(key, version string, data any) (string, error) {
 	registry.RLock()
 	item, ok := registry.entries[key]
 	registry.RUnlock()
 	if !ok {
-		panic(fmt.Sprintf("prompt: required prompt %q is not loaded", key))
+		return "", fmt.Errorf("prompt: required prompt %q is not loaded", key)
+	}
+	if version != "" && item.metadata.Version != version {
+		return "", fmt.Errorf("prompt: expected %s@%s", key, version)
 	}
 	var output bytes.Buffer
 	if err := item.template.Execute(&output, data); err != nil {
-		panic(fmt.Sprintf("prompt: render %q: %v", key, err))
+		return "", fmt.Errorf("prompt: render %q: %w", key, err)
 	}
-	return output.String()
+	return output.String(), nil
 }
 
 func loadSources(sources ...Source) (map[string]entry, []Asset, error) {
