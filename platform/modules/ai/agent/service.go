@@ -19,6 +19,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -320,10 +321,11 @@ func ResolveInstructions(ctx context.Context, contracts *aiagent.Registry, setti
 	if row.ContractKey == "system.operations" && settings != nil {
 		brand, err := settings.Get(ctx, row.TenantID, setting.KeyBrand)
 		if err != nil {
-			return aiagent.EffectiveInstructions{}, err
+			logging.Warn(ctx, "tenant brand unavailable; using no-brand instructions", "error", err)
+		} else {
+			name, _ := brand.Values[setting.FieldBrandName].(string)
+			identity.BrandName = instructionName(name)
 		}
-		name, _ := brand.Values[setting.FieldBrandName].(string)
-		identity.BrandName = instructionName(name)
 	}
 	return aiagent.ResolveInstructionsForAgent(contracts, row.ContractKey, row.ContractVersion, supplement, identity)
 }

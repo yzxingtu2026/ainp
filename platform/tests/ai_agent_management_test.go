@@ -268,10 +268,32 @@ func TestEffectiveAgentInstructionsWithTenantBrand(t *testing.T) {
 	if strings.Contains(resolve("你是阿国饭店后台系统运营助手，你的名字叫“小钳”"), "蟹仔") {
 		t.Fatal("previous agent name leaked into a subsequent run")
 	}
+	failingProvider := setting.NewProvider(application.Settings, failingSettingStore{})
+	failingEffective, err := agent.ResolveInstructions(context.Background(), contracts, failingProvider, &row, "")
+	if err != nil {
+		t.Fatalf("brand store failure must fall back: %v", err)
+	}
+	if !strings.Contains(failingEffective.Text, "你是后台系统运营助手，你的名字叫“小钳”") || strings.Contains(failingEffective.Text, "阿国饭店") {
+		t.Fatal("brand store failure must use the no-brand identity")
+	}
 	row.TenantID = "tenant-b"
 	if strings.Contains(resolve("你是后台系统运营助手，你的名字叫“小钳”"), "阿国饭店") {
 		t.Fatal("another tenant’s brand leaked into default instructions")
 	}
+}
+
+type failingSettingStore struct{}
+
+func (failingSettingStore) Get(context.Context, string, string) (*setting.StoredValue, error) {
+	return nil, fmt.Errorf("settings unavailable")
+}
+
+func (failingSettingStore) Put(context.Context, string, string, int64, int, map[string]any, string) (*setting.StoredValue, error) {
+	return nil, fmt.Errorf("settings unavailable")
+}
+
+func (failingSettingStore) Delete(context.Context, string, string, int64) error {
+	return fmt.Errorf("settings unavailable")
 }
 
 func TestSystemOperationsContractUsesProgressiveActionScope(t *testing.T) {
