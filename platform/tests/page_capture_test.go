@@ -373,8 +373,7 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 		pagecapture.New(resolver, runtimeSvc.LookupRunModelAlias),
 		sandboxexec.New(nil, nil, 0, 0),
 		videogeneration.New(nil, nil, nil),
-		imagegeneration.New(aitool.AsyncWait, nil, nil),
-		imagegeneration.New(aitool.AsyncDetached, nil, nil),
+		imagegeneration.New(nil, nil),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -519,7 +519,7 @@ func Register(a *app.App) error {
 	if err := toolRegistry.RegisterProvider(&aitool.ActionProvider{Actions: a.Actions}, &aitool.ActionExecutor{Actions: a.Actions}); err != nil {
 		return err
 	}
-	if err := tooling.RegisterBuiltins(toolRegistry, knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, sandboxSlot, imagegeneration.New(aitool.AsyncWait, a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference), imagegeneration.New(aitool.AsyncDetached, a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)); err != nil {
+	if err := tooling.RegisterBuiltins(toolRegistry, knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, sandboxSlot, imagegeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)); err != nil {
 		return err
 	}
 	meta := []aitool.Definition{{ID: "meta:tool.search", Source: aitool.SourceMeta, Name: "tool.search", TitleForHuman: "工具搜索", DescriptionForLLM: "Search visible tools and activate the top 3 immediately. Use query select:<name1>,<name2> to activate other candidates by projected name or registry ID. Search results include activated definitions without handles.", DescriptionForHuman: "按意图搜索并激活当前智能体可用的工具", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaSearchInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.search", SchemaVersion: 1, Status: "enabled"},
@@ -574,11 +574,11 @@ func Register(a *app.App) error {
 func NewBuiltinAgentContractRegistry() (*aiagent.Registry, error) {
 	const promptKey = "agent/system-operations"
 	metadata, ok := prompt.MetadataFor(promptKey)
-	if !ok || metadata.Version != "2.6.0" {
-		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.6.0", promptKey)
+	if !ok || metadata.Version != "2.7.0" {
+		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.7.0", promptKey)
 	}
 	contracts := aiagent.NewRegistry()
-	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsPromptKey: promptKey, BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:action.call", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID, imagegeneration.ToolID, imagegeneration.DetachedToolID, videogeneration.ToolID, sandboxexec.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
+	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsPromptKey: promptKey, BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:action.call", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID, imagegeneration.ToolID, videogeneration.ToolID, sandboxexec.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
 	if err := contracts.Register(contract); err != nil {
 		return nil, err
 	}

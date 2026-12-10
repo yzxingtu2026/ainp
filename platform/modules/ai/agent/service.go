@@ -894,7 +894,7 @@ func (s *AgentService) ListTools(ctx context.Context, r IDRequest) (any, error) 
 	visible := make([]AgentToolBinding, 0, len(rows)+len(s.requiredTools(row)))
 	seen := map[string]bool{}
 	for _, binding := range rows {
-		if s.tools.IsBindable(binding.ToolID) {
+		if s.tools.AllowsPersistedBinding(binding.ToolID) {
 			visible = append(visible, s.bindingView(binding, false))
 			seen[binding.ToolID] = true
 		}

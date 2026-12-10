@@ -132,6 +132,9 @@ func (s *ToolService) ProjectModelTools(ctx context.Context, scopeID string) (st
 	out := make([]aimodelruntime.ToolDefinition, 0, len(ids))
 	seen := map[string]bool{}
 	for _, id := range ids {
+		if canonical := s.registry.CanonicalID(id); canonical != id && contains(ids, canonical) {
+			continue
+		}
 		if seen[id] {
 			continue
 		}
@@ -350,20 +353,11 @@ func (s *ToolService) selectModelTools(ctx context.Context, r ToolSearchRequest)
 	if len(parts) == 0 || len(parts) > 3 {
 		return ModelToolSearchResponse{}, errs.Validation("select requires 1 to 3 tool names")
 	}
-	definitions := s.registry.List()
 	ids := make([]string, 0, len(parts))
 	seen := map[string]bool{}
 	for _, part := range parts {
 		name := strings.TrimSpace(part)
-		id := ""
-		for _, definition := range definitions {
-			if name == definition.ID || name == modelToolName(definition.ID) {
-				if id != "" && id != definition.ID {
-					return ModelToolSearchResponse{}, errs.Validation("ambiguous tool name")
-				}
-				id = definition.ID
-			}
-		}
+		id := s.registry.ResolveModelToolID(name)
 		if id == "" || seen[id] {
 			return ModelToolSearchResponse{}, errs.Validation("unknown or duplicate tool name")
 		}
