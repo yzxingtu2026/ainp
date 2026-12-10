@@ -17,10 +17,17 @@ export function nodeScript(apiBase: string, token = '') {
     'exec 9>"$lockdir/node.lock"',
     "flock -n 9 || { echo '此账号的节点已启动'; exit 0; }",
     "export AINP_SANDBOX_API_BASE='" + quotedBase + "'",
+    // 环境变量注入优先（免交互）；否则用页面领取的明文或交互引导输入。
+    'if [ -n "${AINP_SANDBOX_RUNNER_TOKEN:-}" ]; then',
+    'export AINP_SANDBOX_RUNNER_TOKEN',
+    'elif [ -n "${AINP_SANDBOX_RUNNER_TOKEN_FILE:-}" ]; then',
+    'export AINP_SANDBOX_RUNNER_TOKEN_FILE',
+    'else',
     token
       ? "AINP_SANDBOX_RUNNER_TOKEN='" + token + "'"
       : "read -rsp '请输入节点密钥：' AINP_SANDBOX_RUNNER_TOKEN </dev/tty",
     'export AINP_SANDBOX_RUNNER_TOKEN',
+    'fi',
     'exec ainp-sandbox-runner',
     'AINP_RUNNER'
   ].join('\n');
