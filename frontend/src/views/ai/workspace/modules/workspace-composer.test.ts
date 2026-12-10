@@ -277,7 +277,27 @@ describe('WorkspaceComposer aurora states and controls', () => {
     }
   );
 
-  it('still queues pasted images and ignores image paste during a run', async () => {
+  it('switches from stop to send for active drafts and exposes individual queue actions', async () => {
+    const message = { id: 'queued', content: [{ type: 'input_text', text: 'next' }] };
+    const wrapper = mountComposer({ active: true, queuedMessages: [message] });
+    const primary = wrapper.get('.workspace-composer__primary');
+    expect(primary.attributes('title')).toBe('page.aiWorkspace.stop');
+    await wrapper.setProps({ modelValue: 'another message' });
+    expect(primary.attributes('title')).toBe('page.aiWorkspace.send');
+    expect(wrapper.get('textarea').attributes('disabled')).toBeUndefined();
+    await primary.trigger('click');
+    await wrapper.get('textarea').trigger('keydown', { key: 'Enter' });
+    expect(wrapper.emitted('send')).toHaveLength(2);
+    expect(wrapper.get('li').text()).toContain('next');
+    await wrapper.get('button[aria-label="page.aiWorkspace.editQueued"]').trigger('click');
+    await wrapper.get('button[aria-label="page.aiWorkspace.removeQueued"]').trigger('click');
+    expect(wrapper.emitted('withdraw')).toEqual([[message, true], [message, false]]);
+    await wrapper.setProps({ active: false, queuedMessages: [], modelValue: '' });
+    expect(primary.attributes('title')).toBe('page.aiWorkspace.send');
+    expect(wrapper.find('li').exists()).toBe(false);
+  });
+
+  it('queues pasted images both before and during a run', async () => {
     const wrapper = mountComposer();
     const file = new File(['image'], 'pasted.png', { type: 'image/png' });
     await wrapper.get('textarea').trigger('paste', {
@@ -288,6 +308,6 @@ describe('WorkspaceComposer aurora states and controls', () => {
     await wrapper.get('textarea').trigger('paste', {
       clipboardData: { items: [{ kind: 'file', type: 'image/png', getAsFile: () => file }] }
     });
-    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue).toHaveBeenCalledTimes(2);
   });
 });

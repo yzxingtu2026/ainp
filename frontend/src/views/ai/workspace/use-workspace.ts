@@ -2,6 +2,8 @@ import { computed, nextTick, ref, watch } from 'vue';
 import {
   archiveAIConversation,
   cancelAIAgentRun,
+  cancelAIQueuedMessage,
+  prepareAttachmentDownload,
   cancelAIBackgroundTask,
   createAIConversationForSlot,
   createAIMessage,
@@ -104,9 +106,12 @@ function createAiConversationController() {
     computed(() => slot.value?.agent_version?.model_alias || '')
   );
   const messages = ref<Api.AI.ConversationMessage[]>([]);
+  const queuedMessages = ref<Api.AI.ConversationMessage[]>([]);
+  const queueRefreshGate = createLatestRequestGate();
   const backgroundTasks = ref<Api.AI.BackgroundTask[]>([]);
   const confirmations = ref<Api.AI.ToolConfirmation[]>([]);
   const runDetail = ref<Api.AI.AgentRunDetail | null>(null);
+  const followUpRunId = computed(() => runDetail.value?.follow_up_run_id);
   const streamingText = ref('');
   const reasoningText = ref('');
   const reasoningActive = ref(false);
@@ -171,9 +176,8 @@ function createAiConversationController() {
 
   /** 当前正在运行的 run ID（未运行时为空串），供消息列表标记活跃 run 分组 */
   const activeRunId = computed(() => {
-    const current = status.value;
-    if (current !== 'running' && current !== 'reconnecting' && !capturingPage.value) return '';
-    return runDetail.value?.run.id || '';
+    const run = runDetail.value?.run;
+    return run && !isRunTerminal(run.status) ? run.id : '';
   });
 
   const failedRunId = computed(() => {
@@ -246,6 +250,62 @@ function createAiConversationController() {
     messages.value = nextMessages;
     await scrollToBottom();
     return true;
+  }
+
+  async function refreshQueue() {
+    const id = conversation.value?.id;
+    if (!id) return;
+    const version = queueRefreshGate.begin();
+    try {
+      const rows = await loadAllCursorPages<Api.AI.ConversationMessage>(async cursor => {
+        const { data, error: fetchError } = await fetchAIMessages(id, cursor, 100, 'queued');
+        if (fetchError || !data) throw fetchError;
+        return data;
+      });
+      if (queueRefreshGate.isCurrent(version) && conversation.value?.id === id) queuedMessages.value = rows;
+    } catch {
+      // Keep the last persisted queue visible until the next successful refresh.
+    }
+  }
+
+  async function withdrawQueuedMessage(message: Api.AI.ConversationMessage, edit = false) {
+    if (busy.value || conversation.value?.id !== message.conversation_id) return;
+    busy.value = true;
+    try {
+      const restored: Api.Attachment.Item[] = [];
+      if (edit) {
+        for (const part of message.content) {
+          const id = part.image_attachment_id || part.file_attachment_id;
+          if (!id) continue;
+          const { data } = await prepareAttachmentDownload(id);
+          if (!data || data.attachment.sha256 !== part.attachment_revision) {
+            window.$message?.warning($t('page.aiWorkspace.queueAttachmentUnavailable'));
+            return;
+          }
+          restored.push(data.attachment);
+        }
+        if (attachments.value.length + restored.length > 4) {
+          window.$message?.warning($t('page.aiWorkspace.attachmentLimit'));
+          return;
+        }
+      }
+      if (conversation.value?.id !== message.conversation_id) return;
+      const { data } = await cancelAIQueuedMessage(message.id);
+      if (conversation.value?.id !== message.conversation_id) return;
+      if (data?.status === 'cancelled') {
+        queueRefreshGate.invalidate();
+        queuedMessages.value = queuedMessages.value.filter(item => item.id !== message.id);
+        if (edit) {
+          const text = message.content.filter(part => part.type === 'input_text').map(part => part.text).join('\n');
+          input.value = [text, input.value].filter(Boolean).join('\n');
+          attachments.value = [...restored, ...attachments.value];
+        }
+      } else {
+        await refreshQueue();
+      }
+    } finally {
+      busy.value = false;
+    }
   }
 
   async function refreshConfirmations() {
@@ -383,11 +443,38 @@ function createAiConversationController() {
     return data.run;
   }
 
+  async function followQueueRun(sourceId: string, nextId: string) {
+    if (runDetail.value?.run.id !== sourceId) return;
+    runWatcher.stop();
+    clearStreamingText();
+    error.value = '';
+    const next = await refreshRun(nextId, true, undefined, true);
+    if (!next || runDetail.value?.run.id !== nextId) return;
+    eventCursor = 0;
+    if (followUpRunId.value) {
+      await followQueueRun(nextId, followUpRunId.value);
+    } else if (next.status === 'paused' && !isWaitingBackgroundTask()) {
+      await inspectPendingCaptureEvents(nextId);
+    } else if (!isRunTerminal(next.status) && next.status !== 'waiting_confirmation') {
+      void watchRun(nextId);
+    }
+  }
+
   function handleEvent(runId: string, event: Api.AI.AgentRunEvent) {
     eventCursor = Math.max(eventCursor, event.sequence || 0);
     if (status.value === 'reconnecting') {
       status.value = 'running';
       error.value = '';
+    }
+    if (event.type === 'queue.consumed') {
+      const ids = event.payload?.message_ids;
+      if (Array.isArray(ids)) {
+        queueRefreshGate.invalidate();
+        queuedMessages.value = queuedMessages.value.filter(message => !ids.includes(message.id));
+      }
+      void refreshMessages();
+      void refreshQueue();
+      return;
     }
     if (event.type === 'run.compaction_started') {
       compacting.value = true;
@@ -452,6 +539,11 @@ function createAiConversationController() {
     if (event.type === 'run.completed' || event.type === 'run.failed' || event.type === 'run.cancelled') {
       activeCaptureRequestIds.clear();
       capturingPage.value = false;
+      void refreshQueue();
+      if (typeof event.payload?.follow_up_run_id === 'string') {
+        void followQueueRun(runId, event.payload.follow_up_run_id);
+        return;
+      }
       void refreshRun(runId, true);
       return;
     }
@@ -466,6 +558,11 @@ function createAiConversationController() {
     onEvent: handleEvent,
     async onSnapshot(runId, signal) {
       const run = await refreshRun(runId, true, signal);
+      const nextId = followUpRunId.value;
+      if (!signal.aborted && nextId && run?.id === runId) {
+        await followQueueRun(runId, nextId);
+        return true;
+      }
       return Boolean(
         run && (isRunTerminal(run.status) || run.status === 'waiting_confirmation' || (run.status === 'paused' && !runDetail.value?.waiting_background_task))
       );
@@ -511,6 +608,8 @@ function createAiConversationController() {
     conversation.value = item;
     storeConversationId(item.id);
     messages.value = [];
+    queuedMessages.value = [];
+    queueRefreshGate.invalidate();
     runDetail.value = null;
     compacting.value = false;
     postCompactionTokens.value = null;
@@ -518,16 +617,23 @@ function createAiConversationController() {
     clearStreamingText();
     error.value = '';
     status.value = 'loading';
-    await refreshMessages();
+    await Promise.all([refreshMessages(), refreshQueue()]);
+    if (conversation.value?.id !== item.id) return;
     await scrollToBottom(true);
     const { data } = await fetchAIAgentRuns({
       page: 1,
       page_size: 1,
       conversation_id: item.id
     });
-    const latest = data?.items?.[0];
-    if (latest) {
-      await refreshRun(latest.id);
+    if (conversation.value?.id !== item.id) return;
+    const listed = data?.items?.[0];
+    if (listed) {
+      const latest = await refreshRun(listed.id);
+      if (!latest) return;
+      if (followUpRunId.value) {
+        await followQueueRun(latest.id, followUpRunId.value);
+        return;
+      }
       if (latest.status === 'paused' && !isWaitingBackgroundTask()) {
         await inspectPendingCaptureEvents(latest.id);
       } else if (!isRunTerminal(latest.status) && latest.status !== 'waiting_confirmation') {
@@ -546,6 +652,8 @@ function createAiConversationController() {
     conversation.value = null;
     storeConversationId();
     messages.value = [];
+    queuedMessages.value = [];
+    queueRefreshGate.invalidate();
     confirmations.value = [];
     runDetail.value = null;
     compacting.value = false;
@@ -578,10 +686,6 @@ function createAiConversationController() {
     const selectedAttachments = [...attachments.value];
     busy.value = true;
     error.value = '';
-    clearStreamingText();
-    runDetail.value = null;
-    compacting.value = false;
-    postCompactionTokens.value = null;
     try {
       const current = await ensureConversation(text);
       runOptions.carryTo(current.id, selection);
@@ -608,8 +712,20 @@ function createAiConversationController() {
         idempotencyKey('workspace-message')
       );
       if (messageError || !userMessage) throw messageError || new Error($t('page.aiWorkspace.sendFailed'));
+      if (conversation.value?.id !== current.id) return;
       input.value = '';
       attachments.value = [];
+      if (userMessage.status === 'queued') {
+        queueRefreshGate.invalidate();
+        if (!queuedMessages.value.some(item => item.id === userMessage.id)) queuedMessages.value.push(userMessage);
+        await refreshQueue();
+        return;
+      }
+      if (userMessage.status !== 'committed') return;
+      runWatcher.stop();
+      clearStreamingText();
+      runDetail.value = null;
+      postCompactionTokens.value = null;
       messages.value.push(userMessage);
       await scrollToBottom(true);
       status.value = 'running';
@@ -624,9 +740,9 @@ function createAiConversationController() {
       );
       if (runError || !started) throw runError || new Error($t('page.aiWorkspace.runFailed'));
       runDetail.value = { run: started, steps: [] };
-      await watchRun(started.id);
+      void watchRun(started.id);
     } catch (cause) {
-      status.value = 'failed';
+      if (!activeRunId.value) status.value = 'failed';
       if (!isRequestError(cause)) {
         error.value = getStandaloneErrorMessage(cause, $t('page.aiWorkspace.unavailableGeneric'));
       }
@@ -636,18 +752,29 @@ function createAiConversationController() {
   }
 
   async function stop() {
+    const run = runDetail.value?.run;
+    if (!run || isRunTerminal(run.status)) return;
+    const { data } = await cancelAIAgentRun(run.id, run.revision);
+    if (runDetail.value?.run.id !== run.id) return;
+    if (!data) {
+      await refreshRun(run.id);
+      if (runDetail.value?.run.id === run.id && followUpRunId.value) {
+        await followQueueRun(run.id, followUpRunId.value);
+      }
+      return;
+    }
+    runDetail.value = data;
+    if (data.follow_up_run_id) {
+      void refreshQueue();
+      await followQueueRun(run.id, data.follow_up_run_id);
+      return;
+    }
     runWatcher.stop();
     activeCaptureRequestIds.clear();
     capturingPage.value = false;
-    const run = runDetail.value?.run;
-    if (run && !isRunTerminal(run.status)) {
-      const { data } = await cancelAIAgentRun(run.id, run.revision);
-      if (data) runDetail.value = data;
-    }
-    await refreshMessages();
-    status.value = 'cancelled';
-    busy.value = false;
+    applyRunStatus(data.run);
     clearStreamingText();
+    await Promise.all([refreshMessages(), refreshQueue()]);
   }
 
   async function renameConversation(item: Api.AI.Conversation, title: string) {
@@ -839,6 +966,8 @@ function createAiConversationController() {
     archivedConversations.value = [];
     conversation.value = null;
     messages.value = [];
+    queuedMessages.value = [];
+    queueRefreshGate.invalidate();
     confirmations.value = [];
     runDetail.value = null;
     postCompactionTokens.value = null;
@@ -862,6 +991,8 @@ function createAiConversationController() {
     archivedConversations,
     conversation,
     messages,
+    queuedMessages,
+    withdrawQueuedMessage,
     backgroundTasks,
     confirmations,
     runDetail,

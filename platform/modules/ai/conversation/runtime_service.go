@@ -237,16 +237,6 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 			}
 		}
 	}
-	tdb, err := s.db.Tenant(ctx)
-	if err != nil {
-		return nil, err
-	}
-	triggers, err := tenantdata.TenantRaw[ConversationMessage](tdb, `SELECT * FROM ai_messages
-WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1`, conversation.ID, r.TriggerMessageID, "user", "committed")
-	if err != nil || len(triggers) != 1 {
-		return nil, errs.New(errs.CodeNotFound, "trigger message not found")
-	}
-	trigger := triggers[0]
 	// Retain the historical JSON column for existing rows; new Runs have no
 	// cumulative model, tool, step, or token budget.
 	budgetJSON := json.RawMessage(`{}`)
@@ -272,7 +262,7 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 	if !principal.Valid() {
 		principal = auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: ac.PrincipalID}
 	}
-	run := AgentRun{ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID, PrincipalKind: string(principal.Kind), ClientSurface: ac.ClientSurface, Audience: ac.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: trigger.ID, AgentVersionID: conversation.AgentVersionID, ModelAliasOverride: r.ModelAlias, ReasoningEffort: r.ReasoningEffort, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, OriginRequestID: ac.RequestID, TraceID: traceID, PageContextJSON: pageContextJSON, PageContextType: pageContextType, PageContextStatus: pageContextStatus, PageContextBytes: pageContextBytes, Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: budgetJSON, IdempotencyKey: key, Revision: 1}
+	run := AgentRun{ID: uuid.NewString(), TenantID: ac.TenantID, UserID: ac.PrincipalID, PrincipalKind: string(principal.Kind), ClientSurface: ac.ClientSurface, Audience: ac.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision, TriggerMessageID: r.TriggerMessageID, AgentVersionID: conversation.AgentVersionID, ModelAliasOverride: r.ModelAlias, ReasoningEffort: r.ReasoningEffort, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, OriginRequestID: ac.RequestID, TraceID: traceID, PageContextJSON: pageContextJSON, PageContextType: pageContextType, PageContextStatus: pageContextStatus, PageContextBytes: pageContextBytes, Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: budgetJSON, IdempotencyKey: key, Revision: 1}
 	var cancelledIDs []string
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Serialize starts for this conversation, including the decision about which
@@ -291,28 +281,29 @@ WHERE tenant_id=? AND conversation_id=? AND id=? AND role=? AND status=? LIMIT 1
 		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
 			return e
 		}
+		if _, err := commitMessageQueue(tx, &locked, s.now()); err != nil {
+			return err
+		}
+		run.ConversationRevision = locked.Revision
+		var trigger ConversationMessage
+		if err := tx.Select("id").Where("conversation_id=? AND id=? AND role=? AND status=?", locked.ID, r.TriggerMessageID, "user", "committed").First(&trigger).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return errs.New(errs.CodeNotFound, "trigger message not found")
+			}
+			return err
+		}
 		var previous []AgentRun
 		if e := tx.Where("conversation_id=? AND user_id=? AND status IN ?", conversation.ID, ac.PrincipalID,
-			[]string{"queued", "running", "waiting_confirmation", "paused"}).Order("id").Find(&previous).Error; e != nil {
+			unfinishedRunStatuses).Order("id").Find(&previous).Error; e != nil {
 			return e
 		}
 		for i := range previous {
-			if e := s.cancelRunInTx(ctx, tx, &previous[i], previous[i].Revision, s.now()); e != nil {
+			if e := s.cancelRunInTx(ctx, tx, &previous[i], previous[i].Revision, s.now(), ""); e != nil {
 				return e
 			}
 			cancelledIDs = append(cancelledIDs, previous[i].ID)
 		}
-		if e := tx.Create(&run).Error; e != nil {
-			return e
-		}
-		if e := s.appendEvent(ctx, tx, &run, "run.queued", nil, map[string]any{"conversation_revision": conversation.Revision, "page_context_status": pageContextStatus, "page_type": pageContextType, "page_context_bytes": pageContextBytes}); e != nil {
-			return e
-		}
-		if s.writer != nil {
-			_, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunRequestedEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: 1, Payload: map[string]any{"run_id": run.ID}})
-			return e
-		}
-		return nil
+		return s.enqueueRun(ctx, tx, &run)
 	})
 	if err != nil {
 		return nil, err
@@ -366,7 +357,21 @@ func (s *AgentRuntimeService) Get(ctx context.Context, r AgentRunIDRequest) (any
 			return nil, err
 		}
 	}
-	return map[string]any{"run": run, "steps": steps, "context_used_tokens": contextTokens, "page_context": safePageContextProjection(run.PageContextJSON), "waiting_background_task": waitingTask > 0}, nil
+	detail := map[string]any{"run": run, "steps": steps, "context_used_tokens": contextTokens, "page_context": safePageContextProjection(run.PageContextJSON), "waiting_background_task": waitingTask > 0}
+	if run.Status == "completed" || run.Status == "failed" || run.Status == "cancelled" {
+		var terminal AgentRunEvent
+		err := s.db.WithContext(ctx).Select("payload").Where("run_id=? AND type=?", run.ID, "run."+run.Status).Order("sequence DESC").Limit(1).Find(&terminal).Error
+		if err != nil {
+			return nil, err
+		}
+		var payload struct {
+			FollowUpRunID string `json:"follow_up_run_id"`
+		}
+		if json.Unmarshal(terminal.Payload, &payload) == nil && payload.FollowUpRunID != "" {
+			detail["follow_up_run_id"] = payload.FollowUpRunID
+		}
+	}
+	return detail, nil
 }
 
 func safePageContextProjection(raw json.RawMessage) any {
@@ -512,7 +517,11 @@ func (s *AgentRuntimeService) Cancel(ctx context.Context, r AgentRunIDRequest) (
 		return nil, err
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return s.cancelRunInTx(ctx, tx, run, r.Revision, s.now())
+		followUpID, err := s.startQueuedFollowUp(ctx, tx, run)
+		if err != nil {
+			return err
+		}
+		return s.cancelRunInTx(ctx, tx, run, r.Revision, s.now(), followUpID)
 	})
 	if err != nil {
 		return nil, err
@@ -523,7 +532,7 @@ func (s *AgentRuntimeService) Cancel(ctx context.Context, r AgentRunIDRequest) (
 
 // cancelRunInTx writes the terminal state and related facts in the caller's
 // transaction. The caller stops the local execution only after commit.
-func (s *AgentRuntimeService) cancelRunInTx(ctx context.Context, tx *gorm.DB, run *AgentRun, revision uint64, now time.Time) error {
+func (s *AgentRuntimeService) cancelRunInTx(ctx context.Context, tx *gorm.DB, run *AgentRun, revision uint64, now time.Time, followUpID string) error {
 	to := aiagentruntime.RunCancelled
 	if err := aiagentruntime.ValidateRunTransition(aiagentruntime.RunStatus(run.Status), to); err != nil {
 		return errs.New(errs.CodeConflict, err.Error())
@@ -627,6 +636,9 @@ func (s *AgentRuntimeService) cancelRunInTx(ctx context.Context, tx *gorm.DB, ru
 		"user_message_key": decision.UserMessageKey, "safe_args": safeArgs, "safe_summary": decision.SafeSummary,
 		"completed_operation_count": operations.Completed, "failed_operation_count": operations.Failed,
 		"unfinished_operation_count": operations.Unfinished,
+	}
+	if followUpID != "" {
+		payload["follow_up_run_id"] = followUpID
 	}
 	if e := s.appendEvent(ctx, tx, run, "run.cancelled", nil, payload); e != nil {
 		return e
@@ -1087,6 +1099,9 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				return false, err
 			}
 			return false, ctx.Err()
+		}
+		if err := s.drainAtTurnBoundary(ctx, run); err != nil {
+			return false, err
 		}
 		messages, err := s.runtimeMessages(ctx, run, version.ModelAlias)
 		if err != nil {
@@ -2744,6 +2759,14 @@ func (s *AgentRuntimeService) terminalWithDecision(ctx context.Context, run *Age
 		updates["finished_at"] = now
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var followUpID string
+		if finished {
+			var err error
+			followUpID, err = s.startQueuedFollowUp(ctx, tx, run)
+			if err != nil {
+				return err
+			}
+		}
 		operations, e := loadTerminalOperationSummary(tx, run.ID)
 		if e != nil {
 			return e
@@ -2769,6 +2792,9 @@ func (s *AgentRuntimeService) terminalWithDecision(ctx context.Context, run *Age
 			"safe_args": safeArgs, "safe_summary": decision.SafeSummary, "terminal_message_id": run.TerminalMessageID,
 			"completed_operation_count": operations.Completed, "failed_operation_count": operations.Failed,
 			"unfinished_operation_count": operations.Unfinished,
+		}
+		if followUpID != "" {
+			payload["follow_up_run_id"] = followUpID
 		}
 		if e := s.appendEvent(ctx, tx, run, event, nil, payload); e != nil {
 			return e

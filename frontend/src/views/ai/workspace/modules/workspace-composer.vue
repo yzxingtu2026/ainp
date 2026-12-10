@@ -33,6 +33,7 @@ const props = defineProps<{
   failed?: boolean;
   canSend?: boolean;
   active?: boolean;
+  queuedMessages?: Api.AI.ConversationMessage[];
   draftKey?: string;
   density?: 'workspace' | 'sidebar';
   availableModels?: Api.AI.AvailableChatModel[];
@@ -43,7 +44,7 @@ const text = defineModel<string>({ default: '' });
 const attachments = defineModel<Api.Attachment.Item[]>('attachments', { default: () => [] });
 const modelAlias = defineModel<string>('modelAlias', { default: '' });
 const reasoningEffort = defineModel<ReasoningEffort>('reasoningEffort', { default: '' });
-const emit = defineEmits<{ send: []; stop: [] }>();
+const emit = defineEmits<{ send: []; stop: []; withdraw: [message: Api.AI.ConversationMessage, edit: boolean] }>();
 
 const pickerVisible = ref(false);
 const previewVisible = ref(false);
@@ -81,7 +82,8 @@ const composerClasses = computed(() => ({
   'workspace-composer--offline': props.offline
 }));
 
-const sendReady = computed(() => Boolean(!props.active && props.canSend && !props.disabled && !uploadQueue.busy.value));
+const showStop = computed(() => props.active && !text.value.trim() && !attachments.value.length && !uploadQueue.items.value.length);
+const sendReady = computed(() => Boolean(!showStop.value && props.canSend && !props.disabled && !uploadQueue.busy.value));
 
 watch(
   () => props.draftKey,
@@ -103,11 +105,11 @@ function itemIcon(item: Api.Attachment.Item) {
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
   event.preventDefault();
-  if (!props.active && props.canSend && !props.disabled && !uploadQueue.busy.value) emit('send');
+  if (sendReady.value) emit('send');
 }
 
 function onPaste(event: ClipboardEvent) {
-  if (props.disabled || props.active) return;
+  if (props.disabled) return;
   const imageFiles = Array.from(event.clipboardData?.items || [])
     .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
     .map(item => item.getAsFile())
@@ -147,6 +149,14 @@ function selectAttachments(items: Api.Attachment.Item[]) {
 
 <template>
   <div class="workspace-composer" :class="composerClasses" :style="composerStyle">
+    <ul v-if="queuedMessages?.length" class="mb-2 flex flex-wrap gap-2" :aria-label="$t('page.aiWorkspace.queuedMessages')">
+      <li v-for="message in queuedMessages" :key="message.id" class="max-w-full flex items-center gap-2 rounded-lg bg-action px-2 py-1 text-sm">
+        <SvgIcon v-if="message.content.some(part => part.image_attachment_id || part.file_attachment_id)" icon="mdi:paperclip" :aria-label="$t('page.aiWorkspace.addAttachment')" />
+        <span class="truncate">{{ message.content.filter(part => part.text).map(part => part.text).join(' ') || $t('page.aiWorkspace.queuedAttachment') }}</span>
+        <button type="button" :disabled="disabled" :aria-label="$t('page.aiWorkspace.editQueued')" @click="emit('withdraw', message, true)"><SvgIcon icon="mdi:pencil-outline" /></button>
+        <button type="button" :disabled="disabled" :aria-label="$t('page.aiWorkspace.removeQueued')" @click="emit('withdraw', message, false)"><SvgIcon icon="mdi:close" /></button>
+      </li>
+    </ul>
     <div v-if="attachments.length || uploadQueue.items.value.length" class="workspace-composer__attachments">
       <div
         v-for="item in attachments"
@@ -263,7 +273,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
         rows="2"
         :aria-label="$t('page.aiWorkspace.promptInput')"
         :placeholder="$t('page.aiWorkspace.placeholder')"
-        :disabled="disabled || active"
+        :disabled="disabled"
         @keydown="onKeydown"
         @paste="onPaste"
       />
@@ -273,7 +283,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
           class="workspace-composer__icon"
           :title="$t('page.aiWorkspace.addAttachment')"
           :aria-label="$t('page.aiWorkspace.addAttachment')"
-          :disabled="disabled || active || uploadQueue.busy.value || attachments.length >= 4"
+          :disabled="disabled || uploadQueue.busy.value || attachments.length >= 4"
           @click="pickerVisible = true"
         >
           <SvgIcon icon="mdi:plus" class="text-22px" />
@@ -297,15 +307,15 @@ function selectAttachments(items: Api.Attachment.Item[]) {
             type="button"
             class="workspace-composer__primary"
             :class="{
-              'workspace-composer__primary--stop': active,
+              'workspace-composer__primary--stop': showStop,
               'workspace-composer__primary--ready': sendReady
             }"
-            :title="active ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
-            :aria-label="active ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
-            :disabled="active ? false : !canSend || disabled || uploadQueue.busy.value"
-            @click="active ? emit('stop') : emit('send')"
+            :title="showStop ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
+            :aria-label="showStop ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
+            :disabled="!showStop && !sendReady"
+            @click="showStop ? emit('stop') : emit('send')"
           >
-            <SvgIcon :icon="active ? 'mdi:stop' : 'mdi:arrow-up'" class="text-20px" />
+            <SvgIcon :icon="showStop ? 'mdi:stop' : 'mdi:arrow-up'" class="text-20px" />
           </button>
         </div>
       </div>

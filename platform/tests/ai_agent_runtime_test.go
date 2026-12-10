@@ -68,6 +68,17 @@ func TestConfirmationApproveRejectsExternalConversationChangesPostgres(t *testin
 	if err = service.OnConfirmationApprove(ctx, &confirmation); err != nil {
 		t.Fatalf("unchanged conversation rejected: %v", err)
 	}
+	actor := *auth.MustFromContext(ctx)
+	actor.IdempotencyKey = "queued-while-waiting"
+	msg, err := ai.NewConversationService(db, nil).CreateMessage(auth.WithContext(ctx, &actor), ai.MessageCreateRequest{
+		ConversationID: conversation.ID, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "next turn"}},
+	})
+	if err != nil || msg.(ai.ConversationMessage).Status != "queued" {
+		t.Fatalf("enqueue while waiting: %#v %v", msg, err)
+	}
+	if err = service.OnConfirmationApprove(ctx, &confirmation); err != nil {
+		t.Fatalf("queued input invalidated approval: %v", err)
+	}
 	mutationDB, _ := tenantdata.MigrationDB(db)
 	if err = mutationDB.Model(&ai.Conversation{}).Where("id=?", conversation.ID).Update("revision", conversation.Revision+1).Error; err != nil {
 		t.Fatal(err)
@@ -116,6 +127,10 @@ func TestAgentRunCancelPersistsTerminalCategoryPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err = fixtureDB.Create(&ai.Conversation{ID: run.ConversationID, TenantID: run.TenantID, OwnerUserID: run.UserID, AgentID: "agent-a", AgentVersionID: run.AgentVersionID, Status: "active", Visibility: "private"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	fixtureDB, _ = tenantdata.MigrationDB(db)
 	if err = fixtureDB.Create(&run).Error; err != nil {
 		t.Fatal(err)
 	}
