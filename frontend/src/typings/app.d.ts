@@ -678,6 +678,11 @@ declare namespace App {
           imageUploading: string;
           retryImageUpload: string;
           imageLimit: string;
+          queuedMessages: string;
+          queuedAttachment: string;
+          editQueued: string;
+          removeQueued: string;
+          queueAttachmentUnavailable: string;
           attachmentLimit: string;
           attachmentUnsupported: string;
           documentUnavailable: string;

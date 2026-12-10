@@ -166,7 +166,7 @@ declare namespace Api.AI {
     id: string;
     conversation_id: string;
     role: 'user' | 'assistant' | 'system' | 'tool';
-    status: 'pending' | 'committed' | 'failed' | 'cancelled';
+    status: 'queued' | 'pending' | 'committed' | 'failed' | 'cancelled';
     sequence: number;
     reply_to_message_id?: string;
     run_id?: string;
@@ -261,6 +261,7 @@ declare namespace Api.AI {
     finished_at?: string;
   }
   interface AgentRunDetail {
+    follow_up_run_id?: string;
     run: AgentRun;
     steps: AgentStep[];
     context_used_tokens?: number;

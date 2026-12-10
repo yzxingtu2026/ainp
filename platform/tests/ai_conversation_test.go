@@ -114,7 +114,7 @@ func openConversationDocumentTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.AutoMigrate(&ai.Conversation{}, &ai.ConversationMessage{}); err != nil {
+	if err = db.AutoMigrate(&ai.Conversation{}, &ai.ConversationMessage{}, &ai.AgentRun{}); err != nil {
 		t.Fatal(err)
 	}
 	return db

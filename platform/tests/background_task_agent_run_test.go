@@ -176,25 +176,50 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	if err := fresh().Where("run_id=? AND delivery_mode=?", waitRun.ID, "wait").First(&waitTask).Error; err != nil {
 		t.Fatal(err)
 	}
+	enqueueText := func(key string) (ai.ConversationMessage, error) {
+		actor := *owner
+		actor.IdempotencyKey = key
+		value, err := conversations.CreateMessage(auth.WithContext(context.Background(), &actor), ai.MessageCreateRequest{
+			ConversationID: waitRun.ConversationID, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: key}},
+		})
+		if err != nil {
+			return ai.ConversationMessage{}, err
+		}
+		return value.(ai.ConversationMessage), nil
+	}
+	interjection, err := enqueueText("Include pending orders")
+	if err != nil || interjection.Status != "queued" {
+		t.Fatalf("during wait: message=%#v err=%v", interjection, err)
+	}
 	worker(waitTask.ID, false)
 	answer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Messages []struct {
-				Role       string `json:"role"`
-				ToolCallID string `json:"tool_call_id"`
+				Role       string          `json:"role"`
+				ToolCallID string          `json:"tool_call_id"`
+				Content    json.RawMessage `json:"content"`
 			} `json:"messages"`
 		}
 		if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&request) != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		paired := false
+		paired, included := false, false
 		for _, message := range request.Messages {
+			if message.Role == "user" && strings.Contains(string(message.Content), "Include pending orders") {
+				included = paired
+			}
 			paired = paired || message.Role == "tool" && message.ToolCallID == "call-wait"
 		}
-		if !paired {
+		if !paired || !included {
 			t.Error("wait Tool Result was not paired on resume")
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		late, err := enqueueText("Prepare the next report")
+		if err != nil || late.Status != "queued" {
+			t.Errorf("enqueue during final model call: %#v %v", late, err)
+			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -208,6 +233,35 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	}
 	if err := fresh().Where("id=?", waitRun.ID).First(&paused).Error; err != nil || paused.Status != "completed" {
 		t.Fatalf("wait run did not complete: %#v %v", paused, err)
+	}
+
+	var consumed, completed ai.AgentRunEvent
+	if err := fresh().Where("run_id=? AND type=?", waitRun.ID, "queue.consumed").First(&consumed).Error; err != nil {
+		t.Fatal(err)
+	}
+	var batch struct {
+		IDs      []string `json:"message_ids"`
+		Revision uint64   `json:"conversation_revision"`
+	}
+	if json.Unmarshal(consumed.Payload, &batch) != nil || len(batch.IDs) != 1 || batch.IDs[0] != interjection.ID || batch.Revision != paused.ConversationRevision {
+		t.Fatalf("unexpected consumed batch: %s, run revision %d", consumed.Payload, paused.ConversationRevision)
+	}
+	if err := fresh().Where("run_id=? AND type=?", waitRun.ID, "run.completed").First(&completed).Error; err != nil {
+		t.Fatal(err)
+	}
+	var link struct {
+		Next string `json:"follow_up_run_id"`
+	}
+	if json.Unmarshal(completed.Payload, &link) != nil || link.Next == "" {
+		t.Fatal("missing follow-up in completed event")
+	}
+	var followUp ai.AgentRun
+	if err := fresh().Where("id=?", link.Next).First(&followUp).Error; err != nil || followUp.Status != "queued" {
+		t.Fatalf("successor=%#v err=%v", followUp, err)
+	}
+	nextTrigger, err := enqueueText("Prepare the next report")
+	if err != nil || nextTrigger.Status != "committed" || nextTrigger.ID != followUp.TriggerMessageID {
+		t.Fatalf("late trigger=%#v err=%v", nextTrigger, err)
 	}
 
 	detachedRun := startRun(aitool.AsyncDetached)

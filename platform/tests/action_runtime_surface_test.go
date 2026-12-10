@@ -225,6 +225,7 @@ func runtimeSurfaceFixture(t *testing.T) (*action.Registry, *auth.ClientSurfaceR
 		ai.ActionMessageList:                   "/api/v1/ai/messages/list",
 		ai.ActionMessageGet:                    "/api/v1/ai/messages/get",
 		ai.ActionMessageCreate:                 "/api/v1/ai/messages/create",
+		ai.ActionMessageQueueCancel:            "/api/v1/ai/messages/queue/cancel",
 		ai.ActionAgentRunStart:                 "/api/v1/ai/agent-runs/start",
 		ai.ActionAgentRunGet:                   "/api/v1/ai/agent-runs/get",
 		ai.ActionAgentRunList:                  "/api/v1/ai/agent-runs/list",
@@ -340,7 +341,7 @@ func (p *surfaceAuthProvider) LoadAuthorization(_ context.Context, req auth.Auth
 func TestRuntimeSurfaceWhitelistCoversConversationControlPlane(t *testing.T) {
 	ids := strings.Join(action.RuntimeSurfaceActionIDs(), ",")
 	for _, want := range []string{
-		ai.ActionConversationCreateForSlot, ai.ActionMessageCreate,
+		ai.ActionConversationCreateForSlot, ai.ActionMessageCreate, ai.ActionMessageQueueCancel,
 		ai.ActionAgentRunStart, ai.ActionAgentRunEvents, ai.ActionAgentRunCancel,
 		ai.ActionToolConfirmationList, ai.ActionToolConfirmationApprove, ai.ActionToolConfirmationReject,
 		system.ActionAttachmentMineList,

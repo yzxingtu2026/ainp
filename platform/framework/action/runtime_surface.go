@@ -23,6 +23,7 @@ func RuntimeSurfaceActionIDs() []string {
 		"ai.message_list",
 		"ai.message_get",
 		"ai.message_create",
+		"ai.message_queue_cancel",
 		"ai.agent_run_start",
 		"ai.agent_run_get",
 		"ai.agent_run_list",

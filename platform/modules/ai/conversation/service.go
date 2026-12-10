@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -195,7 +196,7 @@ func (s *ConversationService) expandPageCaptureMessages(ctx context.Context, mes
 }
 
 func NewConversationService(db *gorm.DB, assets aimodelruntime.AssetResolver) *ConversationService {
-	if err := registerConversationTenantModels(); err != nil {
+	if err := RegisterTenantModels(); err != nil {
 		panic(err)
 	}
 	return &ConversationService{db: tenantdata.GuardedDB(db), assets: assets}
@@ -232,6 +233,7 @@ type ConversationStateRequest struct {
 	Revision uint64 `json:"revision" validate:"required"`
 }
 type MessageListRequest struct {
+	Status         string `json:"status" validate:"omitempty,oneof=committed queued pending failed cancelled"`
 	ConversationID string `json:"conversation_id" validate:"required"`
 	AfterSequence  uint64 `json:"after_sequence" validate:"omitempty"`
 	Limit          int    `json:"limit" validate:"omitempty,min=1,max=100"`
@@ -547,6 +549,14 @@ func (s *ConversationService) CreateMessage(ctx context.Context, r MessageCreate
 		now := time.Now().UTC()
 		author := ac.PrincipalID
 		result = ConversationMessage{ID: uuid.NewString(), TenantID: ac.TenantID, ConversationID: row.ID, Role: "user", Status: "committed", Sequence: last + 1, ReplyToMessageID: r.ReplyToMessageID, AuthorUserID: &author, Content: payload, IdempotencyKey: key, CommittedAt: &now}
+		var active int64
+		if e := tx.Model(&AgentRun{}).Where("conversation_id=? AND status IN ?", row.ID, unfinishedRunStatuses).Count(&active).Error; e != nil {
+			return e
+		}
+		if active > 0 {
+			result.Status, result.CommittedAt = "queued", nil
+			return tx.Create(&result).Error
+		}
 		if e := tx.Create(&result).Error; e != nil {
 			return e
 		}
@@ -604,7 +614,7 @@ func (s *ConversationService) AppendRuntimeMessage(ctx context.Context, conversa
 }
 
 func (s *ConversationService) ListMessages(ctx context.Context, r MessageListRequest) (any, error) {
-	row, _, err := s.get(ctx, r.ConversationID, false)
+	row, ac, err := s.get(ctx, r.ConversationID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -612,7 +622,13 @@ func (s *ConversationService) ListMessages(ctx context.Context, r MessageListReq
 		r.Limit = 50
 	}
 	var rows []ConversationMessage
-	err = s.db.WithContext(ctx).Where("conversation_id=? AND sequence>?", row.ID, r.AfterSequence).Order("sequence ASC").Limit(r.Limit + 1).Find(&rows).Error
+	q := s.db.WithContext(ctx).Where("conversation_id=? AND sequence>?", row.ID, r.AfterSequence)
+	if r.Status != "" {
+		q = q.Where("status=?", r.Status)
+	}
+	// A pending draft is visible only to its author.
+	q = q.Where("role <> ? OR status NOT IN ? OR author_user_id=?", "user", []string{"queued", "cancelled"}, ac.PrincipalID)
+	err = q.Order("sequence ASC").Limit(r.Limit + 1).Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -627,12 +643,12 @@ func (s *ConversationService) ListMessages(ctx context.Context, r MessageListReq
 	return map[string]any{"items": rows, "next_sequence": next, "has_more": hasMore}, nil
 }
 func (s *ConversationService) GetMessage(ctx context.Context, r MessageGetRequest) (any, error) {
-	_, err := conversationActor(ctx)
+	ac, err := conversationActor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var row ConversationMessage
-	if err = s.db.WithContext(ctx).Where("id=?", r.ID).First(&row).Error; err != nil {
+	if err = s.db.WithContext(ctx).Where("id=?", r.ID).Where("role <> ? OR status NOT IN ? OR author_user_id=?", "user", []string{"queued", "cancelled"}, ac.PrincipalID).First(&row).Error; err != nil {
 		return nil, errs.New(errs.CodeNotFound, "message not found")
 	}
 	if _, _, err = s.get(ctx, row.ConversationID, false); err != nil {
@@ -658,6 +674,17 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 		return nil, err
 	}
 	row, records := &session.Conversation, session.Messages
+	// Queue sequence is reserved at enqueue. Projection uses commit order so an
+	// interjection cannot split an assistant tool call from its result.
+	committed := func(m ConversationMessage) time.Time {
+		if m.CommittedAt != nil {
+			return *m.CommittedAt
+		}
+		return m.CreatedAt
+	}
+	sort.SliceStable(records, func(i, j int) bool {
+		return committed(records[i]).Before(committed(records[j]))
+	})
 	nativeImages, err := selectNativeImageWorkingSet(records, r.TriggerMessageID, r.MaxNativeImages)
 	if err != nil {
 		return nil, err
@@ -792,10 +819,10 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 			}
 			out.Budget.UsedBytes += len(captureJSON)
 		}
-		if out.SourceSequenceFrom == 0 {
+		if out.SourceSequenceFrom == 0 || record.Sequence < out.SourceSequenceFrom {
 			out.SourceSequenceFrom = record.Sequence
 		}
-		out.SourceSequenceTo = record.Sequence
+		out.SourceSequenceTo = max(out.SourceSequenceTo, record.Sequence)
 	}
 	out.Messages = aiconversation.ProjectToolCallRetries(out.Messages)
 	manifestJSON, marshalErr := json.Marshal(out.AttachmentManifest)

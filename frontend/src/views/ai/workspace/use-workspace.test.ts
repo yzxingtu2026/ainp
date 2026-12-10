@@ -10,6 +10,12 @@ const testState = vi.hoisted(() => {
   }> = [];
   return {
     subscriptions,
+    queue: [] as Api.AI.ConversationMessage[],
+    createMessage: vi.fn(),
+    startRun: vi.fn(),
+    cancelMessage: vi.fn(),
+    cancelRun: vi.fn(),
+    download: vi.fn(),
     snapshots: vi.fn(),
     runDetails: {} as Record<string, Api.AI.AgentRunDetail>,
     backgroundTasks: [] as Array<Pick<Api.AI.BackgroundTask, 'id' | 'status' | 'followup_run_id' | 'followup_status'>>,
@@ -17,13 +23,22 @@ const testState = vi.hoisted(() => {
   };
 });
 
+vi.mock('@/service/api/ai', () => ({ fetchAvailableChatModels: async () => ({ data: [] }) }));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@/service/api', () => ({
   fetchAIAgentSlot: async () => ({ data: { healthy: true } }),
   fetchAIConversations: async ({ status }: { status: string }) => ({
     data: { items: status === 'active' ? [{ id: 'conversation-1' }, { id: 'conversation-2' }] : [] }
   }),
-  fetchAIMessages: async () => ({ data: { items: [], next_sequence: 0, has_more: false } }),
+  fetchAIMessages: async (_id: string, _after: number, _limit: number, status: string) => ({
+    data: { items: status === 'queued' ? testState.queue : [], next_sequence: 0, has_more: false }
+  }),
+  createAIMessage: testState.createMessage,
+  startAIAgentRun: testState.startRun,
+  cancelAIQueuedMessage: testState.cancelMessage,
+  cancelAIAgentRun: testState.cancelRun,
+  prepareAttachmentDownload: testState.download,
+  fetchAIToolConfirmations: async () => ({ data: [] }),
   fetchAIBackgroundTasks: async () => ({ data: testState.backgroundTasks }),
   fetchAIAgentRuns: async ({ conversation_id }: { conversation_id: string }) => ({
     data: { items: testState.latestRuns[conversation_id] || [{ id: `run-${conversation_id.at(-1)}`, status: 'running' }] }
@@ -57,6 +72,7 @@ afterEach(() => {
   useAiConversationController().reset();
   testState.subscriptions.length = 0;
   testState.runDetails = {};
+  testState.queue = [];
   testState.backgroundTasks = [];
   testState.latestRuns = {};
   vi.clearAllMocks();
@@ -209,6 +225,71 @@ describe('detached background task follow-up pickup', () => {
 
     expect(testState.subscriptions.map(item => item.runId)).toEqual(['run-1', 'run-2']);
     expect(controller.runDetail.value?.run.id).toBe('run-2');
+    detach();
+  });
+});
+
+describe('conversation message queue', () => {
+  const item = { id: 'file', sha256: 'revision', status: 'ready', content_type: 'text/plain', original_name: 'note.txt' } as Api.Attachment.Item;
+  const queued = {
+    id: 'q1', conversation_id: 'conversation-1', role: 'user', status: 'queued', sequence: 3,
+    content: [{ type: 'input_text', text: 'draft' }, { type: 'input_file', file_attachment_id: item.id, attachment_revision: item.sha256 }]
+  } as Api.AI.ConversationMessage;
+
+  it('queues during confirmation and withdraws the persisted text and attachment for editing', async () => {
+    const controller = useAiConversationController();
+    testState.runDetails['run-1'] = { run: { id: 'run-1', conversation_id: 'conversation-1', status: 'waiting_confirmation' } as Api.AI.AgentRun, steps: [] };
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    controller.slot.value = { healthy: true } as Api.AI.AgentSlotResolution;
+    controller.input.value = 'draft';
+    controller.attachments.value = [item];
+    testState.createMessage.mockImplementation(async () => {
+      testState.queue = [queued];
+      return { data: queued };
+    });
+    await controller.send();
+    expect(controller.queuedMessages.value).toEqual([queued]);
+    expect(controller.messages.value).toEqual([]);
+    expect(controller.activeRunId.value).toBe('run-1');
+    expect(testState.startRun).not.toHaveBeenCalled();
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    expect(controller.queuedMessages.value).toEqual([queued]);
+    testState.download.mockResolvedValue({ data: { attachment: item } });
+    testState.cancelMessage.mockResolvedValue({ data: { ...queued, status: 'cancelled' } });
+    await controller.withdrawQueuedMessage(queued, true);
+    expect(testState.cancelMessage).toHaveBeenCalledWith('q1');
+    expect(controller.input.value).toBe('draft');
+    expect(controller.attachments.value).toEqual([item]);
+    expect(controller.queuedMessages.value).toEqual([]);
+  });
+
+  it('follows the stop response even when there is no live stream in confirmation', async () => {
+    const controller = useAiConversationController();
+    const detach = controller.attachSurface();
+    testState.runDetails['run-1'] = { run: { id: 'run-1', conversation_id: 'conversation-1', status: 'waiting_confirmation', revision: 4 } as Api.AI.AgentRun, steps: [] };
+    testState.runDetails.next = { run: { id: 'next', conversation_id: 'conversation-1', status: 'queued' } as Api.AI.AgentRun, steps: [] };
+    testState.cancelRun.mockResolvedValue({ data: { run: { ...testState.runDetails['run-1'].run, status: 'cancelled' }, steps: [], follow_up_run_id: 'next' } });
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    await controller.stop();
+    expect(testState.cancelRun).toHaveBeenCalledWith('run-1', 4);
+    expect(testState.subscriptions.map(sub => sub.runId)).toEqual(['next']);
+    detach();
+  });
+
+  it('consumes by ID and hands the watcher to the run named in the terminal event', async () => {
+    const controller = useAiConversationController();
+    const detach = controller.attachSurface();
+    testState.queue = [queued];
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    const subscription = testState.subscriptions[0];
+    testState.queue = [];
+    subscription.emit({ id: 'e1', run_id: 'run-1', type: 'queue.consumed', sequence: 1, payload: { message_ids: ['q1'] }, created_at: '' });
+    expect(controller.queuedMessages.value).toEqual([]);
+    testState.runDetails.next = { run: { id: 'next', conversation_id: 'conversation-1', status: 'queued' } as Api.AI.AgentRun, steps: [] };
+    subscription.emit({ id: 'e2', run_id: 'run-1', type: 'run.cancelled', sequence: 2, payload: { follow_up_run_id: 'next' }, created_at: '' });
+    await flushPromises();
+    expect(testState.subscriptions.map(sub => sub.runId)).toEqual(['run-1', 'next']);
+    expect(subscription.signal.aborted).toBe(true);
     detach();
   });
 });
