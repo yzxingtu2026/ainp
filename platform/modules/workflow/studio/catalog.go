@@ -1,0 +1,64 @@
+package studio
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+type ActionNode struct {
+	ActionID              string          `json:"action_id" title:"动作标识"`
+	Name                  string          `json:"name" title:"名称"`
+	Capability            string          `json:"capability" title:"能力分组"`
+	InputSchema           json.RawMessage `json:"input_schema" title:"输入参数"`
+	OutputSchema          json.RawMessage `json:"output_schema" title:"输出参数"`
+	Risk                  string          `json:"risk" title:"风险"`
+	SideEffect            string          `json:"side_effect" title:"副作用"`
+	RequiresConfirmation  bool            `json:"requires_confirmation" title:"需要确认"`
+	EventTriggerCandidate bool            `json:"event_trigger_candidate" title:"可用作事件触发器"`
+}
+type Catalog struct {
+	NodeTypes []workflow.NodeType `json:"node_types" title:"节点类型"`
+	Actions   []ActionNode        `json:"actions" title:"动作目录"`
+}
+
+func localized(ctx context.Context, key, fallback string) string {
+	if key != "" {
+		if v := i18n.T(i18n.FromCtx(ctx), key); v != key {
+			return v
+		}
+	}
+	return fallback
+}
+
+func catalog(nodes *workflow.Registry, actions *action.Registry) action.TypedHandler[struct{}] {
+	return func(ctx context.Context, _ struct{}) (any, error) {
+		out := Catalog{NodeTypes: nodes.List(), Actions: []ActionNode{}}
+		for i, n := range out.NodeTypes {
+			out.NodeTypes[i].Title = localized(ctx, n.TitleKey, n.Title)
+		}
+		ac := auth.MustFromContext(ctx)
+		for _, a := range actions.List() {
+			if !action.AllowsActor(ac, a.Meta, a.ID) {
+				continue
+			}
+			item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Capability: a.Meta.Capability}
+			if ai := a.Meta.AI; ai != nil {
+				item.InputSchema = action.ToolInputSchema(ai.InputSchema)
+				item.OutputSchema = ai.OutputSchema
+				item.Risk = ai.Risk
+				item.SideEffect = ai.SideEffect
+				item.RequiresConfirmation = ai.RequiresConfirmation
+				item.EventTriggerCandidate = ai.SideEffect == "write" || ai.SideEffect == "destructive"
+			}
+			out.Actions = append(out.Actions, item)
+		}
+		sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].ActionID < out.Actions[j].ActionID })
+		return out, nil
+	}
+}

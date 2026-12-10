@@ -1,0 +1,174 @@
+package tests
+
+import (
+	"context"
+	"encoding/json"
+
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/audit"
+	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/migrations"
+	"github.com/yzxingtu2026/ainp/platform/modules/workflow"
+	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
+)
+
+func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("AINP_TEST_DATABASE_DSN is not set")
+	}
+	root, err := database.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "workflow_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	if err := root.Exec("CREATE SCHEMA " + schema).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Exec("DROP SCHEMA " + schema + " CASCADE").Error })
+	db, err := database.Open(dsn + " search_path=" + schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A clean installation and a pre-0090 installation use the same forward DDL.
+	migration, err := migrations.Find(90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(migration.SQL).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("DROP TABLE workflow_node_runs, workflow_runs, workflow_versions, workflows").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE tenant_accounts (id text PRIMARY KEY)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migrations.BaselineThrough(db, 89); err != nil {
+		t.Fatal(err)
+	}
+	if status, err := migrations.Up(db); err != nil || !status.Initialized || len(status.Pending) != 0 {
+		t.Fatalf("upgrade: %+v %v", status, err)
+	}
+	recorder := audit.NewGormRecorder(db)
+	if err := recorder.AutoMigrate(); err != nil {
+		t.Fatal(err)
+	}
+	a := app.New(nil, db, recorder, nil)
+	if err := workflow.Register(a); err != nil {
+		t.Fatal(err)
+	}
+	owner, other := workflowActor("tenant-a", "*"), workflowActor("tenant-b", "*")
+	invoke := func(ctx context.Context, id, body string) any {
+		t.Helper()
+		result, err := a.Actions.Invoke(ctx, "workflow."+id, json.RawMessage(body))
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		return result
+	}
+	rejected := func(ctx context.Context, id, body string, code int) {
+		t.Helper()
+		_, err := a.Actions.Invoke(ctx, "workflow."+id, json.RawMessage(body))
+		appErr, ok := errs.AsAppError(err)
+		if !ok || appErr.Code != code {
+			t.Fatalf("%s: expected error %d, got %v", id, code, err)
+		}
+	}
+	const code = `{"code":"orders"}`
+	const create = `{"code":"orders","name":"订单流程"}`
+	created := invoke(owner, "create", create).(studio.Detail)
+	if created.Revision != 1 || created.Version.Status != studio.Draft {
+		t.Fatalf("initial draft: %+v", created)
+	}
+	rejected(owner, "create", create, errs.CodeConflict)
+	rejected(other, "get", code, errs.CodeNotFound)
+	rejected(other, "update", `{"code":"orders","revision":1,"name":"其他"}`, errs.CodeNotFound)
+	if got := invoke(other, "list", "{}").(pagination.Result[studio.Workflow]); got.Total != 0 {
+		t.Fatalf("tenant leaked: %+v", got)
+	}
+	invoke(other, "create", create)
+	invoke(owner, "update", `{"code":"orders","revision":1,"name":"订单处理","graph_json":`+workflowV1+`}`)
+	rejected(owner, "publish", `{"code":"orders","revision":1}`, errs.CodeRevisionConflict)
+	invoke(owner, "publish", `{"code":"orders","revision":2}`)
+	published := invoke(owner, "get", code).(studio.Detail)
+	if published.PublishedVersionID == nil || *published.PublishedVersionID != created.Version.ID || published.Version.Status != studio.Published {
+		t.Fatalf("publish: %+v", published)
+	}
+	if err := db.Exec("UPDATE workflow_versions SET graph_json='{}' WHERE id=?", published.Version.ID).Error; err == nil {
+		t.Fatal("published version accepted SQL update")
+	}
+	invoke(owner, "update", `{"code":"orders","revision":3,"graph_json":{"schema_version":1,"nodes":[],"edges":[]}}`)
+	versions := invoke(owner, "version_list", code).(pagination.Result[studio.WorkflowVersion])
+	if versions.Total != 2 || len(versions.Items) != 2 || versions.Items[0].Number != 2 || versions.Items[0].Status != studio.Draft || versions.Items[1].Status != studio.Published || len(versions.Items[1].GraphJSON.Nodes) != 2 {
+		t.Fatalf("immutable history: %+v", versions)
+	}
+	// Simulate the execution module writing a trusted run for the published version.
+	tdb, err := tenant.TenantDB(owner, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := tenant.NewTenantRepository[studio.WorkflowRun](tdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := studio.WorkflowRun{ID: "run", WorkflowID: created.ID, VersionID: created.Version.ID, TriggerSource: "manual", TriggeredBy: "tester", RunSnapshot: studio.RunSnapshot{Status: "succeeded", StartedAt: time.Now()}}
+	if err := runs.Create(&run); err != nil {
+		t.Fatal(err)
+	}
+	nodeRuns, err := tenant.NewTenantRepository[studio.WorkflowNodeRun](tdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nodeRuns.Create(&studio.WorkflowNodeRun{ID: "node-run", RunID: run.ID, NodeID: "hello", RunSnapshot: run.RunSnapshot}); err != nil {
+		t.Fatal(err)
+	}
+	if got := invoke(owner, "run_list", code).(pagination.Result[studio.WorkflowRun]); got.Total != 1 {
+		t.Fatalf("run history: %+v", got)
+	}
+	if got := invoke(other, "run_list", code).(pagination.Result[studio.WorkflowRun]); got.Total != 0 {
+		t.Fatal("run history leaked")
+	}
+	for _, tc := range []struct {
+		ctx  context.Context
+		want int64
+	}{{owner, 1}, {other, 0}} {
+		if got := invoke(tc.ctx, "node_run_list", `{"run_id":"run"}`).(pagination.Result[studio.WorkflowNodeRun]); got.Total != tc.want {
+			t.Fatalf("node runs: %+v", got)
+		}
+	}
+	rejected(owner, "delete", `{"code":"orders","revision":4}`, errs.CodeConflict)
+	if got := invoke(owner, "get", code).(studio.Detail); got.Revision != 4 {
+		t.Fatal("failed delete advanced revision")
+	}
+	invoke(other, "publish", `{"code":"orders","revision":1}`)
+	invoke(other, "delete", `{"code":"orders","revision":2}`)
+	rejected(other, "get", code, errs.CodeNotFound)
+	var count int64
+	if err := db.Model(&audit.Record{}).Where("tenant_id = ? AND actor_id = ? AND action_id = ? AND result = ?", "tenant-a", "tester", "workflow.publish", "success").Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("publish audit count %d: %v", count, err)
+	}
+	foreignDB, err := tenant.TenantDB(other, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignRuns, err := tenant.NewTenantRepository[studio.WorkflowRun](foreignDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run.ID = "foreign"
+	run.TenantID = ""
+	if err := foreignRuns.Create(&run); err == nil {
+		t.Fatalf("accepted foreign workflow/version %s", run.VersionID)
+	}
+}

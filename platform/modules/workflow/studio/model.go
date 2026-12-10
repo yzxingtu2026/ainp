@@ -1,0 +1,79 @@
+package studio
+
+import (
+	"encoding/json"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+	"time"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+)
+
+const (
+	Draft     = "draft"
+	Published = "published"
+)
+
+type Workflow struct {
+	ID                 string    `gorm:"primaryKey" json:"id" title:"工作流标识"`
+	TenantID           string    `gorm:"not null" json:"-"`
+	Code               string    `json:"code" title:"工作流编码"`
+	Name               string    `json:"name" title:"名称"`
+	Description        string    `json:"description" title:"说明"`
+	Enabled            bool      `json:"enabled" title:"启用"`
+	PublishedVersionID *string   `json:"published_version_id" title:"已发布版本标识"`
+	Revision           int64     `json:"revision" title:"修订号"`
+	CreatedAt          time.Time `json:"created_at" title:"创建时间"`
+	UpdatedAt          time.Time `json:"updated_at" title:"更新时间"`
+}
+
+func (Workflow) TableName() string { return "workflows" }
+
+type WorkflowVersion struct {
+	ID         string         `gorm:"primaryKey" json:"id" title:"版本标识"`
+	TenantID   string         `gorm:"not null" json:"-"`
+	WorkflowID string         `json:"workflow_id" title:"工作流标识"`
+	Number     int64          `json:"number" title:"版本号"`
+	Status     string         `json:"status" title:"版本状态"`
+	GraphJSON  workflow.Graph `gorm:"serializer:json;type:jsonb" json:"graph_json" title:"画布图"`
+	CreatedAt  time.Time      `json:"created_at" title:"创建时间"`
+}
+
+func (WorkflowVersion) TableName() string { return "workflow_versions" }
+
+type RunSnapshot struct {
+	Status     string          `json:"status" title:"状态"`
+	InputJSON  json.RawMessage `gorm:"type:jsonb" json:"input_json" title:"输入快照"`
+	OutputJSON json.RawMessage `gorm:"type:jsonb" json:"output_json" title:"输出快照"`
+	Error      string          `json:"error,omitempty" title:"错误"`
+	StartedAt  time.Time       `json:"started_at" title:"开始时间"`
+	FinishedAt *time.Time      `json:"finished_at" title:"结束时间"`
+}
+type WorkflowRun struct {
+	ID            string `gorm:"primaryKey" json:"id" title:"记录标识"`
+	TenantID      string `gorm:"not null" json:"-"`
+	WorkflowID    string `json:"workflow_id" title:"工作流标识"`
+	VersionID     string `json:"version_id" title:"版本标识"`
+	TriggerSource string `json:"trigger_source" title:"触发来源"`
+	TriggeredBy   string `json:"triggered_by" title:"触发者"`
+	RunSnapshot
+}
+
+func (WorkflowRun) TableName() string { return "workflow_runs" }
+
+type WorkflowNodeRun struct {
+	ID       string `gorm:"primaryKey" json:"id" title:"记录标识"`
+	TenantID string `gorm:"not null" json:"-"`
+	RunID    string `json:"run_id" title:"运行标识"`
+	NodeID   string `json:"node_id" title:"画布节点标识"`
+	RunSnapshot
+}
+
+func (WorkflowNodeRun) TableName() string { return "workflow_node_runs" }
+
+func init() {
+	for _, m := range []any{Workflow{}, WorkflowVersion{}, WorkflowRun{}, WorkflowNodeRun{}} {
+		if err := tenant.DefaultRegistry.Register(m, tenant.ModelOptions{Kind: tenant.TenantOwned, InjectOnCreate: true}); err != nil {
+			panic(err)
+		}
+	}
+}

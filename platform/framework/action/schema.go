@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 )
 
 const inputContractMarker = "explicit-v1"
@@ -91,6 +92,13 @@ func schemaForType(t reflect.Type) map[string]any {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
+	// These standard types implement JSON marshaling independently of their Go kind.
+	switch t {
+	case reflect.TypeOf(time.Time{}):
+		return map[string]any{"type": "string", "format": "date-time"}
+	case reflect.TypeOf(json.RawMessage{}):
+		return map[string]any{}
+	}
 	switch t.Kind() {
 	case reflect.Struct:
 		properties := map[string]any{}
@@ -120,6 +128,9 @@ func schemaForType(t reflect.Type) map[string]any {
 				name = f.Name
 			}
 			fieldSchema := schemaForType(f.Type)
+			if title := strings.TrimSpace(f.Tag.Get("title")); title != "" {
+				fieldSchema["title"] = title
+			}
 			if description := strings.TrimSpace(f.Tag.Get("description")); description != "" {
 				fieldSchema["description"] = description
 			}

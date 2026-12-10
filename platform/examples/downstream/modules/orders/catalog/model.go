@@ -20,12 +20,12 @@ type orderBatchCreateResponse struct {
 }
 
 type orderImageCreateRequest struct {
-	AttachmentID string `json:"attachment_id" validate:"required"`
+	AttachmentID string `json:"attachment_id" title:"附件标识" validate:"required"`
 }
 
 type orderImageCreateResponse struct {
-	ID           string `json:"id"`
-	AttachmentID string `json:"attachment_id"`
+	ID           string `json:"id" title:"订单标识"`
+	AttachmentID string `json:"attachment_id" title:"附件标识"`
 }
 
 type attachmentResourceRequest struct {

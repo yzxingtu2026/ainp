@@ -281,13 +281,13 @@ func (c *Composition) applyAgentContractContributionsTo(contracts *aiagent.Regis
 
 func (c *Composition) autoMigrate(db *gorm.DB) error {
 	// Fresh installations baseline the SQL ledger after schema installation.
-	for _, version := range []int{86, 88} {
+	for _, version := range []int{86, 88, 90} {
 		schema, err := migrations.Find(version)
 		if err != nil {
 			return err
 		}
 		if err := db.Exec(schema.SQL).Error; err != nil {
-			return fmt.Errorf("install sandbox schema %04d: %w", version, err)
+			return fmt.Errorf("install built-in schema %04d: %w", version, err)
 		}
 	}
 
