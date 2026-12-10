@@ -470,7 +470,7 @@ func TestAgentRuntimeUsesSlotMetadataWithoutBusinessToolBranches(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(body)
-	for _, expected := range []string{"contract.RequiredToolSelectors", "Registry().IsBindable(b.ToolID)", "SlotMetadata(toolID)", "metadata.Observations"} {
+	for _, expected := range []string{"contract.RequiredToolSelectors", "Registry().AllowsPersistedBinding(b.ToolID)", "SlotMetadata(toolID)", "metadata.Observations"} {
 		if !strings.Contains(src, expected) {
 			t.Fatalf("agent slot integration missing %q", expected)
 		}

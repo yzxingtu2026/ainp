@@ -35,6 +35,7 @@ type Reference struct {
 }
 
 type Input struct {
+	Async        bool        `json:"async,omitempty" description:"Default false: wait for attachment IDs. Set true for background generation: continue the conversation immediately; completion sends a notification and image message and resumes the conversation."`
 	Prompt       string      `json:"prompt" validate:"required,max=16000" description:"Describe the image to create"`
 	References   []Reference `json:"references,omitempty" description:"Optional reference images, including exact revisions"`
 	Size         string      `json:"size,omitempty" description:"Optional size as WIDTHxHEIGHT, for example 1328x1328; prefer this over aspect_ratio"`
@@ -45,14 +46,13 @@ type Input struct {
 }
 
 type Slot struct {
-	mode           aitool.AsyncMode
 	settings       *setting.Provider
 	assets         aimodelruntime.AssetResolver
 	checkReference func(context.Context, string, string, string) bool
 }
 
-func New(mode aitool.AsyncMode, settings *setting.Provider, assets aimodelruntime.AssetResolver, checkReference ...func(context.Context, string, string, string) bool) *Slot {
-	slot := &Slot{mode: mode, settings: settings, assets: assets}
+func New(settings *setting.Provider, assets aimodelruntime.AssetResolver, checkReference ...func(context.Context, string, string, string) bool) *Slot {
+	slot := &Slot{settings: settings, assets: assets}
 	if len(checkReference) > 0 {
 		slot.checkReference = checkReference[0]
 	}
@@ -60,11 +60,18 @@ func New(mode aitool.AsyncMode, settings *setting.Provider, assets aimodelruntim
 }
 
 func (s *Slot) Definition() aitool.Definition {
-	id, name, title, summary := ToolID, "image.generate", "生成图片", "同步生成图片并等待完成，随后可用附件 ID 调用业务工具。仅当必须立即拿到图片才能继续时使用；用户要求后台/异步生成、不想等待或希望继续对话时，改用 image.generate_background。"
-	if s.mode == aitool.AsyncDetached {
-		id, name, title, summary = DetachedToolID, "image.generate_background", "后台生成图片", "用户要求后台生成、异步生成、不想等待或希望边生成边继续对话时使用：任务在后台执行，当前对话立即继续，完成后自动发送通知和图片消息并续起会话。只有必须等待图片完成才能继续操作时，才改用 image.generate。"
-	}
-	return aitool.Definition{ID: id, Source: aitool.SourceBuiltin, Name: name, TitleForHuman: title, DescriptionForLLM: summary, DescriptionForHuman: summary, ResultSummary: "图片生成任务已启动", Capability: "ai", Tags: []string{"image", "generate", "图片", "生图"}, InputSchema: action.SchemaFor[Input](), Risk: aitool.RiskMedium, SideEffect: aitool.SideEffectPaid, RequiresConfirmation: true, BindingMode: aitool.BindingForbidden, LoadingMode: aitool.LoadingDirect, AsyncMode: s.mode, ClientSurfaces: []string{auth.TenantConsoleSurface}, RuntimeRef: name, SchemaVersion: 1, Status: "enabled"}
+	const summary = "生成图片。默认 async=false：等待完成并返回附件 ID，供后续业务工具使用。用户要求后台/异步生成、不想等待或希望继续对话时设 async=true：提交后对话立即继续，完成后自动发送通知和图片消息并续起会话。"
+	return aitool.Definition{ID: ToolID, Source: aitool.SourceBuiltin, Name: "image.generate", TitleForHuman: "生成图片", DescriptionForLLM: summary, DescriptionForHuman: summary, ResultSummary: "图片生成任务已启动", Capability: "ai", Tags: []string{"image", "generate", "图片", "生图"}, InputSchema: action.SchemaFor[Input](), Risk: aitool.RiskMedium, SideEffect: aitool.SideEffectPaid, RequiresConfirmation: true, BindingMode: aitool.BindingForbidden, LoadingMode: aitool.LoadingDirect, AsyncMode: aitool.AsyncWait, ClientSurfaces: []string{auth.TenantConsoleSurface}, RuntimeRef: "image.generate", SchemaVersion: 2, Status: "enabled"}
+}
+
+// CompatibilityAliases are lookup-only definitions for persisted scopes and calls.
+// They never enter the catalog or new Contract-required tool projection.
+func (s *Slot) CompatibilityAliases() []aitool.Definition {
+	d := s.Definition()
+	d.ID, d.Name, d.RuntimeRef = DetachedToolID, "image.generate_background", "image.generate_background"
+	d.AsyncMode = aitool.AsyncDetached
+	d.DescriptionForLLM = "后台生成图片，完成后自动发送通知和图片消息并续起会话。"
+	return []aitool.Definition{d}
 }
 
 func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
@@ -92,7 +99,7 @@ func (s *Slot) Project(ctx context.Context, scope aitool.RuntimeScope, definitio
 	return definition, s.configured(ctx, ac.TenantID), nil
 }
 
-func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.RawMessage) (*aitool.Result, error) {
+func (s *Slot) Execute(ctx context.Context, loaded aitool.LoadedTool, arguments json.RawMessage) (*aitool.Result, error) {
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" || ac.ClientSurface != auth.TenantConsoleSurface || aitool.ScopeIDFromContext(ctx) == "" {
 		return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "生图需要在活跃的租户会话中进行", ErrorCategory: "invalid_request"}, nil
@@ -118,7 +125,11 @@ func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, arguments json.
 	if err != nil {
 		return nil, err
 	}
-	return &aitool.Result{Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "image generation requested", Data: aitool.BackgroundTaskRequest{TaskType: TaskType, Payload: payload, TimeoutSeconds: 300}}, nil
+	mode := aitool.AsyncWait
+	if input.Async || loaded.Definition.ID == DetachedToolID {
+		mode = aitool.AsyncDetached
+	}
+	return &aitool.Result{Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "image generation requested", Data: aitool.BackgroundTaskRequest{Mode: mode, TaskType: TaskType, Payload: payload, TimeoutSeconds: 300}}, nil
 }
 
 // Image request timeout bounds keep the provider call inside the 300s task deadline.

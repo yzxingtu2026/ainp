@@ -2,7 +2,11 @@
 
 ## 助手生图与附件
 
-租户管理员在 `ai.default_image_model` 选择启用的图像模型 Alias；助手生图工具在每次任务执行时读取当前租户设置，再由 ImageRuntime 按 `model_type=image` 和 `image_generation` 能力解析。缺少设置或模型不符合能力要求时失败，不回退到硬编码模型或其他租户。工具 `builtin:image.generate` 等待附件生成后续跑，`builtin:image.generate_background` 立即交还任务引用，完成后向原会话注入消息并发站内通知。两者均声明 paid 副作用并要求确认。
+租户管理员在 `ai.default_image_model` 选择启用的图像模型 Alias；助手生图工具在每次任务执行时读取当前租户设置，再由 ImageRuntime 按 `model_type=image` 和 `image_generation` 能力解析。缺少设置或模型不符合能力要求时失败，不回退到硬编码模型或其他租户。工具目录仅有 `builtin:image.generate`，可选布尔参数 `async` 默认 false：等待附件生成并返回附件 ID 后续跑；`async=true` 立即交还任务引用、完成当前 Invocation 并让对话继续，完成后向原会话注入图片消息、发站内通知并续起会话。执行器通过 `BackgroundTaskRequest.Mode` 覆盖 Definition 的默认 `wait`；交付按任务持久化的 `delivery_mode` 分支。工具仍声明 medium Risk、paid 副作用并要求确认，沿用三档确认策略；超时或失败不会自动重新发起付费生成。
+
+兼容策略：旧 ID `builtin:image.generate_background` 是同一 Slot 的只读查找别名，不进入工具目录、搜索、新绑定或 Contract 必需位。历史 Scope/调用按旧 ID 仍路由到同一执行器，保留 detached 语义；同一 Scope 同时含新旧 ID 时只向模型投影新 ID。旧确认与 Handle 遇到 Schema 变化仍走既有 fail-closed 校验，不能借兼容别名绕过授权或重放付费调用。历史任务继续按已持久化的 delivery_mode 交付，不改写 canonical 消息、Agent Version 或任务。
+
+本次是向后兼容的可选参数合并，能力兼容版本 `system.operations@1.0.0`、历史 `2.2.0` 兼容 Contract 与默认 Slot 保持有效；两份 Contract 的 RequiredToolSelectors 均只保留 ToolID，继续采用 `managed-fields` reconcile，不改租户补充指令和不可变 Version。工具 SchemaVersion 升为 2，基础 Prompt 独立升级至 2.7.0。部署须同时升级 API 与独立 worker，并按现有 `ai.agent_builtin_reconcile` / 工具目录 rebuild 流程刷新托管字段与目录。无新增环境变量。
 
 参考图只传 `attachment_id` 与 `revision`，必须已出现在当前会话的 canonical 消息中；入队前和 worker 执行时均由 `AIAssetResolver` 重新鉴权并校验版本。生成图由服务端 `CreateGenerated` 写入通用附件，任务 ID 派生确定性附件 ID 供重试幂等；工具结果的 `ResourceRefs` 使用 `attachment:<id>`，业务工具用该 ID 调用通用附件 bind。图片字节和模型密钥不得写入任务摘要、消息、Outbox 或日志。服务端生成的图片附件会按 MIME 进入现有缩略图 outbox/job。
 

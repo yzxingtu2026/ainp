@@ -1919,7 +1919,7 @@ func (s *AgentRuntimeService) ensureToolScope(ctx context.Context, run *AgentRun
 	allowedSources := []string{}
 	allowedCapabilities := []string{}
 	for _, b := range bindings {
-		if s.tools.Registry().IsBindable(b.ToolID) {
+		if s.tools.Registry().AllowsPersistedBinding(b.ToolID) {
 			allowed = append(allowed, b.ToolID)
 		}
 	}
@@ -2120,20 +2120,7 @@ func (s *AgentRuntimeService) finalizeConfirmationWait(ctx context.Context, run 
 }
 
 func (s *AgentRuntimeService) registryToolID(name string) string {
-	return resolveRegistryToolID(s.tools.Registry().List(), name)
-}
-
-func resolveRegistryToolID(definitions []aitool.Definition, name string) string {
-	resolved := ""
-	for _, definition := range definitions {
-		if definition.ID == name || tooling.ModelToolName(definition.ID) == name {
-			if resolved != "" && resolved != definition.ID {
-				return ""
-			}
-			resolved = definition.ID
-		}
-	}
-	return resolved
+	return s.tools.Registry().ResolveModelToolID(name)
 }
 
 func assistantTextParts(text, reasoning string) []aimodelruntime.ContentPart {
@@ -2210,13 +2197,7 @@ func (s *AgentRuntimeService) appendToolResult(ctx context.Context, run *AgentRu
 		summary := map[string]any{"tool_call_id": call.ToolCallID}
 		category := ""
 		status := "completed"
-		toolID := ""
-		for _, d := range s.tools.Registry().List() {
-			if tooling.ModelToolName(d.ID) == call.ToolName {
-				toolID = d.ID
-				break
-			}
-		}
+		toolID := s.registryToolID(call.ToolName)
 		if result, resultOK := value.(*aitool.Result); resultOK {
 			category = result.ErrorCategory
 			if result.Status == aitool.ResultStatusFailed {

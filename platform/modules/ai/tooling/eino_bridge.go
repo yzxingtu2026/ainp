@@ -84,7 +84,7 @@ func NewEinoProgressiveProjection(ctx context.Context, service *ToolService, sco
 	}
 	result := &EinoProgressiveProjection{}
 	for _, modelDefinition := range projected {
-		definition, exists := byName[modelDefinition.Name]
+		definition, exists := service.Registry().Get(service.Registry().ResolveModelToolID(modelDefinition.Name))
 		if !exists {
 			return nil, fmt.Errorf("projected tool is missing from registry")
 		}

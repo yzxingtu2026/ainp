@@ -111,3 +111,5 @@ Slot 的专用预算由通用 Tool Runtime 按 `BudgetCategory/MaxCallsPerRun` �
 ## 扩展示例
 
 新核心工具实现 `RuntimeSlot` 并通过显式聚合入口注册；动态第三方目录仍实现 `Source/List/Get` Provider 和 `Execute` Executor。Plugin、MCP 或 HTTP Executor 必须经 Runtime 的 Scope、Handle、权限、确认、幂等、审计、限流和结果脱敏，禁止自行向模型注册或直连执行。
+
+Runtime Slot 可实现 `CompatibilityAliases() []aitool.Definition` 为历史 ID 提供只读查找别名。别名不进入 List、搜索、目录或新绑定，存量显式绑定经 AllowsPersistedBinding 保留并在使用时重新鉴权，不增加默认常驻工具；执行、投影与运行元数据仍由同一 Slot 处理。Registry 校验 ID 唯一且别名不得改变权限、风险、确认、输入 Schema 等治理字段；仅允许不同的 ID/名称/运行引用/说明与默认交付模式。存在新旧 ID 的 Scope 优先投影 canonical ID，历史 Scope 仍实时重验 actor 与投影条件。

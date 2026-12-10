@@ -14,6 +14,8 @@ import (
 
 type Registry struct {
 	mu                     sync.RWMutex
+	aliases                map[string]Definition
+	aliasTargets           map[string]string
 	tools                  map[string]Definition
 	providers              map[Source]Provider
 	executors              map[Source]Executor
@@ -23,7 +25,7 @@ type Registry struct {
 }
 
 func NewRegistry() *Registry {
-	return &Registry{tools: map[string]Definition{}, providers: map[Source]Provider{}, executors: map[Source]Executor{}, slots: map[string]RuntimeSlot{}, runtimeRefs: map[string]string{}, confirmationPresenters: map[string]ConfirmationPresenter{}}
+	return &Registry{aliases: map[string]Definition{}, aliasTargets: map[string]string{}, tools: map[string]Definition{}, providers: map[Source]Provider{}, executors: map[Source]Executor{}, slots: map[string]RuntimeSlot{}, runtimeRefs: map[string]string{}, confirmationPresenters: map[string]ConfirmationPresenter{}}
 }
 func (r *Registry) RegisterSlot(slot RuntimeSlot) error {
 	if slot == nil {
@@ -41,11 +43,40 @@ func (r *Registry) RegisterSlot(slot RuntimeSlot) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, ok := r.slots[d.ID]; ok {
+	if _, ok := r.slots[r.canonicalID(d.ID)]; ok {
 		return fmt.Errorf("runtime tool slot already registered: %s", d.ID)
 	}
 	if existing, ok := r.runtimeRefs[d.RuntimeRef]; ok {
 		return fmt.Errorf("runtime ref already registered by %s: %s", existing, d.RuntimeRef)
+	}
+	if _, exists := r.aliases[d.ID]; exists {
+		return fmt.Errorf("runtime tool slot conflicts with compatibility alias: %s", d.ID)
+	}
+	var aliases []Definition
+	if provider, ok := slot.(interface{ CompatibilityAliases() []Definition }); ok {
+		aliases = provider.CompatibilityAliases()
+	}
+	seen := map[string]bool{}
+	for _, alias := range aliases {
+		if err := alias.Validate(); err != nil {
+			return fmt.Errorf("compatibility alias: %w", err)
+		}
+		_, slotExists := r.slots[alias.ID]
+		_, aliasExists := r.aliases[alias.ID]
+		if alias.ID == d.ID || seen[alias.ID] || slotExists || aliasExists {
+			return fmt.Errorf("duplicate compatibility alias: %s", alias.ID)
+		}
+		// An alias cannot weaken the target's authorization or confirmation contract.
+		canonical, candidate := d, alias
+		canonical.ID, canonical.Name, canonical.RuntimeRef, canonical.DescriptionForLLM, canonical.AsyncMode = alias.ID, alias.Name, alias.RuntimeRef, alias.DescriptionForLLM, alias.AsyncMode
+		if schemaHash(canonical) != schemaHash(candidate) {
+			return fmt.Errorf("compatibility alias changes tool governance: %s", alias.ID)
+		}
+		seen[alias.ID] = true
+	}
+	for _, alias := range aliases {
+		alias.SchemaHash = schemaHash(alias)
+		r.aliases[alias.ID], r.aliasTargets[alias.ID] = alias, d.ID
 	}
 	r.slots[d.ID] = slot
 	r.runtimeRefs[d.RuntimeRef] = d.ID
@@ -114,6 +145,12 @@ func (r *Registry) Refresh(ctx context.Context) error {
 		}
 	}
 	r.mu.Lock()
+	for id := range r.aliases {
+		if _, exists := next[id]; exists {
+			r.mu.Unlock()
+			return fmt.Errorf("tool conflicts with compatibility alias: %s", id)
+		}
+	}
 	r.tools = next
 	r.mu.Unlock()
 	return nil
@@ -122,8 +159,45 @@ func (r *Registry) Get(id string) (Definition, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	d, ok := r.tools[id]
+	if !ok {
+		d, ok = r.aliases[id]
+	}
 	return d, ok
 }
+
+// ResolveModelToolID resolves canonical and compatibility call names without
+// adding aliases to discovery. Ambiguous projected names always fail closed.
+func (r *Registry) ResolveModelToolID(name string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	resolved := ""
+	for _, definitions := range []map[string]Definition{r.tools, r.aliases} {
+		for id := range definitions {
+			if id == name || ModelToolName(id) == name {
+				if resolved != "" && resolved != id {
+					return ""
+				}
+				resolved = id
+			}
+		}
+	}
+	return resolved
+}
+
+// CanonicalID resolves a lookup-only compatibility alias. Aliases are excluded
+// from List, SlotIDs, DirectSlotIDs, search and the catalog projection.
+func (r *Registry) CanonicalID(id string) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.canonicalID(id)
+}
+func (r *Registry) canonicalID(id string) string {
+	if target, ok := r.aliasTargets[id]; ok {
+		return target
+	}
+	return id
+}
+
 func (r *Registry) Executor(source Source) (Executor, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -133,7 +207,7 @@ func (r *Registry) Executor(source Source) (Executor, bool) {
 func (r *Registry) ExecutorFor(d Definition) (Executor, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	if slot, ok := r.slots[d.ID]; ok {
+	if slot, ok := r.slots[r.canonicalID(d.ID)]; ok {
 		return slot, true
 	}
 	e, ok := r.executors[d.Source]
@@ -141,7 +215,7 @@ func (r *Registry) ExecutorFor(d Definition) (Executor, bool) {
 }
 func (r *Registry) Project(ctx context.Context, scope RuntimeScope, d Definition) (Definition, bool, error) {
 	r.mu.RLock()
-	slot, ok := r.slots[d.ID]
+	slot, ok := r.slots[r.canonicalID(d.ID)]
 	r.mu.RUnlock()
 	if !ok {
 		return d, true, nil
@@ -151,7 +225,7 @@ func (r *Registry) Project(ctx context.Context, scope RuntimeScope, d Definition
 func (r *Registry) SlotMetadata(id string) (RuntimeMetadata, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	slot, ok := r.slots[id]
+	slot, ok := r.slots[r.canonicalID(id)]
 	if !ok {
 		return RuntimeMetadata{}, false
 	}
@@ -184,6 +258,19 @@ func (r *Registry) SlotIDs() []string {
 func (r *Registry) IsBindable(id string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
+	d, ok := r.tools[id]
+	return ok && d.Status == "enabled" && d.BindingMode == BindingOptional
+}
+
+// AllowsPersistedBinding retains explicitly configured historical aliases while
+// IsBindable continues to reject them for all new binding writes.
+func (r *Registry) AllowsPersistedBinding(id string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if target, alias := r.aliasTargets[id]; alias {
+		definition, exists := r.tools[target]
+		return exists && definition.Status == "enabled"
+	}
 	d, ok := r.tools[id]
 	return ok && d.Status == "enabled" && d.BindingMode == BindingOptional
 }
