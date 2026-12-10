@@ -45,10 +45,12 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/statemachine"
 	"github.com/yzxingtu2026/ainp/platform/framework/storage"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
 
 type App struct {
+	WorkflowNodes              *workflow.Registry
 	RunnerDirectory            sandboxrunner.Directory
 	SandboxJobs                sandboxrunner.Dispatcher
 	SandboxRunEvents           sandboxrunner.RunEvents
@@ -148,6 +150,7 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 		credentialCipher, _ = credential.NewAESGCMCipher(cfg.EffectiveCredentialEncryptionKey())
 	}
 	return &App{
+		WorkflowNodes:        &workflow.Registry{},
 		Config:               cfg,
 		DB:                   db,
 		Tokens:               tokens,

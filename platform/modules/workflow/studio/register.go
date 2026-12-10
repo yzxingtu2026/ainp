@@ -1,0 +1,90 @@
+package studio
+
+import (
+	"embed"
+	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/capability"
+	"github.com/yzxingtu2026/ainp/platform/framework/menu"
+	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+//go:embed ai.workflows.zh-CN.md
+var help embed.FS
+
+type RevisionResult struct {
+	Revision int64 `json:"revision" title:"修订号"`
+}
+
+func management[Output, Input any](verb, name, effect string, h action.TypedHandler[Input]) action.Action {
+	id := "workflow." + verb
+	mutation := effect != "read"
+	ai := action.ExcludeFromAI(action.AIExcludePendingSafetyReview)
+	ai.InputSchema = action.InputSchemaFor[Input]()
+	ai.OutputSchema = action.SchemaFor[Output]()
+	ai.SideEffect = effect
+	ai.Risk = "low"
+	ai.RequiresConfirmation = mutation
+	if mutation {
+		ai.Risk = "medium"
+	}
+	if effect == "destructive" {
+		ai.Risk = "high"
+	}
+	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".description", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
+	if mutation {
+		meta.Idempotency = &action.IdempotencyMeta{Mode: "optional"}
+	}
+	return action.Action{ID: id, Handler: action.JSON(h), Meta: meta}
+}
+
+func Register(a *app.App) error {
+	if err := a.RegisterCapability(capability.Capability{ID: "workflow", Name: "工作流", NameKey: "capability.workflow.name", Module: "workflow", Description: "工作流管理", DescriptionKey: "capability.workflow.description"}); err != nil {
+		return err
+	}
+	if err := a.RegisterCodeSet(codeset.CodeSet{Key: "workflow.version_status", NameKey: "codeset.workflow.version_status", Items: []codeset.CodeItem{
+		{Value: Draft, LabelKey: "codeset.workflow.version_status.draft", Semantic: codeset.SemanticMuted, Order: 1},
+		{Value: Published, LabelKey: "codeset.workflow.version_status.published", Semantic: codeset.SemanticSuccess, Order: 2},
+	}}); err != nil {
+		return err
+	}
+	if err := workflow.RegisterBuiltins(a.WorkflowNodes); err != nil {
+		return err
+	}
+	s := Service{db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
+	defs := []action.Action{
+		management[Detail]("create", "创建工作流", "write", s.Create),
+		management[RevisionResult]("update", "更新工作流", "write", s.Update),
+		management[Detail]("get", "查看工作流", "read", s.Get),
+		management[pagination.Result[Workflow]]("list", "工作流列表", "read", s.List),
+		management[RevisionResult]("delete", "删除工作流", "destructive", s.Delete),
+		management[RevisionResult]("publish", "发布工作流", "write", s.Publish),
+		management[Catalog]("node_catalog", "节点目录", "read", catalog(a.WorkflowNodes, a.Actions)),
+		management[pagination.Result[WorkflowVersion]]("version_list", "版本历史", "read", s.Versions),
+		management[pagination.Result[WorkflowRun]]("run_list", "运行历史", "read", s.Runs),
+		management[pagination.Result[WorkflowNodeRun]]("node_run_list", "节点运行历史", "read", s.NodeRuns),
+	}
+	for _, act := range defs {
+		if err := a.RegisterAction(act); err != nil {
+			return err
+		}
+	}
+	for _, m := range []menu.Menu{
+		{ID: "ai.workflows", ParentID: "ai.root", Title: "工作流", TitleKey: "menu.ai.workflows.title", Icon: "mdi:workflow-outline", Type: menu.TypeMenu, Path: "/ai/workflows", Component: "ai/workflows", Permission: "workflow.list", BindAction: "workflow.list", Module: "workflow", Order: 7},
+		{ID: "ai.workflow_editor", ParentID: "ai.root", Title: "工作流编辑器", TitleKey: "menu.ai.workflow_editor.title", Icon: "mdi:application-edit-outline", Type: menu.TypeMenu, Path: "/ai/workflows/:code/edit", Component: "ai/workflow-editor", Permission: "workflow.get", BindAction: "workflow.get", Module: "workflow", HideInMenu: true, Immersive: true},
+	} {
+		if err := a.RegisterMenu(m); err != nil {
+			return err
+		}
+	}
+	for _, act := range defs {
+		if err := a.RegisterMenu(menu.Menu{ID: act.ID + "_btn", ParentID: "ai.workflows", Title: act.Meta.Name, TitleKey: act.Meta.NameKey, Type: menu.TypeButton, BindAction: act.ID, Permission: act.ID, Module: "workflow", HideInMenu: true}); err != nil {
+			return err
+		}
+	}
+	return a.PageHelp.Load(help, "*.md")
+}

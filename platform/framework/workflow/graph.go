@@ -1,0 +1,211 @@
+package workflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+const SchemaVersion = 1
+
+type Graph struct {
+	SchemaVersion int    `json:"schema_version" title:"图格式版本"`
+	Nodes         []Node `json:"nodes" title:"节点"`
+	Edges         []Edge `json:"edges" title:"连线"`
+}
+type Node struct {
+	ID       string         `json:"id" title:"画布节点标识"`
+	Type     string         `json:"type" title:"节点类型"`
+	Config   map[string]any `json:"config" title:"节点配置"`
+	Position *Position      `json:"position" title:"画布坐标"`
+}
+type Position struct {
+	X *float64 `json:"x" title:"横坐标"`
+	Y *float64 `json:"y" title:"纵坐标"`
+}
+type Edge struct {
+	Source       string `json:"source" title:"来源节点"`
+	Target       string `json:"target" title:"目标节点"`
+	SourceHandle string `json:"source_handle,omitempty" title:"来源端口"`
+}
+
+// UnmarshalJSON preserves integer-valued action arguments at every entry point.
+func (g *Graph) UnmarshalJSON(raw []byte) error {
+	type wire Graph
+	var decoded wire
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
+	if err := decoder.Decode(&decoded); err != nil {
+		return err
+	}
+	*g = Graph(decoded)
+	return nil
+}
+
+func LoadGraph(raw []byte, r *Registry) (Graph, error) {
+	var g Graph
+	if err := json.Unmarshal(raw, &g); err != nil {
+		return Graph{}, fmt.Errorf("工作流图 JSON 格式无效")
+	}
+	return g, g.Validate(r)
+}
+
+func (g Graph) Validate(r *Registry) error {
+	if g.SchemaVersion != SchemaVersion {
+		return fmt.Errorf("缺少或不支持的图格式版本")
+	}
+	if g.Nodes == nil || g.Edges == nil {
+		return fmt.Errorf("节点与连线必须为数组")
+	}
+	ids := map[string]bool{}
+	for _, n := range g.Nodes {
+		if strings.TrimSpace(n.ID) == "" || ids[n.ID] {
+			return fmt.Errorf("画布节点标识为空或重复")
+		}
+		ids[n.ID] = true
+		if n.Position == nil || n.Position.X == nil || n.Position.Y == nil {
+			return fmt.Errorf("节点缺少画布坐标")
+		}
+		if err := r.ValidateConfig(n.Type, n.Config); err != nil {
+			return err
+		}
+	}
+	for _, e := range g.Edges {
+		if !ids[e.Source] || !ids[e.Target] {
+			return fmt.Errorf("连线引用了不存在的节点")
+		}
+	}
+	return nil
+}
+
+var uuidValue = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+var urlValue = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://`)
+var camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+
+func portable(value any) error {
+	switch v := value.(type) {
+	case map[string]any:
+		for key, item := range v {
+			k := normalizeKey(key)
+			if k == "agent_code" && !hasAgentVersion(v) {
+				return fmt.Errorf("智能体引用缺少版本")
+			}
+			if k == "action_id" || k == "agent_code" || k == "credential_name" {
+				ref, _ := item.(string)
+				if !logicalID.MatchString(ref) || uuidValue.MatchString(ref) {
+					return fmt.Errorf("节点配置需要逻辑标识")
+				}
+			} else if forbiddenKey(k) {
+				return fmt.Errorf("节点配置不能包含物理主键或明文凭据")
+			}
+			if err := portable(item); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if err := portable(item); err != nil {
+				return err
+			}
+		}
+	case string:
+		if uuidValue.MatchString(v) || urlValue.MatchString(v) || strings.HasPrefix(v, "//") {
+			return fmt.Errorf("节点配置禁止物理标识或环境地址")
+		}
+	}
+	return nil
+}
+
+func normalizeKey(key string) string {
+	return strings.ToLower(camelBoundary.ReplaceAllString(strings.ReplaceAll(key, "-", "_"), "${1}_${2}"))
+}
+
+func forbiddenKey(key string) bool {
+	if key == "id" || key == "ids" || strings.HasSuffix(key, "_id") || strings.HasSuffix(key, "_ids") {
+		return true
+	}
+	compact := strings.ReplaceAll(key, "_", "")
+	for _, word := range []string{"credential", "password", "passwd", "secret", "apikey", "accesskey", "privatekey", "authorization"} {
+		if strings.Contains(compact, word) {
+			return true
+		}
+	}
+	// "token" is a credential only when it names the credential itself, not when
+	// it is a quota or metric such as max_tokens or token_count.
+	return key == "token" || strings.HasSuffix(key, "_token")
+}
+
+func hasAgentVersion(config map[string]any) bool {
+	for key, version := range config {
+		switch normalizeKey(key) {
+		case "agent_version", "version":
+		default:
+			continue
+		}
+		switch value := version.(type) {
+		case string:
+			if strings.TrimSpace(value) != "" {
+				return true
+			}
+		case json.Number:
+			if n, err := value.Int64(); err == nil && n > 0 {
+				return true
+			}
+			if n, err := value.Float64(); err == nil && n > 0 {
+				return true
+			}
+		case int:
+			if value > 0 {
+				return true
+			}
+		case int8:
+			if value > 0 {
+				return true
+			}
+		case int16:
+			if value > 0 {
+				return true
+			}
+		case int32:
+			if value > 0 {
+				return true
+			}
+		case int64:
+			if value > 0 {
+				return true
+			}
+		case uint:
+			if value > 0 {
+				return true
+			}
+		case uint8:
+			if value > 0 {
+				return true
+			}
+		case uint16:
+			if value > 0 {
+				return true
+			}
+		case uint32:
+			if value > 0 {
+				return true
+			}
+		case uint64:
+			if value > 0 {
+				return true
+			}
+		case float32:
+			if value > 0 {
+				return true
+			}
+		case float64:
+			if value > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}

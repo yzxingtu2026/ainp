@@ -17,6 +17,15 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/demo/jobs"
 )
 
+type greetingRequest struct {
+	Name string `json:"name" validate:"omitempty" title:"称呼"`
+}
+type greetingResponse struct {
+	Message  string `json:"message" title:"问候语"`
+	TenantID string `json:"tenant_id" title:"租户标识"`
+	UserID   string `json:"user_id" title:"用户标识"`
+}
+
 func Register(a *app.App) error {
 	if err := a.RegisterCapability(capability.Capability{
 		ID:             "demo",
@@ -34,9 +43,7 @@ func Register(a *app.App) error {
 		ID: "demo.hello",
 		Handler: func(ctx context.Context, input json.RawMessage) (any, error) {
 			ac := auth.MustFromContext(ctx)
-			var req struct {
-				Name string `json:"name"`
-			}
+			var req greetingRequest
 			if len(input) > 0 {
 				_ = json.Unmarshal(input, &req)
 			}
@@ -54,6 +61,7 @@ func Register(a *app.App) error {
 		Meta: action.Metadata{
 			Capability:     "demo",
 			Name:           "Hello",
+			AI:             &action.AIMeta{ExclusionReason: action.AIExcludePendingSafetyReview, Risk: "low", SideEffect: "read", InputSchema: action.InputSchemaFor[greetingRequest](), OutputSchema: action.SchemaFor[greetingResponse]()},
 			NameKey:        "action.demo.hello.name",
 			Description:    "演示需鉴权的 Action",
 			DescriptionKey: "action.demo.hello.description",

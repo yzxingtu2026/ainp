@@ -8,10 +8,10 @@ const (
 )
 
 type Request struct {
-	Page     int    `json:"page,omitempty" validate:"omitempty,min=1"`
-	PageSize int    `json:"page_size,omitempty" validate:"omitempty,min=1,max=100"`
-	SortBy   string `json:"sort_by,omitempty" validate:"omitempty"`
-	SortDir  string `json:"sort_dir,omitempty" validate:"omitempty,oneof=asc desc"`
+	Page     int    `title:"页码" json:"page,omitempty" validate:"omitempty,min=1"`
+	PageSize int    `title:"每页数量" json:"page_size,omitempty" validate:"omitempty,min=1,max=100"`
+	SortBy   string `title:"排序字段" json:"sort_by,omitempty" validate:"omitempty"`
+	SortDir  string `title:"排序方向" json:"sort_dir,omitempty" validate:"omitempty,oneof=asc desc"`
 }
 
 func (r *Request) Normalize() {
@@ -28,10 +28,10 @@ func (r Request) Offset() int {
 }
 
 type Result[T any] struct {
-	Items    []T   `json:"items"`
-	Total    int64 `json:"total"`
-	Page     int   `json:"page"`
-	PageSize int   `json:"page_size"`
+	Items    []T   `title:"数据项" json:"items"`
+	Total    int64 `title:"总数" json:"total"`
+	Page     int   `title:"页码" json:"page"`
+	PageSize int   `title:"每页数量" json:"page_size"`
 }
 
 func NewResult[T any](items []T, total int64, request Request) Result[T] {

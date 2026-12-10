@@ -95,6 +95,39 @@ func TestOrderImageActionAtomicContract(t *testing.T) {
 	}
 	actor := &auth.Context{Authenticated: true, TenantID: "tenant-a", PrincipalID: "alice", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "alice"}, Realm: auth.RealmTenant, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, Permissions: []string{"orders:create", "orders:read"}, IdempotencyKey: "order-image-1"}
 	ctx := auth.WithContext(context.Background(), actor)
+	catalogActor := *actor
+	catalogActor.Permissions = []string{"orders:create", "workflow.node_catalog"}
+	result, err := p.App.Actions.Invoke(auth.WithContext(ctx, &catalogActor), "workflow.node_catalog", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encodedCatalog, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projected struct {
+		Actions []struct {
+			ID        string          `json:"action_id"`
+			Input     json.RawMessage `json:"input_schema"`
+			Output    json.RawMessage `json:"output_schema"`
+			Candidate bool            `json:"event_trigger_candidate"`
+		}
+	}
+	if err := json.Unmarshal(encodedCatalog, &projected); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range projected.Actions {
+		if item.ID == "orders.list" || strings.HasPrefix(item.ID, "demo.") {
+			t.Fatalf("inaccessible or unassembled action: %s", item.ID)
+		}
+		if item.ID == "orders.create_with_image" {
+			found = item.Candidate && strings.Contains(string(item.Input), `"title":"附件标识"`) && strings.Contains(string(item.Output), `"title":"订单标识"`)
+		}
+	}
+	if !found {
+		t.Fatal("missing downstream workflow projection or Chinese schema titles")
+	}
 	input := json.RawMessage(`{"attachment_id":"own-image"}`)
 	created, err := p.App.Actions.Invoke(ctx, "orders.create_with_image", input)
 	if err != nil {

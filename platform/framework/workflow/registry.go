@@ -1,0 +1,152 @@
+// Package workflow defines the portable graph contract shared by editors and runtimes.
+package workflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"unicode"
+
+	"github.com/santhosh-tekuri/jsonschema/v5"
+)
+
+type NodeType struct {
+	ID           string          `json:"id" title:"类型标识"`
+	Title        string          `json:"title" title:"名称"`
+	TitleKey     string          `json:"title_key" title:"翻译键"`
+	Category     string          `json:"category" title:"分类"`
+	ConfigSchema json.RawMessage `json:"config_schema" title:"配置结构"`
+	OutputSchema json.RawMessage `json:"output_schema" title:"输出结构"`
+	ExecutorRef  string          `json:"executor_ref" title:"执行器引用"`
+}
+
+type definition struct {
+	node   NodeType
+	config *jsonschema.Schema
+}
+type Registry struct {
+	mu    sync.RWMutex
+	types map[string]definition
+}
+
+var logicalID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
+
+func compile(raw json.RawMessage, labels bool) (*jsonschema.Schema, error) {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("节点 Schema JSON 无效: %w", err)
+	}
+	if root["type"] != "object" {
+		return nil, fmt.Errorf("节点 Schema 必须为对象")
+	}
+	if labels {
+		if err := checkTitles(root); err != nil {
+			return nil, err
+		}
+	}
+	c := jsonschema.NewCompiler()
+	c.LoadURL = func(string) (io.ReadCloser, error) { return nil, fmt.Errorf("节点 Schema 不支持外部引用") }
+	if err := c.AddResource("node.json", bytes.NewReader(raw)); err != nil {
+		return nil, err
+	}
+	return c.Compile("node.json")
+}
+
+func checkTitles(schema any) error {
+	switch s := schema.(type) {
+	case map[string]any:
+		for key, child := range s {
+			switch key {
+			case "properties", "patternProperties":
+				fields, _ := child.(map[string]any)
+				for name, property := range fields {
+					spec, _ := property.(map[string]any)
+					title, _ := spec["title"].(string)
+					if strings.IndexFunc(title, func(r rune) bool { return unicode.Is(unicode.Han, r) }) < 0 {
+						return fmt.Errorf("配置字段 %s 缺少中文 title", name)
+					}
+					if err := checkTitles(property); err != nil {
+						return err
+					}
+				}
+			case "definitions", "$defs", "dependentSchemas":
+				definitions, _ := child.(map[string]any)
+				for _, spec := range definitions {
+					if err := checkTitles(spec); err != nil {
+						return err
+					}
+				}
+			case "items", "prefixItems", "additionalProperties", "allOf", "oneOf", "anyOf", "if", "then", "else", "contains", "not":
+				if err := checkTitles(child); err != nil {
+					return err
+				}
+			}
+		}
+	case []any:
+		for _, v := range s {
+			if err := checkTitles(v); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r *Registry) Register(n NodeType) error {
+	if !logicalID.MatchString(n.ID) || strings.TrimSpace(n.Title) == "" || strings.TrimSpace(n.Category) == "" || strings.TrimSpace(n.ExecutorRef) == "" {
+		return fmt.Errorf("节点类型缺少标识、标题、分类或执行器引用")
+	}
+	cfg, err := compile(n.ConfigSchema, true)
+	if err != nil {
+		return fmt.Errorf("%s 配置 Schema 无效: %w", n.ID, err)
+	}
+	if _, err := compile(n.OutputSchema, false); err != nil {
+		return fmt.Errorf("%s 输出 Schema 无效: %w", n.ID, err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.types[n.ID]; ok {
+		return fmt.Errorf("节点类型 %s 重复注册", n.ID)
+	}
+	if r.types == nil {
+		r.types = make(map[string]definition)
+	}
+	r.types[n.ID] = definition{cloneNode(n), cfg}
+	return nil
+}
+
+func cloneNode(n NodeType) NodeType {
+	n.ConfigSchema = bytes.Clone(n.ConfigSchema)
+	n.OutputSchema = bytes.Clone(n.OutputSchema)
+	return n
+}
+func (r *Registry) List() []NodeType {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]NodeType, 0, len(r.types))
+	for _, d := range r.types {
+		out = append(out, cloneNode(d.node))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+func (r *Registry) ValidateConfig(id string, config map[string]any) error {
+	r.mu.RLock()
+	d, ok := r.types[id]
+	r.mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("未注册的节点类型 %s", id)
+	}
+	if config == nil {
+		return fmt.Errorf("节点配置必须是对象")
+	}
+	if err := d.config.Validate(config); err != nil {
+		return fmt.Errorf("节点 %s 配置不符合 Schema", id)
+	}
+	return portable(config)
+}

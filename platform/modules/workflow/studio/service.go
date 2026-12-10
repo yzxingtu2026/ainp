@@ -1,0 +1,353 @@
+package studio
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"gorm.io/gorm/clause"
+	"regexp"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+type Service struct {
+	db    tenant.GuardedDatabase
+	nodes *workflow.Registry
+}
+
+type CodeRequest struct {
+	Code string `json:"code" validate:"required,max=128" title:"工作流编码"`
+}
+
+var workflowCode = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+
+func (req CodeRequest) Validate(context.Context) error {
+	if !workflowCode.MatchString(req.Code) {
+		return errs.ValidationKey("workflow.invalid_code", "工作流编码须为字母、数字、点、横线或下划线，且以字母或数字开头")
+	}
+	return nil
+}
+
+type CreateRequest struct {
+	CodeRequest
+	Name        string          `json:"name" validate:"required,max=200" title:"名称"`
+	Description string          `json:"description" validate:"omitempty,max=4000" title:"说明"`
+	Enabled     bool            `json:"enabled" validate:"omitempty" title:"启用"`
+	Graph       *workflow.Graph `json:"graph_json,omitempty" validate:"omitempty" title:"画布图"`
+}
+type RevisionRequest struct {
+	CodeRequest
+	Revision int64 `json:"revision" validate:"required,min=1" title:"修订号"`
+}
+type UpdateRequest struct {
+	RevisionRequest
+	Name        *string         `json:"name,omitempty" validate:"omitempty,min=1,max=200" title:"名称"`
+	Description *string         `json:"description,omitempty" validate:"omitempty,max=4000" title:"说明"`
+	Enabled     *bool           `json:"enabled,omitempty" validate:"omitempty" title:"启用"`
+	Graph       *workflow.Graph `json:"graph_json,omitempty" validate:"omitempty" title:"画布图"`
+}
+type VersionListRequest struct {
+	CodeRequest
+	pagination.Request
+}
+type NodeRunsRequest struct {
+	RunID string `json:"run_id" validate:"required" title:"运行标识"`
+	pagination.Request
+}
+type Detail struct {
+	Workflow
+	Version WorkflowVersion `json:"version" title:"编辑版本"`
+}
+
+func translateDB(err error) error {
+	if tenant.IsNotFound(err) {
+		return errs.NewKey(errs.CodeNotFound, "workflow.not_found", "工作流或版本不存在")
+	}
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.Code == "23505" {
+		return errs.NewKey(errs.CodeConflict, "workflow.duplicate", "工作流编码或版本重复")
+	}
+	return err
+}
+func (s *Service) graphJSON(g *workflow.Graph) (json.RawMessage, error) {
+	if err := g.Validate(s.nodes); err != nil {
+		return nil, errs.ValidationKey("workflow.invalid_graph", err.Error())
+	}
+	return json.Marshal(g)
+}
+
+func (s *Service) Create(ctx context.Context, req CreateRequest) (any, error) {
+	g := req.Graph
+	if g == nil {
+		g = &workflow.Graph{SchemaVersion: workflow.SchemaVersion, Nodes: []workflow.Node{}, Edges: []workflow.Edge{}}
+	}
+	if err := g.Validate(s.nodes); err != nil {
+		return nil, errs.ValidationKey("workflow.invalid_graph", err.Error())
+	}
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w := Workflow{ID: uuid.NewString(), Code: req.Code, Name: req.Name, Description: req.Description, Enabled: req.Enabled, Revision: 1}
+	v := WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: 1, Status: Draft, GraphJSON: *g}
+	err = db.Transaction(func(tx tenant.TenantDatabase) error {
+		ws, err := tenant.NewTenantRepository[Workflow](tx)
+		if err != nil {
+			return err
+		}
+		if err := ws.Create(&w); err != nil {
+			return err
+		}
+		vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
+		if err != nil {
+			return err
+		}
+		return vs.Create(&v)
+	})
+	return Detail{w, v}, translateDB(err)
+}
+
+func latest(db tenant.TenantDatabase, id string) (WorkflowVersion, error) {
+	versions, err := tenant.NewTenantRepository[WorkflowVersion](db)
+	if err != nil {
+		return WorkflowVersion{}, err
+	}
+	return versions.Order("number DESC").First("workflow_id = ?", id)
+}
+
+func (s *Service) Get(ctx context.Context, req CodeRequest) (any, error) {
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var detail Detail
+	err = db.Transaction(func(tx tenant.TenantDatabase) error {
+		ws, err := tenant.NewTenantRepository[Workflow](tx)
+		if err != nil {
+			return err
+		}
+		// Hold the parent stable while reading its editable version.
+		detail.Workflow, err = ws.Clauses(clause.Locking{Strength: "SHARE"}).First("code = ?", req.Code)
+		if err != nil {
+			return err
+		}
+		detail.Version, err = latest(tx, detail.ID)
+		return err
+	})
+	return detail, translateDB(err)
+}
+
+// Updating the parent revision first serializes draft, publish and delete on one workflow.
+func (s *Service) change(ctx context.Context, req RevisionRequest, fields map[string]any, apply func(tenant.TenantDatabase, Workflow) error) (any, error) {
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var w Workflow
+	err = db.Transaction(func(tx tenant.TenantDatabase) error {
+		ws, err := tenant.NewTenantRepository[Workflow](tx)
+		if err != nil {
+			return err
+		}
+		w, err = ws.First("code = ?", req.Code)
+		if err != nil {
+			return err
+		}
+		fields["revision"] = req.Revision + 1
+		if err := ws.UpdateRevision(w.ID, uint64(req.Revision), fields); err != nil {
+			if tenant.IsNotFound(err) {
+				return errs.NewKey(errs.CodeRevisionConflict, "common.revision_conflict", "工作流已被其他请求修改")
+			}
+			return err
+		}
+		w.Revision = req.Revision + 1
+		return apply(tx, w)
+	})
+	if err != nil {
+		return nil, translateDB(err)
+	}
+	return RevisionResult{Revision: w.Revision}, nil
+}
+func (s *Service) Update(ctx context.Context, req UpdateRequest) (any, error) {
+	fields := map[string]any{}
+	if req.Name != nil {
+		fields["name"] = *req.Name
+	}
+	if req.Description != nil {
+		fields["description"] = *req.Description
+	}
+	if req.Enabled != nil {
+		fields["enabled"] = *req.Enabled
+	}
+	var raw json.RawMessage
+	if req.Graph != nil {
+		var err error
+		raw, err = s.graphJSON(req.Graph)
+		if err != nil {
+			return nil, err
+		}
+	} else if len(fields) == 0 {
+		return nil, errs.ValidationKey("workflow.no_changes", "请提供需要更新的字段")
+	}
+	return s.change(ctx, req.RevisionRequest, fields, func(tx tenant.TenantDatabase, w Workflow) error {
+		if raw == nil {
+			return nil
+		}
+		v, err := latest(tx, w.ID)
+		if err != nil {
+			return err
+		}
+		vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
+		if err != nil {
+			return err
+		}
+		if v.Status == Draft {
+			return vs.Where("id = ? AND status = ?", v.ID, Draft).Updates(map[string]any{"graph_json": raw}).Error
+		}
+		return vs.Create(&WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: v.Number + 1, Status: Draft, GraphJSON: *req.Graph})
+	})
+}
+func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error) {
+	return s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow) error {
+		v, err := latest(tx, w.ID)
+		if err != nil {
+			return err
+		}
+		if v.Status != Draft {
+			return errs.NewKey(errs.CodeConflict, "workflow.no_draft", "没有可发布的草稿")
+		}
+		if err := v.GraphJSON.Validate(s.nodes); err != nil {
+			return errs.ValidationKey("workflow.invalid_graph", err.Error())
+		}
+		vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
+		if err != nil {
+			return err
+		}
+		if err := vs.Where("id = ? AND status = ?", v.ID, Draft).Updates(map[string]any{"status": Published}).Error; err != nil {
+			return err
+		}
+		ws, err := tenant.NewTenantRepository[Workflow](tx)
+		if err != nil {
+			return err
+		}
+		return ws.Where("id = ?", w.ID).Updates(map[string]any{"published_version_id": v.ID}).Error
+	})
+}
+func (s *Service) Delete(ctx context.Context, req RevisionRequest) (any, error) {
+	return s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow) error {
+		runs, err := tenant.NewTenantRepository[WorkflowRun](tx)
+		if err != nil {
+			return err
+		}
+		exists, err := runs.Exists("workflow_id = ?", w.ID)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return hasRuns()
+		}
+		ws, err := tenant.NewTenantRepository[Workflow](tx)
+		if err != nil {
+			return err
+		}
+		err = ws.Delete(&w)
+		var pg *pgconn.PgError
+		if errors.As(err, &pg) && pg.Code == "23503" {
+			return hasRuns()
+		}
+		return err
+	})
+}
+func hasRuns() error {
+	return errs.NewKey(errs.CodeConflict, "workflow.has_runs", "工作流已有运行记录，无法删除")
+}
+
+var (
+	workflowSort = pagination.SortWhitelist{
+		"code": "code", "name": "name", "enabled": "enabled", "revision": "revision", "created_at": "created_at", "updated_at": "updated_at",
+	}
+	workflowVersionSort = pagination.SortWhitelist{
+		"number": "number", "status": "status", "created_at": "created_at",
+	}
+	workflowRunSort = pagination.SortWhitelist{
+		"status": "status", "started_at": "started_at", "finished_at": "finished_at",
+	}
+)
+
+func page[T any](repo *tenant.Repository[T], req pagination.Request, allowed pagination.SortWhitelist, defaultOrder, stableKey string) (any, error) {
+	order, err := pagination.OrderClause(req, allowed, defaultOrder, stableKey)
+	if err != nil {
+		return nil, err
+	}
+	total, err := repo.Count()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := repo.Order(order).List(req.Offset(), req.PageSize)
+	return pagination.NewResult(rows, total, req), err
+}
+func (s *Service) List(ctx context.Context, req pagination.Request) (any, error) {
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ws, err := tenant.NewTenantRepository[Workflow](db)
+	if err != nil {
+		return nil, err
+	}
+	return page(ws, req, workflowSort, "code ASC", "id")
+}
+func workflowByCode(db tenant.TenantDatabase, code string) (Workflow, error) {
+	ws, err := tenant.NewTenantRepository[Workflow](db)
+	if err != nil {
+		return Workflow{}, err
+	}
+	w, err := ws.First("code = ?", code)
+	return w, translateDB(err)
+}
+func (s *Service) Versions(ctx context.Context, req VersionListRequest) (any, error) {
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, err := workflowByCode(db, req.Code)
+	if err != nil {
+		return nil, err
+	}
+	vs, err := tenant.NewTenantRepository[WorkflowVersion](db)
+	if err != nil {
+		return nil, err
+	}
+	return page(vs.Where("workflow_id = ?", w.ID), req.Request, workflowVersionSort, "number DESC", "id")
+}
+func (s *Service) Runs(ctx context.Context, req VersionListRequest) (any, error) {
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w, err := workflowByCode(db, req.Code)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := tenant.NewTenantRepository[WorkflowRun](db)
+	if err != nil {
+		return nil, err
+	}
+	return page(runs.Where("workflow_id = ?", w.ID), req.Request, workflowRunSort, "started_at DESC, id ASC", "id")
+}
+func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error) {
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := tenant.NewTenantRepository[WorkflowNodeRun](db)
+	if err != nil {
+		return nil, err
+	}
+	return page(runs.Where("run_id = ?", req.RunID), req.Request, workflowRunSort, "started_at ASC, id ASC", "id")
+}
