@@ -38,7 +38,10 @@ var logicalID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
 
 func compile(raw json.RawMessage, labels bool) (*jsonschema.Schema, error) {
 	var root map[string]any
-	if json.Unmarshal(raw, &root) != nil || root["type"] != "object" {
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil, fmt.Errorf("节点 Schema JSON 无效: %w", err)
+	}
+	if root["type"] != "object" {
 		return nil, fmt.Errorf("节点 Schema 必须为对象")
 	}
 	if labels {

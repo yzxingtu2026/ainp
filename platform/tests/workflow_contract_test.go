@@ -51,6 +51,42 @@ func TestWorkflowPortableGraphV1(t *testing.T) {
 	}
 }
 
+func TestWorkflowPortableGraphReferencesAndActionArguments(t *testing.T) {
+	r := &graph.Registry{}
+	if err := graph.RegisterBuiltins(r); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(graph.NodeType{ID: "agent", Title: "智能体", Category: "agent", ExecutorRef: "agent", ConfigSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	valid := []string{
+		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"max_tokens":100,"token_count":5}},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agentCode":"greeter","agentVersion":2},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agent-code":"greeter","agent-version":"v2"},"position":{"x":0,"y":0}}],"edges":[]}`,
+	}
+	for _, raw := range valid {
+		if _, err := graph.LoadGraph([]byte(raw), r); err != nil {
+			t.Fatalf("valid graph rejected: %s: %v", raw, err)
+		}
+	}
+	for _, version := range []any{2, int64(2), float64(2)} {
+		if err := r.ValidateConfig("agent", map[string]any{"agent_code": "greeter", "agent_version": version}); err != nil {
+			t.Fatalf("Go numeric version %T rejected: %v", version, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agent_code":"greeter"},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agent_code":"greeter","agent_version":0},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"access_token":"secret"}},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"tenant_id":12}},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"conversation_id":"dd81ca63-e48a-4127-b0d1-802286214e36"}},"position":{"x":0,"y":0}}],"edges":[]}`,
+	} {
+		if _, err := graph.LoadGraph([]byte(raw), r); err == nil || strings.IndexFunc(err.Error(), func(r rune) bool { return unicode.Is(unicode.Han, r) }) < 0 {
+			t.Fatalf("invalid graph accepted without Chinese error: %s: %v", raw, err)
+		}
+	}
+}
+
 func TestWorkflowNodeRegistration(t *testing.T) {
 	r := &graph.Registry{}
 	node := graph.NodeType{ID: "orders.route", Title: "订单路由", TitleKey: "orders.route.title", Category: "orders", ExecutorRef: "orders.route", ConfigSchema: json.RawMessage(`{"type":"object","properties":{"amount":{"title":"金额","type":"integer","minimum":1}},"required":["amount"]}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}
@@ -72,6 +108,12 @@ func TestWorkflowNodeRegistration(t *testing.T) {
 		if err := r.Register(node); err == nil {
 			t.Fatalf("invalid config schema registered: %s", bad)
 		}
+	}
+	badJSON := node
+	badJSON.ID = "invalid.json"
+	badJSON.ConfigSchema = json.RawMessage(`{`)
+	if err := r.Register(badJSON); err == nil || !strings.Contains(err.Error(), "JSON 无效") {
+		t.Fatalf("malformed schema lost its parse cause: %v", err)
 	}
 	entries := r.List()
 	entries[0].ConfigSchema[0] = '!'
@@ -187,6 +229,11 @@ func TestWorkflowCatalogAndMenus(t *testing.T) {
 		}
 		if zh, en := i18n.T("zh-CN", m.TitleKey), i18n.T("en", m.TitleKey); zh == en || zh == m.TitleKey || en == m.TitleKey {
 			t.Fatalf("missing menu translations: %s", m.TitleKey)
+		}
+	}
+	for _, key := range []string{"capability.workflow.description", "action.workflow.create.description", "workflow.no_changes"} {
+		if zh, en := i18n.T("zh-CN", key), i18n.T("en", key); zh == en || zh == key || en == key {
+			t.Fatalf("missing workflow translation: %s", key)
 		}
 	}
 	if seen != 2 {

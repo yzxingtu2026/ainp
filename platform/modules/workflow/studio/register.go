@@ -35,7 +35,7 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 	if effect == "destructive" {
 		ai.Risk = "high"
 	}
-	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".name", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
+	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".description", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
 	if mutation {
 		meta.Idempotency = &action.IdempotencyMeta{Mode: "optional"}
 	}
@@ -43,7 +43,7 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 }
 
 func Register(a *app.App) error {
-	if err := a.RegisterCapability(capability.Capability{ID: "workflow", Name: "工作流", NameKey: "capability.workflow.name", Module: "workflow", Description: "工作流管理", DescriptionKey: "permission_group.workflow.management"}); err != nil {
+	if err := a.RegisterCapability(capability.Capability{ID: "workflow", Name: "工作流", NameKey: "capability.workflow.name", Module: "workflow", Description: "工作流管理", DescriptionKey: "capability.workflow.description"}); err != nil {
 		return err
 	}
 	if err := a.RegisterCodeSet(codeset.CodeSet{Key: "workflow.version_status", NameKey: "codeset.workflow.version_status", Items: []codeset.CodeItem{

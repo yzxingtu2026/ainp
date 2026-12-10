@@ -98,6 +98,10 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 		t.Fatalf("tenant leaked: %+v", got)
 	}
 	invoke(other, "create", create)
+	if got := invoke(owner, "list", `{"sort_by":"name","sort_dir":"desc"}`).(pagination.Result[studio.Workflow]); got.Total != 1 {
+		t.Fatalf("sorted workflow list: %+v", got)
+	}
+	rejected(owner, "list", `{"sort_by":"name;drop table workflows"}`, errs.CodeValidation)
 	invoke(owner, "update", `{"code":"orders","revision":1,"name":"订单处理","graph_json":`+workflowV1+`}`)
 	rejected(owner, "publish", `{"code":"orders","revision":1}`, errs.CodeRevisionConflict)
 	invoke(owner, "publish", `{"code":"orders","revision":2}`)
@@ -112,6 +116,10 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	versions := invoke(owner, "version_list", code).(pagination.Result[studio.WorkflowVersion])
 	if versions.Total != 2 || len(versions.Items) != 2 || versions.Items[0].Number != 2 || versions.Items[0].Status != studio.Draft || versions.Items[1].Status != studio.Published || len(versions.Items[1].GraphJSON.Nodes) != 2 {
 		t.Fatalf("immutable history: %+v", versions)
+	}
+	ascending := invoke(owner, "version_list", `{"code":"orders","sort_by":"number","sort_dir":"asc"}`).(pagination.Result[studio.WorkflowVersion])
+	if len(ascending.Items) != 2 || ascending.Items[0].Number != 1 || ascending.Items[1].Number != 2 {
+		t.Fatalf("sorted version history: %+v", ascending)
 	}
 	// Simulate the execution module writing a trusted run for the published version.
 	tdb, err := tenant.TenantDB(owner, db)
@@ -136,6 +144,9 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	if got := invoke(owner, "run_list", code).(pagination.Result[studio.WorkflowRun]); got.Total != 1 {
 		t.Fatalf("run history: %+v", got)
 	}
+	if got := invoke(owner, "run_list", `{"code":"orders","sort_by":"started_at","sort_dir":"desc"}`).(pagination.Result[studio.WorkflowRun]); got.Total != 1 {
+		t.Fatalf("sorted run history: %+v", got)
+	}
 	if got := invoke(other, "run_list", code).(pagination.Result[studio.WorkflowRun]); got.Total != 0 {
 		t.Fatal("run history leaked")
 	}
@@ -145,6 +156,9 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	}{{owner, 1}, {other, 0}} {
 		if got := invoke(tc.ctx, "node_run_list", `{"run_id":"run"}`).(pagination.Result[studio.WorkflowNodeRun]); got.Total != tc.want {
 			t.Fatalf("node runs: %+v", got)
+		}
+		if got := invoke(tc.ctx, "node_run_list", `{"run_id":"run","sort_by":"started_at","sort_dir":"asc"}`).(pagination.Result[studio.WorkflowNodeRun]); got.Total != tc.want {
+			t.Fatalf("sorted node runs: %+v", got)
 		}
 	}
 	rejected(owner, "delete", `{"code":"orders","revision":4}`, errs.CodeConflict)

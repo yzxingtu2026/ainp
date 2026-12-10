@@ -192,7 +192,7 @@ func (s *Service) Update(ctx context.Context, req UpdateRequest) (any, error) {
 			return nil, err
 		}
 	} else if len(fields) == 0 {
-		return nil, errs.Validation("请提供需要更新的字段")
+		return nil, errs.ValidationKey("workflow.no_changes", "请提供需要更新的字段")
 	}
 	return s.change(ctx, req.RevisionRequest, fields, func(tx tenant.TenantDatabase, w Workflow) error {
 		if raw == nil {
@@ -267,8 +267,21 @@ func hasRuns() error {
 	return errs.NewKey(errs.CodeConflict, "workflow.has_runs", "工作流已有运行记录，无法删除")
 }
 
-func page[T any](repo *tenant.Repository[T], req pagination.Request, order string) (any, error) {
-	if err := pagination.ValidateSort(req, nil); err != nil {
+var (
+	workflowSort = pagination.SortWhitelist{
+		"code": "code", "name": "name", "enabled": "enabled", "revision": "revision", "created_at": "created_at", "updated_at": "updated_at",
+	}
+	workflowVersionSort = pagination.SortWhitelist{
+		"number": "number", "status": "status", "created_at": "created_at",
+	}
+	workflowRunSort = pagination.SortWhitelist{
+		"status": "status", "started_at": "started_at", "finished_at": "finished_at",
+	}
+)
+
+func page[T any](repo *tenant.Repository[T], req pagination.Request, allowed pagination.SortWhitelist, defaultOrder, stableKey string) (any, error) {
+	order, err := pagination.OrderClause(req, allowed, defaultOrder, stableKey)
+	if err != nil {
 		return nil, err
 	}
 	total, err := repo.Count()
@@ -287,7 +300,7 @@ func (s *Service) List(ctx context.Context, req pagination.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return page(ws, req, "code ASC")
+	return page(ws, req, workflowSort, "code ASC", "id")
 }
 func workflowByCode(db tenant.TenantDatabase, code string) (Workflow, error) {
 	ws, err := tenant.NewTenantRepository[Workflow](db)
@@ -310,7 +323,7 @@ func (s *Service) Versions(ctx context.Context, req VersionListRequest) (any, er
 	if err != nil {
 		return nil, err
 	}
-	return page(vs.Where("workflow_id = ?", w.ID), req.Request, "number DESC")
+	return page(vs.Where("workflow_id = ?", w.ID), req.Request, workflowVersionSort, "number DESC", "id")
 }
 func (s *Service) Runs(ctx context.Context, req VersionListRequest) (any, error) {
 	db, err := s.db.Tenant(ctx)
@@ -325,7 +338,7 @@ func (s *Service) Runs(ctx context.Context, req VersionListRequest) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return page(runs.Where("workflow_id = ?", w.ID), req.Request, "started_at DESC, id ASC")
+	return page(runs.Where("workflow_id = ?", w.ID), req.Request, workflowRunSort, "started_at DESC", "id")
 }
 func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error) {
 	db, err := s.db.Tenant(ctx)
@@ -336,5 +349,5 @@ func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error
 	if err != nil {
 		return nil, err
 	}
-	return page(runs.Where("run_id = ?", req.RunID), req.Request, "started_at ASC, id ASC")
+	return page(runs.Where("run_id = ?", req.RunID), req.Request, workflowRunSort, "started_at ASC", "id")
 }

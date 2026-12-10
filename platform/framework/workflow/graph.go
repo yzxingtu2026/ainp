@@ -89,7 +89,7 @@ func portable(value any) error {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, item := range v {
-			k := strings.ToLower(camelBoundary.ReplaceAllString(strings.ReplaceAll(key, "-", "_"), "${1}_${2}"))
+			k := normalizeKey(key)
 			if k == "agent_code" && !hasAgentVersion(v) {
 				return fmt.Errorf("智能体引用缺少版本")
 			}
@@ -119,29 +119,90 @@ func portable(value any) error {
 	return nil
 }
 
+func normalizeKey(key string) string {
+	return strings.ToLower(camelBoundary.ReplaceAllString(strings.ReplaceAll(key, "-", "_"), "${1}_${2}"))
+}
+
 func forbiddenKey(key string) bool {
 	if key == "id" || key == "ids" || strings.HasSuffix(key, "_id") || strings.HasSuffix(key, "_ids") {
 		return true
 	}
 	compact := strings.ReplaceAll(key, "_", "")
-	for _, word := range []string{"credential", "password", "passwd", "secret", "token", "apikey", "accesskey", "privatekey", "authorization"} {
+	for _, word := range []string{"credential", "password", "passwd", "secret", "apikey", "accesskey", "privatekey", "authorization"} {
 		if strings.Contains(compact, word) {
 			return true
 		}
 	}
-	return false
+	// "token" is a credential only when it names the credential itself, not when
+	// it is a quota or metric such as max_tokens or token_count.
+	return key == "token" || strings.HasSuffix(key, "_token")
 }
 
 func hasAgentVersion(config map[string]any) bool {
-	for _, field := range []string{"agent_version", "version"} {
-		switch version := config[field].(type) {
+	for key, version := range config {
+		switch normalizeKey(key) {
+		case "agent_version", "version":
+		default:
+			continue
+		}
+		switch value := version.(type) {
 		case string:
-			if strings.TrimSpace(version) != "" {
+			if strings.TrimSpace(value) != "" {
 				return true
 			}
 		case json.Number:
-			n, err := version.Int64()
-			if err == nil && n > 0 {
+			if n, err := value.Int64(); err == nil && n > 0 {
+				return true
+			}
+			if n, err := value.Float64(); err == nil && n > 0 {
+				return true
+			}
+		case int:
+			if value > 0 {
+				return true
+			}
+		case int8:
+			if value > 0 {
+				return true
+			}
+		case int16:
+			if value > 0 {
+				return true
+			}
+		case int32:
+			if value > 0 {
+				return true
+			}
+		case int64:
+			if value > 0 {
+				return true
+			}
+		case uint:
+			if value > 0 {
+				return true
+			}
+		case uint8:
+			if value > 0 {
+				return true
+			}
+		case uint16:
+			if value > 0 {
+				return true
+			}
+		case uint32:
+			if value > 0 {
+				return true
+			}
+		case uint64:
+			if value > 0 {
+				return true
+			}
+		case float32:
+			if value > 0 {
+				return true
+			}
+		case float64:
+			if value > 0 {
 				return true
 			}
 		}
