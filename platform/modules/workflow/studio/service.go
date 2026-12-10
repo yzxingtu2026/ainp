@@ -338,7 +338,7 @@ func (s *Service) Runs(ctx context.Context, req VersionListRequest) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return page(runs.Where("workflow_id = ?", w.ID), req.Request, workflowRunSort, "started_at DESC", "id")
+	return page(runs.Where("workflow_id = ?", w.ID), req.Request, workflowRunSort, "started_at DESC, id ASC", "id")
 }
 func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error) {
 	db, err := s.db.Tenant(ctx)
@@ -349,5 +349,5 @@ func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error
 	if err != nil {
 		return nil, err
 	}
-	return page(runs.Where("run_id = ?", req.RunID), req.Request, workflowRunSort, "started_at ASC", "id")
+	return page(runs.Where("run_id = ?", req.RunID), req.Request, workflowRunSort, "started_at ASC, id ASC", "id")
 }
