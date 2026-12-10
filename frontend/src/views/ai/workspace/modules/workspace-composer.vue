@@ -325,7 +325,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
           :disabled="disabled || uploadQueue.busy.value || attachments.length >= 4"
           @click="pickerVisible = true"
         >
-          <SvgIcon icon="mdi:plus" class="text-22px" />
+          <SvgIcon icon="mdi:paperclip" class="text-20px" />
         </button>
         <ContextUsageGauge
           :used-tokens="contextUsedTokens"
