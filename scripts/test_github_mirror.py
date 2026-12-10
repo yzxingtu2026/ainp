@@ -81,14 +81,14 @@ class ClientContractTest(unittest.TestCase):
             self.assertTrue(call.args[1].startswith("https://uploads.github.com/repos/owner/repo/releases/7/assets?name="))
             self.assertEqual(call.kwargs["content_type"], "application/octet-stream")
 
-    def test_publish_keeps_latest_unchanged_and_forces_tag(self):
+    def test_publish_marks_latest_and_forces_tag(self):
         client = github_mirror.Client.__new__(github_mirror.Client)
         client.server, client.upload_server = "https://api.github.com", "https://uploads.github.com"
         with mock.patch.object(client, "_request", return_value=b'{"id": 7}') as request:
             client.publish_release("owner/repo", 7, "v1.2.3")
         import json
         self.assertEqual(json.loads(request.call_args.kwargs["body"]),
-                         {"tag_name": "v1.2.3", "draft": False, "prerelease": False, "make_latest": "false"})
+                         {"tag_name": "v1.2.3", "draft": False, "prerelease": False, "make_latest": "true"})
 
     def test_create_draft_fails_closed_on_untagged_response(self):
         client = github_mirror.Client.__new__(github_mirror.Client)

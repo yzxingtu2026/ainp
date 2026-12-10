@@ -55,7 +55,8 @@ class GiteaTest(unittest.TestCase):
         client.server, client.auth = "https://gitea.example", None
         with mock.patch.object(client, "_request", return_value=b"content") as request:
             self.assertEqual(client.asset({"browser_download_url": "https://gitea.example/attachments/1"}), b"content")
-        request.assert_called_once_with("GET", "/attachments/1", accept="application/octet-stream")
+        request.assert_called_once_with("GET", "/attachments/1", accept="application/octet-stream",
+                                        limit=gitea.MAX_ASSET_RESPONSE, timeout=300)
         for url in ("https://evil.example/attachments/1", "http://gitea.example/attachments/1",
                     "https://user@gitea.example/attachments/1"):
             with self.subTest(url=url), self.assertRaisesRegex(gitea.DeployError, "untrusted"):

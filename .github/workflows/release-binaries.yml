@@ -274,13 +274,14 @@ jobs:
           import os
           from pathlib import Path
           from scripts.deployment import project
+          from scripts.deployment.common import RUNNER_RELEASE_ASSETS
           from scripts.deployment.gitea import Client
           cfg = project.load()
           client = Client(cfg["forge"]["server"])
           repository, tag = os.environ["GITHUB_REPOSITORY"], os.environ["RELEASE_TAG"]
           release = client.ensure_draft_release(repository, tag, tag, Path("release-notes.md").read_text())
           assets = {}
-          for name in ("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json"):
+          for name in ("reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json", *RUNNER_RELEASE_ASSETS):
               path = Path("dist-release") / name
               if path.is_file():
                   assets[name] = path.read_bytes()
@@ -300,7 +301,12 @@ jobs:
             if [ -f dist-release/deployment-baseline.json ]; then
               gh release upload "$GITHUB_REF_NAME" dist-release/deployment-baseline.json --clobber
             fi
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest=false
+            for asset in install-sandbox-runner.sh ainp-sandbox-runner-linux-amd64 ainp-sandbox-runner-linux-amd64.sha256 ainp-sandbox-runner-linux-arm64 ainp-sandbox-runner-linux-arm64.sha256; do
+              if [ -f "dist-release/$asset" ]; then
+                gh release upload "$GITHUB_REF_NAME" "dist-release/$asset" --clobber
+              fi
+            done
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest=true
           fi
   # The github.com module path is served by the public GitHub mirror; keep its
   # branch, tags and Release metadata in parity after every successful (or

@@ -5,7 +5,12 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-MANAGED_RELEASE_ASSETS = {"reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json"}
+try:
+    from .common import RUNNER_RELEASE_ASSETS
+except ImportError:
+    from common import RUNNER_RELEASE_ASSETS
+
+MANAGED_RELEASE_ASSETS = {"reference.json", "release.json", "SHA256SUMS", "deployment-baseline.json"} | set(RUNNER_RELEASE_ASSETS)
 
 
 class MirrorError(ValueError):
@@ -28,13 +33,13 @@ class Client:
         self.server = server.rstrip("/")
         self.upload_server = upload_server.rstrip("/")
 
-    def _request(self, method, url, body=None, content_type=None, accept="application/vnd.github+json"):
+    def _request(self, method, url, body=None, content_type=None, accept="application/vnd.github+json", timeout=60):
         headers = {"Authorization": f"Bearer {self.token}", "Accept": accept, "X-GitHub-Api-Version": "2022-11-28"}
         if content_type:
             headers["Content-Type"] = content_type
         request = urllib.request.Request(url, data=body, headers=headers, method=method)
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return response.read()
         except urllib.error.HTTPError as error:
             if error.code == 404:
@@ -81,11 +86,11 @@ class Client:
                 self._request("DELETE", f"{self.server}/repos/{repository}/releases/assets/{asset_id}")
         for name, content in assets.items():
             url = f"{self.upload_server}/repos/{repository}/releases/{release_id}/assets?name={urllib.parse.quote(name, safe='')}"
-            self._request("POST", url, body=content, content_type="application/octet-stream")
+            self._request("POST", url, body=content, content_type="application/octet-stream", timeout=600)
 
     def publish_release(self, repository, release_id, tag):
         return self.json("PATCH", f"/repos/{repository}/releases/{release_id}",
-                         {"tag_name": tag, "draft": False, "prerelease": False, "make_latest": "false"})
+                         {"tag_name": tag, "draft": False, "prerelease": False, "make_latest": "true"})
 
     def validate_published_release(self, release, tag, expected_assets):
         require(type(release.get("id")) is int and release["id"] > 0 and release.get("tag_name") == tag

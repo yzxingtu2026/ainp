@@ -212,6 +212,37 @@ class ArchiveTest(unittest.TestCase):
         for name in (binary, installer):
             self.assertEqual(common.sha256(self.root / "out" / name), manifest["files"][name])
 
+    def test_runner_oneclick_assets_dual_arch_and_sidecars(self):
+        module = self.root / "runner"
+        module.mkdir()
+        (module / "go.mod").write_text("module runner\n")
+        cfg = {"runner_dir": "runner", "go_dir": "platform"}
+        out = self.root / "oneclick"
+        out.mkdir()
+        (self.stage / "bin").mkdir(parents=True, exist_ok=True)
+        installer_src = self.root / "scripts/deployment/install-sandbox-runner.sh"
+        installer_src.parent.mkdir(parents=True, exist_ok=True)
+        installer_src.write_bytes(b"#!/bin/sh\n# fixture installer\n")
+
+        def fake_run(args, cwd, env):
+            if "-o" in args:
+                target = Path(args[args.index("-o") + 1])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"bin-" + env.get("GOARCH", "amd64").encode())
+
+        with mock.patch.object(package.subprocess, "check_output", return_value=""), \
+             mock.patch.object(package, "run", side_effect=fake_run) as run:
+            package.build_runner(self.root, cfg, self.stage, {"GOARCH": "amd64"}, "-s -w", None, out)
+        installer = installer_src.read_bytes()
+        self.assertEqual((out / "install-sandbox-runner.sh").read_bytes(), installer)
+        self.assertEqual((self.stage / "bin/install-sandbox-runner.sh").read_bytes(), installer)
+        for arch in ("amd64", "arm64"):
+            asset = out / f"ainp-sandbox-runner-linux-{arch}"
+            self.assertEqual(asset.read_bytes(), b"bin-" + arch.encode())
+            self.assertEqual((out / f"{asset.name}.sha256").read_text(), f"{common.sha256(asset)}  {asset.name}\n")
+        cross = [c for c in run.call_args_list if c.args[2].get("GOARCH") == "arm64"]
+        self.assertEqual(len(cross), 1)
+
     def test_multi_web_manifest_round_trip(self):
         (self.stage / "web/bigscreen/index.html").parent.mkdir(parents=True)
         (self.stage / "web/bigscreen/index.html").write_text("screen")

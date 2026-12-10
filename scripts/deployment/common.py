@@ -15,6 +15,17 @@ class DeployError(RuntimeError):
     pass
 
 
+# One-click runner install assets published alongside the metadata so the
+# GitHub Release /releases/latest/download/ installer command works unattended.
+RUNNER_RELEASE_ASSETS = (
+    "install-sandbox-runner.sh",
+    "ainp-sandbox-runner-linux-amd64",
+    "ainp-sandbox-runner-linux-amd64.sha256",
+    "ainp-sandbox-runner-linux-arm64",
+    "ainp-sandbox-runner-linux-arm64.sha256",
+)
+
+
 def require(condition, message):
     if not condition:
         raise DeployError(message)

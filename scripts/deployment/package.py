@@ -76,7 +76,7 @@ def pack(stage, output, identity, epoch):
     return manifest
 
 
-def build_runner(root, cfg, stage, env, flags, paired_version=None):
+def build_runner(root, cfg, stage, env, flags, paired_version=None, output=None):
     if "runner_dir" not in cfg:
         return
     module = root / cfg["runner_dir"]
@@ -84,6 +84,7 @@ def build_runner(root, cfg, stage, env, flags, paired_version=None):
     formatted = subprocess.check_output(["gofmt", "-l", "."], cwd=module, text=True)
     require(not formatted.strip(), "runner sources require gofmt")
     binary = stage / "bin/ainp-sandbox-runner"
+    arm_binary = (output / "ainp-sandbox-runner-linux-arm64") if output is not None else None
     with tempfile.TemporaryDirectory() as temp:
         options = ["-mod=readonly"]
         if paired_version:
@@ -102,8 +103,18 @@ def build_runner(root, cfg, stage, env, flags, paired_version=None):
         run(["go", "test", *options, "-count=1", "./..."], module, runner_env)
         run(["go", "build", *options, "-trimpath", "-ldflags", flags, "-o", str(binary),
              "./cmd/ainp-sandbox-runner"], module, runner_env)
+        if arm_binary is not None:
+            run(["go", "build", *options, "-trimpath", "-ldflags", flags, "-o", str(arm_binary),
+                 "./cmd/ainp-sandbox-runner"], module, dict(runner_env, GOARCH="arm64"))
     run([str(binary), "-version"], root, runner_env)
     shutil.copy2(root / "scripts/deployment/install-sandbox-runner.sh", binary.with_name("install-sandbox-runner.sh"))
+    if output is not None:
+        # One-click install assets: installer + per-arch binaries + same-origin sha256 sidecars.
+        shutil.copy2(root / "scripts/deployment/install-sandbox-runner.sh", output / "install-sandbox-runner.sh")
+        shutil.copy2(binary, output / "ainp-sandbox-runner-linux-amd64")
+        for arch in ("amd64", "arm64"):
+            asset = output / f"ainp-sandbox-runner-linux-{arch}"
+            (output / f"{asset.name}.sha256").write_text(f"{sha256(asset)}  {asset.name}\n")
 
 
 def main():
@@ -153,7 +164,7 @@ def main():
             libraries = subprocess.check_output(["ldd", str(binary)], text=True)
             print(libraries)
             require("not found" not in libraries, "unresolved shared library in native binary")
-        build_runner(root, cfg, stage, env, flags, args.version if project_cfg["tag_strategy"] == "platform-pair" else None)
+        build_runner(root, cfg, stage, env, flags, args.version if project_cfg["tag_strategy"] == "platform-pair" else None, output)
         for app in normalized_apps:
             build_web(root / app["source_dir"], stage, env, identity, cfg, app["output_dir"], app["build_command"], app["build_env"], app["health_path"])
         if cfg.get("pre_build_hook"):
