@@ -63,6 +63,7 @@ func imageProcessRuntime(t *testing.T, db *gorm.DB, dir string) (*ai.AgentRuntim
 	conversations := ai.NewConversationService(db, assets)
 	invocations := ai.NewInvocationService(db, resolver, nil)
 	invocations.SetToolProjector(tools)
+	invocations.SetAssetResolver(assets)
 	compactions := ai.NewContextCompactionService(db, conversations, resolver)
 	definitions := outbox.NewDefinitionRegistry()
 	for _, event := range []string{"ai.agent_run.requested.v1", "ai.agent_run.resume_requested.v1", "ai.agent_run.terminal.v1", "ai.agent_run.confirmation_timeout.v1", "ai.background_task.requested.v1", "ai.background_task.terminal.v1", "notification.requested.v1"} {

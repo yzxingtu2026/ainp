@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -69,7 +70,10 @@ func (r *Registry) RegisterSlot(slot RuntimeSlot) error {
 		// An alias cannot weaken the target's authorization or confirmation contract.
 		canonical, candidate := d, alias
 		canonical.ID, canonical.Name, canonical.RuntimeRef, canonical.DescriptionForLLM, canonical.AsyncMode = alias.ID, alias.Name, alias.RuntimeRef, alias.DescriptionForLLM, alias.AsyncMode
-		if schemaHash(canonical) != schemaHash(candidate) {
+		if schemaHash(canonical) != schemaHash(candidate) ||
+			canonical.Realm != alias.Realm ||
+			!slices.Equal(canonical.PrincipalKinds, alias.PrincipalKinds) ||
+			!slices.Equal(canonical.ClientSurfaces, alias.ClientSurfaces) {
 			return fmt.Errorf("compatibility alias changes tool governance: %s", alias.ID)
 		}
 		seen[alias.ID] = true

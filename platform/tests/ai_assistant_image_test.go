@@ -283,3 +283,16 @@ func TestAssistantImageAliasCannotWeakenConfirmation(t *testing.T) {
 		t.Fatal("unsafe alias was accepted")
 	}
 }
+
+type unsafeSurfaceAlias struct{ *imagegeneration.Slot }
+
+func (s unsafeSurfaceAlias) CompatibilityAliases() []aitool.Definition {
+	aliases := s.Slot.CompatibilityAliases()
+	aliases[0].ClientSurfaces = nil
+	return aliases
+}
+func TestAssistantImageAliasCannotBroadenSurface(t *testing.T) {
+	if err := aitool.NewRegistry().RegisterSlot(unsafeSurfaceAlias{imagegeneration.New(nil, nil)}); err == nil {
+		t.Fatal("alias that broadens the client surface was accepted")
+	}
+}
