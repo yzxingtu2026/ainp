@@ -66,6 +66,19 @@ func TestMessageQueueTransitionsPostgres(t *testing.T) {
 			if send("withdraw").Status != "cancelled" {
 				t.Fatal("replay requeued a cancelled message")
 			}
+			if _, err := messages.InterjectQueuedMessage(auth.WithContext(context.Background(), &other), ai.MessageGetRequest{ID: first.ID}); err == nil {
+				t.Fatal("different author marked a message for interjection")
+			}
+			marked, err := messages.InterjectQueuedMessage(actor, ai.MessageGetRequest{ID: first.ID})
+			if err != nil || !marked.(ai.ConversationMessage).Interject {
+				t.Fatalf("interject mark: %#v %v", marked, err)
+			}
+			if _, err := messages.InterjectQueuedMessage(actor, ai.MessageGetRequest{ID: first.ID}); err != nil {
+				t.Fatalf("repeat interject mark: %v", err)
+			}
+			if _, err := messages.InterjectQueuedMessage(actor, ai.MessageGetRequest{ID: removed.ID}); err == nil {
+				t.Fatal("withdrawn message marked for interjection")
+			}
 			list := func(status string) []ai.ConversationMessage {
 				t.Helper()
 				value, err := messages.ListMessages(actor, ai.MessageListRequest{ConversationID: conv, Status: status})
@@ -89,8 +102,18 @@ func TestMessageQueueTransitionsPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(list("queued")) != 0 || len(list("committed")) != 3 {
-				t.Fatal("remaining queue was not committed")
+			wantQueued, wantCommitted := 1, 2
+			if tc.finish == "supersede" {
+				wantQueued, wantCommitted = 0, 3
+			}
+			if len(list("queued")) != wantQueued || len(list("committed")) != wantCommitted {
+				t.Fatal("queue consumption did not take one message at a time")
+			}
+			if tc.finish != "supersede" {
+				committed, queuedLeft := list("committed"), list("queued")
+				if committed[len(committed)-1].Sequence <= queuedLeft[0].Sequence {
+					t.Fatal("committed history did not move ahead of the remaining queue")
+				}
 			}
 			tdb, err := tenantdata.TenantDB(actor, db)
 			if err != nil {

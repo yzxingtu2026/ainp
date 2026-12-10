@@ -685,6 +685,8 @@ declare namespace App {
           queuedAttachment: string;
           editQueued: string;
           removeQueued: string;
+          interjectQueued: string;
+          interjectPending: string;
           queueAttachmentUnavailable: string;
           attachmentLimit: string;
           attachmentUnsupported: string;

@@ -58,6 +58,8 @@ Eino Summarization 的 Snapshot 只保存摘要审计信息、消息数量与来
 
 工作台和侧栏复用同一个会话队列。运行处于 queued、running、waiting_confirmation 或 paused 时，用户继续发送会得到已分配 sequence 的 queued 消息。输入框为空时可停止当前回复，有文字或附件时可继续发送。队列通过 `ai.message_list(status=queued)` 恢复，历史通过 `status=committed` 读取。`ai.message_queue_cancel` 只允许作者撤回仍在排队的消息。编辑先恢复附件访问所需的元数据，撤回成功后把文本和附件放回草稿。
 
-Worker 在每轮装配模型上下文前按 sequence 提交队列，并在同一事务更新会话与 Run 的 conversation revision，写入含 message_ids 的 `queue.consumed`。队列在等待确认或工具执行期间保持原状；模型按消息提交顺序看见插话，历史游标继续使用入队时分配的 sequence。记忆抽取仍锚定 Run 的 TriggerMessageID。
+排队消息默认等待当前回复结束，不中途进入模型上下文。作者在队列条上显式点击插话（`ai.message_queue_interject`，仅本人 queued 项，幂等）后，消息才获得在工具轮次边界插话的资格；撤回编辑会连同插话标记一起取消。
 
-Run 完成、失败或用户停止时，剩余队列在终态事务内合并为一个后续 Run。首条剩余消息触发续跑，执行沿用 Outbox → Job 与 Worker 重新鉴权路径。客户端通过终态事件或 Run 详情中的 `follow_up_run_id` 切换订阅。显式 Start 接管时，队列提交、旧 Run 取消和新 Run 入队共享事务。
+Worker 在每轮装配模型上下文前只提交队首一条标记插话的队列消息（逐条插话，其余标记消息等下一个轮次边界），并在同一事务更新会话与 Run 的 conversation revision，写入含 message_ids 的 `queue.consumed`。未标记的消息在等待确认或工具执行期间保持原状。入队时分配的 sequence 仅用于队列排序；commit 时按提交顺序重新分配 sequence（当前最大值顺延），保证历史与游标按「用户消息—回复」的真实交错顺序排列，模型投影另按 committed_at 排序兜底。记忆抽取仍锚定 Run 的 TriggerMessageID。
+
+Run 完成、失败或用户停止时，只取剩余队列（无论是否标记插话）的队首一条 commit 并起一个后续 Run，其余留在队列中；后续 Run 终态时再取下一条，链式续跑直到队列清空。首条剩余消息触发续跑，执行沿用 Outbox → Job 与 Worker 重新鉴权路径。客户端通过终态事件或 Run 详情中的 `follow_up_run_id` 切换订阅。显式 Start 接管时，队列整体提交、旧 Run 取消和新 Run 入队共享事务。

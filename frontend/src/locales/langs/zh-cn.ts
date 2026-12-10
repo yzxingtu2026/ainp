@@ -575,6 +575,8 @@ const local: App.I18n.Schema = {
       queuedAttachment: '附件',
       editQueued: '撤回并编辑',
       removeQueued: '移除排队消息',
+      interjectQueued: '插话',
+      interjectPending: '待插话',
       queueAttachmentUnavailable: '无法恢复原附件，请检查附件是否仍可访问。',
       attachmentLimit: '图片和文档合计最多添加 4 个',
       attachmentUnsupported: '仅支持 10 MiB 以内的 JPG、PNG、GIF、WebP、PDF、XLSX、DOCX、TXT 和 MD 文件',

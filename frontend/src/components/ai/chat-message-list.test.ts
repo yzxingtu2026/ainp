@@ -131,6 +131,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
         role: 'user',
         status: 'committed',
         sequence: 1,
+        interject: false,
         created_at: '2026-11-13T10:00:00Z',
         content: [
           { type: 'input_text', text: '请审阅架构图与合同' },
@@ -146,6 +147,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
         role: 'assistant',
         status: 'committed',
         sequence: 2,
+        interject: false,
         run_id: 'run-settled-1',
         created_at: '2026-11-13T10:00:05Z',
         content: [
@@ -249,6 +251,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
           role: 'assistant',
           status: 'committed',
           sequence: 1,
+          interject: false,
           run_id: 'run-live-1',
           created_at: '',
           content: [{ type: 'output_text', text: '正在流式输出内容' }]
@@ -267,6 +270,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
         role: 'assistant' as const,
         status: 'committed' as const,
         sequence: 1,
+        interject: false,
         run_id: 'r',
         created_at: '',
         content: [
@@ -280,6 +284,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
         role: 'assistant' as const,
         status: 'committed' as const,
         sequence: 2,
+        interject: false,
         run_id: 'r',
         created_at: '',
         content: [

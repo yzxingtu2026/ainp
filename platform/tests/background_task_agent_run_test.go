@@ -191,6 +191,16 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	if err != nil || interjection.Status != "queued" {
 		t.Fatalf("during wait: message=%#v err=%v", interjection, err)
 	}
+	if _, err := conversations.InterjectQueuedMessage(ownerCtx, ai.MessageGetRequest{ID: interjection.ID}); err != nil {
+		t.Fatalf("mark interjection: %v", err)
+	}
+	held, err := enqueueText("Hold for next run")
+	if err != nil || held.Status != "queued" || held.Interject {
+		t.Fatalf("unmarked queue item: %#v err=%v", held, err)
+	}
+	if _, err := conversations.InterjectQueuedMessage(ownerCtx, ai.MessageGetRequest{ID: held.ID}); err != nil {
+		t.Fatalf("mark held interjection: %v", err)
+	}
 	worker(waitTask.ID, false)
 	answer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -204,15 +214,18 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		paired, included := false, false
+		paired, included, heldLeaked := false, false, false
 		for _, message := range request.Messages {
 			if message.Role == "user" && strings.Contains(string(message.Content), "Include pending orders") {
 				included = paired
 			}
+			if message.Role == "user" && strings.Contains(string(message.Content), "Hold for next run") {
+				heldLeaked = true
+			}
 			paired = paired || message.Role == "tool" && message.ToolCallID == "call-wait"
 		}
-		if !paired || !included {
-			t.Error("wait Tool Result was not paired on resume")
+		if !paired || !included || heldLeaked {
+			t.Error("wait Tool Result was not paired on resume, or unmarked queue drained early")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
@@ -259,9 +272,27 @@ func TestBackgroundTaskAgentRunAcrossProcessesPostgres(t *testing.T) {
 	if err := fresh().Where("id=?", link.Next).First(&followUp).Error; err != nil || followUp.Status != "queued" {
 		t.Fatalf("successor=%#v err=%v", followUp, err)
 	}
-	nextTrigger, err := enqueueText("Prepare the next report")
+	nextTrigger, err := enqueueText("Hold for next run")
 	if err != nil || nextTrigger.Status != "committed" || nextTrigger.ID != followUp.TriggerMessageID {
 		t.Fatalf("late trigger=%#v err=%v", nextTrigger, err)
+	}
+	lateReplay, err := enqueueText("Prepare the next report")
+	if err != nil || lateReplay.Status != "queued" {
+		t.Fatalf("follow-up committed more than the queue head: %#v err=%v", lateReplay, err)
+	}
+	var history []ai.ConversationMessage
+	if err := fresh().Where("conversation_id=? AND status=?", waitRun.ConversationID, "committed").Order("sequence ASC").Find(&history).Error; err != nil {
+		t.Fatal(err)
+	}
+	position, answerAt := map[string]int{}, -1
+	for i, message := range history {
+		position[message.ID] = i
+		if message.Role == "assistant" && strings.Contains(string(message.Content), "The task is complete") {
+			answerAt = i
+		}
+	}
+	if answerAt < 0 || position[interjection.ID] >= answerAt || position[held.ID] <= answerAt {
+		t.Fatalf("history order interleaves wrong: answer=%d interjection=%d held=%d", answerAt, position[interjection.ID], position[held.ID])
 	}
 
 	detachedRun := startRun(aitool.AsyncDetached)

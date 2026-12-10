@@ -55,7 +55,12 @@ function selectPermission(mode: Api.AI.ToolPermissionMode) {
   permissionButton.value?.focus();
 }
 
-const emit = defineEmits<{ send: []; stop: []; withdraw: [message: Api.AI.ConversationMessage, edit: boolean] }>();
+const emit = defineEmits<{
+  send: [];
+  stop: [];
+  withdraw: [message: Api.AI.ConversationMessage, edit: boolean];
+  interject: [message: Api.AI.ConversationMessage];
+}>();
 
 const pickerVisible = ref(false);
 const previewVisible = ref(false);
@@ -119,6 +124,19 @@ function onKeydown(event: KeyboardEvent) {
   if (sendReady.value) emit('send');
 }
 
+function onPrimary() {
+  if (showStop.value) {
+    emit('stop');
+    return;
+  }
+  emit('send');
+  textareaElement.value?.focus();
+}
+
+function queueText(message: Api.AI.ConversationMessage) {
+  return message.content.filter(part => part.text).map(part => part.text).join(' ') || $t('page.aiWorkspace.queuedAttachment');
+}
+
 function onPaste(event: ClipboardEvent) {
   if (props.disabled) return;
   const imageFiles = Array.from(event.clipboardData?.items || [])
@@ -160,14 +178,24 @@ function selectAttachments(items: Api.Attachment.Item[]) {
 
 <template>
   <div class="workspace-composer" :class="composerClasses" :style="composerStyle">
-    <ul v-if="queuedMessages?.length" class="mb-2 flex flex-wrap gap-2" :aria-label="$t('page.aiWorkspace.queuedMessages')">
-      <li v-for="message in queuedMessages" :key="message.id" class="max-w-full flex items-center gap-2 rounded-lg bg-action px-2 py-1 text-sm">
-        <SvgIcon v-if="message.content.some(part => part.image_attachment_id || part.file_attachment_id)" icon="mdi:paperclip" :aria-label="$t('page.aiWorkspace.addAttachment')" />
-        <span class="truncate">{{ message.content.filter(part => part.text).map(part => part.text).join(' ') || $t('page.aiWorkspace.queuedAttachment') }}</span>
-        <button type="button" :disabled="disabled" :aria-label="$t('page.aiWorkspace.editQueued')" @click="emit('withdraw', message, true)"><SvgIcon icon="mdi:pencil-outline" /></button>
-        <button type="button" :disabled="disabled" :aria-label="$t('page.aiWorkspace.removeQueued')" @click="emit('withdraw', message, false)"><SvgIcon icon="mdi:close" /></button>
+    <ol v-if="queuedMessages?.length" class="workspace-composer__queue" :aria-label="$t('page.aiWorkspace.queuedMessages')">
+      <li
+        v-for="(message, index) in queuedMessages"
+        :key="message.id"
+        class="workspace-composer__queue-item"
+        :class="{ 'workspace-composer__queue-item--interject': message.interject }"
+      >
+        <span class="workspace-composer__queue-index" aria-hidden="true">{{ index + 1 }}</span>
+        <SvgIcon v-if="message.content.some(part => part.image_attachment_id || part.file_attachment_id)" icon="mdi:paperclip" class="workspace-composer__queue-clip" :aria-label="$t('page.aiWorkspace.addAttachment')" />
+        <span class="workspace-composer__queue-text" :title="queueText(message)">{{ queueText(message) }}</span>
+        <span class="workspace-composer__queue-actions">
+          <button v-if="!message.interject" type="button" :disabled="disabled" :title="$t('page.aiWorkspace.interjectQueued')" :aria-label="$t('page.aiWorkspace.interjectQueued')" @click="emit('interject', message)"><SvgIcon icon="mdi:comment-plus-outline" /></button>
+          <SvgIcon v-else icon="mdi:comment-check-outline" class="workspace-composer__queue-pending" :title="$t('page.aiWorkspace.interjectPending')" :aria-label="$t('page.aiWorkspace.interjectPending')" />
+          <button type="button" :disabled="disabled" :title="$t('page.aiWorkspace.editQueued')" :aria-label="$t('page.aiWorkspace.editQueued')" @click="emit('withdraw', message, true)"><SvgIcon icon="mdi:pencil-outline" /></button>
+          <button type="button" :disabled="disabled" :title="$t('page.aiWorkspace.removeQueued')" :aria-label="$t('page.aiWorkspace.removeQueued')" @click="emit('withdraw', message, false)"><SvgIcon icon="mdi:close" /></button>
+        </span>
       </li>
-    </ul>
+    </ol>
     <div v-if="attachments.length || uploadQueue.items.value.length" class="workspace-composer__attachments">
       <div
         v-for="item in attachments"
@@ -297,7 +325,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
           :disabled="disabled || uploadQueue.busy.value || attachments.length >= 4"
           @click="pickerVisible = true"
         >
-          <SvgIcon icon="mdi:plus" class="text-22px" />
+          <SvgIcon icon="mdi:paperclip" class="text-20px" />
         </button>
         <ContextUsageGauge
           :used-tokens="contextUsedTokens"
@@ -332,8 +360,11 @@ function selectAttachments(items: Api.Attachment.Item[]) {
                 :class="{ 'workspace-composer__permission--full': mode === 'full' }"
                 @click="selectPermission(mode)"
               >
-                <strong>{{ $t(`page.aiWorkspace.permissionMode.${mode}`) }}</strong>
-                <small>{{ $t(`page.aiWorkspace.permissionHint.${mode}`) }}</small>
+                <span class="workspace-composer__permission-option">
+                  <strong>{{ $t(`page.aiWorkspace.permissionMode.${mode}`) }}</strong>
+                  <small>{{ $t(`page.aiWorkspace.permissionHint.${mode}`) }}</small>
+                </span>
+                <SvgIcon v-if="toolPermissionMode === mode" icon="mdi:check" class="workspace-composer__permission-check" aria-hidden="true" />
               </button>
             </div>
           </NPopover>
@@ -354,7 +385,7 @@ function selectAttachments(items: Api.Attachment.Item[]) {
             :title="showStop ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
             :aria-label="showStop ? $t('page.aiWorkspace.stop') : $t('page.aiWorkspace.send')"
             :disabled="!showStop && !sendReady"
-            @click="showStop ? emit('stop') : emit('send')"
+            @click="onPrimary"
           >
             <SvgIcon :icon="showStop ? 'mdi:stop' : 'mdi:arrow-up'" class="text-20px" />
           </button>
@@ -592,13 +623,118 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   --aurora-cyan: 34, 211, 238;
 }
 
+.workspace-composer__queue {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace-composer__queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid rgba(var(--aurora-indigo), 0.16);
+  border-radius: 12px;
+  background: rgb(var(--container-bg-color) / 72%);
+  transition:
+    border-color 0.16s ease,
+    background 0.16s ease;
+}
+
+.workspace-composer__queue-item:hover {
+  border-color: rgba(var(--aurora-indigo), 0.4);
+}
+
+.workspace-composer__queue-item--interject {
+  border-color: rgba(var(--aurora-indigo), 0.45);
+  background: rgba(var(--aurora-indigo), 0.06);
+}
+
+.workspace-composer__queue-index {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(var(--aurora-indigo), 0.12);
+  color: rgb(var(--aurora-indigo));
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace-composer__queue-clip {
+  flex: none;
+  color: rgba(127, 127, 127, 0.88);
+  font-size: 14px;
+}
+
+.workspace-composer__queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.workspace-composer__queue-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.workspace-composer__queue-actions button {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(127, 127, 127, 0.95);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease;
+}
+
+.workspace-composer__queue-actions button:hover:not(:disabled) {
+  background: rgba(127, 127, 127, 0.12);
+  color: rgb(var(--aurora-indigo));
+}
+
+.workspace-composer__queue-actions button:last-child:hover:not(:disabled) {
+  background: rgba(220, 64, 80, 0.14);
+  color: #dc4050;
+}
+
+.workspace-composer__queue-pending {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  color: rgb(var(--aurora-indigo));
+  font-size: 14px;
+}
+
 .workspace-composer__capsule {
   position: relative;
   isolation: isolate;
   min-height: 56px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   border: 1px solid rgba(var(--aurora-indigo), 0.3);
   border-radius: 28px;
   background: rgb(var(--container-bg-color));
@@ -615,6 +751,8 @@ function selectAttachments(items: Api.Attachment.Item[]) {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
+  border-top: 1px solid rgba(127, 127, 127, 0.16);
+  padding-top: 7px;
 }
 
 .workspace-composer__permission {
@@ -628,22 +766,62 @@ function selectAttachments(items: Api.Attachment.Item[]) {
 
 .workspace-composer__permissions {
   display: grid;
+  gap: 4px;
   max-width: min(280px, 75vw);
 }
 
 .workspace-composer__permissions button {
-  padding: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
   text-align: start;
-  border-radius: 6px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.workspace-composer__permissions button:hover {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.workspace-composer__permissions button[aria-pressed='true'] {
+  background: rgb(var(--primary-color) / 8%);
+  border-color: rgb(var(--primary-color) / 35%);
+}
+
+.workspace-composer__permissions button.workspace-composer__permission--full[aria-pressed='true'] {
+  background: rgb(var(--error-color) / 8%);
+  border-color: rgb(var(--error-color) / 35%);
+}
+
+.workspace-composer__permission-option {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.workspace-composer__permissions strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .workspace-composer__permissions small {
   display: block;
+  color: rgba(127, 127, 127, 0.86);
+  font-size: 11px;
+  line-height: 1.35;
 }
 
-.workspace-composer__permissions button:hover,
-.workspace-composer__permissions button[aria-pressed='true'] {
-  background: rgb(var(--primary-color) / 10%);
+.workspace-composer__permission-check {
+  flex: none;
+  color: inherit;
+  font-size: 16px;
 }
 
 .workspace-composer__permission--full {
@@ -872,6 +1050,9 @@ function selectAttachments(items: Api.Attachment.Item[]) {
 @media (prefers-reduced-motion: reduce) {
   .workspace-composer__capsule,
   .workspace-composer__attachment,
+  .workspace-composer__queue-item,
+  .workspace-composer__queue-actions button,
+  .workspace-composer__permissions button,
   .workspace-composer__icon,
   .workspace-composer__primary {
     transition: none;

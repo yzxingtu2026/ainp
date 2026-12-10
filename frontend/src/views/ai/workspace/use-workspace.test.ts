@@ -14,6 +14,7 @@ const testState = vi.hoisted(() => {
     createMessage: vi.fn(),
     startRun: vi.fn(),
     cancelMessage: vi.fn(),
+    interjectMessage: vi.fn(),
     cancelRun: vi.fn(),
     download: vi.fn(),
     snapshots: vi.fn(),
@@ -36,6 +37,7 @@ vi.mock('@/service/api', () => ({
   createAIMessage: testState.createMessage,
   startAIAgentRun: testState.startRun,
   cancelAIQueuedMessage: testState.cancelMessage,
+  interjectAIQueuedMessage: testState.interjectMessage,
   cancelAIAgentRun: testState.cancelRun,
   prepareAttachmentDownload: testState.download,
   fetchAIToolConfirmations: async () => ({ data: [] }),
@@ -260,6 +262,23 @@ describe('conversation message queue', () => {
     expect(testState.cancelMessage).toHaveBeenCalledWith('q1');
     expect(controller.input.value).toBe('draft');
     expect(controller.attachments.value).toEqual([item]);
+    expect(controller.queuedMessages.value).toEqual([]);
+  });
+
+  it('marks a queued message for interjection once and resyncs when it was already consumed', async () => {
+    const controller = useAiConversationController();
+    testState.queue = [queued];
+    await controller.selectConversation({ id: 'conversation-1' } as Api.AI.Conversation);
+    expect(controller.queuedMessages.value).toEqual([queued]);
+    testState.interjectMessage.mockResolvedValue({ data: { ...queued, interject: true } });
+    await controller.interjectQueuedMessage(controller.queuedMessages.value[0]);
+    expect(testState.interjectMessage).toHaveBeenCalledWith('q1');
+    expect(controller.queuedMessages.value[0].interject).toBe(true);
+    await controller.interjectQueuedMessage(controller.queuedMessages.value[0]);
+    expect(testState.interjectMessage).toHaveBeenCalledTimes(1);
+    testState.queue = [];
+    testState.interjectMessage.mockResolvedValue({ data: undefined });
+    await controller.interjectQueuedMessage({ ...queued, interject: false });
     expect(controller.queuedMessages.value).toEqual([]);
   });
 

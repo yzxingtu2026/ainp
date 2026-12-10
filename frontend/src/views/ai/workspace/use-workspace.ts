@@ -15,6 +15,7 @@ import {
   fetchAIConversations,
   fetchAIMessages,
   fetchAIToolConfirmations,
+  interjectAIQueuedMessage,
   restoreAIConversation,
   resumeAIAgentRun,
   retryAIAgentRun,
@@ -300,6 +301,22 @@ function createAiConversationController() {
           input.value = [text, input.value].filter(Boolean).join('\n');
           attachments.value = [...restored, ...attachments.value];
         }
+      } else {
+        await refreshQueue();
+      }
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function interjectQueuedMessage(message: Api.AI.ConversationMessage) {
+    if (busy.value || message.interject || conversation.value?.id !== message.conversation_id) return;
+    busy.value = true;
+    try {
+      const { data } = await interjectAIQueuedMessage(message.id);
+      if (conversation.value?.id !== message.conversation_id) return;
+      if (data?.status === 'queued' && data.interject) {
+        queuedMessages.value = queuedMessages.value.map(item => (item.id === message.id ? data : item));
       } else {
         await refreshQueue();
       }
@@ -993,6 +1010,7 @@ function createAiConversationController() {
     messages,
     queuedMessages,
     withdrawQueuedMessage,
+    interjectQueuedMessage,
     backgroundTasks,
     confirmations,
     runDetail,

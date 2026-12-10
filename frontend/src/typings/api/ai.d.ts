@@ -174,6 +174,7 @@ declare namespace Api.AI {
     content: ConversationContentPart[];
     created_at: string;
     committed_at?: string;
+    interject: boolean;
   }
   interface MessageCursorPage {
     items: ConversationMessage[];
