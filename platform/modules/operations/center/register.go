@@ -94,6 +94,9 @@ func Register(a *app.App, deliveries NotificationDeliveryService) error {
 	}); err != nil {
 		return err
 	}
+	if err := registerRunnerActions(a); err != nil {
+		return err
+	}
 	if err := registerJobActions(a); err != nil {
 		return err
 	}

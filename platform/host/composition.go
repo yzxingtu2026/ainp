@@ -280,6 +280,14 @@ func (c *Composition) applyAgentContractContributionsTo(contracts *aiagent.Regis
 }
 
 func (c *Composition) autoMigrate(db *gorm.DB) error {
+	// Fresh installations baseline the SQL ledger after schema installation.
+	governance, err := migrations.Find(86)
+	if err != nil {
+		return err
+	}
+	if err := db.Exec(governance.SQL).Error; err != nil {
+		return fmt.Errorf("install sandbox runner schema: %w", err)
+	}
 	for _, module := range c.modules {
 		migrator, ok := module.(AutoMigrator)
 		if !ok {

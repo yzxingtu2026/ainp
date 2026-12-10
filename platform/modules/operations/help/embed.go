@@ -10,7 +10,7 @@ import (
 var documents embed.FS
 
 func Register(registry *menu.HelpRegistry, includeDeliveries bool) error {
-	for _, pattern := range []string{"operations.jobs.*.md", "operations.outbox.*.md", "operations.audit_logs.*.md"} {
+	for _, pattern := range []string{"ai.runners.*.md", "operations.jobs.*.md", "operations.outbox.*.md", "operations.audit_logs.*.md"} {
 		if err := registry.Load(documents, pattern); err != nil {
 			return err
 		}

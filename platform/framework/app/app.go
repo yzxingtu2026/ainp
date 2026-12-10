@@ -41,6 +41,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/permission"
 	"github.com/yzxingtu2026/ainp/platform/framework/platformresource"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
+	"github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/statemachine"
 	"github.com/yzxingtu2026/ainp/platform/framework/storage"
@@ -48,6 +49,8 @@ import (
 )
 
 type App struct {
+	RunnerDirectory            sandboxrunner.Directory
+	SweepRunners               func(context.Context) error
 	Config                     *config.Config
 	DB                         *gorm.DB
 	Tokens                     *auth.TokenService

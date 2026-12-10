@@ -103,3 +103,6 @@ jobs:
   # 独立 Worker 可用进程环境变量覆盖且不修改此共享配置：
   # WORKER_QUEUES=critical=6,default=3,file=2,notification=2
   # WORKER_CONCURRENCY=10；AI Worker 使用 WORKER_QUEUES=ai=1
+
+sandbox_runner:
+  heartbeat_ttl: 90s

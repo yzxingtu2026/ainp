@@ -7,5 +7,6 @@ export const aiPages = [
   page('ai_knowledge', () => import('@/views/ai/knowledge/index.vue')),
   page('ai_models', () => import('@/views/ai/models/index.vue')),
   page('ai_providers', () => import('@/views/ai/providers/index.vue')),
+  page('ai_runners', () => import('@/views/ai/runners/index.vue')),
   page('ai_workspace', () => import('@/views/ai/workspace/index.vue'))
 ] as const;

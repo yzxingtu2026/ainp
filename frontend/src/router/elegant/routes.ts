@@ -110,6 +110,16 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'ai_runners',
+        path: '/ai/runners',
+        component: 'view.ai_runners',
+        meta: {
+          title: 'ai_runners',
+          i18nKey: 'route.ai_runners',
+          hideInMenu: true
+        }
+      },
+      {
         name: 'ai_workspace',
         path: '/ai/workspace',
         component: 'view.ai_workspace',

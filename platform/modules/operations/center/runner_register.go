@@ -1,0 +1,125 @@
+package center
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/config"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/menu"
+	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/modules/operations/runners"
+)
+
+type tokenName struct {
+	Name string `json:"name" validate:"required,max=128"`
+}
+type runnerID struct {
+	ID string `json:"id" validate:"required,uuid"`
+}
+type issuedSecret struct {
+	Token string `json:"token"`
+}
+
+func registerRunnerActions(a *app.App) error {
+	var cfg config.SandboxRunnerConfig
+	if a.Config != nil {
+		cfg = a.Config.SandboxRunner
+	}
+	svc, err := runners.New(a.DB, a.Auditor, cfg.TTL())
+	if err != nil {
+		return err
+	}
+	a.RunnerDirectory = svc
+	a.SweepRunners = svc.Sweep
+	prior := a.OnHTTP
+	a.OnHTTP = func(engine *gin.Engine) {
+		if prior != nil {
+			prior(engine)
+		}
+		svc.RegisterHTTP(engine)
+	}
+
+	create := action.JSON(func(ctx context.Context, req tokenName) (any, error) {
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			return operationIDResult{}, errs.New(errs.CodeValidation, "name required")
+		}
+		row, err := svc.CreateToken(ctx, name)
+		markRunnerResource(ctx, "sandbox_runner_token", row.ID)
+		return operationIDResult{ID: row.ID}, err
+	})
+	issue := action.JSON(func(ctx context.Context, req runnerID) (any, error) {
+		markRunnerResource(ctx, "sandbox_runner_token", req.ID)
+		secret, err := svc.Issue(ctx, req.ID)
+		return issuedSecret{secret}, err
+	})
+	mutate := func(kind string, fn func(context.Context, string) error) action.Handler {
+		return action.JSON(func(ctx context.Context, req runnerID) (any, error) {
+			markRunnerResource(ctx, kind, req.ID)
+			return operationIDResult{req.ID}, fn(ctx, req.ID)
+		})
+	}
+
+	idSchema := action.InputSchemaFor[runnerID]()
+	listSchema := action.InputSchemaFor[pagination.Request]()
+	const ops = "runner_operations"
+	const credentials = "runner_configuration"
+	for _, spec := range []struct {
+		id, path, title, description, group string
+		handler                             action.Handler
+		input, output                       json.RawMessage
+		write                               bool
+	}{
+		{"runner_list", "list", "运行器列表", "查询节点、协议和当前在线状态", ops, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Nodes(ctx, page) }), listSchema, action.SchemaFor[runners.NodePage](), false},
+		{"runner_force_offline", "force-offline", "强制下线", "停止指定节点继续发送心跳", ops, mutate("sandbox_runner", svc.ForceOffline), idSchema, action.SchemaFor[operationIDResult](), true},
+		{"runner_token_list", "tokens/list", "凭据列表", "查询脱敏凭据和吊销状态", credentials, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Tokens(ctx, page) }), listSchema, action.SchemaFor[pagination.Result[runners.Token]](), false},
+		{"runner_token_create", "tokens/create", "生成新密钥", "创建节点凭据，由签发人在后台一次性领取密钥", credentials, create, action.InputSchemaFor[tokenName](), action.SchemaFor[operationIDResult](), true},
+		{"runner_token_issue", "tokens/issue", "领取密钥", "一次性领取本人创建的节点凭据", credentials, issue, idSchema, nil, true},
+		{"runner_token_revoke", "tokens/revoke", "吊销凭据", "吊销凭据并将关联节点下线", credentials, mutate("sandbox_runner_token", svc.Revoke), idSchema, action.SchemaFor[operationIDResult](), true},
+	} {
+		id := "operations." + spec.id
+		ai := readAIMeta(spec.description, spec.title, spec.description, "已返回当前租户的查询结果", spec.input, spec.output, "节点治理")
+		if spec.write {
+			ai = mutationAIMeta(spec.description, spec.title, spec.description, "节点治理操作已完成", "high", "write", spec.input, spec.output, "节点治理")
+		}
+		group := "operations." + spec.group
+		groupName := "沙箱节点运维"
+		if spec.group == credentials {
+			groupName = "沙箱节点配置"
+		}
+		m := action.Metadata{Capability: "operations", Name: spec.title, NameKey: "action." + id + ".name", Description: spec.description, DescriptionKey: "action." + id + ".description", PermissionGroup: group, PermissionGroupName: groupName, PermissionGroupNameKey: "permission_group." + group, Audit: &spec.write, AI: ai, HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/operations/runners/" + spec.path}}
+		switch spec.id {
+		case "runner_token_create":
+			ai.Operation = action.AIOperationCreate
+			ai.Batch = &action.AIBatchMeta{Mode: action.AIBatchSingleOnly, Reason: action.AIBatchReasonDomainSingleItem}
+			m.Idempotency = &action.IdempotencyMeta{Mode: "required"}
+		case "runner_token_issue":
+			m.Permission = "operations.runner_token_create"
+			m.AI = action.ExcludeFromAI(action.AIExcludeSensitiveCredential)
+		}
+		if err := a.RegisterAction(action.Action{ID: id, Meta: m, Handler: spec.handler}); err != nil {
+			return err
+		}
+		if spec.id == "runner_list" {
+			if err := a.RegisterMenu(menu.Menu{ID: "ai.runners", ParentID: "ai.root", Type: menu.TypeMenu, Title: "AI运行器", TitleKey: "menu.ai.runners.title", Icon: "mdi:console-network-outline", Path: "/ai/runners", Component: "ai/runners", Permission: id, BindAction: id, Module: "operations", Order: 7}); err != nil {
+				return err
+			}
+		} else if spec.id != "runner_token_issue" {
+			if err := a.RegisterMenu(menu.Menu{ID: "ai.runners." + spec.id, ParentID: "ai.runners", Type: menu.TypeButton, Title: spec.title, TitleKey: "action." + id + ".name", Permission: id, BindAction: id, Module: "operations"}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+func markRunnerResource(ctx context.Context, kind, id string) {
+	ac := auth.MustFromContext(ctx)
+	ac.AuditResourceType = kind
+	ac.AuditResourceID = id
+}
