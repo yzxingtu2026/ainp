@@ -149,6 +149,7 @@ onScopeDispose(resetView);
 </script>
 
 <template>
+  <div>
   <NCard :title="$t('route.ai_runners')" :bordered="false">
     <template #header-extra>
       <NSpace>
@@ -279,4 +280,5 @@ onScopeDispose(resetView);
       <NButton v-else @click="clearModal">{{ $t('runners.done') }}</NButton>
     </template>
   </NModal>
+  </div>
 </template>
