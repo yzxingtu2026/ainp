@@ -32,6 +32,7 @@ func TestSystemManagementAndPersonalActionsExposeSafeAIContracts(t *testing.T) {
 		system.ActionAttachmentList, system.ActionAttachmentGet, system.ActionAttachmentContentInspect, system.ActionAttachmentPolicyGet,
 	}
 	writeActions := []string{
+		system.ActionAttachmentUploadPrepare,
 		system.ActionAccountUpdate, system.ActionAccountStatusUpdate, system.ActionAccountRolesUpdate,
 		system.ActionAccountIdentityUnbind,
 		system.ActionRoleCreate, system.ActionRoleUpdate, system.ActionRoleDelete, system.ActionRolePermissionsUpdate,
@@ -51,7 +52,7 @@ func TestSystemManagementAndPersonalActionsExposeSafeAIContracts(t *testing.T) {
 		assertSystemAIContract(t, application, actionID, true)
 	}
 
-	for _, actionID := range []string{system.ActionAccountCreate, system.ActionAccountPasswordReset, system.ActionAccountIdentityBind, system.ActionSettingSecretUpdate, system.ActionAttachmentUploadPrepare, system.ActionAttachmentDownloadPrepare} {
+	for _, actionID := range []string{system.ActionAccountCreate, system.ActionAccountPasswordReset, system.ActionAccountIdentityBind, system.ActionSettingSecretUpdate, system.ActionAttachmentDownloadPrepare} {
 		credentialAction, ok := application.Actions.Get(actionID)
 		if !ok || credentialAction.Meta.AI == nil || credentialAction.Meta.AI.ExposeTool || credentialAction.Meta.AI.ExclusionReason != action.AIExcludeSensitiveCredential {
 			t.Fatalf("credential Action %s must remain behind the sensitive credential boundary: %#v", actionID, credentialAction.Meta.AI)
