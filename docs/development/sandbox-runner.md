@@ -93,7 +93,7 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 2. 安装来源二选一。其一：从已校验 SHA256 并按 manifest 解包的同版本发布目录安装，平台项目声明 `runner_dir` 后包内提供 `bin/ainp-sandbox-runner` 和 `bin/install-sandbox-runner.sh`。其二（一键）：直接拉 GitHub Release 的安装器并运行，无需手填校验和——
    `curl -fsSL https://github.com/yzxingtu2026/ainp/releases/latest/download/install-sandbox-runner.sh | sh -s -- --start`。
    安装器按 `uname -m` 自动选 amd64/arm64，从同址 `.sha256` 自动下载校验和并校验后原子安装；`--bin-url`/`--bin-sha256` 可覆盖来源或钉死校验和。Release 以独立 asset 发布安装器、双架构二进制及各自 `.sha256`。
-3. 准备下表中的节点环境后启动。本地包来源运行 `sh bin/install-sandbox-runner.sh --start`；一键来源已在上一条启动。凭据优先环境变量 `AINP_SANDBOX_RUNNER_TOKEN`/`_FILE`（免交互）；否则交互引导输入 token（不回显）并落 `0400` 私有文件供后续复用。脚本将二进制原子安装到 `$HOME/.local/bin` 并前台启动。重复安装复用相同文件，已运行进程持有状态目录锁。也可以省略 `--start` 只安装，之后用管理页复制的命令或进程管理器启动。管理页脚本自带节点 token，请使用环境变量凭据模式，并把安装目录加入 PATH。`--start` 之后的参数原样传给节点，例如 `sh bin/install-sandbox-runner.sh --start -backend stub` 或附加限额 flag。
+3. 准备下表中的节点环境后启动。本地包来源运行 `sh bin/install-sandbox-runner.sh --start`；一键来源已在上一条启动。配置与凭据均优先环境变量（`AINP_SANDBOX_API_BASE`、`AINP_SANDBOX_ROOTFS_URL`、`AINP_SANDBOX_ROOTFS_SHA256`、`AINP_SANDBOX_RUNNER_TOKEN`/`_FILE`，免交互）；缺失项交互引导输入（host url、rootfs 地址、rootfs 校验和回显，token 不回显），并落 `0400` 私有文件（`node.env` 与 `runner-token`）供后续复用——重复安装/启动不再询问。脚本将二进制原子安装到 `$HOME/.local/bin` 并前台启动。重复安装复用相同文件，已运行进程持有状态目录锁。也可以省略 `--start` 只安装，之后用管理页复制的命令或进程管理器启动（管理页脚本会复用 `node.env` 的 rootfs 配置）。管理页脚本自带节点 token，请使用环境变量凭据模式，并把安装目录加入 PATH。`--start` 之后的参数原样传给节点，例如 `sh bin/install-sandbox-runner.sh --start -backend stub` 或附加限额 flag。
 
 | 变量 | 设置 |
 | --- | --- |

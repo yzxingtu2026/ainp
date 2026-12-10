@@ -16,6 +16,12 @@ export function nodeScript(apiBase: string, token = '') {
     'mkdir -p "$lockdir"',
     'exec 9>"$lockdir/node.lock"',
     "flock -n 9 || { echo '此账号的节点已启动'; exit 0; }",
+    // 复用安装器落盘的 rootfs 配置（env 注入优先），管理页只负责地址与凭据。
+    'state="${AINP_SANDBOX_STATE_DIR:-/var/lib/ainp-sandbox}"',
+    'if [ -f "$state/node.env" ]; then',
+    '  [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ] || export AINP_SANDBOX_ROOTFS_URL="$(grep ^AINP_SANDBOX_ROOTFS_URL= "$state/node.env" | head -1 | cut -d= -f2-)"',
+    '  [ -n "${AINP_SANDBOX_ROOTFS_SHA256:-}" ] || export AINP_SANDBOX_ROOTFS_SHA256="$(grep ^AINP_SANDBOX_ROOTFS_SHA256= "$state/node.env" | head -1 | cut -d= -f2-)"',
+    'fi',
     "export AINP_SANDBOX_API_BASE='" + quotedBase + "'",
     // 环境变量注入优先（免交互）；否则用页面领取的明文或交互引导输入。
     'if [ -n "${AINP_SANDBOX_RUNNER_TOKEN:-}" ]; then',

@@ -61,6 +61,55 @@ if ! cmp -s "$src" "$dst/ainp-sandbox-runner"; then
 fi
 echo "节点已安装到 $dst/ainp-sandbox-runner"
 
+# 节点配置（host url / rootfs 地址 / rootfs 校验和）：env 注入优先，其次复用私有配置，否则交互引导并落盘。
+envfile="$state/node.env"
+read_cfg() { sed -n "s/^$1=//p" "$envfile" | head -1; }
+env_api=${AINP_SANDBOX_API_BASE:-}
+env_url=${AINP_SANDBOX_ROOTFS_URL:-}
+env_sha=${AINP_SANDBOX_ROOTFS_SHA256:-}
+if [ -f "$envfile" ]; then
+  [ -n "$env_api" ] || AINP_SANDBOX_API_BASE=$(read_cfg AINP_SANDBOX_API_BASE)
+  [ -n "$env_url" ] || AINP_SANDBOX_ROOTFS_URL=$(read_cfg AINP_SANDBOX_ROOTFS_URL)
+  [ -n "$env_sha" ] || AINP_SANDBOX_ROOTFS_SHA256=$(read_cfg AINP_SANDBOX_ROOTFS_SHA256)
+fi
+ask() { # $1=变量名 $2=提示语；读入全局 REPLY
+  printf '%s' "$2" >&2
+  if ! IFS= read -r REPLY </dev/tty 2>/dev/null; then
+    echo "无交互终端或读取失败，请设置 $1 后重试" >&2
+    exit 1
+  fi
+}
+if [ -z "${AINP_SANDBOX_API_BASE:-}" ]; then
+  ask AINP_SANDBOX_API_BASE "请输入平台地址 AINP_SANDBOX_API_BASE（HTTPS，如 https://ainp.example.com）："
+  AINP_SANDBOX_API_BASE=$REPLY
+fi
+case "$AINP_SANDBOX_API_BASE" in
+  https://*|http://127.0.0.1*|http://localhost*) ;;
+  *) echo "平台地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1 ;;
+esac
+if [ -z "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then
+  ask AINP_SANDBOX_ROOTFS_URL "请输入 rootfs 压缩包地址 AINP_SANDBOX_ROOTFS_URL（HTTPS）："
+  AINP_SANDBOX_ROOTFS_URL=$REPLY
+fi
+case "$AINP_SANDBOX_ROOTFS_URL" in
+  https://*|http://127.0.0.1*|http://localhost*) ;;
+  *) echo "rootfs 地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1 ;;
+esac
+if [ -z "${AINP_SANDBOX_ROOTFS_SHA256:-}" ]; then
+  ask AINP_SANDBOX_ROOTFS_SHA256 "请输入 rootfs 的 64 位小写 SHA256："
+  AINP_SANDBOX_ROOTFS_SHA256=$REPLY
+fi
+printf '%s' "$AINP_SANDBOX_ROOTFS_SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "rootfs SHA256 须为 64 位小写十六进制" >&2; exit 1; }
+tmpenv=$(mktemp "$state/.node.env.XXXXXX")
+{
+  printf 'AINP_SANDBOX_API_BASE=%s\n' "$AINP_SANDBOX_API_BASE"
+  printf 'AINP_SANDBOX_ROOTFS_URL=%s\n' "$AINP_SANDBOX_ROOTFS_URL"
+  printf 'AINP_SANDBOX_ROOTFS_SHA256=%s\n' "$AINP_SANDBOX_ROOTFS_SHA256"
+} > "$tmpenv"
+chmod 0400 "$tmpenv"
+mv -f "$tmpenv" "$envfile"
+export AINP_SANDBOX_API_BASE AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256
+
 # 凭据：env 注入免交互；否则交互引导，落 0400 私有文件供 --start 与后续服务复用。
 tokenfile="$state/runner-token"
 if [ -n "${AINP_SANDBOX_RUNNER_TOKEN:-}" ]; then
