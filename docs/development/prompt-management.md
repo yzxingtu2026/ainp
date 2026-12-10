@@ -15,7 +15,7 @@
 - 正式 Host 启动阶段通过 `prompt.LoadSources` 加载 owner 为 `ainp` 的内嵌基线及下游 Module 资源，和当前工作目录无关；必需 key 缺失、正文为空、模板语法错误、重复 owner 或 key 冲突必须阻止启动。
 - 下游 Prompt key 必须使用 `{module-id}/...` 前缀，默认不得覆盖 AINP 或其他 Module 的 Prompt。
 - 正式内嵌源不可 reload。仅 API/Worker 显式传入 `-dev-runtime-assets` 时，才以受信目录替换 `ainp` 源并允许 `prompt.Reload()`；完整校验成功后原子替换，失败继续使用上一份有效快照。
-- 固定提示词使用 `prompt.MustGet`，模板使用 `prompt.Render`。仅在“提示词确实可选”时使用 `prompt.Get`。
+- 固定提示词使用 `prompt.MustGet`，模板使用 `prompt.Render`。绑定内容版本的 Contract 使用 `prompt.RenderVersion` 校验并渲染同一份模板快照，渲染失败须终止指令组装。仅在“提示词确实可选”时使用 `prompt.Get`。
 - 修改 Markdown 后需重启进程或由受控管理入口调用 `prompt.Reload()`；业务模块不得自行维护缓存。
 
 ## 安全要求

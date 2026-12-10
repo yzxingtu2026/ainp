@@ -10,17 +10,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagent"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
+	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
+	systemsettings "github.com/yzxingtu2026/ainp/platform/modules/system/settings"
+	"github.com/yzxingtu2026/ainp/platform/prompts"
 	"gorm.io/gorm"
 )
 
@@ -205,6 +211,91 @@ func TestEffectiveAgentInstructions(t *testing.T) {
 	}
 }
 
+func TestEffectiveAgentInstructionsWithTenantBrand(t *testing.T) {
+	const contribution = "下游指令保留 {{.DownstreamValue}}"
+	const supplement = "租户补充保留 {{.AgentName}}"
+	if err := prompt.LoadSources(
+		prompt.Source{Owner: "ainp", FS: prompts.FS()},
+		prompt.Source{Owner: "erp", FS: fstest.MapFS{"erp/base.md": {Data: []byte("---\nversion: 1.0.0\n---\n" + contribution)}}},
+	); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := prompt.LoadDir("../prompts"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	contracts, err := ai.NewBuiltinAgentContractRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := agent.Agent{TenantID: "tenant-a", ContractKey: "system.operations", ContractVersion: "1.0.0", Name: "蟹仔"}
+	if err := contracts.ApplyContributions([]aiagent.ContractContribution{{
+		Owner: "erp", TargetKey: row.ContractKey, TargetVersion: row.ContractVersion,
+		BaseInstructionsPromptKey: "erp/base", BaseInstructionsVersion: "1.0.0",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	application := &app.App{Settings: setting.NewRegistry(), SettingValidators: setting.NewValidatorRegistry()}
+	if err := systemsettings.RegisterExampleSettings(application); err != nil {
+		t.Fatal(err)
+	}
+	store := resultBudgetStore{values: map[string]map[string]any{"tenant-a": {setting.FieldBrandName: "阿国饭店"}}}
+	provider := setting.NewProvider(application.Settings, store)
+	resolve := func(wantIdentity string) string {
+		t.Helper()
+		effective, err := agent.ResolveInstructions(context.Background(), contracts, provider, &row, supplement)
+		if err != nil {
+			t.Fatal(err)
+		}
+		base, suffix, ok := strings.Cut(effective.Text, "\n\n--- downstream module instructions: erp ---\n\n")
+		if !ok || suffix != contribution+"\n\n"+aiagent.TenantSupplementSeparator+"\n\n"+supplement {
+			t.Fatal("downstream and tenant instructions must remain literal and ordered")
+		}
+		if !strings.Contains(base, wantIdentity) || strings.Contains(base, "{{") || strings.Contains(base, "}}") {
+			t.Fatalf("platform instructions did not render identity %q", wantIdentity)
+		}
+		return base
+	}
+	base := resolve("你是阿国饭店后台系统运营助手，你的名字叫“蟹仔”")
+	for _, rule := range []string{"内部 ID", "英文变量名、参数名或工具名", "订单号、商品编号", "能用工具替用户办的事就直接办", "系统确认弹窗"} {
+		if !strings.Contains(base, rule) {
+			t.Errorf("missing response rule %q", rule)
+		}
+	}
+	row.Name = "小钳"
+	if strings.Contains(resolve("你是阿国饭店后台系统运营助手，你的名字叫“小钳”"), "蟹仔") {
+		t.Fatal("previous agent name leaked into a subsequent run")
+	}
+	failingProvider := setting.NewProvider(application.Settings, failingSettingStore{})
+	failingEffective, err := agent.ResolveInstructions(context.Background(), contracts, failingProvider, &row, "")
+	if err != nil {
+		t.Fatalf("brand store failure must fall back: %v", err)
+	}
+	if !strings.Contains(failingEffective.Text, "你是后台系统运营助手，你的名字叫“小钳”") || strings.Contains(failingEffective.Text, "阿国饭店") {
+		t.Fatal("brand store failure must use the no-brand identity")
+	}
+	row.TenantID = "tenant-b"
+	if strings.Contains(resolve("你是后台系统运营助手，你的名字叫“小钳”"), "阿国饭店") {
+		t.Fatal("another tenant’s brand leaked into default instructions")
+	}
+}
+
+type failingSettingStore struct{}
+
+func (failingSettingStore) Get(context.Context, string, string) (*setting.StoredValue, error) {
+	return nil, fmt.Errorf("settings unavailable")
+}
+
+func (failingSettingStore) Put(context.Context, string, string, int64, int, map[string]any, string) (*setting.StoredValue, error) {
+	return nil, fmt.Errorf("settings unavailable")
+}
+
+func (failingSettingStore) Delete(context.Context, string, string, int64) error {
+	return fmt.Errorf("settings unavailable")
+}
+
 func TestSystemOperationsContractUsesProgressiveActionScope(t *testing.T) {
 	if err := prompt.LoadDir("../prompts"); err != nil {
 		t.Fatal(err)
@@ -217,7 +308,7 @@ func TestSystemOperationsContractUsesProgressiveActionScope(t *testing.T) {
 	if !ok {
 		t.Fatal("system.operations contract is not registered")
 	}
-	if contract.BaseInstructionsVersion != "2.5.1" {
+	if contract.BaseInstructionsVersion != "2.6.0" {
 		t.Fatalf("unexpected base instructions version: %s", contract.BaseInstructionsVersion)
 	}
 	compatibilityContract, ok := registry.Get("system.operations", "2.2.0")
@@ -249,7 +340,7 @@ func TestSystemOperationsContractRejectsPromptVersionDrift(t *testing.T) {
 			t.Errorf("restore prompt registry: %v", err)
 		}
 	})
-	if _, err := ai.NewBuiltinAgentContractRegistry(); err == nil || !strings.Contains(err.Error(), "requires prompt agent/system-operations@2.5.1") {
+	if _, err := ai.NewBuiltinAgentContractRegistry(); err == nil || !strings.Contains(err.Error(), "requires prompt agent/system-operations@2.6.0") {
 		t.Fatalf("expected prompt version mismatch, got %v", err)
 	}
 }

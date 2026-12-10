@@ -25,6 +25,7 @@ type Contract struct {
 	Name                      string          `json:"name"`
 	Description               string          `json:"description"`
 	BaseInstructions          string          `json:"-"`
+	BaseInstructionsPromptKey string          `json:"-"`
 	BaseInstructionsVersion   string          `json:"base_instructions_version,omitempty"`
 	RequiredModelCapabilities []string        `json:"required_model_capabilities"`
 	RequiredToolSelectors     []string        `json:"required_tool_selectors"`
@@ -34,6 +35,7 @@ type Contract struct {
 	SingletonScope            SingletonScope  `json:"singleton_scope"`
 	ManagedFields             []string        `json:"managed_fields"`
 	UpgradePolicy             string          `json:"upgrade_policy"`
+	downstreamInstructions    string
 }
 
 type ContractContribution struct {
@@ -121,8 +123,18 @@ type EffectiveInstructions struct {
 	HasTenantSupplement bool
 }
 
-// ResolveInstructions is the single composition path for preview and release runs.
+// InstructionIdentity holds the display names for one agent in one tenant.
+type InstructionIdentity struct {
+	AgentName string
+	BrandName string
+}
+
 func ResolveInstructions(registry *Registry, contractKey, contractVersion, tenantInstructions string) (EffectiveInstructions, error) {
+	return ResolveInstructionsForAgent(registry, contractKey, contractVersion, tenantInstructions, InstructionIdentity{})
+}
+
+// ResolveInstructionsForAgent composes the platform base, downstream contributions and tenant supplement in order.
+func ResolveInstructionsForAgent(registry *Registry, contractKey, contractVersion, tenantInstructions string, identity InstructionIdentity) (EffectiveInstructions, error) {
 	key := strings.TrimSpace(contractKey)
 	version := strings.TrimSpace(contractVersion)
 	supplement := strings.TrimSpace(tenantInstructions)
@@ -137,6 +149,16 @@ func ResolveInstructions(registry *Registry, contractKey, contractVersion, tenan
 		return EffectiveInstructions{}, &InstructionError{Code: "agent.contract_unavailable"}
 	}
 	base := strings.TrimSpace(contract.BaseInstructions)
+	if contract.BaseInstructionsPromptKey != "" {
+		if identity.AgentName == "" {
+			identity.AgentName = contract.Name
+		}
+		rendered, err := prompt.RenderVersion(contract.BaseInstructionsPromptKey, contract.BaseInstructionsVersion, identity)
+		if err != nil {
+			return EffectiveInstructions{}, &InstructionError{Code: "agent.contract_unavailable"}
+		}
+		base = rendered + contract.downstreamInstructions
+	}
 	result := EffectiveInstructions{Text: base, ContractKey: key, ContractVersion: version, HasTenantSupplement: supplement != ""}
 	if supplement != "" {
 		result.Text += "\n\n" + TenantSupplementSeparator + "\n\n" + supplement
@@ -216,7 +238,9 @@ func (r *Registry) ApplyContributions(contributions []ContractContribution) erro
 			if instructions == "" {
 				return fmt.Errorf("Agent Contract contribution owner %s Prompt %s is empty", owner, promptKey)
 			}
-			contract.BaseInstructions += "\n\n--- downstream module instructions: " + owner + " ---\n\n" + instructions
+			section := "\n\n--- downstream module instructions: " + owner + " ---\n\n" + instructions
+			contract.BaseInstructions += section
+			contract.downstreamInstructions += section
 		}
 		if err := contract.Validate(); err != nil {
 			return fmt.Errorf("Agent Contract contribution owner %s produced invalid contract: %w", owner, err)

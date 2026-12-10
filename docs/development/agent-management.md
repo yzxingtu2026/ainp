@@ -28,6 +28,8 @@ Agent Contract（代码注册的能力与安全契约）
 
 有效指令由后端共享解析器确定性合成：Contract Base 在前，非空 Tenant 补充指令通过固定分隔段追加在后。Builder Preview 与正式 Workspace Run 必须调用同一解析器，禁止分别拼接。Tenant 指令是 Agent Version 上唯一可配置的补充人设/业务约束，不能改写 Contract 安全边界；personal/tenant Agent 没有 Contract 时只使用自身 Tenant 指令。Contract key/version 无法精确解析或 Base 为空时返回 `agent.contract_unavailable` 并 fail-closed。不得在日志、审计、diagnostics 或模型调用账本记录 Base、Tenant 或最终有效指令正文，只允许记录 Contract key/version 和是否存在补充指令等来源元数据。不提供 `user_instructions`：会话态任务交给 Workspace 对话，跨会话偏好交给记忆系统，禁止写入不可变 Version 快照。
 
+系统运营助手的只读基础指令预览、Builder 试聊和 Workspace Run 均以当前 Agent 记录的名称及同租户 `general.brand.name` 渲染平台人设。名称保存后即可生效，品牌回到默认值时省略品牌名，跨进程读取沿用 Setting Provider 的失效通知与缓存期限。下游贡献与租户补充指令按原文追加。发布新版内嵌提示词时需重新编译并重启 API 和独立 worker。
+
 ## Setup 与 reconcile
 
 数据库 migration 只建 schema。Setup 通过租户初始化 hook 幂等创建 `system.operations`；存量租户由显式 `ai.agent_builtin_reconcile` Action 同步。reconcile 只创建缺失实例或升级托管字段，不覆盖租户可编辑字段，不删除历史版本。由于内置 Contract 不绑定租户 Model Alias，新创建的 builtin 保持 `draft + current_version=0`；管理员必须先在 Builder 选择模型并发布首个 release，列表才允许启用。后端启用入口同样 fail-closed，并返回稳定的 `ai.agent.publish_required`，不得用不存在的 version 0 继续诊断或运行。

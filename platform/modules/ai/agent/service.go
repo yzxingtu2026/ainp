@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -18,6 +19,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -294,22 +296,48 @@ func (s *AgentService) Get(ctx context.Context, r IDRequest) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	return s.toDetail(row), nil
-}
 
-func (s *AgentService) toDetail(row *Agent) AgentDetail {
 	detail := AgentDetail{Agent: *row}
 	if row.ContractKey == "" || row.ContractVersion == "" || s.contracts == nil {
-		return detail
+		return detail, nil
 	}
 	contract, ok := s.contracts.Get(row.ContractKey, row.ContractVersion)
 	if !ok {
-		return detail
+		return detail, nil
 	}
-	detail.BaseInstructions = contract.BaseInstructions
+	effective, err := ResolveInstructions(ctx, s.contracts, s.settings, row, "")
+	if err != nil {
+		return nil, err
+	}
+	detail.BaseInstructions = effective.Text
 	detail.ManagedFields = append([]string{}, contract.ManagedFields...)
 	detail.RequiredToolSelectors = append([]string{}, contract.RequiredToolSelectors...)
-	return detail
+	return detail, nil
+}
+
+// ResolveInstructions uses the same tenant-scoped identity for Builder details and worker execution.
+func ResolveInstructions(ctx context.Context, contracts *aiagent.Registry, settings *setting.Provider, row *Agent, supplement string) (aiagent.EffectiveInstructions, error) {
+	identity := aiagent.InstructionIdentity{AgentName: instructionName(row.Name)}
+	if row.ContractKey == "system.operations" && settings != nil {
+		brand, err := settings.Get(ctx, row.TenantID, setting.KeyBrand)
+		if err != nil {
+			logging.Warn(ctx, "tenant brand unavailable; using no-brand instructions", "error", err)
+		} else {
+			name, _ := brand.Values[setting.FieldBrandName].(string)
+			identity.BrandName = instructionName(name)
+		}
+	}
+	return aiagent.ResolveInstructionsForAgent(contracts, row.ContractKey, row.ContractVersion, supplement, identity)
+}
+
+// Keep display names on one prompt line while preserving spaces within the name.
+func instructionName(name string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, name))
 }
 
 func (s *AgentService) Create(ctx context.Context, r AgentCreateRequest) (any, error) {
