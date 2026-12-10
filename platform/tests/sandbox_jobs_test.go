@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/httpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
@@ -164,6 +165,19 @@ func TestSandboxJobs(t *testing.T) {
 		}
 		return r
 	}
+	t.Run("invalid_workdir", func(t *testing.T) {
+		inv := newInvocation()
+		for _, dir := range []string{"/absolute", "../other", "a/../b", `a\..\b`, "C:/other", `\\server\share`, "a\x00b", strings.Repeat("a", 513)} {
+			_, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: node.RunnerID, RunID: runID, InvocationID: inv, Command: "printf test", Workdir: dir})
+			if e, ok := errs.AsAppError(err); !ok || e.Code != errs.CodeValidation {
+				t.Fatalf("workdir %q: expected validation error, got %v", dir, err)
+			}
+		}
+		var count int64
+		if err := p.DB.Raw("SELECT count(*) FROM sandbox_jobs WHERE invocation_id = ?", inv).Scan(&count).Error; err != nil || count != 0 {
+			t.Fatalf("invalid workdir created jobs: count=%d err=%v", count, err)
+		}
+	})
 	first := submit(0) // missing sandbox_env definition means empty env
 	expect(post(protocol.PollPath, foreign, protocol.Poll{Heartbeat: hb}), protocol.TenantMismatch)
 	expect(post(protocol.ClaimPath, foreign, protocol.Claim{Heartbeat: hb, JobID: first.ID}), protocol.TenantMismatch)
@@ -192,6 +206,9 @@ func TestSandboxJobs(t *testing.T) {
 		} else {
 			expect(r, protocol.LeaseConflict)
 		}
+	}
+	if claimed.Workdir != "" {
+		t.Fatalf("default workdir = %q", claimed.Workdir)
 	}
 	if success != 1 || len(claimed.Env) != 0 {
 		t.Fatal("claim must be exclusive with empty env")
@@ -424,11 +441,24 @@ func TestSandboxJobs(t *testing.T) {
 			raw, e := os.ReadFile(receiptFile)
 			return e == nil && json.Unmarshal(raw, &receipt) == nil
 		})
+		const workerWorkdir = "reports/日报"
+		var exposesWorkdir bool
+		if err := p.DB.Raw("SELECT strpos(row_to_json(j)::text, ?) > 0 FROM sandbox_jobs j WHERE id = ?", workerWorkdir, receipt.ID).Scan(&exposesWorkdir).Error; err != nil || exposesWorkdir {
+			t.Fatalf("workdir plaintext in stored job: %t, err=%v", exposesWorkdir, err)
+		}
+		poll := post(protocol.PollPath, secret, protocol.Poll{Heartbeat: hb})
+		expect(poll, "")
+		if !bytes.Contains(poll.Data, []byte(receipt.ID)) || bytes.Contains(poll.Data, []byte(workerWorkdir)) {
+			t.Fatal("poll must advertise job ID without workdir")
+		}
 		claim := protocol.Claim{Heartbeat: hb, JobID: receipt.ID}
 		response := post(protocol.ClaimPath, secret, claim)
 		expect(response, "")
 		var claimed protocol.ClaimedJob
 		json.Unmarshal(response.Data, &claimed)
+		if claimed.Workdir != workerWorkdir {
+			t.Fatalf("worker workdir did not reach claim: %q", claimed.Workdir)
+		}
 		if claimed.Env["API_TOKEN"] != secretValue {
 			t.Fatal("encrypted tenant env was not delivered")
 		}
@@ -506,7 +536,7 @@ func TestSandboxJobsWorkerProcess(t *testing.T) {
 	defer worker.Close()
 	sandboxEnvDefinition(t, worker.Platform)
 	actor := auth.WithContext(ctx, &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a", AgentRunID: os.Getenv("SANDBOX_JOB_TEST_RUN"), SessionID: "test", AuthVersion: 1})
-	receipt, err := worker.Platform.App.SandboxJobs.Create(actor, protocol.Submit{RunnerID: os.Getenv("SANDBOX_JOB_TEST_RUNNER"), RunID: os.Getenv("SANDBOX_JOB_TEST_RUN"), InvocationID: os.Getenv("SANDBOX_JOB_TEST_INVOCATION"), Command: "printf test"})
+	receipt, err := worker.Platform.App.SandboxJobs.Create(actor, protocol.Submit{RunnerID: os.Getenv("SANDBOX_JOB_TEST_RUNNER"), RunID: os.Getenv("SANDBOX_JOB_TEST_RUN"), InvocationID: os.Getenv("SANDBOX_JOB_TEST_INVOCATION"), Command: "printf test", Workdir: "reports/日报"})
 	if err != nil {
 		t.Fatal(err)
 	}

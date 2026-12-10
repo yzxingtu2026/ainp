@@ -46,6 +46,7 @@ func (s *Service) events() protocol.RunEvents {
 
 type jobPayload struct {
 	Command string            `json:"command"`
+	Workdir string            `json:"workdir,omitempty"`
 	Env     map[string]string `json:"env"`
 }
 
@@ -138,6 +139,9 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	if req.Command == "" || len(req.Command) > 65536 || req.RunID == "" || req.InvocationID == "" || req.RunnerID == "" || req.Timeout < 0 {
 		return protocol.Receipt{}, errs.New(errs.CodeValidation, "invalid sandbox job")
 	}
+	if !protocol.ValidWorkdir(req.Workdir) {
+		return protocol.Receipt{}, errs.New(errs.CodeValidation, "沙箱工作目录必须是 512 字节以内的相对路径，且不能包含上级目录")
+	}
 	repo, err := s.jobRepo(ctx)
 	if err != nil {
 		return protocol.Receipt{}, err
@@ -189,7 +193,7 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	timeout = min(timeout, s.jobs.Config.JobDuration())
 	now := time.Now().UTC()
 	row := Job{Receipt: protocol.Receipt{ID: uuid.NewString(), RunnerID: req.RunnerID, RunID: req.RunID, InvocationID: req.InvocationID, ConversationID: conversation, Status: protocol.Queued, CreatedAt: now, Deadline: now.Add(timeout)}}
-	payload, _ := json.Marshal(jobPayload{Command: req.Command, Env: env})
+	payload, _ := json.Marshal(jobPayload{Command: req.Command, Workdir: req.Workdir, Env: env})
 	row.PayloadCipher, err = s.jobs.Cipher.Encrypt(ctx, string(payload), s.jobAAD(ctx, row.ID, "payload"))
 	if err != nil {
 		return protocol.Receipt{}, jobError(protocol.EnvUnavailable)

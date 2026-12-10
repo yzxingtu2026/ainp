@@ -104,7 +104,7 @@ func (s *Service) Claim(ctx context.Context, req protocol.Claim) (protocol.Claim
 		if err = tx.Model(row).Select("lease_id", "lease_owner", "status", "started_at", "lease_expires_at").Updates(row).Error; err != nil {
 			return err
 		}
-		result = protocol.ClaimedJob{JobID: row.ID, LeaseID: row.LeaseID, LeaseExpiresAt: expires, Deadline: row.Deadline, Command: payload.Command, Env: payload.Env}
+		result = protocol.ClaimedJob{JobID: row.ID, LeaseID: row.LeaseID, LeaseExpiresAt: expires, Deadline: row.Deadline, Command: payload.Command, Workdir: payload.Workdir, Env: payload.Env}
 		return nil
 	})
 	return result, err

@@ -32,7 +32,7 @@
 
 ## 作业派发与结果通道（#118）
 
-`App.SandboxJobs` 是 ai-worker 内部接口。`Create` 接收 runner/run/invocation、命令及超时；`GetJob`、`Wait`、`CancelJob` 查询或终止作业。它不注册为管理 Action，也不新增 exec 工具（工具投影归 #113）。派发校验当前 authenticated tenant/principal、运行中的 Run 与工具 Invocation 的关联；确认与权限模式由既有工具运行时负责。相同 `(tenant_id, invocation_id)` 只产生一条作业，worker 恢复后再次提交返回原记录，任何终态均不重新入队。更换命令不代表可以重用 Invocation。
+`App.SandboxJobs` 是 ai-worker 内部接口。`Create` 接收 runner/run/invocation、命令、可选工作目录及超时；`GetJob`、`Wait`、`CancelJob` 查询或终止作业。它不注册为管理 Action，也不新增 exec 工具（工具投影归 #113）。派发校验当前 authenticated tenant/principal、运行中的 Run 与工具 Invocation 的关联；确认与权限模式由既有工具运行时负责。相同 `(tenant_id, invocation_id)` 只产生一条作业，worker 恢复后再次提交返回原记录，任何终态均不重新入队。更换命令不代表可以重用 Invocation。
 
 API 和 ai-worker 共用 PostgreSQL；API 负责节点协议，ai-worker 周期处理超时、断线和向既有 Run 事件通道转发输出。事件使用 `(job_id, job_sequence)` 去重，持久化转发游标；worker 在事件已写入但游标未提交时崩溃，恢复后也不会重复写 Run 事件。迁移 `0088_sandbox_jobs.sql` 新增两张租户表及 tenant/runner/run/invocation 复合约束，生产升级使用版本迁移，开发自动建表使用同一 SQL。
 
@@ -47,9 +47,13 @@ API 和 ai-worker 共用 PostgreSQL；API 负责节点协议，ai-worker 周期�
 | POST 路径（前缀 `/api/v1/sandbox-runners`） | 请求与返回 |
 | --- | --- |
 | `/jobs/poll` | Handshake + runner_id；只返回 `job_ids`，没有命令/env |
-| `/jobs/claim` | 上述字段 + job_id；原子领取并返回 command/env/lease_id/lease_expires_at/deadline |
+| `/jobs/claim` | 上述字段 + job_id；原子领取并返回 command/env/lease_id/lease_expires_at/deadline，以及可选的 workdir |
 | `/jobs/stream` | NDJSON Chunk 帧（也支持单帧 JSON）；每帧包含 Handshake、runner_id、job_id、lease_id、sequence、stream、data；响应为最后确认的 sequence 与 lease_expires_at |
 | `/jobs/terminal` | Lease 字段 + 下一 sequence + exit_code；零为 completed，非零为 failed；相同终态帧重发幂等 |
+
+作业的 `workdir` 与命令一同写入加密载荷。空值或省略字段（包括升级前的载荷）表示租户内该用户的工作目录根。非空时使用 UTF-8 相对路径和 `/` 分隔符，最长 512 字节。派发时拒绝绝对路径、盘符前缀、反斜杠、NUL 和任何完整的 `..` 路径段。
+
+runner（#114）须从受信的作业身份确定 `<root>/<tenant>/<user>`，在该根下解析工作目录。应在打开目录时核实实际解析结果仍位于该根内，包含符号链接和并发替换的情形。无法确认身份、目录或归属时须拒绝执行。
 
 `sequence` 从 1 开始，在 stdout/stderr 之间共用且连续递增。回传失败时应停止发送并核对错误，不能重跑命令；新批次从上一批确认序号继续。单帧 data 最大 32KiB、单请求最大 4MiB/4096 帧、作业输出总计最大 1MiB，stdout/stderr 摘要各保留前 8KiB。可发送空 data 维持租约；节点须在本地 deadline、lease 或服务端拒绝时停止执行。HTTP 断开允许在原 lease 内恢复传输，lease 过期或节点离线后 failed，永不自动执行重试。服务端不能保证已断线远程进程已结束，中文终态明确提示执行结果不确定。
 
