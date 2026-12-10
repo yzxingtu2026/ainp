@@ -98,7 +98,7 @@ func jailFixture(t *testing.T) (jail.Executor, string) {
 	if err := os.MkdirAll(state, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"sh", "dd", "mount", "sleep", "ls", "cat"} {
+	for _, name := range []string{"sh", "dd", "mount", "sleep", "ls", "cat", "wc"} {
 		copyJailTool(t, rootfs, name)
 	}
 	return jail.Executor{Rootfs: rootfs, StateDir: state}, state
@@ -238,6 +238,43 @@ func TestJailCgroupMemory(t *testing.T) {
 	code, _, _ := runJail(t, e, req)
 	if code != 137 {
 		t.Fatalf("cgroup memory limit did not OOM-kill the job: code=%d", code)
+	}
+}
+
+// TestJailCgroupPids proves exact per-job pids enforcement: 20 concurrent
+// children are forked against a tight budget, so fewer marker files appear.
+// Counting happens host-side because dash aborts the script when forks fail.
+func TestJailCgroupPids(t *testing.T) {
+	requireJail(t)
+	root := os.Getenv("AINP_TEST_SANDBOX_CGROUP_ROOT")
+	if root == "" {
+		t.Skip("未提供 AINP_TEST_SANDBOX_CGROUP_ROOT，跳过委派 cgroup 验收")
+	}
+	e, _ := jailFixture(t)
+	e.CgroupRoot = root
+	limits := jailLimits()
+	limits.PIDs = 16
+	workdir := t.TempDir()
+	req := exec.Request{
+		Command: `for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do (echo x > /work/f$i; sleep 2) & done; wait`,
+		Workdir: workdir, Timeout: 20 * time.Second, Limits: limits,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), req.Timeout)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	_, _ = e.Run(ctx, req, &stdout, &stderr)
+	entries, err := os.ReadDir(workdir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "f") {
+			count++
+		}
+	}
+	if count >= 20 {
+		t.Fatalf("pids budget not enforced: %d marker files, stderr=%q", count, stderr.String())
 	}
 }
 
