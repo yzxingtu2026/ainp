@@ -75,15 +75,22 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 前端执行 `pnpm test:runners`（Vitest + Node 两套 runner）、`pnpm typecheck`、`pnpm build`。UI 最终由用户逐项自查验收。
 
-## exec 内置工具（#113）
+## exec 内置工具（#113、#127）
 
 `builtin:sandbox_exec`（`platform/modules/ai/experience/sandboxexec`）是编译期注册的 RuntimeSlot，列入 `system.operations` Contract 的 RequiredToolSelectors。**在线才可见**是投影期自然结果：`Project` 按 `RunnerDirectory.OnlineRunners` 过滤，目录查询失败按不可见处理；Registry 每轮搜索/加载/投影前刷新，slot 定义静态存在，上下线不做 register/unregister，`ai.tool_catalog_rebuild` 幂等且容忍工具消失。无在线 runner 时执行返回稳定中文引导（`runner_unavailable`），不产生悬空作业。exec 不进 MCP 工具目录（MCP 仅投影 SourceAction）。
 
 输入契约：`command`（必填，≤65536 字节）、`timeout_seconds`（可选，缺省 `exec_default_timeout`，超过 `exec_max_timeout` 拒绝）、`workdir`（可选相对路径，规则同作业派发）。元数据 Risk=medium、SideEffect=external、RequiresConfirmation=true，#110 三档语义原样适用：ask 弹确认、auto/full 免逐次确认，不给 shell 特判。
 
-执行链路：确认后的 `Execute` 经 `App.SandboxJobs.Create` 派发（runner 取在线列表首个），随后返回 AsyncWait 后台任务请求，Run 暂停、不阻塞 worker 主循环；任务执行器 `Wait` 作业终态，把完整有界结果（stdout/stderr/exit_code，经 `aitool.SanitizeData` 与结果预算）写入任务行 `result_json`（迁移 `0089_background_task_result.sql`），唤醒路径优先用该结果而非 255 字节任务摘要，模型在续起轮拿到配对的工具输出。输出 chunk 经既有 `run.sandbox_output`/`run.sandbox_terminal` 事件流式呈现。超时由作业 deadline 先行收尾（任务 deadline 留 60s 余量），执行器兜底取消；断线/超时 fail-closed 中文摘要回模型，副作用不幂等、永不自动重试。租户 env 值若被命令回显属已明示风险（注入为租户管理员 opt-in），不做内容级拦截。
+执行链路：确认后的 `Execute` 经 `App.SandboxJobs.Create` 派发（runner 取在线列表首个），交付方式由可选布尔参数 `async` 决定。
 
-验证：`go test ./tests -run 'TestSandboxExec' -v -count=1`（需 `AINP_TEST_DATABASE_DSN`）。覆盖动态可见性与搜索、目录重建幂等、无 runner 中文引导、输入校验、ValidateJob 三选一授权、ask 批准→派发→流式→唤醒全链路（真实 Run/确认/后台任务/独立 runner HTTP）、auto 免确认、超时 fail-closed 不重试、MCP 排除。分进程派发与脱敏回归见 `TestSandboxJobs`。真实模型实测须真实登录环境（dev token 驱动不了 agent run 的既知前置）。
+| 调用方式 | 对话与结果交付 |
+| --- | --- |
+| 省略 `async` 或设为 `false` | 适合当前回答依赖命令输出时使用。源 Run 暂停并释放 worker，输出在本轮流式可见，作业结束后同轮续起。 |
+| `async: true` | 适合长命令。调用先返回 `task_id`，对话可继续。作业结束后平台发出中文通知并自动唤醒新一轮，按原 `call_id` 交付终态结果。源轮仍活跃时沿用后台任务的延后投递机制。 |
+
+两种模式共用确认、派发、运行器容量与超时配置。任务执行器 `Wait` 作业终态，把完整有界结果（stdout/stderr/exit_code，经 `aitool.SanitizeData` 与结果预算）写入任务行 `result_json`（迁移 `0089_background_task_result.sql`），唤醒路径优先用该结果而非 255 字节任务摘要，模型在续起轮拿到配对的工具输出。两种模式的输出和终态仍写入源 Run 的 `run.sandbox_output` 和 `run.sandbox_terminal` 事件。异步唤醒把有界的 stdout、stderr 和可用的退出码作为非指令数据交给模型。超时由作业 deadline 先行收尾（任务 deadline 留 60s 余量），执行器兜底取消；断线/超时 fail-closed 中文摘要回模型，副作用不幂等、永不自动重试。租户 env 值若被命令回显属已明示风险（注入为租户管理员 opt-in），不做内容级拦截。
+
+验证：`go test ./tests -run 'TestSandboxExec' -v -count=1`（需 `AINP_TEST_DATABASE_DSN`）。覆盖动态可见性与搜索、目录重建幂等、无 runner 中文引导、输入校验、ValidateJob 三选一授权、ask 批准→派发→流式→唤醒全链路（真实 Run/确认/后台任务/独立 runner HTTP）、auto 免确认、超时 fail-closed 不重试、MCP 排除。分进程派发与脱敏回归见 `TestSandboxJobs`。异步分进程验收用 `TestSandboxExecDetachedJailAcrossProcesses`，在支持 jail 的 Linux 主机上提供 `AINP_TEST_DATABASE_DSN`、`AINP_TEST_REDIS_ADDR`、`AINP_TEST_ROOTFS` 和 `AINP_TEST_SANDBOX_RUNNER_BIN_DIR`。用例通过独立 AI 队列 worker 与 jail runner 核对模型收到的输出，并在测试日志记录任务及源轮、唤醒轮 ID。真实模型实测须真实登录环境（dev token 驱动不了 agent run 的既知前置）。
 
 ## 安装 Linux 节点
 

@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	"github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/framework/status"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
@@ -25,6 +26,10 @@ import (
 )
 
 const backgroundTaskTerminalEvent = "ai.background_task.terminal.v1"
+
+// The runtime owns these system messages. Session projection lowers their
+// model privilege because their terminal facts contain untrusted process output.
+const detachedExecResultMessagePrefix = "background-task-exec-result:"
 
 var errDetachedSourceRunActive = errors.New("detached task source run is still active")
 
@@ -270,6 +275,20 @@ func (s *AgentRuntimeService) appendTaskOutputMedia(ctx context.Context, run *Ag
 // detachedTaskUserText keeps the conversation notice human-readable Chinese;
 // the controlled English safe_summary stays on the task row for audit.
 func detachedTaskUserText(task *BackgroundTask) string {
+	if task.TaskType == sandboxrunner.ExecTaskType {
+		switch {
+		case task.Status == TaskCompleted:
+			return "沙箱命令已执行完成。"
+		case task.Status == TaskTimedOut || task.ErrorCategory == "timeout":
+			return "沙箱命令已超时，执行结果不确定，未自动重试。"
+		case task.ErrorCategory == "runner_disconnected":
+			return "沙箱运行器已断线，执行结果不确定，未自动重试。"
+		case task.Status == TaskCancelled:
+			return "沙箱命令已取消，未自动重试。"
+		default:
+			return "沙箱命令执行失败，未自动重试。"
+		}
+	}
 	label := "后台任务"
 	if task.TaskType == aimodelruntime.VideoGenerationTaskType {
 		switch task.Status {
@@ -344,6 +363,18 @@ func taskToolResult(task *BackgroundTask, status, ref, summary, category string)
 	return &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusFailed, Summary: summary, ErrorCategory: category, Data: map[string]any{"task_id": task.ID, "status": status}}
 }
 
+// Executed tasks can carry a bounded result in addition to their short summary.
+func terminalToolResult(task *BackgroundTask, status, ref, summary, category string) *aitool.Result {
+	fallback := taskToolResult(task, status, ref, summary, category)
+	var persisted aitool.Result
+	if len(task.ResultJSON) > 0 && json.Unmarshal(task.ResultJSON, &persisted) == nil && persisted.Status == fallback.Status {
+		persisted.CallID = task.ToolCallID
+		aitool.SanitizeResult(&persisted, aitool.DefaultResultBudgetBytes)
+		return &persisted
+	}
+	return fallback
+}
+
 func (s *AgentRuntimeService) taskOutputMedia(ctx context.Context, task *BackgroundTask) (aimodelruntime.ContentPart, error) {
 	id := strings.TrimPrefix(task.ResultRef, "attachment:")
 	if task.TaskType == aimodelruntime.VideoGenerationTaskType {
@@ -399,15 +430,7 @@ func (s *AgentRuntimeService) settleBackgroundTask(ctx context.Context, task *Ba
 			return err
 		}
 		if locked.DeliveryMode == TaskDeliveryWait && locked.InvocationID != nil {
-			result := taskToolResult(&locked, status, ref, summary, category)
-			// Executors may persist a full bounded result (e.g. sandbox output)
-			// that exceeds the 255-byte task summary; prefer it for the model.
-			var persisted aitool.Result
-			if len(locked.ResultJSON) > 0 && json.Unmarshal(locked.ResultJSON, &persisted) == nil && persisted.Status != "" {
-				persisted.CallID = locked.ToolCallID
-				aitool.SanitizeResult(&persisted, aitool.DefaultResultBudgetBytes)
-				result = &persisted
-			}
+			result := terminalToolResult(&locked, status, ref, summary, category)
 			if err := s.tools.CompleteClientFulfillment(ctx, tx, *locked.InvocationID, result); err != nil {
 				return err
 			}
@@ -574,6 +597,14 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 			return err
 		}
 		event := map[string]any{"task_type": task.TaskType, "status": task.Status, "summary": summary, "result_ref": task.ResultRef}
+		messageKey := key
+		if task.TaskType == sandboxrunner.ExecTaskType {
+			// Shell output is untrusted. Deliver it at user privilege, correlated
+			// with the original call (whose protocol result is already the ack).
+			messageKey = detachedExecResultMessagePrefix + task.ID
+			event["task_id"] = task.ID
+			event["tool_result"] = terminalToolResult(task, task.Status, task.ResultRef, summary, task.ErrorCategory)
+		}
 		if task.TaskType == aimodelruntime.VideoGenerationTaskType && task.Status == TaskCompleted {
 			event["tool_result"] = taskToolResult(task, task.Status, task.ResultRef, summary, task.ErrorCategory)
 		}
@@ -591,7 +622,7 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 		}
 		run := AgentRun{ID: uuid.NewString(), TenantID: task.TenantID, UserID: task.PrincipalID, PrincipalKind: task.PrincipalKind, ClientSurface: task.ClientSurface, Audience: task.Audience, ConversationID: conversation.ID, ConversationRevision: conversation.Revision + 1, AgentVersionID: conversation.AgentVersionID, ModelAliasOverride: source.ModelAliasOverride, ReasoningEffort: source.ReasoningEffort, ToolPermissionMode: source.ToolPermissionMode, SessionID: task.SessionID, AuthVersion: task.AuthVersion, OriginRequestID: source.OriginRequestID, TraceID: source.TraceID, PageContextJSON: json.RawMessage(`{}`), PageContextStatus: "none", Status: string(aiagentruntime.RunQueued), ExecutionMode: "normal", BudgetJSON: json.RawMessage(`{}`), IdempotencyKey: key, Revision: 1}
 		now = s.now()
-		message := ConversationMessage{ID: uuid.NewString(), TenantID: task.TenantID, ConversationID: conversation.ID, Role: "system", Status: "committed", Sequence: last + 1, RunID: &run.ID, Content: content, IdempotencyKey: key, CommittedAt: &now}
+		message := ConversationMessage{ID: uuid.NewString(), TenantID: task.TenantID, ConversationID: conversation.ID, Role: "system", Status: "committed", Sequence: last + 1, RunID: &run.ID, Content: content, IdempotencyKey: messageKey, CommittedAt: &now}
 		run.TriggerMessageID = message.ID
 		if err := tx.Create(&message).Error; err != nil {
 			return err

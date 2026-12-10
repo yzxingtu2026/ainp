@@ -21,10 +21,11 @@ import (
 
 const (
 	ToolID   = "builtin:sandbox_exec"
-	TaskType = "ai.sandbox_exec"
+	TaskType = protocol.ExecTaskType
 )
 
 type Input struct {
+	Async          bool   `json:"async,omitempty" description:"Run in the background and report the result in a new turn. By default, wait in this turn with streaming output."`
 	Command        string `json:"command" validate:"required,max=65536" description:"Shell command to run inside the tenant sandbox runner"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" description:"Optional execution timeout in seconds; defaults to the platform configuration and is bounded by its maximum"`
 	Workdir        string `json:"workdir,omitempty" validate:"omitempty,max=512" description:"Optional working directory relative to your sandbox home directory; absolute paths and .. segments are rejected"`
@@ -56,7 +57,7 @@ func New(directory protocol.Directory, jobs protocol.Dispatcher, defaultTimeout,
 }
 
 func (*Slot) Definition() aitool.Definition {
-	const summary = "在租户沙箱运行器中执行 shell 命令并返回 stdout/stderr。仅当租户有在线运行器时可见；命令在节点隔离环境中运行，可使用预装工具链（python/node/pip/pnpm 等）与网络。执行期间对话等待完成，输出实时流式可见，完成后自动继续；超时或断线不会自动重试。"
+	const summary = "在租户沙箱运行器中执行 shell 命令并返回 stdout/stderr。仅当租户有在线运行器时可见；命令在节点隔离环境中运行，可使用预装工具链（python/node/pip/pnpm 等）与网络。默认在本轮等待并实时显示输出。长命令可设 async=true 后台执行，对话可立即继续，结束后自动唤醒新一轮汇报结果。超时或断线不会自动重试。"
 	return aitool.Definition{
 		ID: ToolID, Name: "sandbox.exec", Source: aitool.SourceBuiltin, RuntimeRef: "sandbox.exec",
 		TitleForHuman: "沙箱执行命令", DescriptionForHuman: summary, DescriptionForLLM: summary, ResultSummary: "沙箱命令执行完成",
@@ -137,10 +138,13 @@ func (s *Slot) Execute(ctx context.Context, _ aitool.LoadedTool, args json.RawMe
 	if err != nil {
 		return nil, err
 	}
-	// The task deadline leaves margin so the job timeout settles first and the
-	// executor observes a terminal receipt instead of a bare context deadline.
-	return &aitool.Result{Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "沙箱命令已派发，等待执行完成",
-		Data: aitool.BackgroundTaskRequest{TaskType: TaskType, Payload: payload, TimeoutSeconds: seconds + 60}}, nil
+	mode := aitool.AsyncWait
+	if input.Async {
+		mode = aitool.AsyncDetached
+	}
+	// Leave time for the job timeout to settle before the task deadline.
+	return &aitool.Result{Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "沙箱命令已派发",
+		Data: aitool.BackgroundTaskRequest{Mode: mode, TaskType: TaskType, Payload: payload, TimeoutSeconds: seconds + 60}}, nil
 }
 
 func failureCategory(receipt protocol.Receipt) string {

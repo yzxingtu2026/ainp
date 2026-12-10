@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	ExecTaskType       = "ai.sandbox_exec"
 	JobOutputEvent     = "run.sandbox_output"
 	JobTerminalEvent   = "run.sandbox_terminal"
 	PollPath           = BasePath + "/jobs/poll"
