@@ -173,6 +173,7 @@ type BackgroundTask struct {
 	SafeSummary    string          `gorm:"size:255;not null" json:"safe_summary,omitempty"`
 	ErrorCategory  string          `gorm:"size:64;not null" json:"error_category,omitempty"`
 	PayloadJSON    json.RawMessage `gorm:"column:payload_json;type:jsonb;not null" json:"-"`
+	ResultJSON     json.RawMessage `gorm:"column:result_json;type:jsonb;not null;default:'{}'" json:"-"`
 	DeadlineAt     time.Time       `gorm:"not null" json:"deadline_at"`
 	StartedAt      *time.Time      `json:"started_at,omitempty"`
 	FinishedAt     *time.Time      `json:"finished_at,omitempty"`

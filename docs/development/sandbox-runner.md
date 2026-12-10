@@ -32,7 +32,7 @@
 
 ## 作业派发与结果通道（#118）
 
-`App.SandboxJobs` 是 ai-worker 内部接口。`Create` 接收 runner/run/invocation、命令、可选工作目录及超时；`GetJob`、`Wait`、`CancelJob` 查询或终止作业。它不注册为管理 Action，也不新增 exec 工具（工具投影归 #113）。派发校验当前 authenticated tenant/principal、运行中的 Run 与工具 Invocation 的关联；确认与权限模式由既有工具运行时负责。相同 `(tenant_id, invocation_id)` 只产生一条作业，worker 恢复后再次提交返回原记录，任何终态均不重新入队。更换命令不代表可以重用 Invocation。
+`App.SandboxJobs` 是 ai-worker 内部接口。`Create` 接收 runner/run/invocation、命令、可选工作目录及超时；`GetJob`、`Wait`、`CancelJob` 查询或终止作业。它不注册为管理 Action。派发校验当前 authenticated tenant/principal 与 Run/Invocation 归属；授权归工具运行时：Invocation 处于 running，或存在已批准/已消耗的确认（ask 批准执行时 Run 仍在 waiting_confirmation），或存在引用该 Invocation 的已启动后台任务（detached 会提前完成 Invocation）。Run 须处于非终态（queued/running/waiting_confirmation/paused）。确认与权限模式由既有工具运行时负责。相同 `(tenant_id, invocation_id)` 只产生一条作业，worker 恢复后再次提交返回原记录，任何终态均不重新入队。更换命令不代表可以重用 Invocation。
 
 API 和 ai-worker 共用 PostgreSQL；API 负责节点协议，ai-worker 周期处理超时、断线和向既有 Run 事件通道转发输出。事件使用 `(job_id, job_sequence)` 去重，持久化转发游标；worker 在事件已写入但游标未提交时崩溃，恢复后也不会重复写 Run 事件。迁移 `0088_sandbox_jobs.sql` 新增两张租户表及 tenant/runner/run/invocation 复合约束，生产升级使用版本迁移，开发自动建表使用同一 SQL。
 
@@ -41,6 +41,8 @@ API 和 ai-worker 共用 PostgreSQL；API 负责节点协议，ai-worker 周期�
 | `sandbox_runner.poll_timeout` | `20s` | 长轮询等待上限，配置最大 `1m` |
 | `sandbox_runner.job_timeout` | `10m` | 排队加执行总超时上限，配置最大 `1h`；每个作业可缩短 |
 | `sandbox_runner.lease_ttl` | `30s` | claim 后租约，至少 `1s`；输出或空数据帧延长，但不越过总 deadline |
+| `sandbox_runner.exec_default_timeout` | `60s` | exec 工具未传 `timeout_seconds` 时的默认执行超时 |
+| `sandbox_runner.exec_max_timeout` | `10m` | exec 工具 `timeout_seconds` 上限，超过拒绝派发 |
 
 无新增环境变量；命令和租户 env 的临时载荷使用已有 Credential Cipher 及包含 tenant/job/field 的 AAD 加密持久化，终态清除密文载荷。所有节点端点复用 runner Bearer 鉴权、协议版本和 tenant 绑定；节点编号还须属于当前凭据，节点必须在线且未吊销。claim 通过事务序列化并检查节点容量，失效租约不可重新领取。
 
@@ -72,6 +74,16 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 在 `platform/` 下执行 `go test ./tests -run 'TestSandboxJobs|TestSandboxRunner|TestTenantDataAccessArchitecture' -v -count=1`，必须提供 `AINP_TEST_DATABASE_DSN` 和 `AINP_TEST_REDIS_ADDR`。`TestSandboxJobs/separate_worker_dispatch_env_events` 真实启动独立 ai-worker 子进程，在该进程创建作业，API 进程承载 HTTP claim/stream/terminal，验证加密设置下发、跨分片脱敏、Run 事件与终态审计去重。其他用例覆盖跨租户、并发 claim、租约与超时、断线不重试。缺少夹具时测试跳过，不算完成集成验收。
 
 前端执行 `pnpm test:runners`（Vitest + Node 两套 runner）、`pnpm typecheck`、`pnpm build`。UI 最终由用户逐项自查验收。
+
+## exec 内置工具（#113）
+
+`builtin:sandbox_exec`（`platform/modules/ai/experience/sandboxexec`）是编译期注册的 RuntimeSlot，列入 `system.operations` Contract 的 RequiredToolSelectors。**在线才可见**是投影期自然结果：`Project` 按 `RunnerDirectory.OnlineRunners` 过滤，目录查询失败按不可见处理；Registry 每轮搜索/加载/投影前刷新，slot 定义静态存在，上下线不做 register/unregister，`ai.tool_catalog_rebuild` 幂等且容忍工具消失。无在线 runner 时执行返回稳定中文引导（`runner_unavailable`），不产生悬空作业。exec 不进 MCP 工具目录（MCP 仅投影 SourceAction）。
+
+输入契约：`command`（必填，≤65536 字节）、`timeout_seconds`（可选，缺省 `exec_default_timeout`，超过 `exec_max_timeout` 拒绝）、`workdir`（可选相对路径，规则同作业派发）。元数据 Risk=medium、SideEffect=external、RequiresConfirmation=true，#110 三档语义原样适用：ask 弹确认、auto/full 免逐次确认，不给 shell 特判。
+
+执行链路：确认后的 `Execute` 经 `App.SandboxJobs.Create` 派发（runner 取在线列表首个），随后返回 AsyncWait 后台任务请求，Run 暂停、不阻塞 worker 主循环；任务执行器 `Wait` 作业终态，把完整有界结果（stdout/stderr/exit_code，经 `aitool.SanitizeData` 与结果预算）写入任务行 `result_json`（迁移 `0089_background_task_result.sql`），唤醒路径优先用该结果而非 255 字节任务摘要，模型在续起轮拿到配对的工具输出。输出 chunk 经既有 `run.sandbox_output`/`run.sandbox_terminal` 事件流式呈现。超时由作业 deadline 先行收尾（任务 deadline 留 60s 余量），执行器兜底取消；断线/超时 fail-closed 中文摘要回模型，副作用不幂等、永不自动重试。租户 env 值若被命令回显属已明示风险（注入为租户管理员 opt-in），不做内容级拦截。
+
+验证：`go test ./tests -run 'TestSandboxExec' -v -count=1`（需 `AINP_TEST_DATABASE_DSN`）。覆盖动态可见性与搜索、目录重建幂等、无 runner 中文引导、输入校验、ValidateJob 三选一授权、ask 批准→派发→流式→唤醒全链路（真实 Run/确认/后台任务/独立 runner HTTP）、auto 免确认、超时 fail-closed 不重试、MCP 排除。分进程派发与脱敏回归见 `TestSandboxJobs`。真实模型实测须真实登录环境（dev token 驱动不了 agent run 的既知前置）。
 
 ## 安装 Linux stub 节点
 

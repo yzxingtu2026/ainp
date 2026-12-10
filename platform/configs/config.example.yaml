@@ -109,3 +109,6 @@ sandbox_runner:
   job_timeout: 10m
   lease_ttl: 30s
   heartbeat_ttl: 90s
+  # exec 工具默认/最大执行超时（timeout_seconds 缺省用默认值，超过最大值拒绝）
+  exec_default_timeout: 60s
+  exec_max_timeout: 10m

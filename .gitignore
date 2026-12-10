@@ -32,6 +32,9 @@ frontend/dist-*/
 platform/tmp/
 platform/build-errors.log
 
+# local backend binaries
+platform/bin/
+
 # local object store root (see storage.local.root_dir)
 platform/data/
 

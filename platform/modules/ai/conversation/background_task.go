@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
@@ -95,6 +96,26 @@ func (s *AgentRuntimeService) taskExecutor(taskType string) TaskExecutor {
 		return executor
 	}
 	return lookupTaskExecutor(taskType)
+}
+
+// PersistBackgroundTaskResult stores a full bounded tool result on the leased
+// task row so the wait wake path can deliver more than the 255-byte summary.
+func (s *AgentRuntimeService) PersistBackgroundTaskResult(ctx context.Context, taskID string, result *aitool.Result) error {
+	if strings.TrimSpace(taskID) == "" || result == nil {
+		return errs.Validation("invalid background task result")
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || len(encoded) > 64*1024 {
+		return errs.Validation("invalid background task result")
+	}
+	res := s.db.WithContext(ctx).Model(&BackgroundTask{}).Where("id=? AND status=?", taskID, TaskRunning).Update("result_json", encoded)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return errs.New(errs.CodeConflict, "background task is no longer running")
+	}
+	return nil
 }
 
 type BackgroundTaskStart struct {
