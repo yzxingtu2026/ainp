@@ -827,7 +827,11 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 			}
 			expanded = append(expanded, part)
 		}
-		out.Messages = append(out.Messages, aiconversation.Message{ID: record.ID, Sequence: record.Sequence, Role: aimodelruntime.Role(record.Role), Content: expanded})
+		role := aimodelruntime.Role(record.Role)
+		if role == aimodelruntime.RoleSystem && strings.HasPrefix(record.IdempotencyKey, detachedExecResultMessagePrefix) {
+			role = aimodelruntime.RoleUser
+		}
+		out.Messages = append(out.Messages, aiconversation.Message{ID: record.ID, Sequence: record.Sequence, Role: role, Content: expanded})
 		expandedJSON, marshalErr := json.Marshal(expanded)
 		if marshalErr != nil {
 			return nil, errs.New(errs.CodeInternal, "invalid expanded message")

@@ -964,14 +964,18 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 	}
 	if execErr == nil && result != nil && result.Status == aitool.ResultStatusBackgroundTaskRequested {
 		request, ok := result.Data.(aitool.BackgroundTaskRequest)
-		if !ok || d.AsyncMode == aitool.AsyncNone || scope.AgentRunID == nil || request.TaskType == "" || !json.Valid(request.Payload) || request.TimeoutSeconds < 1 || request.TimeoutSeconds > 86400 {
+		mode := request.Mode
+		if mode == "" {
+			mode = d.AsyncMode
+		}
+		if !ok || d.AsyncMode == aitool.AsyncNone || (mode != aitool.AsyncWait && mode != aitool.AsyncDetached) || scope.AgentRunID == nil || request.TaskType == "" || !json.Valid(request.Payload) || request.TimeoutSeconds < 1 || request.TimeoutSeconds > 86400 {
 			failed := &aitool.Result{CallID: callID, Status: aitool.ResultStatusFailed, Summary: "invalid background task request", ErrorCategory: "execution_failed"}
 			if err := s.finishExecution(ctx, &inv, approved, failed, "failed", failed.ErrorCategory); err != nil {
 				return nil, err
 			}
 			return failed, nil
 		}
-		return &aitool.Result{CallID: callID, Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "background task requested", Data: ToolBackgroundTaskPending{InvocationID: inv.ID, ToolID: d.ID, ToolCallID: callID, Request: request, Mode: d.AsyncMode}}, nil
+		return &aitool.Result{CallID: callID, Status: aitool.ResultStatusBackgroundTaskRequested, Summary: "background task requested", Data: ToolBackgroundTaskPending{InvocationID: inv.ID, ToolID: d.ID, ToolCallID: callID, Request: request, Mode: mode}}, nil
 	}
 	if execErr == nil && result != nil && result.Status == aitool.ResultStatusClientFulfillmentRequired {
 		metadata, isSlot := s.registry.SlotMetadata(d.ID)

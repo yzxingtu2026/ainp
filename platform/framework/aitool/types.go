@@ -223,6 +223,7 @@ type Result struct {
 // BackgroundTaskRequest is an executor-only result. ToolService never exposes
 // its payload to the model; AgentRuntime persists it as a task instead.
 type BackgroundTaskRequest struct {
+	Mode           AsyncMode       `json:"mode,omitempty"` // Empty inherits Definition.AsyncMode.
 	TaskType       string          `json:"task_type"`
 	Payload        json.RawMessage `json:"payload"`
 	TimeoutSeconds int             `json:"timeout_seconds"`
