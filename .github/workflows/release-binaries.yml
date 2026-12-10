@@ -301,7 +301,7 @@ jobs:
             if [ -f dist-release/deployment-baseline.json ]; then
               gh release upload "$GITHUB_REF_NAME" dist-release/deployment-baseline.json --clobber
             fi
-            for asset in install-sandbox-runner.sh ainp-sandbox-runner-linux-amd64 ainp-sandbox-runner-linux-amd64.sha256 ainp-sandbox-runner-linux-arm64 ainp-sandbox-runner-linux-arm64.sha256; do
+            for asset in install-sandbox-runner.sh build-sandbox-rootfs.sh ainp-sandbox-runner-linux-amd64 ainp-sandbox-runner-linux-amd64.sha256 ainp-sandbox-runner-linux-arm64 ainp-sandbox-runner-linux-arm64.sha256; do
               if [ -f "dist-release/$asset" ]; then
                 gh release upload "$GITHUB_REF_NAME" "dist-release/$asset" --clobber
               fi

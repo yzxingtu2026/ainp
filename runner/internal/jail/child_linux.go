@@ -118,7 +118,7 @@ func buildJail(spec jobSpec) error {
 	if err := mount("tmpfs", root, "tmpfs", syscall.MS_NOSUID, "mode=0755,size=4m"); err != nil {
 		return errors.New("jail 根文件系统挂载失败")
 	}
-	for _, dir := range []string{"usr", "work", "tmp", "dev", "proc"} {
+	for _, dir := range []string{"usr", "work", "tmp", "dev", "proc", "etc"} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
 			return errors.New("jail 目录创建失败")
 		}
@@ -131,6 +131,12 @@ func buildJail(spec jobSpec) error {
 	for _, link := range [][2]string{{"bin", "usr/bin"}, {"sbin", "usr/sbin"}, {"lib", "usr/lib"}, {"lib64", "usr/lib64"}} {
 		if err := os.Symlink(link[1], filepath.Join(root, link[0])); err != nil {
 			return errors.New("jail 目录链接创建失败")
+		}
+	}
+	// CA bundle / resolver config live in the rootfs etc tree when present.
+	if _, err := os.Stat(filepath.Join(spec.Rootfs, "etc")); err == nil {
+		if err := bind(filepath.Join(spec.Rootfs, "etc"), filepath.Join(root, "etc"), true); err != nil {
+			return errors.New("jail 配置挂载失败")
 		}
 	}
 	if err := bind(spec.Workdir, filepath.Join(root, "work"), false); err != nil {

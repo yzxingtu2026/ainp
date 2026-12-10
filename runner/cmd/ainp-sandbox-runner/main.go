@@ -96,9 +96,17 @@ func run(ctx context.Context) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return errors.New("此数据目录已有节点进程或不支持文件锁")
 	}
-	rootfs, err := provision.Ensure(ctx, filepath.Join(root, "rootfs"), os.Getenv("AINP_SANDBOX_ROOTFS_URL"), os.Getenv("AINP_SANDBOX_ROOTFS_SHA256"))
-	if err != nil {
-		return err
+	rootfs := os.Getenv("AINP_SANDBOX_ROOTFS_DIR")
+	if rootfs != "" {
+		if !filepath.IsAbs(rootfs) {
+			return errors.New("AINP_SANDBOX_ROOTFS_DIR 须为绝对路径")
+		}
+	} else {
+		var err error
+		rootfs, err = provision.Ensure(ctx, filepath.Join(root, "rootfs"), os.Getenv("AINP_SANDBOX_ROOTFS_URL"), os.Getenv("AINP_SANDBOX_ROOTFS_SHA256"))
+		if err != nil {
+			return err
+		}
 	}
 	var executor exec.Executor = exec.Stub{}
 	if *backend == "jail" {

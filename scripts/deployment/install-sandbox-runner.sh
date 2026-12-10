@@ -61,14 +61,16 @@ if ! cmp -s "$src" "$dst/ainp-sandbox-runner"; then
 fi
 echo "节点已安装到 $dst/ainp-sandbox-runner"
 
-# 节点配置（host url / rootfs 地址 / rootfs 校验和）：env 注入优先，其次复用私有配置，否则交互引导并落盘。
+# 节点配置：host url 交互引导（env 优先）；rootfs 默认自动从镜像源构造，URL+SHA 为可选集中式覆盖。
 envfile="$state/node.env"
 read_cfg() { sed -n "s/^$1=//p" "$envfile" | head -1; }
 env_api=${AINP_SANDBOX_API_BASE:-}
+env_dir=${AINP_SANDBOX_ROOTFS_DIR:-}
 env_url=${AINP_SANDBOX_ROOTFS_URL:-}
 env_sha=${AINP_SANDBOX_ROOTFS_SHA256:-}
 if [ -f "$envfile" ]; then
   [ -n "$env_api" ] || AINP_SANDBOX_API_BASE=$(read_cfg AINP_SANDBOX_API_BASE)
+  [ -n "$env_dir" ] || AINP_SANDBOX_ROOTFS_DIR=$(read_cfg AINP_SANDBOX_ROOTFS_DIR)
   [ -n "$env_url" ] || AINP_SANDBOX_ROOTFS_URL=$(read_cfg AINP_SANDBOX_ROOTFS_URL)
   [ -n "$env_sha" ] || AINP_SANDBOX_ROOTFS_SHA256=$(read_cfg AINP_SANDBOX_ROOTFS_SHA256)
 fi
@@ -87,28 +89,39 @@ case "$AINP_SANDBOX_API_BASE" in
   https://*|http://127.0.0.1*|http://localhost*) ;;
   *) echo "平台地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1 ;;
 esac
-if [ -z "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then
-  ask AINP_SANDBOX_ROOTFS_URL "请输入 rootfs 压缩包地址 AINP_SANDBOX_ROOTFS_URL（HTTPS）："
-  AINP_SANDBOX_ROOTFS_URL=$REPLY
+if [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then
+  # 集中式覆盖：URL+SHA 须成对提供，节点自行下载校验。
+  [ -n "${AINP_SANDBOX_ROOTFS_SHA256:-}" ] || { echo "集中式 rootfs 须同时提供 AINP_SANDBOX_ROOTFS_SHA256" >&2; exit 1; }
+  case "$AINP_SANDBOX_ROOTFS_URL" in
+    https://*|http://127.0.0.1*|http://localhost*) ;;
+    *) echo "rootfs 地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1 ;;
+  esac
+  printf '%s' "$AINP_SANDBOX_ROOTFS_SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "rootfs SHA256 须为 64 位小写十六进制" >&2; exit 1; }
+  unset AINP_SANDBOX_ROOTFS_DIR
+elif [ -z "${AINP_SANDBOX_ROOTFS_DIR:-}" ] || [ ! -e "${AINP_SANDBOX_ROOTFS_DIR}/bin/sh" ]; then
+  # 默认：自动从官方/镜像源拉取工具链构造本地 rootfs（无需手填地址）。
+  builder=$(dirname "$0")/build-sandbox-rootfs.sh
+  if [ ! -f "$builder" ]; then
+    builder=$state/build-sandbox-rootfs.sh
+    curl -fsSL --retry 3 -o "$builder" "${AINP_SANDBOX_RELEASE_BASE:-https://github.com/yzxingtu2026/ainp/releases/latest/download}/build-sandbox-rootfs.sh" \
+      || { echo "rootfs 构造脚本下载失败，请检查 Release 地址与网络" >&2; exit 1; }
+  fi
+  AINP_SANDBOX_ROOTFS_DIR="$state/rootfs"
+  sh "$builder" "$AINP_SANDBOX_ROOTFS_DIR" || { echo "rootfs 构造失败，可设 AINP_ROOTFS_APT_MIRROR/NODE_MIRROR 换源后重试" >&2; exit 1; }
+  unset AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256
 fi
-case "$AINP_SANDBOX_ROOTFS_URL" in
-  https://*|http://127.0.0.1*|http://localhost*) ;;
-  *) echo "rootfs 地址须为 HTTPS（夹具允许回环 HTTP）" >&2; exit 1 ;;
-esac
-if [ -z "${AINP_SANDBOX_ROOTFS_SHA256:-}" ]; then
-  ask AINP_SANDBOX_ROOTFS_SHA256 "请输入 rootfs 的 64 位小写 SHA256："
-  AINP_SANDBOX_ROOTFS_SHA256=$REPLY
-fi
-printf '%s' "$AINP_SANDBOX_ROOTFS_SHA256" | grep -Eq '^[0-9a-f]{64}$' || { echo "rootfs SHA256 须为 64 位小写十六进制" >&2; exit 1; }
 tmpenv=$(mktemp "$state/.node.env.XXXXXX")
 {
   printf 'AINP_SANDBOX_API_BASE=%s\n' "$AINP_SANDBOX_API_BASE"
-  printf 'AINP_SANDBOX_ROOTFS_URL=%s\n' "$AINP_SANDBOX_ROOTFS_URL"
-  printf 'AINP_SANDBOX_ROOTFS_SHA256=%s\n' "$AINP_SANDBOX_ROOTFS_SHA256"
+  printf 'AINP_SANDBOX_ROOTFS_DIR=%s\n' "${AINP_SANDBOX_ROOTFS_DIR:-}"
+  printf 'AINP_SANDBOX_ROOTFS_URL=%s\n' "${AINP_SANDBOX_ROOTFS_URL:-}"
+  printf 'AINP_SANDBOX_ROOTFS_SHA256=%s\n' "${AINP_SANDBOX_ROOTFS_SHA256:-}"
 } > "$tmpenv"
 chmod 0400 "$tmpenv"
 mv -f "$tmpenv" "$envfile"
-export AINP_SANDBOX_API_BASE AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256
+export AINP_SANDBOX_API_BASE
+if [ -n "${AINP_SANDBOX_ROOTFS_DIR:-}" ]; then export AINP_SANDBOX_ROOTFS_DIR; fi
+if [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then export AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256; fi
 
 # 凭据：env 注入免交互；否则交互引导，落 0400 私有文件供 --start 与后续服务复用。
 tokenfile="$state/runner-token"

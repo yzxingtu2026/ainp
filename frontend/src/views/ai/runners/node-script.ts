@@ -19,6 +19,7 @@ export function nodeScript(apiBase: string, token = '') {
     // 复用安装器落盘的 rootfs 配置（env 注入优先），管理页只负责地址与凭据。
     'state="${AINP_SANDBOX_STATE_DIR:-/var/lib/ainp-sandbox}"',
     'if [ -f "$state/node.env" ]; then',
+    '  [ -n "${AINP_SANDBOX_ROOTFS_DIR:-}" ] || export AINP_SANDBOX_ROOTFS_DIR="$(grep ^AINP_SANDBOX_ROOTFS_DIR= "$state/node.env" | head -1 | cut -d= -f2-)"',
     '  [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ] || export AINP_SANDBOX_ROOTFS_URL="$(grep ^AINP_SANDBOX_ROOTFS_URL= "$state/node.env" | head -1 | cut -d= -f2-)"',
     '  [ -n "${AINP_SANDBOX_ROOTFS_SHA256:-}" ] || export AINP_SANDBOX_ROOTFS_SHA256="$(grep ^AINP_SANDBOX_ROOTFS_SHA256= "$state/node.env" | head -1 | cut -d= -f2-)"',
     'fi',

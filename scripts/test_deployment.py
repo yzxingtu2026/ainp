@@ -223,6 +223,8 @@ class ArchiveTest(unittest.TestCase):
         installer_src = self.root / "scripts/deployment/install-sandbox-runner.sh"
         installer_src.parent.mkdir(parents=True, exist_ok=True)
         installer_src.write_bytes(b"#!/bin/sh\n# fixture installer\n")
+        builder_src = self.root / "scripts/deployment/build-sandbox-rootfs.sh"
+        builder_src.write_bytes(b"#!/bin/sh\n# fixture builder\n")
 
         def fake_run(args, cwd, env):
             if "-o" in args:

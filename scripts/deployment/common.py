@@ -19,6 +19,7 @@ class DeployError(RuntimeError):
 # GitHub Release /releases/latest/download/ installer command works unattended.
 RUNNER_RELEASE_ASSETS = (
     "install-sandbox-runner.sh",
+    "build-sandbox-rootfs.sh",
     "ainp-sandbox-runner-linux-amd64",
     "ainp-sandbox-runner-linux-amd64.sha256",
     "ainp-sandbox-runner-linux-arm64",
