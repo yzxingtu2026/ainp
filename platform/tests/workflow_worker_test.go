@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
+	"github.com/yzxingtu2026/ainp/platform/framework/credential"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
@@ -79,6 +81,8 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 	a.Authorization = workflowAuthorization{}
 	check(a.Principals.Register(workflowAuthorization{}))
 	var err error
+	a.CredentialCipher, err = credential.NewAESGCMCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	check(err)
 	a.Outbox, err = outbox.NewRuntime(db, config.OutboxConfig{})
 	check(err)
 	opt := asynqadapter.RedisOpt{Addr: os.Getenv("AINP_TEST_REDIS_ADDR")}
@@ -295,7 +299,7 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 	db, err := database.Open(dsn + " search_path=" + schema)
 	check(err)
 	t.Cleanup(func() { pool, _ := db.DB(); pool.Close() })
-	for _, n := range []int{90, 91, 92} {
+	for _, n := range []int{90, 91, 92, 93} {
 		m, e := migrations.Find(n)
 		check(e)
 		check(db.Exec(m.SQL).Error)

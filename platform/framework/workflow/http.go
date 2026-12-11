@@ -1,0 +1,140 @@
+package workflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow/httpnode"
+)
+
+var expression = regexp.MustCompile(`\$\{([^{}]+)\}`)
+
+func httpType() NodeType {
+	var schema map[string]any
+	_ = json.Unmarshal(action.SchemaFor[httpnode.Config](), &schema)
+	props := schema["properties"].(map[string]any)
+	props["body"] = map[string]any{"title": "请求体"}
+	for _, key := range []string{"headers", "query"} {
+		props[key].(map[string]any)["additionalProperties"] = map[string]string{"type": "string"}
+	}
+	var output map[string]any
+	_ = json.Unmarshal(action.SchemaFor[httpnode.Result](), &output)
+	output["properties"].(map[string]any)["body"] = map[string]string{"title": "响应正文"}
+	config, _ := json.Marshal(schema)
+	result, _ := json.Marshal(output)
+	return NodeType{ID: "http", Title: "HTTP 请求", Category: "action", ExecutorRef: "http", TitleKey: "workflow.node.http.title", ConfigSchema: config, OutputSchema: result}
+}
+
+func portableHTTP(cfg map[string]any) error {
+	for k, v := range cfg {
+		if k == "url" {
+			raw, ok := v.(string)
+			if !ok {
+				return fmt.Errorf("目标地址须为文本")
+			}
+			probe := expression.ReplaceAllString(raw, "value")
+			if m := expression.FindString(raw); m != "" && m == raw {
+				probe = "https://example.org"
+			}
+			if err := httpnode.ValidateURL(probe); err != nil {
+				return err
+			}
+			continue
+		}
+		if k == "headers" || k == "query" {
+			fields, _ := v.(map[string]any)
+			for key, value := range fields {
+				val, _ := value.(string)
+				if err := httpnode.ValidateField(key, val, k == "headers"); err != nil {
+					return err
+				}
+			}
+		}
+		if err := portable(map[string]any{k: v}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// HTTPConfig resolves expressions only in request data. The credential name,
+// method and execution policy remain fixed in the published graph.
+func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs) (httpnode.Config, error) {
+	resolved := make(map[string]any, len(config))
+	for k, v := range config {
+		switch k {
+		case "url", "body", "query", "headers":
+			var err error
+			v, err = resolveHTTPValue(v, input, parents)
+			if err != nil {
+				return httpnode.Config{}, err
+			}
+		}
+		resolved[k] = v
+	}
+	raw, err := json.Marshal(resolved)
+	if err != nil {
+		return httpnode.Config{}, fmt.Errorf("HTTP 配置无法编码")
+	}
+	var c httpnode.Config
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return c, fmt.Errorf("HTTP 配置字段类型无效")
+	}
+	return c, nil
+}
+
+func resolveHTTPValue(value any, input json.RawMessage, parents Outputs) (any, error) {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			x, err := resolveHTTPValue(item, input, parents)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = x
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			x, err := resolveHTTPValue(item, input, parents)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = x
+		}
+		return out, nil
+	case string:
+		matches := expression.FindAllStringSubmatchIndex(v, -1)
+		var b strings.Builder
+		last := 0
+		for _, m := range matches {
+			x, err := Resolve(v[m[2]:m[3]], input, parents)
+			if err != nil {
+				return nil, err
+			}
+			if m[0] == 0 && m[1] == len(v) {
+				return x, nil
+			}
+			switch x.(type) {
+			case string, bool, json.Number:
+			default:
+				return nil, fmt.Errorf("HTTP 文本插值须为标量")
+			}
+			b.WriteString(v[last:m[0]])
+			fmt.Fprint(&b, x)
+			last = m[1]
+		}
+		b.WriteString(v[last:])
+		return b.String(), nil
+	}
+	return value, nil
+}

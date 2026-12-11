@@ -148,5 +148,8 @@ func (r *Registry) ValidateConfig(id string, config map[string]any) error {
 	if err := d.config.Validate(config); err != nil {
 		return fmt.Errorf("节点 %s 配置不符合 Schema", id)
 	}
+	if id == "http" {
+		return portableHTTP(config)
+	}
 	return portable(config)
 }

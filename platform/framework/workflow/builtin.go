@@ -38,5 +38,5 @@ func RegisterBuiltins(r *Registry) error {
 			return err
 		}
 	}
-	return nil
+	return r.Register(httpType())
 }

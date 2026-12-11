@@ -102,6 +102,7 @@ func Register(a *app.App) error {
 		management[pagination.Result[WorkflowRun]]("run_list", "运行历史", "read", s.Runs),
 		management[pagination.Result[WorkflowNodeRun]]("node_run_list", "节点运行历史", "read", s.NodeRuns),
 	}
+	defs = append(defs, s.httpActions()...)
 	for _, act := range defs {
 		if err := a.RegisterAction(act); err != nil {
 			return err
@@ -116,7 +117,7 @@ func Register(a *app.App) error {
 		}
 	}
 	for _, act := range defs {
-		if err := a.RegisterMenu(menu.Menu{ID: act.ID + "_btn", ParentID: "ai.workflows", Title: act.Meta.Name, TitleKey: act.Meta.NameKey, Type: menu.TypeButton, BindAction: act.ID, Permission: act.ID, Module: "workflow", HideInMenu: true}); err != nil {
+		if err := a.RegisterMenu(menu.Menu{ID: act.ID + "_btn", ParentID: "ai.workflows", Title: act.Meta.Name, TitleKey: act.Meta.NameKey, Type: menu.TypeButton, BindAction: act.ID, Permission: act.Meta.PermissionCode(act.ID), Module: "workflow", HideInMenu: true}); err != nil {
 			return err
 		}
 	}
