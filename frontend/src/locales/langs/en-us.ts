@@ -13,6 +13,7 @@ const local: App.I18n.Schema = {
       'This test executes real actions and may modify business data. Tenant execution settings govern writes and deletions; individual actions do not prompt for confirmation.',
     draftRunConfirm: 'Confirm and run',
     draftRunUnavailable: 'Edit and save a draft first',
+    sourceFilter: 'Source',
     source_manual: 'Manual',
     source_workflow: 'Workflow',
     source_assistant: 'Assistant',

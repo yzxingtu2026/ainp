@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
@@ -130,8 +131,16 @@ func TestWorkflowDraftRunSnapshotAndEvents(t *testing.T) {
 			if got.Status != studio.Succeeded {
 				t.Fatalf("draft failed: %+v", got)
 			}
-			var node studio.WorkflowNodeRun
-			if err := db.Where("run_id=? AND node_id=?", run.ID, "write").First(&node).Error; err != nil {
+			tdb, err := tenant.TenantDB(ctx, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nodes, err := tenant.NewTenantRepository[studio.WorkflowNodeRun](tdb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			node, err := nodes.First("run_id=? AND node_id=?", run.ID, "write")
+			if err != nil {
 				t.Fatal(err)
 			}
 			if !strings.Contains(string(node.InputJSON), "before") || strings.Contains(string(node.InputJSON), "after") {

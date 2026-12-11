@@ -12,6 +12,7 @@ const local: App.I18n.Schema = {
     draftRunWarning: '试运行将真实执行动作，可能修改业务数据。写入和删除受租户节点执行策略约束，运行中不会逐次确认。',
     draftRunConfirm: '确认并试运行',
     draftRunUnavailable: '请先修改并保存草稿',
+    sourceFilter: '来源',
     source_manual: '手动',
     source_workflow: '工作流',
     source_assistant: '助手',

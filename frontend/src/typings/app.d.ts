@@ -317,6 +317,7 @@ declare namespace App {
         draftRunWarning: string;
         draftRunConfirm: string;
         draftRunUnavailable: string;
+        sourceFilter: string;
         source_manual: string;
         source_workflow: string;
         source_assistant: string;

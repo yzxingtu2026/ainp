@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   preview: vi.fn(),
   get: vi.fn(),
   catalog: vi.fn(),
-  update: vi.fn(),
+  update: vi.fn(() => Promise.resolve({ data: { revision: 1 } })),
   publish: vi.fn(),
   draftRun: vi.fn(),
   denied: [] as string[]
@@ -84,7 +84,7 @@ it('serializes overlapping draft edits, advances revision and publishes only the
       node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
     }
   });
-  let finish!: (v: unknown) => void;
+  let finish!: (v: { data: { revision: number } }) => void;
   api.update
     .mockImplementationOnce(
       () =>

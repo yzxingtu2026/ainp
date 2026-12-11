@@ -186,7 +186,7 @@ onScopeDispose(() => {
       <template #header-extra>
         <NButton size="small" @click="loadList">{{ $t('workflow.refresh') }}</NButton>
       </template>
-      <AppSelect v-model:value="source" clearable :options="sourceOptions" :placeholder="$t('workflow.source')" />
+      <AppSelect v-model:value="source" clearable :options="sourceOptions" :placeholder="$t('workflow.sourceFilter')" />
       <NEmpty v-if="!list.length" :description="$t('workflow.noRun')" />
       <NSpace v-for="item in list" :key="item.id" align="center">
         <NButton text @click="select(item)">{{ formatDateTime(item.started_at) }} · {{ item.id }}</NButton>
