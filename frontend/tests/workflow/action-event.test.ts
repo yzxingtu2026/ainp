@@ -11,6 +11,7 @@ import {
   deriveEventOutput,
   eventCandidates,
   eventPaths,
+  scannableEventConfig,
   validEventConfig,
   validEventPath
 } from '@/utils/workflow/action-event';
@@ -29,7 +30,13 @@ const triggerSchema = {
 };
 const catalog: Catalog = {
   node_types: [
-    { id: 'trigger.action_event', title: '动作事件', category: 'trigger', config_schema: triggerSchema, output_schema: { type: 'object' } },
+    {
+      id: 'trigger.action_event',
+      title: '动作事件',
+      category: 'trigger',
+      config_schema: triggerSchema,
+      output_schema: { type: 'object' }
+    },
     {
       id: 'action',
       title: '执行动作',
@@ -44,7 +51,9 @@ const catalog: Catalog = {
       name: '创建工作流',
       capability: 'workflow',
       input_schema: { properties: { code: { type: 'string', title: '编码' } } },
-      output_schema: { properties: { id: { type: 'string' }, revision: { type: 'integer' }, nested: { type: 'object' } } },
+      output_schema: {
+        properties: { id: { type: 'string' }, revision: { type: 'integer' }, nested: { type: 'object' } }
+      },
       event_trigger_candidate: true,
       event_fields: { input: ['code'], output: ['id', 'revision', 'a/b~c'] }
     },
@@ -82,11 +91,29 @@ describe('action event helpers', () => {
     expect(validEventPath('$input/' + 'x'.repeat(510))).toBe(false);
     expect(validEventPath(42)).toBe(false);
   });
-  it('builds the default mapping from output fields with identical names', () => {
+  it('builds the default mapping, renaming reserved names and reporting counts', () => {
     expect(defaultMapping(source)).toEqual({
-      id: '$input/output/id',
-      revision: '$input/output/revision',
-      'a/b~c': '$input/output/a~1b~0c'
+      mapping: {
+        record: '$input/output/id',
+        revision: '$input/output/revision',
+        'a/b~c': '$input/output/a~1b~0c'
+      },
+      renamed: 1,
+      skipped: 0
+    });
+    const unsafe = {
+      ...source,
+      event_fields: { input: [], output: ['id', 'record', 'doc_id', 'access_token', 'password', 'revision'] }
+    };
+    expect(defaultMapping(unsafe)).toEqual({
+      mapping: {
+        record: '$input/output/id',
+        doc_ref: '$input/output/doc_id',
+        access_token_value: '$input/output/access_token',
+        revision: '$input/output/revision'
+      },
+      renamed: 3,
+      skipped: 2
     });
   });
   it('derives trigger output properties from mapping keys with best-effort types', () => {
@@ -115,10 +142,60 @@ describe('action event helpers', () => {
     expect(validEventConfig({ action_id: 'workflow.create' }, catalog)).toBe(true);
     expect(validEventConfig({ action_id: 'workflow.create', mapping: {} }, catalog)).toBe(true);
     expect(validEventConfig({ action_id: 'workflow.get' }, catalog)).toBe(false);
-    expect(validEventConfig({ action_id: 'workflow.create', mapping: { bad: '$nodes/start/id' } }, catalog)).toBe(false);
+    expect(validEventConfig({ action_id: 'workflow.create', mapping: { bad: '$nodes/start/id' } }, catalog)).toBe(
+      false
+    );
     expect(validEventConfig({ action_id: 'workflow.create', mapping: { '': '$input' } }, catalog)).toBe(false);
     expect(validEventConfig({ action_id: 'workflow.create', filters: { '$input//x': 1 } }, catalog)).toBe(false);
-    expect(validEventConfig({ action_id: 'workflow.create', filters: { '$input/input/code': 'x'.repeat(1024) } }, catalog)).toBe(false);
+    expect(
+      validEventConfig({ action_id: 'workflow.create', filters: { '$input/input/code': 'x'.repeat(1024) } }, catalog)
+    ).toBe(false);
+  });
+  it('treats event paths and compare values as data, not config keys or environment references', () => {
+    expect(
+      validEventConfig({ action_id: 'workflow.create', filters: { '$input/resource_id': 'record-1' } }, catalog)
+    ).toBe(true);
+    expect(
+      validEventConfig(
+        { action_id: 'workflow.create', filters: { '$input/input/code': 'https://example.org/x' } },
+        catalog
+      )
+    ).toBe(true);
+    expect(
+      validEventConfig(
+        { action_id: 'workflow.create', filters: { '$input/output/id': 'dd81ca63-e48a-4127-b0d1-802286214e36' } },
+        catalog
+      )
+    ).toBe(true);
+    expect(
+      scannableEventConfig({
+        action_id: 'workflow.create',
+        filters: { '$input/resource_id': 'x' },
+        mapping: { a: '$input' }
+      })
+    ).toEqual({
+      action_id: 'workflow.create'
+    });
+  });
+  it('type-checks compare values against event field types and rejects reserved mapping keys', () => {
+    expect(validEventConfig({ action_id: 'workflow.create', filters: { '$input/output/revision': 2 } }, catalog)).toBe(
+      true
+    );
+    expect(
+      validEventConfig({ action_id: 'workflow.create', filters: { '$input/output/revision': 'abc' } }, catalog)
+    ).toBe(false);
+    expect(
+      validEventConfig({ action_id: 'workflow.create', filters: { '$input/output/revision': 1.5 } }, catalog)
+    ).toBe(false);
+    expect(validEventConfig({ action_id: 'workflow.create', filters: { '$input/input/code': 3 } }, catalog)).toBe(
+      false
+    );
+    expect(validEventConfig({ action_id: 'workflow.create', mapping: { id: '$input/output/id' } }, catalog)).toBe(
+      false
+    );
+    expect(validEventConfig({ action_id: 'workflow.create', mapping: { record: '$input/output/id' } }, catalog)).toBe(
+      true
+    );
   });
 });
 
@@ -143,7 +220,10 @@ describe('catalog integration', () => {
     const changed: Graph = {
       ...graph,
       nodes: [
-        { ...graph.nodes[0], config: { action_id: 'workflow.create', mapping: { revision: '$input/output/revision' } } },
+        {
+          ...graph.nodes[0],
+          config: { action_id: 'workflow.create', mapping: { revision: '$input/output/revision' } }
+        },
         graph.nodes[1]
       ]
     };
@@ -156,6 +236,17 @@ describe('catalog integration', () => {
   });
   it('blocks invalid trigger drafts and accepts valid ones', () => {
     expect(validDraft(graph, catalog)).toBe(true);
+    const resourceFilter: Graph = {
+      ...graph,
+      nodes: [
+        {
+          ...graph.nodes[0],
+          config: { action_id: 'workflow.create', filters: { '$input/resource_id': 'https://example.org/record' } }
+        },
+        graph.nodes[1]
+      ]
+    };
+    expect(validDraft(resourceFilter, catalog)).toBe(true);
     const stale: Graph = {
       ...graph,
       nodes: [{ ...graph.nodes[0], config: { action_id: 'workflow.get' } }, graph.nodes[1]]
@@ -185,11 +276,9 @@ describe('action event panel', () => {
   it('offers only candidates with name and id, and flags stale actions with a reselect entry', async () => {
     const wrapper = mountPanel({ action_id: 'workflow.create' });
     const select = wrapper.findAllComponents(AppSelect)[0];
-    expect(select.props('options')).toEqual([
-      { label: '创建工作流 · workflow.create', value: 'workflow.create' }
-    ]);
+    expect(select.props('options')).toEqual([{ label: '创建工作流 · workflow.create', value: 'workflow.create' }]);
     await select.vm.$emit('update:value', 'workflow.create');
-    expect(wrapper.emitted('change')?.at(-1)).toEqual([{ action_id: 'workflow.create' }]);
+    expect(wrapper.emitted('change')).toBeUndefined();
     const stale = mountPanel({ action_id: 'workflow.retired' });
     expect(stale.findComponent(NFormItem).props('validationStatus')).toBe('error');
     expect(stale.findComponent(NFormItem).props('feedback')).toBe('workflow.eventSourceInvalid');
@@ -238,15 +327,20 @@ describe('action event panel', () => {
     expect(wrapper.findComponent(NAlert).text()).toContain('workflow.eventMappingEmpty');
     await buttons(wrapper, 'workflow.eventDefaultMapping')[0].trigger('click');
     const emitted = wrapper.emitted('change')?.at(-1)?.[0] as Values;
-    expect(emitted.mapping).toEqual(defaultMapping(source));
+    expect(emitted.mapping).toEqual(defaultMapping(source).mapping);
     await wrapper.setProps({ value: emitted });
     expect(wrapper.findComponent(NAlert).exists()).toBe(false);
-    expect(wrapper.findAllComponents(NInput).filter(input => input.props('placeholder') === 'workflow.eventMappingKey')).toHaveLength(3);
+    expect(
+      wrapper.findAllComponents(NInput).filter(input => input.props('placeholder') === 'workflow.eventMappingKey')
+    ).toHaveLength(3);
+    expect(wrapper.text()).toContain('workflow.eventDefaultMappingNotice');
   });
   it('adds, renames and removes mapping rows and flags duplicate keys', async () => {
     const wrapper = mountPanel({ action_id: 'workflow.create', mapping: { doc: '$input/output/id' } });
     await buttons(wrapper, 'workflow.eventAddMapping')[0].trigger('click');
-    const keyInputs = wrapper.findAllComponents(NInput).filter(input => input.props('placeholder') === 'workflow.eventMappingKey');
+    const keyInputs = wrapper
+      .findAllComponents(NInput)
+      .filter(input => input.props('placeholder') === 'workflow.eventMappingKey');
     await keyInputs[1].vm.$emit('update:value', 'ref');
     const pathSelects = wrapper.findAllComponents(AppSelect);
     await pathSelects[2].vm.$emit('update:value', '$input/resource_id');
@@ -254,20 +348,90 @@ describe('action event panel', () => {
       { action_id: 'workflow.create', mapping: { doc: '$input/output/id', ref: '$input/resource_id' } }
     ]);
     await keyInputs[1].vm.$emit('update:value', 'doc');
-    expect(wrapper.text()).toContain('workflow.eventDuplicate');
+    expect(wrapper.text()).toContain('workflow.eventKeyDuplicate');
     await buttons(wrapper, 'common.delete')[1].trigger('click');
     expect(wrapper.emitted('change')?.at(-1)).toEqual([
       { action_id: 'workflow.create', mapping: { doc: '$input/output/id' } }
     ]);
   });
-  it('flags mapping keys and filter paths that hit graph portability reserved names', () => {
+  it('flags reserved mapping keys but accepts resource-reference filter paths', () => {
     const wrapper = mountPanel({
       action_id: 'workflow.create',
       mapping: { id: '$input/output/id' },
       filters: { '$input/resource_id': 'x' }
     });
     expect(wrapper.text()).toContain('workflow.eventKeyForbidden');
-    expect(wrapper.text()).toContain('workflow.eventPathForbidden');
+    expect(wrapper.text()).not.toContain('workflow.eventPathInvalid');
+    expect(wrapper.text()).not.toContain('workflow.eventValueInvalid');
+  });
+  it('clears filters and mapping when the source action changes', async () => {
+    const extended: Catalog = {
+      ...catalog,
+      actions: [
+        ...catalog.actions,
+        { ...source, action_id: 'workflow.update', name: '更新工作流', event_fields: { input: [], output: ['title'] } }
+      ]
+    };
+    const wrapper = mount(ActionEventPanel, {
+      global,
+      props: {
+        schema: triggerSchema,
+        value: {
+          action_id: 'workflow.create',
+          filters: { '$input/input/code': 'orders' },
+          mapping: { doc: '$input/output/id' }
+        },
+        catalog: extended
+      }
+    });
+    await wrapper.findAllComponents(AppSelect)[0].vm.$emit('update:value', 'workflow.update');
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([{ action_id: 'workflow.update' }]);
+    await wrapper.setProps({ value: wrapper.emitted('change')!.at(-1)![0] as Values });
+    expect(
+      wrapper.findAllComponents(NInput).filter(input => input.props('placeholder') === 'workflow.eventMappingKey')
+    ).toHaveLength(0);
+  });
+  it('resets the compare value when the path switches to another field type', async () => {
+    const wrapper = mountPanel({ action_id: 'workflow.create', filters: { '$input/input/code': 'orders' } });
+    await wrapper.findAllComponents(AppSelect)[1].vm.$emit('update:value', '$input/output/revision');
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([
+      { action_id: 'workflow.create', filters: { '$input/output/revision': 0 } }
+    ]);
+  });
+  it('keeps the last parseable value and flags invalid JSON or type-mismatched text', async () => {
+    const wrapper = mountPanel({ action_id: 'workflow.create', filters: { '$input/output/revision': 2 } });
+    const integerInput = wrapper.findAllComponents(NInput).find(input => input.props('value') === '2');
+    expect(integerInput).toBeTruthy();
+    await integerInput!.vm.$emit('update:value', 'abc');
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([
+      { action_id: 'workflow.create', filters: { '$input/output/revision': 'abc' } }
+    ]);
+    expect(wrapper.text()).toContain('workflow.eventValueInvalid');
+    expect(validEventConfig(wrapper.emitted('change')!.at(-1)![0] as Values, catalog)).toBe(false);
+    await integerInput!.vm.$emit('update:value', '3');
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([
+      { action_id: 'workflow.create', filters: { '$input/output/revision': 3 } }
+    ]);
+    expect(wrapper.text()).not.toContain('workflow.eventValueInvalid');
+  });
+  it('requires a source path once a mapping key is set and blocks the draft', async () => {
+    const wrapper = mountPanel({ action_id: 'workflow.create' });
+    await buttons(wrapper, 'workflow.eventAddMapping')[0].trigger('click');
+    const keyInput = wrapper
+      .findAllComponents(NInput)
+      .find(input => input.props('placeholder') === 'workflow.eventMappingKey');
+    await keyInput!.vm.$emit('update:value', 'ref');
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([{ action_id: 'workflow.create', mapping: { ref: '' } }]);
+    expect(wrapper.text()).toContain('workflow.eventMappingPathRequired');
+    expect(validEventConfig(wrapper.emitted('change')!.at(-1)![0] as Values, catalog)).toBe(false);
+  });
+  it('caps filter rows at 32 and mapping rows at 64', async () => {
+    const filters = Object.fromEntries(Array.from({ length: 32 }, (_, index) => ['$input/input/f' + index, 'x']));
+    const wrapper = mountPanel({ action_id: 'workflow.create', filters });
+    expect(buttons(wrapper, 'workflow.eventAddFilter')[0].props('disabled')).toBe(true);
+    const mapping = Object.fromEntries(Array.from({ length: 64 }, (_, index) => ['k' + index, '$input/output/id']));
+    const full = mountPanel({ action_id: 'workflow.create', mapping });
+    expect(buttons(full, 'workflow.eventAddMapping')[0].props('disabled')).toBe(true);
   });
   it('preserves unknown config keys, toggles allow_workflow and resyncs rows on external changes', async () => {
     const wrapper = mountPanel({ action_id: 'workflow.create', custom_flag: true });
@@ -276,15 +440,23 @@ describe('action event panel', () => {
       { action_id: 'workflow.create', custom_flag: true, allow_workflow: true }
     ]);
     await wrapper.setProps({ value: { action_id: 'workflow.create', mapping: { code: '$input/input/code' } } });
-    const keyInputs = wrapper.findAllComponents(NInput).filter(input => input.props('placeholder') === 'workflow.eventMappingKey');
+    const keyInputs = wrapper
+      .findAllComponents(NInput)
+      .filter(input => input.props('placeholder') === 'workflow.eventMappingKey');
     expect(keyInputs.map(input => input.props('value'))).toEqual(['code']);
   });
   it('disables editing in readonly mode', () => {
     const wrapper = mountPanel(
-      { action_id: 'workflow.create', filters: { '$input/input/code': 'orders' }, mapping: { doc: '$input/output/id' } },
+      {
+        action_id: 'workflow.create',
+        filters: { '$input/input/code': 'orders' },
+        mapping: { doc: '$input/output/id' }
+      },
       true
     );
-    expect(wrapper.findAllComponents(AppSelect).every(select => select.findComponent(NSelect).props('disabled'))).toBe(true);
+    expect(wrapper.findAllComponents(AppSelect).every(select => select.findComponent(NSelect).props('disabled'))).toBe(
+      true
+    );
     expect(wrapper.findAllComponents(NInput).every(input => input.props('disabled'))).toBe(true);
     expect(wrapper.findAllComponents(NSwitch).every(item => item.props('disabled'))).toBe(true);
     expect(buttons(wrapper, 'workflow.eventAddMapping')[0].props('disabled')).toBe(true);

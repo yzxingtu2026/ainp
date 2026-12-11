@@ -18,6 +18,7 @@ export function workflowRenderers(nodes: readonly WorkflowNodeRegistration[]) {
   );
   return {
     card: (id: string) => entries.get(id)?.card,
-    panel: (id: string) => entries.get(id)?.panel ?? builtinPanels[id] ?? SchemaForm
+    panel: (id: string) =>
+      entries.get(id)?.panel ?? (Object.hasOwn(builtinPanels, id) ? builtinPanels[id] : undefined) ?? SchemaForm
   };
 }

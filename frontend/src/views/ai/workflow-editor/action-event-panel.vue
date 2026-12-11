@@ -11,6 +11,7 @@ import {
   eventPathSpec,
   eventPaths,
   findEventAction,
+  validFilterValue,
   validEventPath,
   validMappingKey
 } from '@/utils/workflow/action-event';
@@ -58,7 +59,10 @@ const fieldTree = computed(() => {
 function commit(patch: Values) {
   const next: Values = { ...props.value, ...patch };
   for (const [key, item] of Object.entries(next)) {
-    if (item === undefined || (['filters', 'mapping'].includes(key) && isObject(item) && Object.keys(item).length === 0))
+    if (
+      item === undefined ||
+      (['filters', 'mapping'].includes(key) && isObject(item) && Object.keys(item).length === 0)
+    )
       Reflect.deleteProperty(next, key);
   }
   if (next.allow_workflow === false) Reflect.deleteProperty(next, 'allow_workflow');
@@ -70,6 +74,7 @@ interface FilterRow {
   path: string;
   value: unknown;
   text: string;
+  textError: boolean;
 }
 interface MappingRow {
   id: number;
@@ -79,20 +84,26 @@ interface MappingRow {
 let seed = 0;
 const filterRows = ref<FilterRow[]>([]);
 const mappingRows = ref<MappingRow[]>([]);
+const defaultMappingNotice = ref('');
+const maxFilters = 32;
+const maxMapping = 64;
 const filtersObject = (rows: FilterRow[]) =>
-  Object.fromEntries(rows.filter(row => row.path !== '').map(row => [row.path, row.value]));
+  Object.fromEntries(rows.filter(row => row.path !== '').map(row => [row.path, row.textError ? row.text : row.value]));
 const mappingObject = (rows: MappingRow[]) =>
   Object.fromEntries(rows.filter(row => row.key !== '').map(row => [row.key, row.path]));
 watch(
   () => writeJson(isObject(props.value.filters) ? props.value.filters : {}),
   text => {
     if (text === writeJson(filtersObject(filterRows.value))) return;
-    filterRows.value = Object.entries(isObject(props.value.filters) ? props.value.filters : {}).map(([path, value]) => ({
-      id: seed++,
-      path,
-      value,
-      text: writeJson(value)
-    }));
+    filterRows.value = Object.entries(isObject(props.value.filters) ? props.value.filters : {}).map(
+      ([path, value]) => ({
+        id: seed++,
+        path,
+        value,
+        text: writeJson(value),
+        textError: false
+      })
+    );
   },
   { immediate: true }
 );
@@ -116,8 +127,8 @@ function filterSpec(row: FilterRow) {
 function filterError(row: FilterRow) {
   if (row.path === '') return '';
   if (!validEventPath(row.path)) return $t('workflow.eventPathInvalid');
-  if (!portable({ [row.path]: '' })) return $t('workflow.eventPathForbidden');
   if (filterRows.value.some(other => other !== row && other.path === row.path)) return $t('workflow.eventDuplicate');
+  if (row.textError || !validFilterValue(action.value, row.path, row.value)) return $t('workflow.eventValueInvalid');
   if (byteLength(writeJson(row.value)) > 1024) return $t('workflow.eventValueTooLarge');
   return '';
 }
@@ -125,11 +136,12 @@ function mappingError(row: MappingRow) {
   if (row.key === '') return '';
   if (!validMappingKey(row.key)) return $t('workflow.eventKeyInvalid');
   if (!portable({ [row.key]: '' })) return $t('workflow.eventKeyForbidden');
-  if (mappingRows.value.some(other => other !== row && other.key === row.key)) return $t('workflow.eventDuplicate');
+  if (mappingRows.value.some(other => other !== row && other.key === row.key)) return $t('workflow.eventKeyDuplicate');
   return '';
 }
 function mappingPathError(row: MappingRow) {
-  return row.path !== '' && !validEventPath(row.path) ? $t('workflow.eventPathInvalid') : '';
+  if (row.path === '') return row.key === '' ? '' : $t('workflow.eventMappingPathRequired');
+  return validEventPath(row.path) ? '' : $t('workflow.eventPathInvalid');
 }
 function filterPathOptions(row: FilterRow) {
   return paths.value.map(option => ({
@@ -144,32 +156,43 @@ function emitMapping() {
   commit({ mapping: mappingObject(mappingRows.value) });
 }
 function addFilter() {
-  filterRows.value = [...filterRows.value, { id: seed++, path: '', value: '', text: '""' }];
+  if (filterRows.value.length >= maxFilters) return;
+  filterRows.value = [...filterRows.value, { id: seed++, path: '', value: '', text: '""', textError: false }];
 }
 function removeFilter(row: FilterRow) {
   filterRows.value = filterRows.value.filter(item => item !== row);
   emitFilters();
 }
 function setFilterPath(row: FilterRow, path: string | null) {
+  const previousType = filterSpec(row)?.type;
   row.path = path ?? '';
+  const nextType = filterSpec(row)?.type;
+  if (previousType !== nextType) {
+    row.value = nextType === 'boolean' ? false : nextType === 'number' || nextType === 'integer' ? 0 : '';
+  }
+  row.textError = false;
   row.text = writeJson(row.value);
   emitFilters();
 }
 function setFilterValue(row: FilterRow, value: unknown) {
   row.value = value;
+  row.textError = false;
   row.text = writeJson(value);
   emitFilters();
 }
 function setFilterText(row: FilterRow, text: string) {
   row.text = text;
   try {
-    row.value = readJson(text);
+    const parsed = readJson(text);
+    row.textError = !validFilterValue(action.value, row.path, parsed);
+    if (!row.textError) row.value = parsed;
   } catch {
-    row.value = text;
+    row.textError = true;
   }
   emitFilters();
 }
 function addMapping() {
+  if (mappingRows.value.length >= maxMapping) return;
   mappingRows.value = [...mappingRows.value, { id: seed++, key: '', path: '' }];
 }
 function removeMapping(row: MappingRow) {
@@ -185,7 +208,19 @@ function setMappingPath(row: MappingRow, path: string | null) {
   emitMapping();
 }
 function applyDefaultMapping() {
-  if (action.value) commit({ mapping: defaultMapping(action.value) });
+  if (!action.value) return;
+  const result = defaultMapping(action.value);
+  defaultMappingNotice.value =
+    result.renamed + result.skipped > 0
+      ? $t('workflow.eventDefaultMappingNotice', { renamed: result.renamed, skipped: result.skipped })
+      : '';
+  commit({ mapping: result.mapping });
+}
+function setSource(value: string | null) {
+  const next = value || undefined;
+  if (next === (actionId.value || undefined)) return;
+  defaultMappingNotice.value = '';
+  commit({ action_id: next, filters: undefined, mapping: undefined });
 }
 </script>
 
@@ -203,7 +238,7 @@ function applyDefaultMapping() {
         :disabled="disabled"
         :value="actionId || null"
         :options="sourceOptions"
-        @update:value="v => commit({ action_id: typeof v === 'string' && v ? v : undefined })"
+        @update:value="v => setSource(typeof v === 'string' ? v : null)"
       />
     </NFormItem>
     <section v-if="action" class="field-tree">
@@ -213,7 +248,9 @@ function applyDefaultMapping() {
     <section>
       <h5>{{ $t('workflow.eventFilters') }}</h5>
       <small class="help">{{ $t('workflow.eventFiltersHelp') }}</small>
-      <small v-if="schema.properties?.filters?.description" class="help">{{ schema.properties.filters.description }}</small>
+      <small v-if="schema.properties?.filters?.description" class="help">
+        {{ schema.properties.filters.description }}
+      </small>
       <div v-for="row in filterRows" :key="row.id" class="row" :class="{ invalid: filterError(row) }">
         <div class="line">
           <AppSelect
@@ -282,13 +319,20 @@ function applyDefaultMapping() {
         </div>
         <small v-if="filterError(row)" class="error">{{ filterError(row) }}</small>
       </div>
-      <NButton size="small" dashed :disabled="disabled || !action" @click="addFilter">
+      <NButton
+        size="small"
+        dashed
+        :disabled="disabled || !action || filterRows.length >= maxFilters"
+        @click="addFilter"
+      >
         {{ $t('workflow.eventAddFilter') }}
       </NButton>
     </section>
     <section>
       <h5>{{ $t('workflow.eventMapping') }}</h5>
-      <small v-if="schema.properties?.mapping?.description" class="help">{{ schema.properties.mapping.description }}</small>
+      <small v-if="schema.properties?.mapping?.description" class="help">
+        {{ schema.properties.mapping.description }}
+      </small>
       <NAlert v-if="mappingEmpty" type="warning" class="mapping-warning">
         {{ $t('workflow.eventMappingEmpty') }}
         <NButton size="small" :disabled="disabled || !action" @click="applyDefaultMapping">
@@ -330,16 +374,26 @@ function applyDefaultMapping() {
         </small>
       </div>
       <NSpace size="small">
-        <NButton size="small" dashed :disabled="disabled || !action" @click="addMapping">
+        <NButton
+          size="small"
+          dashed
+          :disabled="disabled || !action || mappingRows.length >= maxMapping"
+          @click="addMapping"
+        >
           {{ $t('workflow.eventAddMapping') }}
         </NButton>
         <NButton size="small" :disabled="disabled || !action" @click="applyDefaultMapping">
           {{ $t('workflow.eventDefaultMapping') }}
         </NButton>
       </NSpace>
+      <small v-if="defaultMappingNotice" class="help">{{ defaultMappingNotice }}</small>
     </section>
     <NFormItem :label="$t('workflow.eventAllowWorkflow')">
-      <NSwitch :disabled="disabled" :value="value.allow_workflow === true" @update:value="v => commit({ allow_workflow: v })" />
+      <NSwitch
+        :disabled="disabled"
+        :value="value.allow_workflow === true"
+        @update:value="v => commit({ allow_workflow: v })"
+      />
     </NFormItem>
   </NForm>
 </template>

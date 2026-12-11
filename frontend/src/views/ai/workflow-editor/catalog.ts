@@ -1,5 +1,5 @@
 import type { Capability, Catalog } from '@/service/api/workflows';
-import { deriveEventOutput, validEventConfig } from '@/utils/workflow/action-event';
+import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
 import { isObject, matches, portable } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 
@@ -34,7 +34,8 @@ export function validDraft(graph: Graph, catalog: Catalog) {
   if (ids.size !== graph.nodes.length || graph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) return false;
   return graph.nodes.every(node => {
     const { type, input } = describe(node, catalog);
-    if (!type || !portable(node.config) || !matches(type.config_schema, node.config)) return false;
+    const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
+    if (!type || !portable(scanned) || !matches(type.config_schema, node.config)) return false;
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (
