@@ -97,6 +97,8 @@ func Register(a *app.App) error {
 	draft.Meta.AI.InputSchema = action.InputSchemaFor[DraftRunRequest]()
 	draft.Meta.AI.OutputSchema = action.SchemaFor[WorkflowRun]()
 	defs := []action.Action{script, draft,
+		nodeDebugAction(&s),
+		management[*NodeRunLatest]("node_run_latest", "最近节点运行", "read", s.NodeRunLatest),
 		management[TriggerResult]("trigger_create", "创建触发器", "write", s.TriggerCreate),
 		management[TriggerResult]("trigger_update", "更新触发器", "write", s.TriggerUpdate),
 		management[TriggerResult]("trigger_set_enabled", "启停触发器", "write", s.TriggerEnable),

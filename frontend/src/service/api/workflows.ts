@@ -68,11 +68,17 @@ interface Snapshot {
   input_json: unknown;
   output_json: unknown;
   error?: string;
+  finished_at?: string;
 }
 export interface Run extends Snapshot {
   version_id: string;
   trigger_source: string;
   graph_snapshot?: Graph;
+}
+export interface NodeRunLatest extends NodeRun {
+  trigger_source: string;
+  run_id: string;
+  run_input: unknown;
 }
 export interface NodeRun extends Snapshot {
   node_id: string;
@@ -109,6 +115,9 @@ export const workflows = {
   run: (code: string, input: Values, key: string) => post<Run>('run', { code, input }, key),
   draftRun: (code: string, revision: number, input: Values, key: string) =>
     post<Run>('draft_run', { code, revision, input }, key),
+  nodeDebug: (code: string, node_id: string, revision: number, input: Values, upstream: Values, key: string) =>
+    post<Run>('node_debug', { code, node_id, revision, input, upstream }, key),
+  nodeLatest: (code: string, node_id: string) => post<NodeRunLatest | null>('node_run_latest', { code, node_id }),
   status: (run_id: string) => post<Run>('run_get', { run_id }),
   cancel: (run_id: string) => post<Run>('run_cancel', { run_id }),
   nodes: (run_id: string, number = 1) => page<NodeRun>('node_run_list', { run_id }, number, 100),

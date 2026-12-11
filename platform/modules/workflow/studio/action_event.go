@@ -52,7 +52,7 @@ func (s *Service) matchEvent(ctx context.Context, e outbox.Envelope) error {
 		if err != nil {
 			return err
 		}
-		if run.TriggerSource == DraftDebug {
+		if isDebugSource(run.TriggerSource) {
 			return nil
 		}
 		parent, err := strconv.Atoi(e.Metadata["workflow_depth"])

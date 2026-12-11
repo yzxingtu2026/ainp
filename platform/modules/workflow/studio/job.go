@@ -97,7 +97,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 	if err := s.db.WithContext(ctx).First(&v, "id = ? AND workflow_id = ?", r.VersionID, r.WorkflowID).Error; err != nil {
 		return err
 	}
-	if r.TriggerSource == DraftDebug {
+	if isDebugSource(r.TriggerSource) {
 		if r.GraphSnapshot == nil {
 			message := "草稿运行缺少图快照"
 			if err := s.transition(ctx, id, Failed, message, nil, env.Attempt); err != nil {
@@ -107,6 +107,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 		}
 		v.GraphJSON = *r.GraphSnapshot
 	}
+	v.GraphJSON = nodeDebugGraph(v.GraphJSON, r.NodeDebugSnapshot)
 	scoped, err := s.db.Tenant(ctx)
 	if err != nil {
 		return err
@@ -138,7 +139,27 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 		}
 	}
 	engine := nodeRunner{s, r}
-	program, err := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt})
+	var execute func(context.Context) (map[string]json.RawMessage, error)
+	if r.TriggerSource == NodeDebug {
+		if r.NodeDebugSnapshot == nil || len(v.GraphJSON.Nodes) != 1 {
+			message := "节点调试快照无效"
+			if err := s.transition(ctx, id, Failed, message, nil, env.Attempt); err != nil {
+				return err
+			}
+			return job.Permanent(fmt.Errorf("%s", message))
+		}
+		execute = func(ctx context.Context) (map[string]json.RawMessage, error) {
+			n := v.GraphJSON.Nodes[0]
+			out, err := engine.ExecuteNode(ctx, n, r.NodeDebugSnapshot.Upstream)
+			return map[string]json.RawMessage{n.ID: out}, err
+		}
+	} else {
+		program, compileErr := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt})
+		err = compileErr
+		if err == nil {
+			execute = func(ctx context.Context) (map[string]json.RawMessage, error) { return program.Run(ctx, id) }
+		}
+	}
 	var outputs map[string]json.RawMessage
 	if err == nil {
 		execCtx, cancel := context.WithCancel(ctx)
@@ -167,7 +188,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 				}
 			}
 		}()
-		outputs, err = program.Run(execCtx, id)
+		outputs, err = execute(execCtx)
 		cancel()
 		<-done
 	}

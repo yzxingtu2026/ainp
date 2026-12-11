@@ -7,6 +7,13 @@ const local: App.I18n.Schema = {
     updateCancel: 'Later'
   },
   workflow: {
+    nodeDebug: 'Node debug',
+    nodeDebugWarning:
+      'Debug executes the target node and may change business data. Upstream values are mocked; downstream nodes do not run. HTTP preview only shows the constructed request.',
+    nodeDebugPrefill: 'Prefill from latest run',
+    nodeDebugNoHistory: 'No history available. Enter run input and upstream outputs manually.',
+    nodeDebugDuration: 'Duration',
+
     draftRun: 'Test draft',
     draftRunBadge: 'Draft',
     draftRunWarning:

@@ -312,6 +312,11 @@ declare namespace App {
 
     type Schema = {
       workflow: {
+        nodeDebug: string;
+        nodeDebugWarning: string;
+        nodeDebugPrefill: string;
+        nodeDebugNoHistory: string;
+        nodeDebugDuration: string;
         draftRun: string;
         draftRunBadge: string;
         draftRunWarning: string;

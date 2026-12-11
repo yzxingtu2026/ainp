@@ -14,6 +14,10 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 	if _, err := workflowgraph.Compile(ctx, g, s.nodes, nil, nil); err != nil {
 		return err
 	}
+	return s.validateExecution(ctx, w, g)
+}
+
+func (s *Service) validateExecution(ctx context.Context, w Workflow, g workflow.Graph) error {
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	if w.OwnerID != ac.PrincipalID {
 		provider, _ := s.app.Principals.Get(auth.PrincipalKindAccount)

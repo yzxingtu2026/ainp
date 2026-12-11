@@ -19,6 +19,7 @@ import (
 
 const (
 	DraftDebug      = "draft_debug"
+	NodeDebug       = "node_debug"
 	MaxTriggerDepth = 3
 	Queued          = "queued"
 	Running         = "running"
@@ -39,7 +40,7 @@ type DraftRunRequest struct {
 }
 type RunListRequest struct {
 	VersionListRequest
-	TriggerSource string `json:"trigger_source,omitempty" validate:"omitempty,oneof=manual workflow assistant action_event draft_debug" title:"触发来源"`
+	TriggerSource string `json:"trigger_source,omitempty" validate:"omitempty,oneof=manual workflow assistant action_event draft_debug node_debug" title:"触发来源"`
 }
 type RunRequest struct {
 	RunID string `json:"run_id" validate:"required" title:"运行标识"`
@@ -68,12 +69,12 @@ func runAction(s *Service) action.Action {
 }
 
 func (s *Service) Start(ctx context.Context, req StartRequest) (any, error) {
-	return s.start(ctx, req, 0)
+	return s.start(ctx, req, 0, nil)
 }
 func (s *Service) DraftRun(ctx context.Context, req DraftRunRequest) (any, error) {
-	return s.start(ctx, StartRequest{CodeRequest: req.CodeRequest, Input: req.Input}, req.Revision)
+	return s.start(ctx, StartRequest{CodeRequest: req.CodeRequest, Input: req.Input}, req.Revision, nil)
 }
-func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int64) (any, error) {
+func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int64, debug *NodeDebugSnapshot) (any, error) {
 	if s.app.Jobs == nil || !s.app.Jobs.Enabled || s.app.Outbox == nil || !s.app.Outbox.Enabled {
 		return nil, errs.New(errs.CodeConflict, "工作流调度未启用")
 	}
@@ -95,16 +96,20 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 	} else if ac.AgentRunID != "" || ac.Client == "agent" {
 		source = "assistant"
 	}
-	if draftRevision != 0 {
+	isDraft := draftRevision != 0 || debug != nil
+	if isDraft {
 		source = DraftDebug
 	}
-	r := WorkflowRun{ID: uuid.NewString(), TriggeredBy: ac.PrincipalID, TriggerSource: source, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Audience: ac.Audience, ClientSurface: ac.ClientSurface, AgentRunID: ac.AgentRunID, ToolInvocationID: ac.ToolInvocationID, Depth: depth, RunSnapshot: RunSnapshot{Status: Queued, StartedAt: time.Now().UTC(), InputJSON: input}}
+	if debug != nil {
+		source = NodeDebug
+	}
+	r := WorkflowRun{ID: uuid.NewString(), TriggeredBy: ac.PrincipalID, TriggerSource: source, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Audience: ac.Audience, ClientSurface: ac.ClientSurface, AgentRunID: ac.AgentRunID, ToolInvocationID: ac.ToolInvocationID, Depth: depth, NodeDebugSnapshot: debug, RunSnapshot: RunSnapshot{Status: Queued, StartedAt: time.Now().UTC(), InputJSON: input}}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var w Workflow
 		if err := tx.Where("code = ?", req.Code).First(&w).Error; err != nil {
 			return err
 		}
-		if draftRevision == 0 && (!w.Enabled || w.PublishedVersionID == nil) {
+		if !isDraft && (!w.Enabled || w.PublishedVersionID == nil) {
 			return errs.New(errs.CodeConflict, "工作流未启用或尚未发布")
 		}
 		r.WorkflowID = w.ID
@@ -113,7 +118,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			return err
 		}
 		var v WorkflowVersion
-		if draftRevision != 0 {
+		if isDraft {
 			// Serialize against save/publish; the Run retains an immutable copy.
 			if err := dblock.LockRowsForUpdate(tx, "workflows", ac.TenantID, []string{w.ID}); err != nil {
 				return err
@@ -121,7 +126,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if err := tx.First(&w, "id = ?", w.ID).Error; err != nil {
 				return err
 			}
-			if w.Revision != draftRevision {
+			if draftRevision != 0 && w.Revision != draftRevision {
 				return errs.NewKey(errs.CodeRevisionConflict, "common.revision_conflict", "工作流已被其他请求修改")
 			}
 			v, err = latest(scoped, w.ID)
@@ -131,7 +136,19 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if v.Status != Draft {
 				return errs.NewKey(errs.CodeConflict, "workflow.no_debug_draft", "没有可试运行的草稿")
 			}
-			if err := s.validatePublish(ctx, w, v.GraphJSON); err != nil {
+			validate := func() error { return s.validatePublish(ctx, w, v.GraphJSON) }
+			if debug != nil {
+				validate = func() error {
+					if _, err := debugNode(v.GraphJSON, *debug); err != nil {
+						return err
+					}
+					if err := v.GraphJSON.Validate(s.nodes); err != nil {
+						return err
+					}
+					return s.validateExecution(ctx, w, nodeDebugGraph(v.GraphJSON, debug))
+				}
+			}
+			if err := validate(); err != nil {
 				key := "workflow.invalid_graph"
 				if validation, ok := errs.AsAppError(err); ok && validation.Code == errs.CodeValidation {
 					key = validation.Key()
@@ -146,10 +163,11 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 				return err
 			}
 		}
-		if err := checkConnectors(scoped, v.GraphJSON); err != nil {
+		executionGraph := nodeDebugGraph(v.GraphJSON, debug)
+		if err := checkConnectors(scoped, executionGraph); err != nil {
 			return err
 		}
-		if grant := v.GraphJSON.Sandbox; grant != nil {
+		if grant := executionGraph.Sandbox; grant != nil {
 			if err := s.validateSandbox(ac, grant); err != nil {
 				return err
 			}

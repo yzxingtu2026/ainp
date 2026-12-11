@@ -939,3 +939,10 @@ action.workflow.script_execute.description: "Allow published workflow nodes to d
 action.workflow.draft_run.name: "Test workflow draft"
 action.workflow.draft_run.description: "Execute the current draft without triggering other workflows"
 workflow.no_debug_draft: "No draft available for testing"
+
+action.workflow.node_debug.name: "Debug workflow node"
+action.workflow.node_debug.description: "Execute only the target draft node without triggering other workflows"
+action.workflow.node_run_latest.name: "Latest node run"
+action.workflow.node_run_latest.description: "Read the latest node snapshot and source run"
+workflow.debug_node_missing: "Debug node does not exist"
+workflow.debug_upstream_invalid: "Mock outputs must belong to direct upstream nodes"
