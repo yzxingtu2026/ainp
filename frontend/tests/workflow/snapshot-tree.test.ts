@@ -91,4 +91,13 @@ describe('node snapshot', () => {
     expect(wrapper.find('.mode-toggle').exists()).toBe(true);
     expect(wrapper.findAll('.snapshot-tree')).toHaveLength(1);
   });
+  it('hides an empty run output object while keeping the run input tree', () => {
+    const wrapper = mount(NodeSnapshot, {
+      props: { record: { ...record, output_json: {} }, level: 'run', meta: false },
+      global
+    });
+    expect(wrapper.text()).toContain('workflow.input');
+    expect(wrapper.text()).not.toContain('workflow.runOutput');
+    expect(wrapper.findAll('.snapshot-tree')).toHaveLength(1);
+  });
 });

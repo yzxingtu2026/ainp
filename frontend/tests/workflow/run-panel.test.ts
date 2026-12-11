@@ -18,7 +18,7 @@ const timelineItem = defineComponent({
 const select = defineComponent({ props: ['value', 'options'], emits: ['update:value'], setup: () => () => h('div') });
 const snapshotStub = {
   props: ['record', 'input', 'output', 'level', 'meta'],
-  template: '<div class="snapshot-stub" />'
+  template: '<div class="snapshot-stub"><div v-if="record?.error" class="snapshot-error">{{ record.error }}</div></div>'
 };
 const baseStubs = {
   ...Object.fromEntries('NCard NSpace NTag NEmpty NTimeline'.split(' ').map(key => [key, box])),
@@ -112,6 +112,7 @@ it('shows run I/O on top, sorts the node timeline and expands failed node snapsh
     version_id: 'v',
     trigger_source: 'manual',
     status: 'succeeded',
+    error: 'run failed',
     started_at: '2026-12-11T00:00:00Z',
     finished_at: '2026-12-11T00:00:03Z',
     input_json: { order: 1 },
@@ -180,6 +181,8 @@ it('shows run I/O on top, sorts the node timeline and expands failed node snapsh
     expect(runSnapshot.props('level')).toBe('run');
     expect(runSnapshot.props('meta')).toBe(false);
     expect(runSnapshot.props('record')).toMatchObject({ input_json: { order: 1 }, output_json: { total: 2 } });
+    expect(wrapper.findAll('.alert').filter(alert => alert.text().includes('run failed'))).toHaveLength(0);
+    expect(wrapper.findAll('.snapshot-error').map(error => error.text())).toEqual(['run failed']);
     expect(wrapper.findAll('.snapshot-stub')).toHaveLength(1);
     const toggle = wrapper.findAll('.io-toggle')[0];
     await toggle.trigger('click');

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import type { Snapshot } from '@/service/api/workflows';
 import type { Schema } from '@/utils/workflow/graph';
-import { writeJson } from '@/utils/workflow/graph';
+import { isObject, writeJson } from '@/utils/workflow/graph';
 import { debugDuration } from '@/utils/workflow/node-debug';
 import { $t } from '@/locales';
 import CodeTag from '@/components/common/code-tag.vue';
@@ -21,9 +21,12 @@ const props = withDefaults(
 const json = ref(false);
 const duration = computed(() => debugDuration(props.record.started_at, props.record.finished_at));
 const source = computed(() => ('trigger_source' in props.record ? String(props.record.trigger_source) : ''));
-const showOutput = computed(
-  () => props.level === 'node' || (props.record.output_json !== null && props.record.output_json !== undefined)
-);
+function emptyOutput(value: unknown) {
+  if (value === null || value === undefined) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return isObject(value) && Object.keys(value).length === 0;
+}
+const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.record.output_json));
 </script>
 
 <template>

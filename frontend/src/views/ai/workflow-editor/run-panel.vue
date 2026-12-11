@@ -248,7 +248,6 @@ onScopeDispose(() => {
           {{ $t('workflow.cancel') }}
         </NButton>
       </NSpace>
-      <NAlert v-if="selected.error" type="error" :title="$t('workflow.error')">{{ selected.error }}</NAlert>
       <NodeSnapshot :record="selected" level="run" :meta="false" />
       <h3>{{ $t('workflow.nodes') }}</h3>
       <NAlert v-if="failed.length" type="error" :title="$t('workflow.timelineFailed')">
