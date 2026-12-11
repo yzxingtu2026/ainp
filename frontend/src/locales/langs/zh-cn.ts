@@ -26,6 +26,7 @@ const local: App.I18n.Schema = {
     edit: '进入编辑器',
     create: '创建工作流',
     search: '搜索节点或动作',
+    searchEmpty: '未找到匹配的节点或动作',
     undo: '撤销',
     redo: '重做',
     publish: '发布',

@@ -78,6 +78,7 @@ Menu（独立注册）
 | `name` | string | 是 | 展示名 |
 | `description` | string | 否 | 人或 AI 可读说明 |
 | `module` | string | 否 | 应用模块，如 `erp` |
+| `icon` | string | 否 | Iconify 名（与菜单图标同格式，如 `mdi:cog-outline`）；工作流节点面板能力组头展示，内置能力与其模块菜单图标一致，未填兜底 `mdi:puzzle-outline` |
 | `order` | int | 否 | 排序，默认 0 |
 
 ```go

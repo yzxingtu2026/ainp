@@ -135,7 +135,7 @@ func isAuthenticatedAssistantAction(id string) bool {
 }
 
 func Register(a *app.App) error {
-	if err := a.RegisterCapability(capability.Capability{ID: "ai", Name: "AI 中心", NameKey: "capability.ai.name", Description: "模型资产与 AI 基础能力", DescriptionKey: "capability.ai.description", Module: "ai", Order: 20}); err != nil {
+	if err := a.RegisterCapability(capability.Capability{ID: "ai", Name: "AI 中心", NameKey: "capability.ai.name", Description: "模型资产与 AI 基础能力", DescriptionKey: "capability.ai.description", Module: "ai", Icon: "mdi:creation-outline", Order: 20}); err != nil {
 		return err
 	}
 	registry := aimodel.NewProviderTypeRegistry()

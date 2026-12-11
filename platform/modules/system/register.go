@@ -37,6 +37,7 @@ func Register(a *app.App) error {
 		Description:    "系统域：鉴权与基础能力",
 		DescriptionKey: "capability.system.description",
 		Module:         "system",
+		Icon:           "mdi:cog-outline",
 		Order:          0,
 	}); err != nil {
 		return err

@@ -60,7 +60,7 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 | workflow.run | 传 code 和可选的 input 对象，启动已启用工作流的当前发布版本，返回含 id 的排队记录。 |
 | workflow.run_get / run_cancel | 传 run_id 查看快照或取消未结束的运行。 |
 | workflow.run_list / node_run_list | 按 code 查运行历史，按 run_id 查节点历史。只读，数据由执行内核产生。 |
-| workflow.node_catalog | 返回 node_types 和 actions。Action 按 ID 排序，含本地化名称、capability、输入输出 Schema、风险、副作用及确认要求。 |
+| workflow.node_catalog | 返回 node_types、actions 和 groups。Action 按 ID 排序，含本地化名称、capability、输入输出 Schema、风险、副作用及确认要求。groups 是统一的分组目录：每项含 id、本地化 title、kind（category/capability）与可选 icon；节点分类经 `workflow.category.*` 词条翻译，能力组解析 Capability 注册的 NameKey 与 Icon，词条或注册缺失时回退原始 ID/兜底文案，不报错。 |
 
 目录在读请求中枚举当前应用的 Action Registry，并逐项检查 realm、主体、客户端和权限。下游注册 Action 即进入目录，裁剪模块不会留下条目。目录可见性与 AI 工具暴露分别由各自契约决定。仅声明 write 或 destructive 副作用的 Action 带有 event_trigger_candidate 标记。存量 Action 未声明的风险与副作用返回空字符串，缺少的 Schema 为 null。
 
@@ -103,6 +103,8 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 ## 管理后台画布
 
 默认管理后台通过 `workflowPages` 装配列表与编辑器。下游需要同时启用 `ai` 和 `workflow` 并显式装配工作流页面。页面权限来自后端菜单，节点和动作来自当前账号的 `workflow.node_catalog`。画布使用 `@xyflow/vue@2.1.0` 的受控节点与连线模型，扩展节点沿用同一节点插槽和目录 Schema；运行状态、选区和视口都属于显示状态。
+
+节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
 
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
 ## Action 完成事件

@@ -90,7 +90,7 @@ func Register(a *app.App, deliveries NotificationDeliveryService) error {
 	if err := a.RegisterCapability(capability.Capability{
 		ID: "operations", Name: "运维", NameKey: "capability.operations.name",
 		Description: "运行态任务、事件与投递运维", DescriptionKey: "capability.operations.description",
-		Module: "operations", Order: 10,
+		Module: "operations", Icon: "mdi:monitor-dashboard", Order: 10,
 	}); err != nil {
 		return err
 	}

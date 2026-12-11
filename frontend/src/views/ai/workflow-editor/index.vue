@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onScopeDispose, onMounted, shallowRef, triggerRef } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import { Icon } from '@iconify/vue';
 import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
 import type { Connection, Edge, VueFlowInstance } from '@xyflow/vue';
 import '@xyflow/vue/style.css';
@@ -15,6 +16,8 @@ import { describe, projectCapability, upstream, validDraft } from './catalog';
 import { getAdminApplication } from '@/composition/runtime';
 import { workflowRenderers } from './node-renderers';
 import WorkflowNode from './workflow-node.vue';
+import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
+import { expandedGroups, toggleGroup } from './palette-state';
 import SchemaForm from './schema-form.vue';
 import RunPanel from './run-panel.vue';
 import NodeSnapshot from './node-snapshot.vue';
@@ -85,34 +88,92 @@ const configSchema = computed(() => {
 });
 const refs = computed(() => upstream(graph.value, selectedId.value, catalog.value));
 const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).title])));
-const palette = computed(() => {
+interface PaletteEntry {
+  id: string;
+  kind: string;
+  title: string;
+  hint?: string;
+  config?: Values;
+}
+interface PaletteGroup {
+  key: string;
+  title: string;
+  icon: string;
+  rank: number;
+  entries: PaletteEntry[];
+}
+function categoryRank(category: string) {
+  if (category === 'trigger') return 0;
+  if (category === 'control') return 1;
+  if (category === 'action') return 2;
+  return 3;
+}
+const palette = computed<PaletteGroup[]>(() => {
   const needle = search.value.trim().toLowerCase();
-  const all: { id: string; kind: string; title: string; group: string; hint?: string; config?: Values }[] = [
-    ...catalog.value.node_types
-      .filter(n => n.id !== 'action' && n.id !== 'connector.call')
-      .map(n => ({ id: n.id, title: n.title, group: n.category, kind: n.id })),
-    ...Object.entries(catalog.value.previews ?? {}).flatMap(([connectorCode, caps]) =>
-      caps.map(cap => ({
+  const meta = new Map((catalog.value.groups ?? []).map(group => [group.kind + ':' + group.id, group]));
+  const groups = new Map<string, PaletteGroup>();
+  const collect = (kind: 'category' | 'capability' | 'connector', id: string, entry: PaletteEntry) => {
+    const key = kind + ':' + id;
+    const info = meta.get(key);
+    const title = kind === 'connector' ? $t('workflow.connectors') : (info?.title ?? id);
+    if (!(entry.title + ' ' + entry.id + ' ' + title + ' ' + id).toLowerCase().includes(needle)) return;
+    if (!groups.has(key)) {
+      const icon =
+        kind === 'category'
+          ? categoryIcon(id)
+          : kind === 'capability'
+            ? (info?.icon ?? fallbackGroupIcon)
+            : 'mdi:connection';
+      groups.set(key, { key, title, icon, rank: kind === 'category' ? categoryRank(id) : 3, entries: [] });
+    }
+    groups.get(key)!.entries.push(entry);
+  };
+  for (const n of catalog.value.node_types) {
+    if (n.id === 'action' || n.id === 'connector.call') continue;
+    collect('category', n.category, { id: n.id, kind: n.id, title: n.title });
+  }
+  for (const [connectorCode, caps] of Object.entries(catalog.value.previews ?? {})) {
+    for (const cap of caps) {
+      collect('connector', '', {
         id: JSON.stringify([connectorCode, cap.name]),
         kind: 'connector.call',
         title: connectorCode + ' · ' + cap.name,
-        group: $t('workflow.connectors'),
         config: projectCapability(connectorCode, cap),
         hint: [cap.description, cap.risk, ...Object.values(cap.input_schema.properties ?? {}).map(field => field.title)]
           .filter(Boolean)
           .join(' · ')
-      }))
-    ),
-    ...catalog.value.actions.map(a => ({ id: a.action_id, title: a.name, group: a.capability, kind: 'action' }))
-  ];
-  const groups = new Map<string, typeof all>();
-  for (const entry of all) {
-    if (!(entry.title + ' ' + entry.id + ' ' + entry.group).toLowerCase().includes(needle)) continue;
-    if (!groups.has(entry.group)) groups.set(entry.group, []);
-    groups.get(entry.group)!.push(entry);
+      });
+    }
   }
-  return groups;
+  for (const a of catalog.value.actions) {
+    collect('capability', a.capability, { id: a.action_id, kind: 'action', title: a.name });
+  }
+  return [...groups.values()].sort(
+    (a, b) => a.rank - b.rank || a.title.localeCompare(b.title) || a.key.localeCompare(b.key)
+  );
 });
+const searching = computed(() => Boolean(search.value.trim()));
+function expanded(key: string) {
+  return searching.value || expandedGroups.value.has(key);
+}
+function entryIcon(group: PaletteGroup, item: PaletteEntry) {
+  return item.kind === 'action' ? group.icon : nodeIcon(item.kind);
+}
+function segments(title: string) {
+  const needle = search.value.trim().toLowerCase();
+  if (!needle) return [{ text: title, hit: false }];
+  const parts: { text: string; hit: boolean }[] = [];
+  let rest = title;
+  let index = rest.toLowerCase().indexOf(needle);
+  while (index >= 0) {
+    if (index > 0) parts.push({ text: rest.slice(0, index), hit: false });
+    parts.push({ text: rest.slice(index, index + needle.length), hit: true });
+    rest = rest.slice(index + needle.length);
+    index = rest.toLowerCase().indexOf(needle);
+  }
+  if (rest) parts.push({ text: rest, hit: false });
+  return parts;
+}
 let timer: ReturnType<typeof setTimeout> | undefined,
   dragging = false;
 let inFlight: Promise<boolean> | undefined;
@@ -142,7 +203,7 @@ function updateConfig(config: Values) {
 }
 function add(kind: string, id: string, point?: { x: number; y: number }) {
   if (!editable.value) return;
-  const options = [...palette.value.values()].flat();
+  const options = palette.value.flatMap(group => group.entries);
   const entry = options.find(item => item.kind === kind && item.id === id);
   if (!entry) return;
   const node: CanvasNode = {
@@ -358,8 +419,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         <NTabPane name="canvas" :tab="$t('workflow.canvas')" display-directive="show">
           <div class="workspace">
             <aside v-if="editable" class="palette">
-              <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
-              <section v-if="connectorRows.length || connectorTotal">
+              <div class="palette-search">
+                <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
+              </div>
+              <section v-if="connectorRows.length || connectorTotal" class="palette-connectors">
                 <h4>{{ $t('workflow.previewConnector') }}</h4>
                 <NButton v-for="item in connectorRows" :key="item.code" size="small" @click="preview(item.code)">
                   {{ item.name }}
@@ -373,21 +436,59 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                   @update:page="listConnectors"
                 />
               </section>
-              <section v-for="[group, entries] in palette" :key="group">
-                <h4>{{ group }}</h4>
-                <NButton
-                  v-for="item in entries"
-                  :key="item.kind + item.id"
-                  block
-                  quaternary
-                  size="small"
-                  draggable="true"
-                  :title="item.hint ?? item.id"
-                  @dragstart="drag($event, item.id, item.kind)"
-                  @click="add(item.kind, item.id)"
+              <NEmpty
+                v-if="searching && !palette.length"
+                size="small"
+                class="palette-empty"
+                :description="$t('workflow.searchEmpty')"
+              />
+              <section
+                v-for="group in palette"
+                :key="group.key"
+                class="palette-group"
+                :class="{ open: expanded(group.key) }"
+              >
+                <button
+                  type="button"
+                  class="group-header"
+                  :aria-expanded="expanded(group.key)"
+                  @click="!searching && toggleGroup(group.key)"
                 >
-                  {{ item.title }}
-                </NButton>
+                  <Icon :icon="group.icon" class="group-icon" />
+                  <span class="group-title">{{ group.title }}</span>
+                  <span class="group-count">{{ group.entries.length }}</span>
+                  <Icon icon="mdi:chevron-down" class="group-arrow" />
+                </button>
+                <div class="group-body">
+                  <div class="group-body-inner">
+                    <NTooltip v-for="item in group.entries" :key="item.kind + item.id" trigger="hover">
+                      <template #trigger>
+                        <NButton
+                          block
+                          quaternary
+                          size="small"
+                          draggable="true"
+                          class="palette-entry"
+                          :data-entry-id="item.id"
+                          @dragstart="drag($event, item.id, item.kind)"
+                          @click="add(item.kind, item.id)"
+                        >
+                          <span class="entry-label">
+                            <Icon :icon="entryIcon(group, item)" class="entry-icon" />
+                            <span class="entry-title">
+                              <template v-for="(part, index) in segments(item.title)" :key="index">
+                                <mark v-if="part.hit">{{ part.text }}</mark>
+                                <template v-else>{{ part.text }}</template>
+                              </template>
+                            </span>
+                            <Icon icon="mdi:drag-vertical" class="entry-grip" />
+                          </span>
+                        </NButton>
+                      </template>
+                      {{ item.hint ?? item.id }}
+                    </NTooltip>
+                  </div>
+                </div>
               </section>
             </aside>
             <main class="canvas" @dragover.prevent @drop.prevent="drop">
@@ -528,6 +629,118 @@ h2 {
   margin: 14px 0 4px;
   font-size: 13px;
   font-weight: 600;
+}
+.palette-search {
+  position: sticky;
+  top: -12px;
+  z-index: 2;
+  padding: 12px 0 8px;
+  background-color: rgb(var(--container-bg-color));
+}
+.palette-empty {
+  margin: 24px 0;
+}
+.palette-group {
+  margin-top: 4px;
+}
+.group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.group-header:hover {
+  background-color: rgba(137, 147, 165, 0.14);
+}
+.group-icon {
+  flex-shrink: 0;
+  font-size: 16px;
+}
+.group-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.group-count {
+  flex-shrink: 0;
+  padding: 0 7px;
+  border-radius: 999px;
+  background-color: rgba(137, 147, 165, 0.2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.group-arrow {
+  flex-shrink: 0;
+  font-size: 16px;
+  transition: transform 0.25s ease;
+}
+.palette-group.open .group-arrow {
+  transform: rotate(180deg);
+}
+.group-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.25s ease;
+}
+.palette-group.open .group-body {
+  grid-template-rows: 1fr;
+}
+.group-body-inner {
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility 0.25s;
+}
+.palette-group.open .group-body-inner {
+  visibility: visible;
+}
+.palette-entry {
+  cursor: grab;
+}
+.entry-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+}
+.entry-icon {
+  flex-shrink: 0;
+  font-size: 14px;
+}
+.entry-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.entry-title mark {
+  padding: 0;
+  border-radius: 2px;
+  background-color: rgba(255, 193, 7, 0.45);
+  color: inherit;
+}
+.entry-grip {
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.palette-entry:hover .entry-grip {
+  opacity: 0.55;
 }
 .canvas {
   position: relative;

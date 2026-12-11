@@ -7,6 +7,7 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
@@ -26,7 +27,18 @@ type ActionNode struct {
 type Catalog struct {
 	NodeTypes []workflow.NodeType `json:"node_types" title:"节点类型"`
 	Actions   []ActionNode        `json:"actions" title:"动作目录"`
+	Groups    []CatalogGroup      `json:"groups" title:"分组目录"`
 }
+
+// CatalogGroup 统一节点分类与能力分组的展示形态：id 作 key，title 已本地化。
+type CatalogGroup struct {
+	ID    string `json:"id" title:"分组标识"`
+	Title string `json:"title" title:"分组名称"`
+	Kind  string `json:"kind" title:"分组类型"`
+	Icon  string `json:"icon,omitempty" title:"分组图标"`
+}
+
+const fallbackGroupIcon = "mdi:puzzle-outline"
 
 func localized(ctx context.Context, key, fallback string) string {
 	if key != "" {
@@ -37,9 +49,9 @@ func localized(ctx context.Context, key, fallback string) string {
 	return fallback
 }
 
-func catalog(nodes *workflow.Registry, actions *action.Registry) action.TypedHandler[struct{}] {
+func catalog(nodes *workflow.Registry, actions *action.Registry, capabilities *capability.Registry) action.TypedHandler[struct{}] {
 	return func(ctx context.Context, _ struct{}) (any, error) {
-		out := Catalog{NodeTypes: nodes.List(), Actions: []ActionNode{}}
+		out := Catalog{NodeTypes: nodes.List(), Actions: []ActionNode{}, Groups: []CatalogGroup{}}
 		for i, n := range out.NodeTypes {
 			out.NodeTypes[i].Title = localized(ctx, n.TitleKey, n.Title)
 		}
@@ -61,6 +73,59 @@ func catalog(nodes *workflow.Registry, actions *action.Registry) action.TypedHan
 			out.Actions = append(out.Actions, item)
 		}
 		sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].ActionID < out.Actions[j].ActionID })
+		out.Groups = catalogGroups(ctx, out, capabilities)
 		return out, nil
 	}
+}
+
+func catalogGroups(ctx context.Context, out Catalog, capabilities *capability.Registry) []CatalogGroup {
+	groups := []CatalogGroup{}
+	seen := map[string]bool{}
+	for _, n := range out.NodeTypes {
+		if n.Category == "" || seen["category:"+n.Category] {
+			continue
+		}
+		seen["category:"+n.Category] = true
+		groups = append(groups, CatalogGroup{ID: n.Category, Kind: "category", Title: localized(ctx, "workflow.category."+n.Category, n.Category)})
+	}
+	for _, item := range out.Actions {
+		if item.Capability == "" || seen["capability:"+item.Capability] {
+			continue
+		}
+		seen["capability:"+item.Capability] = true
+		group := CatalogGroup{ID: item.Capability, Kind: "capability", Title: item.Capability, Icon: fallbackGroupIcon}
+		if c, ok := capabilities.Get(item.Capability); ok {
+			if title := localized(ctx, c.NameKey, c.Name); title != "" {
+				group.Title = title
+			}
+			if c.Icon != "" {
+				group.Icon = c.Icon
+			}
+		}
+		groups = append(groups, group)
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Kind != groups[j].Kind {
+			return groups[i].Kind == "category"
+		}
+		if groups[i].Kind == "category" {
+			if ri, rj := categoryRank(groups[i].ID), categoryRank(groups[j].ID); ri != rj {
+				return ri < rj
+			}
+		}
+		return groups[i].ID < groups[j].ID
+	})
+	return groups
+}
+
+func categoryRank(id string) int {
+	switch id {
+	case "trigger":
+		return 0
+	case "control":
+		return 1
+	case "action":
+		return 2
+	}
+	return 3
 }

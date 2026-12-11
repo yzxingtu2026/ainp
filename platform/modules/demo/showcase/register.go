@@ -34,6 +34,7 @@ func Register(a *app.App) error {
 		Description:    "Phase 1 骨架演示能力",
 		DescriptionKey: "capability.demo.description",
 		Module:         "demo",
+		Icon:           "mdi:flask-outline",
 		Order:          100,
 	}); err != nil {
 		return err
