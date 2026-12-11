@@ -13,6 +13,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	graph "github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/demo"
@@ -249,6 +250,16 @@ func TestWorkflowCatalogGroups(t *testing.T) {
 	if err := (workflowdemo.Module{}).Register(a); err != nil {
 		t.Fatal(err)
 	}
+	if err := a.RegisterCapability(capability.Capability{ID: "blank"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.RegisterAction(action.Action{
+		ID:      "blank.noop",
+		Handler: func(context.Context, json.RawMessage) (any, error) { return nil, nil },
+		Meta:    action.Metadata{Capability: "blank", Name: "No-op", AI: action.ExcludeFromAI(action.AIExcludePendingSafetyReview)},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := i18n.LoadDir("../i18n"); err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +289,7 @@ func TestWorkflowCatalogGroups(t *testing.T) {
 		"category:demo":       "demo",
 		"capability:workflow": "工作流",
 		"capability:demo":     "文本演示",
+		"capability:blank":    "blank",
 	} {
 		if g, ok := byKey[key]; !ok || g.Title != want {
 			t.Fatalf("group %s: want title %q, got %+v", key, want, byKey[key])
@@ -288,6 +300,9 @@ func TestWorkflowCatalogGroups(t *testing.T) {
 	}
 	if byKey["capability:demo"].Icon != "mdi:puzzle-outline" {
 		t.Fatalf("missing capability icon must fall back to puzzle: %+v", byKey["capability:demo"])
+	}
+	if byKey["capability:blank"].Icon != "mdi:puzzle-outline" || byKey["capability:blank"].Title != "blank" {
+		t.Fatalf("blank capability must fall back to id and puzzle icon: %+v", byKey["capability:blank"])
 	}
 	en := invoke("en")
 	enByKey := map[string]studio.CatalogGroup{}
@@ -301,6 +316,7 @@ func TestWorkflowCatalogGroups(t *testing.T) {
 		"category:connector":  "Connectors",
 		"category:demo":       "demo",
 		"capability:workflow": "Workflows",
+		"capability:blank":    "blank",
 	} {
 		if g, ok := enByKey[key]; !ok || g.Title != want {
 			t.Fatalf("en group %s: want title %q, got %+v", key, want, enByKey[key])
