@@ -1,0 +1,122 @@
+import { mount } from '@vue/test-utils';
+import { NTooltip } from 'naive-ui';
+import { describe, expect, it, vi } from 'vitest';
+import NodeCardFields from '@/views/ai/workflow-editor/node-card-fields.vue';
+import OutputSchemaTree from '@/views/ai/workflow-editor/output-schema-tree.vue';
+import WorkflowNode from '@/views/ai/workflow-editor/workflow-node.vue';
+import type { CardInputRow, CardOutputRow } from '@/views/ai/workflow-editor/card-fields';
+
+vi.mock('@/locales', () => ({
+  $t: (key: string, named?: Record<string, unknown>) => (named ? key + ':' + String(named.count) : key)
+}));
+vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
+vi.mock('@xyflow/vue', () => ({
+  Handle: { props: ['id', 'type'], template: '<i class="handle" :data-id="id" />' },
+  Position: { Left: 'left', Right: 'right' }
+}));
+vi.mock('@/components/common/code-tag.vue', () => ({ default: { render: () => null } }));
+
+const global = { components: { NTooltip } };
+const inputs: CardInputRow[] = Array.from({ length: 7 }, (_, index) => ({
+  key: 'f' + index,
+  label: '字段' + index,
+  required: index === 0,
+  ...(index === 1 ? { binding: { path: '$nodes/start/data', label: '手动触发 · 数据' } } : {}),
+  ...(index === 2 ? { badge: '{…}' } : {}),
+  ...(index === 3 ? { preview: 'Alice' } : {})
+}));
+const outputs: CardOutputRow[] = [
+  { key: 'ok', label: '是否成功', type: 'boolean', path: '$nodes/echo/ok', help: 'ok · boolean' }
+];
+
+describe('node card fields', () => {
+  it('caps input rows at five with a +N more entry and emits locate for hidden fields', async () => {
+    const wrapper = mount(NodeCardFields, { global, props: { inputs, outputs } });
+    const rows = wrapper.findAll('.field-row');
+    expect(rows).toHaveLength(5);
+    expect(wrapper.get('.field-more').text()).toBe('workflow.cardMore:2');
+    expect(wrapper.get('.binding-chip').text()).toBe('手动触发 · 数据');
+    expect(wrapper.get('.type-badge').text()).toBe('{…}');
+    expect(wrapper.text()).toContain('Alice');
+    expect(wrapper.text()).toContain('workflow.unset');
+    await rows[0].trigger('click');
+    expect(wrapper.emitted('locate')?.at(-1)).toEqual(['f0']);
+    await wrapper.get('.field-more').trigger('click');
+    expect(wrapper.emitted('locate')?.at(-1)).toEqual(['f5']);
+  });
+  it('emits copy with the value path when an output row is clicked', async () => {
+    const wrapper = mount(NodeCardFields, { global, props: { inputs: [], outputs } });
+    expect(wrapper.find('.card-inputs').exists()).toBe(false);
+    expect(wrapper.get('.output-name').text()).toBe('是否成功');
+    await wrapper.get('.output-row').trigger('click');
+    expect(wrapper.emitted('copy')).toEqual([['$nodes/echo/ok']]);
+  });
+  it('shows a generic output label without a schema', () => {
+    const wrapper = mount(NodeCardFields, {
+      global,
+      props: { inputs: [], outputs: [{ key: '', label: '', type: 'any', path: '$nodes/gate' }] }
+    });
+    expect(wrapper.get('.output-name').text()).toBe('workflow.cardOutput');
+  });
+});
+
+describe('output schema tree', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      data: {
+        title: '数据',
+        type: 'object',
+        properties: { 'a/b': { title: '结果', type: 'integer' } }
+      },
+      ok: { type: 'boolean' }
+    }
+  };
+  it('expands nested fields and copies their value paths', async () => {
+    const wrapper = mount(OutputSchemaTree, { global, props: { schema, nodeId: 'echo' } });
+    expect(wrapper.findAll('.tree-row')).toHaveLength(2);
+    expect(wrapper.text()).toContain('数据');
+    await wrapper.get('.tree-toggle').trigger('click');
+    expect(wrapper.findAll('.tree-row')).toHaveLength(3);
+    const nested = wrapper.findAll('.tree-label')[1];
+    expect(nested.text()).toContain('结果');
+    await nested.trigger('click');
+    expect(wrapper.emitted('copy')).toEqual([['$nodes/echo/data/a~1b']]);
+    await wrapper.get('.tree-toggle').trigger('click');
+    expect(wrapper.findAll('.tree-row')).toHaveLength(2);
+  });
+  it('renders a generic row without a schema and reserves the binding action slot', () => {
+    const wrapper = mount(OutputSchemaTree, {
+      global,
+      props: { schema: null, nodeId: 'gate' },
+      slots: { action: '<em class="bind-slot">bind</em>' }
+    });
+    expect(wrapper.findAll('.tree-row')).toHaveLength(1);
+    expect(wrapper.get('.tree-name').text()).toBe('workflow.cardOutput');
+    expect(wrapper.get('.bind-slot').text()).toBe('bind');
+  });
+});
+
+describe('workflow node card', () => {
+  const props = { kind: 'action', title: '回声', summary: 'demo.echo', selected: false, editable: true };
+  it('renders the fields slot inside the default card and widens it', () => {
+    const wrapper = mount(WorkflowNode, {
+      props: { ...props, wide: true },
+      slots: { fields: '<div class="rows">rows</div>' }
+    });
+    expect(wrapper.get('article').classes()).toContain('wide');
+    expect(wrapper.get('header').text()).toContain('回声');
+    expect(wrapper.get('.rows').text()).toBe('rows');
+  });
+  it('keeps custom cards untouched and branch handles intact', () => {
+    const custom = mount(WorkflowNode, {
+      props,
+      slots: { default: '<strong class="custom">custom</strong>', fields: '<div class="rows">rows</div>' }
+    });
+    expect(custom.find('header').exists()).toBe(false);
+    expect(custom.get('.custom').text()).toBe('custom');
+    expect(custom.get('article').classes()).not.toContain('wide');
+    const branch = mount(WorkflowNode, { props: { ...props, kind: 'branch' } });
+    expect(branch.findAll('.handle').map(handle => handle.attributes('data-id'))).toEqual(['input', 'true', 'false']);
+  });
+});

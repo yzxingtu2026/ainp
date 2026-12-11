@@ -39,7 +39,8 @@ const local: App.I18n.Schema = {
     endDuplicate: 'A workflow can have only one End node',
     endOutgoing: 'The End node cannot have outgoing connections',
     endIncoming: 'Connect an upstream node to the End node',
-    endMappingInvalid: 'Check the output field names and select the run input or a connected upstream node as the source',
+    endMappingInvalid:
+      'Check the output field names and select the run input or a connected upstream node as the source',
     endFields: 'Output fields',
     endFieldName: 'Output field name',
     runOutput: 'Workflow output',
@@ -101,7 +102,12 @@ const local: App.I18n.Schema = {
     duplicateKey: 'Keys must be non-empty and unique',
     unset: 'Not set',
     noItems: 'Empty array, no items',
-    typeMismatch: 'Value type does not match the schema'
+    typeMismatch: 'Value type does not match the schema',
+    cardMore: '+{count} more',
+    cardOutput: 'Output',
+    outputSchema: 'Output fields',
+    pathCopied: 'Value path copied',
+    copyFailed: 'Copy failed; please copy manually'
   },
   common: {
     action: 'Action',

@@ -227,6 +227,7 @@ function setSource(value: string | null) {
 <template>
   <NForm :disabled="disabled" label-placement="top">
     <NFormItem
+      data-field-key="action_id"
       :label="$t('workflow.eventSource')"
       required
       :validation-status="sourceInvalid || !actionId ? 'error' : undefined"
@@ -245,7 +246,7 @@ function setSource(value: string | null) {
       <h5>{{ $t('workflow.eventFields') }}</h5>
       <NTree :data="fieldTree" block-line default-expand-all :selectable="false" />
     </section>
-    <section>
+    <section data-field-key="filters">
       <h5>{{ $t('workflow.eventFilters') }}</h5>
       <small class="help">{{ $t('workflow.eventFiltersHelp') }}</small>
       <small v-if="schema.properties?.filters?.description" class="help">
@@ -328,7 +329,7 @@ function setSource(value: string | null) {
         {{ $t('workflow.eventAddFilter') }}
       </NButton>
     </section>
-    <section>
+    <section data-field-key="mapping">
       <h5>{{ $t('workflow.eventMapping') }}</h5>
       <small v-if="schema.properties?.mapping?.description" class="help">
         {{ schema.properties.mapping.description }}
@@ -388,7 +389,7 @@ function setSource(value: string | null) {
       </NSpace>
       <small v-if="defaultMappingNotice" class="help">{{ defaultMappingNotice }}</small>
     </section>
-    <NFormItem :label="$t('workflow.eventAllowWorkflow')">
+    <NFormItem data-field-key="allow_workflow" :label="$t('workflow.eventAllowWorkflow')">
       <NSwitch
         :disabled="disabled"
         :value="value.allow_workflow === true"

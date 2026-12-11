@@ -27,7 +27,7 @@ function add() {
 </script>
 
 <template>
-  <NFormItem :label="$t('workflow.endFields')">
+  <NFormItem data-field-key="mapping" :label="$t('workflow.endFields')">
     <div class="w-full space-y-2">
       <div v-for="([key, path], i) in rows" :key="i" class="space-y-1">
         <NInput

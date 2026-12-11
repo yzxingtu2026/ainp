@@ -32,6 +32,7 @@ function invalid(field: ReturnType<typeof fields>[number]) {
     <NFormItem
       v-for="field in fields(schema)"
       :key="field.key"
+      :data-field-key="field.key"
       :label="field.label"
       :required="field.required"
       :validation-status="invalid(field) ? 'error' : undefined"
@@ -72,3 +73,19 @@ function invalid(field: ReturnType<typeof fields>[number]) {
     </NFormItem>
   </NForm>
 </template>
+
+<style>
+.field-anchor {
+  border-radius: 6px;
+  animation: workflow-field-anchor 1.7s ease-out;
+}
+@keyframes workflow-field-anchor {
+  0%,
+  60% {
+    background-color: rgba(255, 193, 7, 0.28);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+</style>

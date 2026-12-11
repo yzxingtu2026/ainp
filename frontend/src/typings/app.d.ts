@@ -407,6 +407,11 @@ declare namespace App {
         unset: string;
         noItems: string;
         typeMismatch: string;
+        cardMore: string;
+        cardOutput: string;
+        outputSchema: string;
+        pathCopied: string;
+        copyFailed: string;
       };
       system: {
         title: string;
