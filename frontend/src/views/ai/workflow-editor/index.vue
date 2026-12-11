@@ -519,6 +519,10 @@ h2 {
   padding: 12px 12px 12px 0;
   border-right: 1px solid #8993a540;
   @include scrollbar();
+
+  .dark &::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.5);
+  }
 }
 .palette h4 {
   margin: 14px 0 4px;
