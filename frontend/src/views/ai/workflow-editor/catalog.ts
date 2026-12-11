@@ -3,6 +3,10 @@ import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/uti
 import { isObject, matches, portable } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 
+export function paletteActions(catalog: Catalog) {
+  return catalog.actions.filter(action => action.workflow_candidate);
+}
+
 export function projectCapability(code: string, capability: Capability) {
   return { connector_code: code, capability: capability.name, fingerprint: capability.fingerprint };
 }
@@ -22,6 +26,7 @@ export function describe(node: GraphNode, catalog: Catalog) {
     capability,
     input: capability?.input_schema ?? action?.input_schema,
     action,
+    recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
     title: capability?.name || action?.name || type?.title || node.type,
     output:
       node.type === 'trigger.action_event'

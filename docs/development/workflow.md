@@ -123,6 +123,8 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
 
+动作面板只展示 `workflow_candidate=true` 的动作，搜索与计数共用此候选集合，空能力组不显示。候选计算为 AI 工具暴露底线加 `Metadata.WorkflowExcluded` opt-out，详见[动作元数据](./action-metadata.md#工作流面板候选)。完整 catalog 不裁剪非候选动作；存量草稿、发布版本与节点快照继续据其 Schema 解析，选中非候选动作时抽屉提示「该动作不在推荐目录」，仍可编辑。发布与执行继续遵循各自原有的权限、风险和执行策略，不受候选标记改变。
+
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
 
 节点参数表单中，array/object 复杂类型由 `schema-value.vue` 提供结构化编辑：有 properties 的对象按子字段递归渲染控件并透传 title/required/help；自由对象用键值行编辑（键名空或重复时标红且不写入）；数组逐项增删与上下移动，空数组与缺省显式区分，可选字段清除后不写入 config。每个复杂字段可在「结构化 / JSON」间切换，JSON 解析失败显式标红、不再把非法文本当字符串保存，合法 JSON 切回结构化时同步进编辑器；schema 含 oneOf/anyOf/allOf/not 组合器时强制 JSON 态并提示。嵌套层级默认展开一层、可折叠。已绑定（mapping 存在）字段仍整体跳过值编辑；自定义 panel 注册节点不受影响。纯逻辑（三态解析、键值行、排序）沉淀在 `src/utils/workflow/schema-value.ts`，由 vitest 组件测试与 tsx node 测试双 runner 覆盖。

@@ -99,7 +99,14 @@ type Metadata struct {
 	Audit                  *bool
 	HTTP                   *HTTPMeta
 	AI                     *AIMeta
+	WorkflowExcluded       bool // Opt out of the editor palette only; execution is unchanged.
 	Idempotency            *IdempotencyMeta
+}
+
+// WorkflowCandidate projects AI exposure and explicit orchestration suitability.
+// Authorization remains the responsibility of each catalog consumer.
+func (m Metadata) WorkflowCandidate() bool {
+	return m.AI != nil && m.AI.ExposeTool && !m.WorkflowExcluded
 }
 
 func (m Metadata) AccessMode() AccessMode {

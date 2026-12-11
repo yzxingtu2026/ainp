@@ -193,6 +193,38 @@ func TestRegisteredPermissionGroupsStayWithinCompactDiscoveryLimit(t *testing.T)
 	if err := ai.Register(application); err != nil {
 		t.Fatal(err)
 	}
+	for _, id := range []string{
+		ai.ActionAgentCreate, ai.ActionAgentUpdate, ai.ActionAgentDuplicate, ai.ActionAgentStatus,
+		ai.ActionAgentVersionCreate, ai.ActionAgentVersionPublish, ai.ActionAgentToolBind, ai.ActionAgentToolUnbind,
+		ai.ActionAgentSlotUpdate, ai.ActionAgentSlotReset, ai.ActionAgentSlotPreferenceUpdate, ai.ActionAgentSlotPreferenceReset,
+		ai.ActionConversationUpdate, ai.ActionConversationArchive, ai.ActionConversationRestore, ai.ActionBackgroundTaskCancel,
+	} {
+		registered, ok := application.Actions.Get(id)
+		if !ok || registered.Meta.AI == nil || !registered.Meta.AI.ExposeTool || !registered.Meta.WorkflowExcluded || registered.Meta.WorkflowCandidate() {
+			t.Fatalf("AI management action must opt out of workflow palette only: %s", id)
+		}
+	}
+	for _, id := range []string{
+		ai.ActionAgentList, ai.ActionAgentGet, ai.ActionAgentVersionList, ai.ActionAgentVersionGet,
+		ai.ActionAgentToolSearch, ai.ActionAgentToolList, ai.ActionAgentSlotList, ai.ActionAgentSlotGet,
+		ai.ActionAgentSlotPreferenceGet, ai.ActionConversationList, ai.ActionConversationGet, ai.ActionMessageList,
+		ai.ActionBackgroundTaskList, ai.ActionBackgroundTaskGet,
+	} {
+		registered, ok := application.Actions.Get(id)
+		if !ok || !registered.Meta.WorkflowCandidate() {
+			t.Fatalf("AI queries must remain workflow candidates: %s", id)
+		}
+	}
+	for _, id := range []string{
+		ai.ActionAgentRunStart, ai.ActionAgentRunCancel, ai.ActionAgentRunGet, ai.ActionAgentRunList,
+		ai.ActionAgentDiagnostics, ai.ActionAgentBuiltinReconcile, ai.ActionAgentPreviewMaterialize,
+		ai.ActionConversationCreate, ai.ActionMessageQueueCancel,
+	} {
+		registered, ok := application.Actions.Get(id)
+		if !ok || registered.Meta.WorkflowCandidate() {
+			t.Fatalf("internal AI action leaked into workflow candidates: %s", id)
+		}
+	}
 	if err := demo.Register(application); err != nil {
 		t.Fatal(err)
 	}
