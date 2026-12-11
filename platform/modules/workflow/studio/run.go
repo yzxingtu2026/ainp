@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
 )
 
@@ -80,6 +81,17 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (any, error) {
 		}
 		r.WorkflowID = w.ID
 		r.VersionID = *w.PublishedVersionID
+		var v WorkflowVersion
+		if err := tx.Select("graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
+			return err
+		}
+		scoped, err := tenant.TenantDB(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := checkConnectors(scoped, v.GraphJSON); err != nil {
+			return err
+		}
 		if err := tx.Create(&r).Error; err != nil {
 			return err
 		}

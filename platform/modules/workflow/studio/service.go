@@ -229,6 +229,9 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 		if v.Status != Draft {
 			return errs.NewKey(errs.CodeConflict, "workflow.no_draft", "没有可发布的草稿")
 		}
+		if err := checkConnectors(tx, v.GraphJSON); err != nil {
+			return err
+		}
 		if err := s.validatePublish(ctx, w, v.GraphJSON); err != nil {
 			return errs.ValidationKey("workflow.invalid_graph", err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
 		}

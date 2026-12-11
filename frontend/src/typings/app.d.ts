@@ -314,6 +314,15 @@ declare namespace App {
       workflow: {
         canvas: string;
         runs: string;
+        previewConnector: string;
+        connectorCode: string;
+        connectorKind: string;
+        endpoint: string;
+        specURL: string;
+        uploadSpec: string;
+        credentialName: string;
+        snapshotVersion: string;
+        specTooLarge: string;
         connectors: string;
         code: string;
         name: string;

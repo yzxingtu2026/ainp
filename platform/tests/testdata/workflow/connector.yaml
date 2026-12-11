@@ -1,0 +1,30 @@
+openapi: 3.0.3
+info: {title: Orders, version: "1"}
+components:
+  securitySchemes:
+    merchant: {type: apiKey, in: header, name: X-Merchant}
+  schemas:
+    Order:
+      type: object
+      required: [amount]
+      properties:
+        amount: {type: integer, title: 金额}
+security: [{merchant: []}]
+paths:
+  /orders/{code}:
+    parameters:
+      - {name: code, in: path, required: true, schema: {type: string}}
+    post:
+      operationId: submit
+      summary: 提交订单
+      parameters:
+        - {name: locale, in: query, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Order'}
+    get:
+      operationId: lookup
+      security: []
+    options: {operationId: preflight}

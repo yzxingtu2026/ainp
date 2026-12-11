@@ -299,7 +299,7 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 	db, err := database.Open(dsn + " search_path=" + schema)
 	check(err)
 	t.Cleanup(func() { pool, _ := db.DB(); pool.Close() })
-	for _, n := range []int{90, 91, 92, 93} {
+	for _, n := range []int{90, 91, 92, 93, 94} {
 		m, e := migrations.Find(n)
 		check(e)
 		check(db.Exec(m.SQL).Error)

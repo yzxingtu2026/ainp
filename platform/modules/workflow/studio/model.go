@@ -83,7 +83,7 @@ type WorkflowNodeRun struct {
 func (WorkflowNodeRun) TableName() string { return "workflow_node_runs" }
 
 func init() {
-	for _, m := range []any{WorkflowTrigger{}, Workflow{}, WorkflowVersion{}, WorkflowRun{}, WorkflowNodeRun{}} {
+	for _, m := range []any{connectorRecord{}, WorkflowTrigger{}, Workflow{}, WorkflowVersion{}, WorkflowRun{}, WorkflowNodeRun{}} {
 		if err := tenant.DefaultRegistry.Register(m, tenant.ModelOptions{Kind: tenant.TenantOwned, InjectOnCreate: true}); err != nil {
 			panic(err)
 		}

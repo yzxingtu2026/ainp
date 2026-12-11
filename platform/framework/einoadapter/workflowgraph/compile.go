@@ -58,7 +58,7 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 				return nil, fmt.Errorf("工作流只能有一个无入边的触发器")
 			}
 			start = n.ID
-		case "branch", "action", "http":
+		case "branch", "action", "http", "connector.call":
 			if incoming[n.ID] == 0 {
 				return nil, fmt.Errorf("节点 %s 无法从触发器到达", n.ID)
 			}

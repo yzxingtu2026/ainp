@@ -7,6 +7,7 @@ import type { Run, Workflow } from '@/service/api/workflows';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { formatDateTime } from '@/utils/datetime';
+import Connectors from './connectors.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 const { hasAuth } = useAuth(),
   router = useRouter(),
@@ -143,7 +144,9 @@ onScopeDispose(() => {
         </NSpin>
         <NPagination v-if="total > 20" v-model:page="page" class="mt-16px" :page-size="20" :item-count="total" />
       </NTabPane>
-      <NTabPane name="connectors" :tab="$t('workflow.connectors')" disabled />
+      <NTabPane v-if="hasAuth('workflow.connector_list')" name="connectors" :tab="$t('workflow.connectors')">
+        <Connectors :key="JSON.stringify([auth.userInfo.tenantId, auth.userInfo.userId])" />
+      </NTabPane>
     </NTabs>
     <NModal v-model:show="modal" preset="card" class="max-w-440px" :title="$t('workflow.create')">
       <NForm>

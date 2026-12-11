@@ -20,6 +20,15 @@ var errRedirect = errors.New("HTTP 重定向超过三次")
 var errRecipient = errors.New("HTTP 凭据与目标服务不匹配")
 
 func Execute(ctx context.Context, c Config, cred Credential) (Result, error) {
+	return execute(ctx, c, cred, false)
+}
+
+// ExecuteConnector uses the same HTTP node kernel, with a fixed service origin.
+func ExecuteConnector(ctx context.Context, c Config, cred Credential) (Result, error) {
+	return execute(ctx, c, cred, true)
+}
+
+func execute(ctx context.Context, c Config, cred Credential, fixedOrigin bool) (Result, error) {
 	start := time.Now()
 	if err := c.defaults(); err != nil {
 		return Result{}, err
@@ -58,6 +67,13 @@ func Execute(ctx context.Context, c Config, cred Credential) (Result, error) {
 	}
 	redactor := cred.redactor()
 	client := http.Client{Transport: credentialTransport{cred}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if fixedOrigin {
+			original, _ := Origin(via[0].URL.String())
+			targetOrigin, e := Origin(req.URL.String())
+			if e != nil || original != targetOrigin {
+				return errRecipient
+			}
+		}
 		if len(via) > 3 {
 			return errRedirect
 		}

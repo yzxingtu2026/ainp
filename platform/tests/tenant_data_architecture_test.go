@@ -24,6 +24,7 @@ type tenantModelClassification struct {
 }
 
 var tenantModelClassifications = map[string]tenantModelClassification{
+	"modules/workflow/studio/connector.go:connectorRecord":   {Registered: true},
 	"modules/workflow/studio/credential.go:credentialRecord": {Registered: true},
 	"modules/workflow/studio/trigger.go:WorkflowTrigger":     {Registered: true},
 	"modules/workflow/studio/model.go:Workflow":              {Registered: true},

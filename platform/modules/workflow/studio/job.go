@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/statemachine"
@@ -96,6 +97,19 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 	var v WorkflowVersion
 	if err := s.db.WithContext(ctx).First(&v, "id = ? AND workflow_id = ?", r.VersionID, r.WorkflowID).Error; err != nil {
 		return err
+	}
+	scoped, err := s.db.Tenant(ctx)
+	if err != nil {
+		return err
+	}
+	if err := checkConnectors(scoped, v.GraphJSON); err != nil {
+		if _, ok := errs.AsAppError(err); !ok {
+			return err
+		}
+		if finishErr := s.transition(ctx, id, Failed, err.Error(), nil, env.Attempt); finishErr != nil {
+			return finishErr
+		}
+		return job.Permanent(err)
 	}
 	engine := nodeRunner{s, r}
 	program, err := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt})
