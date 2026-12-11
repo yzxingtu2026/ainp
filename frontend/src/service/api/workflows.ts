@@ -61,7 +61,7 @@ export interface Catalog {
     event_fields?: { input?: string[]; output?: string[] };
   }[];
 }
-interface Snapshot {
+export interface Snapshot {
   id: string;
   status: string;
   started_at: string;

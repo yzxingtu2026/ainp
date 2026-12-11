@@ -317,6 +317,14 @@ declare namespace App {
         nodeDebugPrefill: string;
         nodeDebugNoHistory: string;
         nodeDebugDuration: string;
+        inspector: string;
+        inspectorEmpty: string;
+        startedAt: string;
+        finishedAt: string;
+        expand: string;
+        collapse: string;
+        timelineFailed: string;
+        noNodes: string;
         draftRun: string;
         draftRunBadge: string;
         draftRunWarning: string;

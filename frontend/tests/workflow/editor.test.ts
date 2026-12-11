@@ -508,3 +508,58 @@ it('disables invalid draft execution and hides the editor-only entry without upd
     readonly.unmount();
   }
 });
+
+it('opens the inspector from the card magnifier and forwards its debug entry to the node debug modal', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', name: 'Orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  const canvas = defineComponent({
+    name: 'InspectorCanvas',
+    props: ['nodes'],
+    setup: (props, ctx) => () =>
+      h(
+        'div',
+        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.({ ...n, selected: false }))
+      )
+  });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: canvas,
+        Handle: true,
+        CodeTag: true,
+        NodeInspector: {
+          props: ['nodeId', 'debugDisabled'],
+          emits: ['debug'],
+          template:
+            '<div class="inspector-stub"><button class="inspector-debug" @click="$emit(\'debug\')">debug</button></div>'
+        },
+        NodeDebug: { props: ['nodeId'], template: '<div class="node-debug-stub">{{ nodeId }}</div>' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.find('.inspector-stub').exists()).toBe(false);
+    await wrapper.get('.inspect').trigger('click');
+    expect(wrapper.find('.inspector-stub').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="node-debug"]').exists()).toBe(false);
+    expect(wrapper.find('.node-debug-stub').exists()).toBe(false);
+    await wrapper.get('.inspector-debug').trigger('click');
+    expect(wrapper.get('.node-debug-stub').text()).toBe('start');
+  } finally {
+    wrapper.unmount();
+  }
+});

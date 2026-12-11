@@ -12,7 +12,24 @@ vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 const box = defineComponent({
   setup: (_, ctx) => () => h('div', [ctx.slots.default?.(), ctx.slots['header-extra']?.()])
 });
+const timelineItem = defineComponent({
+  setup: (_, ctx) => () => h('div', { class: 'timeline-item' }, [ctx.slots.header?.(), ctx.slots.default?.()])
+});
 const select = defineComponent({ props: ['value', 'options'], emits: ['update:value'], setup: () => () => h('div') });
+const snapshotStub = {
+  props: ['record', 'input', 'output', 'level', 'meta'],
+  template: '<div class="snapshot-stub"><div v-if="record?.error" class="snapshot-error">{{ record.error }}</div></div>'
+};
+const baseStubs = {
+  ...Object.fromEntries('NCard NSpace NTag NEmpty NTimeline'.split(' ').map(key => [key, box])),
+  NAlert: { props: ['title'], template: '<div class="alert">{{ title }}<slot /></div>' },
+  NTimelineItem: timelineItem,
+  NButton: { template: '<button><slot /></button>' },
+  AppSelect: select,
+  CodeTag: true,
+  RunInput: true,
+  NodeSnapshot: snapshotStub
+};
 afterEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
@@ -48,18 +65,7 @@ it('polls draft snapshots, marks history and details, cancels, and filters on th
   });
   const wrapper = mount(RunPanel, {
     props: { detail, catalog: { actions: [], node_types: [] }, active: true, started: run },
-    global: {
-      stubs: {
-        ...Object.fromEntries(
-          'NCard NSpace NTag NAlert NEmpty NCollapse NCollapseItem'.split(' ').map(key => [key, box])
-        ),
-        NButton: { template: '<button><slot /></button>' },
-        AppSelect: select,
-        CodeTag: true,
-        RunInput: true,
-        NodeSnapshot: true
-      }
-    }
+    global: { stubs: baseStubs }
   });
   try {
     await flushPromises();
@@ -67,7 +73,8 @@ it('polls draft snapshots, marks history and details, cancels, and filters on th
     expect(wrapper.emitted('snapshot')?.at(-1)).toEqual([
       'v',
       { step: { id: 'node-run', node_id: 'step', status: 'running' } },
-      readyDraft
+      readyDraft,
+      run
     ]);
     expect(api.versions).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1800);
@@ -80,6 +87,109 @@ it('polls draft snapshots, marks history and details, cancels, and filters on th
     wrapper.getComponent(select).vm.$emit('update:value', 'draft_debug');
     await flushPromises();
     expect(api.runs).toHaveBeenLastCalledWith('orders', 1, 20, 'draft_debug');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('shows run I/O on top, sorts the node timeline and expands failed node snapshots', async () => {
+  const graph = {
+    schema_version: 1,
+    nodes: ['a', 'b', 'c'].map(id => ({ id, type: 't' + id, config: {}, position: { x: 0, y: 0 } })),
+    edges: []
+  };
+  const detail: Detail = {
+    code: 'orders',
+    name: 'Orders',
+    description: '',
+    enabled: true,
+    revision: 1,
+    published_version_id: 'v',
+    version: { id: 'v', number: 1, status: 'published', graph_json: graph }
+  };
+  const run: Run = {
+    id: 'run',
+    version_id: 'v',
+    trigger_source: 'manual',
+    status: 'succeeded',
+    error: 'run failed',
+    started_at: '2026-12-11T00:00:00Z',
+    finished_at: '2026-12-11T00:00:03Z',
+    input_json: { order: 1 },
+    output_json: { total: 2 },
+    graph_snapshot: graph
+  };
+  const records = [
+    {
+      id: 'r-c',
+      node_id: 'c',
+      status: 'failed',
+      started_at: '2026-12-11T00:00:02Z',
+      finished_at: '2026-12-11T00:00:03Z',
+      input_json: {},
+      output_json: null,
+      error: 'boom'
+    },
+    {
+      id: 'r-a',
+      node_id: 'a',
+      status: 'succeeded',
+      started_at: '2026-12-11T00:00:00Z',
+      finished_at: '2026-12-11T00:00:01Z',
+      input_json: {},
+      output_json: { ok: true }
+    },
+    {
+      id: 'r-b',
+      node_id: 'b',
+      status: 'succeeded',
+      started_at: '2026-12-11T00:00:01Z',
+      finished_at: '2026-12-11T00:00:02Z',
+      input_json: {},
+      output_json: {}
+    }
+  ];
+  api.runs.mockResolvedValue({ data: { items: [run], total: 1 } });
+  api.status.mockResolvedValue({ data: run });
+  api.nodes.mockResolvedValue({ data: { items: records, total: 3 } });
+  const wrapper = mount(RunPanel, {
+    props: {
+      detail,
+      catalog: {
+        actions: [],
+        node_types: ['a', 'b', 'c'].map(id => ({
+          id: 't' + id,
+          title: id.toUpperCase(),
+          category: 'action',
+          config_schema: {},
+          output_schema: {}
+        }))
+      },
+      active: true,
+      started: run
+    },
+    global: { stubs: baseStubs }
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.findAll('.timeline-title').map(el => el.text())).toEqual(['A', 'B', 'C']);
+    expect(wrapper.text()).toContain('workflow.timelineFailed');
+    expect(wrapper.get('.failed-summary').text()).toContain('boom');
+    expect(wrapper.text()).toContain('3000 ms');
+    expect(wrapper.text()).toContain('workflow.published');
+    const runSnapshot = wrapper.findAllComponents(snapshotStub)[0];
+    expect(runSnapshot.props('level')).toBe('run');
+    expect(runSnapshot.props('meta')).toBe(false);
+    expect(runSnapshot.props('record')).toMatchObject({ input_json: { order: 1 }, output_json: { total: 2 } });
+    expect(wrapper.findAll('.alert').filter(alert => alert.text().includes('run failed'))).toHaveLength(0);
+    expect(wrapper.findAll('.snapshot-error').map(error => error.text())).toEqual(['run failed']);
+    expect(wrapper.findAll('.snapshot-stub')).toHaveLength(1);
+    const toggle = wrapper.findAll('.io-toggle')[0];
+    await toggle.trigger('click');
+    expect(wrapper.findAll('.snapshot-stub')).toHaveLength(2);
+    await toggle.trigger('click');
+    expect(wrapper.findAll('.snapshot-stub')).toHaveLength(1);
+    expect(wrapper.emitted('snapshot')?.at(-1)).toEqual(['v', expect.any(Object), graph, run]);
   } finally {
     wrapper.unmount();
   }

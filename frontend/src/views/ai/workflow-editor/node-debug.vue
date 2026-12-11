@@ -4,7 +4,7 @@ import { workflows } from '@/service/api/workflows';
 import type { Catalog, NodeRun, Run } from '@/service/api/workflows';
 import type { Graph, Values } from '@/utils/workflow/graph';
 import { isObject, readJson, writeJson } from '@/utils/workflow/graph';
-import { debugDuration, debugParents, debugPrefill } from '@/utils/workflow/node-debug';
+import { debugParents, debugPrefill } from '@/utils/workflow/node-debug';
 import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { describe } from './catalog';
@@ -31,12 +31,11 @@ const busy = ref(false),
   noHistory = ref(false),
   run = ref<Run | null>(null),
   record = ref<NodeRun | null>(null);
-const resultJson = ref(false);
 const upstreamValid = ref<Record<string, boolean>>({});
 const mocksValid = computed(() => parents.value.every(node => upstreamValid.value[node.id] !== false));
-const duration = computed(() => debugDuration(record.value?.started_at, record.value?.finished_at));
 const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
 const output = computed(() => (target.value ? describe(target.value, props.catalog).output : undefined));
+const input = computed(() => (target.value ? describe(target.value, props.catalog).input : undefined));
 let disposed = false,
   timer: ReturnType<typeof setTimeout> | undefined;
 let key = crypto.randomUUID(),
@@ -176,12 +175,7 @@ onScopeDispose(() => {
     </NButton>
     <NAlert v-if="run?.error && !record?.error" type="error">{{ run.error }}</NAlert>
     <template v-if="record">
-      <p v-if="duration !== null">{{ $t('workflow.nodeDebugDuration') }}: {{ duration }} ms</p>
-      <NButton class="result-mode" @click="resultJson = !resultJson">
-        {{ $t(resultJson ? 'workflow.structured' : 'workflow.jsonMode') }}
-      </NButton>
-      <pre v-if="resultJson">{{ writeJson(record.output_json, true) }}</pre>
-      <NodeSnapshot v-else :record="record" :output="output" />
+      <NodeSnapshot :record="record" :input="input" :output="output" />
     </template>
   </NModal>
 </template>
@@ -191,9 +185,5 @@ section,
 .prefill,
 .execute {
   margin: 12px 0;
-}
-pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 </style>

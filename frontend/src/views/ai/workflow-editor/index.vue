@@ -23,6 +23,7 @@ import {
   validDraft
 } from './catalog';
 import { bindingLabel, cardFields } from './card-fields';
+import { nodeTitle } from './node-title';
 import { bindPlan, edgeDependents, pickerTree, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
 import { copyPlainText } from '@/components/ai/clipboard';
@@ -37,6 +38,7 @@ import SchemaForm from './schema-form.vue';
 import RunPanel from './run-panel.vue';
 import RunInput from './run-input.vue';
 import NodeDebug from './node-debug.vue';
+import NodeInspector from './node-inspector.vue';
 import { draftTopologyValid, sameRunGraph } from '@/utils/workflow/draft-run';
 import NodeSnapshot from './node-snapshot.vue';
 
@@ -83,6 +85,7 @@ const tab = ref('canvas'),
   publishing = ref(false);
 const timeline = shallowRef(history('')),
   records = shallowRef<Record<string, NodeRun>>({});
+const activeRun = shallowRef<Run | null>(null);
 const graph = computed(() => fromCanvas(nodes.value, edges.value, sandbox.value)),
   raw = computed(() => writeJson(graph.value));
 const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value);
@@ -90,6 +93,16 @@ const editable = computed(() => hasAuth('workflow.update') && catalog.value.node
 const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
 const nodeDebugOpen = ref(false);
+const debugNodeId = ref('');
+const inspectedId = ref('');
+function openNodeDebug(id: string) {
+  debugNodeId.value = id;
+  nodeDebugOpen.value = true;
+}
+function inspect(id: string) {
+  inspectedId.value = id;
+  selectedId.value = '';
+}
 async function prepareNodeDebug() {
   const current = generation;
   if (!editable.value || !(await persist()) || current !== generation || dirty.value) return false;
@@ -160,12 +173,8 @@ const configSchema = computed(() => {
   };
 });
 const refs = computed(() => upstream(graph.value, selectedId.value, catalog.value));
-const labels = computed(
-  () =>
-    new Map(
-      graph.value.nodes.map(n => [n.id, n.type === 'end' ? $t('workflow.endTitle') : describe(n, catalog.value).title])
-    )
-);
+const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, nodeTitle(n, catalog.value)])));
+const inspected = computed(() => graph.value.nodes.find(n => n.id === inspectedId.value));
 const cards = computed(() => new Map(graph.value.nodes.map(n => [n.id, cardFields(n, catalog.value, graph.value)])));
 function wideCard(id: string, kind: string) {
   if (renderers.card(kind)) return false;
@@ -174,6 +183,7 @@ function wideCard(id: string, kind: string) {
 }
 function locateField(id: string, key: string) {
   selectedId.value = id;
+  inspectedId.value = '';
   if (!key) return;
   let attempts = 12;
   const focus = () => {
@@ -438,6 +448,7 @@ function add(kind: string, id: string, point?: { x: number; y: number }) {
   };
   nodes.value = [...nodes.value, node];
   selectedId.value = node.id;
+  inspectedId.value = '';
 }
 function drag(event: DragEvent, id: string, kind: string) {
   event.dataTransfer?.setData('application/workflow-node', JSON.stringify([kind, id]));
@@ -500,6 +511,9 @@ async function load() {
   debugBusy.value = false;
   debugRun.value = null;
   nodeDebugOpen.value = false;
+  debugNodeId.value = '';
+  inspectedId.value = '';
+  activeRun.value = null;
   saveFailed.value = false;
   selectedId.value = '';
   records.value = {};
@@ -607,10 +621,19 @@ function unload(event: BeforeUnloadEvent) {
     event.returnValue = '';
   }
 }
-function applyRunSnapshot(version: string, rows: Record<string, NodeRun>, snapshot?: Graph) {
+function applyRunSnapshot(version: string, rows: Record<string, NodeRun>, snapshot?: Graph, run?: Run) {
   const canvas = snapshot && toCanvas(snapshot);
   const sameGraph = !canvas || sameRunGraph(fromCanvas(canvas.nodes, canvas.edges, snapshot?.sandbox), graph.value);
   records.value = version === detail.value?.version.id && !dirty.value && sameGraph ? rows : {};
+  const current = activeRun.value;
+  if (!run) activeRun.value = null;
+  else if (
+    !current ||
+    current.id !== run.id ||
+    current.status !== run.status ||
+    current.finished_at !== run.finished_at
+  )
+    activeRun.value = run;
 }
 onMounted(() => window.addEventListener('beforeunload', unload));
 onScopeDispose(() => {
@@ -814,7 +837,12 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     if (e.connectionState.isValid === false) invalidEdge();
                   }
                 "
-                @node-click="e => (selectedId = e.node.id)"
+                @node-click="
+                  e => {
+                    selectedId = e.node.id;
+                    inspectedId = '';
+                  }
+                "
                 @node-drag-start="startDrag"
                 @node-drag-stop="stopDrag"
               >
@@ -829,6 +857,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :wide="wideCard(id, data.kind)"
                     :data-bind-node="id"
                     :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
+                    @inspect="inspect(id)"
                   >
                     <template v-if="renderers.card(data.kind)" #default>
                       <component
@@ -896,22 +925,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           <NButton
             data-testid="node-debug"
             :disabled="!editable || !valid || (!dirty && detail?.version.status !== 'draft')"
-            @click="nodeDebugOpen = true"
+            @click="openNodeDebug(selected.id)"
           >
             {{ $t('workflow.nodeDebug') }}
           </NButton>
-          <NodeDebug
-            v-if="nodeDebugOpen && detail"
-            :key="code + selected.id"
-            :code="code"
-            :node-id="selected.id"
-            :graph="graph"
-            :catalog="catalog"
-            :disabled="!editable"
-            :prepare="prepareNodeDebug"
-            @close="nodeDebugOpen = false"
-            @started="nodeDebugStarted"
-          />
           <NAlert v-if="spec?.recommendation" type="info" class="my-3">
             {{ $t(spec.recommendation) }}
           </NAlert>
@@ -943,9 +960,49 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @unbind="key => unbind(selected!.id, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
-          <NodeSnapshot v-if="records[selected.id]" :record="records[selected.id]" :output="spec?.output" />
+          <NodeSnapshot
+            v-if="records[selected.id]"
+            :record="records[selected.id]"
+            :input="spec?.input"
+            :output="spec?.output"
+          />
         </NDrawerContent>
       </NDrawer>
+      <NDrawer
+        :show="Boolean(inspected)"
+        :width="410"
+        @update:show="
+          v => {
+            if (!v) inspectedId = '';
+          }
+        "
+      >
+        <NDrawerContent v-if="inspected" closable :title="labels.get(inspectedId) ?? inspected.type">
+          <NodeInspector
+            :key="code + inspected.id"
+            :code="code"
+            :node-id="inspected.id"
+            :graph="graph"
+            :catalog="catalog"
+            :live="records[inspected.id] ?? null"
+            :active-run="activeRun"
+            :debug-disabled="!editable || !valid || (!dirty && detail?.version.status !== 'draft')"
+            @debug="openNodeDebug(inspected!.id)"
+          />
+        </NDrawerContent>
+      </NDrawer>
+      <NodeDebug
+        v-if="nodeDebugOpen && detail && debugNodeId"
+        :key="code + debugNodeId"
+        :code="code"
+        :node-id="debugNodeId"
+        :graph="graph"
+        :catalog="catalog"
+        :disabled="!editable"
+        :prepare="prepareNodeDebug"
+        @close="nodeDebugOpen = false"
+        @started="nodeDebugStarted"
+      />
       <NPopover
         v-if="bindPicker"
         :show="Boolean(bindPicker)"
