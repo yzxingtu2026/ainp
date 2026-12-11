@@ -120,6 +120,28 @@ export const generatedRoutes: GeneratedRoute[] = [
         }
       },
       {
+        name: 'ai_workflow-editor',
+        path: '/ai/workflows/:code/edit',
+        component: 'view.ai_workflow-editor',
+        meta: {
+          title: 'ai_workflow-editor',
+          i18nKey: 'route.ai_workflow-editor',
+          hideInMenu: true,
+          immersive: true,
+          activeMenu: 'ai_workflows'
+        }
+      },
+      {
+        name: 'ai_workflows',
+        path: '/ai/workflows',
+        component: 'view.ai_workflows',
+        meta: {
+          title: 'ai_workflows',
+          i18nKey: 'route.ai_workflows',
+          hideInMenu: true
+        }
+      },
+      {
         name: 'ai_workspace',
         path: '/ai/workspace',
         component: 'view.ai_workspace',

@@ -11,6 +11,8 @@ export function setupElegantRouter() {
     routePathTransformer(routeName, routePath) {
       const key = routeName as RouteKey;
 
+      if (key === 'ai_workflow-editor') return '/ai/workflows/:code/edit';
+
       if (key === 'login') {
         const modules: UnionKey.LoginModule[] = ['pwd-login', 'code-login', 'register', 'reset-pwd', 'bind-wechat'];
 
@@ -41,6 +43,8 @@ export function setupElegantRouter() {
         'operations_notification-deliveries',
         'ai',
         'ai_agents',
+        'ai_workflows',
+        'ai_workflow-editor',
         'ai_agent-builder',
         'ai_models',
         'ai_providers'
@@ -57,6 +61,11 @@ export function setupElegantRouter() {
 
       if (backendDrivenMenus.includes(key)) {
         meta.hideInMenu = true;
+      }
+
+      if (key === 'ai_workflow-editor') {
+        meta.immersive = true;
+        meta.activeMenu = 'ai_workflows';
       }
 
       if (key === 'ai_agent-builder') {

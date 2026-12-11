@@ -1,0 +1,64 @@
+import type { Catalog } from '@/service/api/workflows';
+import { isObject, matches, portable } from '@/utils/workflow/graph';
+import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
+
+export function describe(node: GraphNode, catalog: Catalog) {
+  const type = catalog.node_types.find(n => n.id === node.type);
+  const action = node.type === 'action' ? catalog.actions.find(a => a.action_id === node.config.action_id) : undefined;
+  return {
+    type,
+    action,
+    title: action?.name || type?.title || node.type,
+    output: action?.output_schema ?? type?.output_schema
+  };
+}
+export function validDraft(graph: Graph, catalog: Catalog) {
+  const ids = new Set(graph.nodes.map(n => n.id));
+  if (ids.size !== graph.nodes.length || graph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) return false;
+  return graph.nodes.every(node => {
+    const { type, action } = describe(node, catalog);
+    if (!type || !portable(node.config) || !matches(type.config_schema, node.config)) return false;
+    const mapped = node.config.mapping;
+    if (
+      node.type === 'action' &&
+      mapped !== undefined &&
+      (!isObject(mapped) ||
+        !Object.values(mapped).every(path => {
+          if (typeof path !== 'string') return false;
+          if (path === '$input' || path.startsWith('$input/')) return true;
+          const [root, encoded] = path.split('/');
+          if (root !== '$nodes' || !encoded) return false;
+          const source = encoded.replaceAll('~1', '/').replaceAll('~0', '~');
+          return graph.edges.some(e => e.target === node.id && e.source === source);
+        }))
+    )
+      return false;
+    if (!action?.input_schema) return true;
+    const mapping = isObject(mapped) ? mapped : {};
+    const args = isObject(node.config.arguments) ? node.config.arguments : {};
+    const schema = {
+      ...action.input_schema,
+      required: action.input_schema.required?.filter(k => !Object.hasOwn(mapping, k))
+    };
+    return matches(schema, Object.fromEntries(Object.entries(args).filter(([k]) => !Object.hasOwn(mapping, k))));
+  });
+}
+function paths(base: string, schema?: Schema | null): { label: string; value: string }[] {
+  return Object.entries(schema?.properties ?? {}).flatMap(([key, spec]) => {
+    const value = base + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
+    return [{ value, label: (spec.title || key) + ' · ' + value }, ...paths(value, spec)];
+  });
+}
+export function upstream(graph: Graph, id: string, catalog: Catalog) {
+  return [
+    { value: '$input', label: '$input' },
+    ...graph.edges
+      .filter(e => e.target === id)
+      .flatMap(e => {
+        const node = graph.nodes.find(n => n.id === e.source);
+        if (!node) return [];
+        const base = '$nodes/' + node.id.replaceAll('~', '~0').replaceAll('/', '~1');
+        return [{ value: base, label: base }, ...paths(base, describe(node, catalog).output)];
+      })
+  ];
+}

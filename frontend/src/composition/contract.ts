@@ -1,7 +1,7 @@
 import type { App as VueApp } from 'vue';
 import type { RouteComponent } from 'vue-router';
 
-export const ADMIN_MODULES = ['core', 'system', 'operations', 'ai', 'demo'] as const;
+export const ADMIN_MODULES = ['core', 'system', 'operations', 'ai', 'workflow', 'demo'] as const;
 export type AdminModule = (typeof ADMIN_MODULES)[number];
 
 export interface BrandDefinition {

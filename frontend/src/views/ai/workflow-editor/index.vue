@@ -1,0 +1,459 @@
+<script setup lang="ts">
+import { computed, ref, watch, onScopeDispose, onMounted, shallowRef, triggerRef } from 'vue';
+import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
+import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
+import type { Connection, Edge, VueFlowInstance } from '@xyflow/vue';
+import '@xyflow/vue/style.css';
+import { workflows } from '@/service/api/workflows';
+import type { Catalog, Detail, NodeRun } from '@/service/api/workflows';
+import { fromCanvas, history, toCanvas, readJson, writeJson, isObject, validConnection } from '@/utils/workflow/graph';
+import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
+import { useAuth } from '@/hooks/business/auth';
+import { useAuthStore } from '@/store/modules/auth';
+import { $t } from '@/locales';
+import { describe, upstream, validDraft } from './catalog';
+import { rendererFor } from './node-renderers';
+import SchemaForm from './schema-form.vue';
+import RunPanel from './run-panel.vue';
+import NodeSnapshot from './node-snapshot.vue';
+
+const route = useRoute(),
+  router = useRouter(),
+  auth = useAuthStore(),
+  { hasAuth } = useAuth();
+const code = computed(() => String(route.params.code || ''));
+const detail = ref<Detail | null>(null),
+  catalog = ref<Catalog>({ node_types: [], actions: [] }),
+  loading = ref(false);
+const nodes = shallowRef<CanvasNode[]>([]),
+  edges = shallowRef<Edge[]>([]),
+  flow = shallowRef<VueFlowInstance<CanvasNode, Edge>>();
+const tab = ref('canvas'),
+  selectedId = ref(''),
+  search = ref(''),
+  saved = ref(''),
+  saveFailed = ref(false),
+  saving = ref(false),
+  publishing = ref(false);
+const timeline = shallowRef(history('')),
+  records = shallowRef<Record<string, NodeRun>>({});
+const graph = computed(() => fromCanvas(nodes.value, edges.value)),
+  raw = computed(() => writeJson(graph.value));
+const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value);
+const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
+const valid = computed(() => validDraft(graph.value, catalog.value));
+const selected = computed(() => graph.value.nodes.find(n => n.id === selectedId.value));
+const spec = computed(() => selected.value && describe(selected.value, catalog.value));
+const configSchema = computed(() => {
+  const schema = spec.value?.type?.config_schema ?? {};
+  if (!spec.value?.action?.input_schema?.properties) return schema;
+  return {
+    ...schema,
+    properties: Object.fromEntries(
+      Object.entries(schema.properties ?? {}).filter(([k]) => k !== 'arguments' && k !== 'mapping')
+    )
+  };
+});
+const refs = computed(() => upstream(graph.value, selectedId.value, catalog.value));
+const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).title])));
+const palette = computed(() => {
+  const needle = search.value.trim().toLowerCase();
+  const all = [
+    ...catalog.value.node_types
+      .filter(n => n.id !== 'action')
+      .map(n => ({ id: n.id, title: n.title, group: n.category, kind: n.id })),
+    ...catalog.value.actions.map(a => ({ id: a.action_id, title: a.name, group: a.capability, kind: 'action' }))
+  ];
+  const groups = new Map<string, typeof all>();
+  for (const entry of all) {
+    if (!(entry.title + ' ' + entry.id + ' ' + entry.group).toLowerCase().includes(needle)) continue;
+    if (!groups.has(entry.group)) groups.set(entry.group, []);
+    groups.get(entry.group)!.push(entry);
+  }
+  return groups;
+});
+let generation = 0,
+  timer: ReturnType<typeof setTimeout> | undefined,
+  dragging = false;
+let inFlight: Promise<boolean> | undefined;
+function restore(text: string) {
+  const model = toCanvas(readJson(text) as Graph);
+  nodes.value = model.nodes;
+  edges.value = model.edges;
+}
+function remember() {
+  timeline.value.record(raw.value);
+  triggerRef(timeline);
+}
+function travel(direction: 'undo' | 'redo') {
+  restore(timeline.value[direction]());
+  triggerRef(timeline);
+}
+watch(
+  raw,
+  () => {
+    if (detail.value && !dragging) remember();
+  },
+  { flush: 'post' }
+);
+function updateConfig(config: Values) {
+  if (!editable.value) return;
+  nodes.value = nodes.value.map(n => (n.id === selectedId.value ? { ...n, data: { ...n.data, config } } : n));
+}
+function add(kind: string, id: string, point?: { x: number; y: number }) {
+  if (!editable.value) return;
+  const options = [...palette.value.values()].flat();
+  if (!options.some(entry => entry.kind === kind && entry.id === id)) return;
+  const node: CanvasNode = {
+    id: 'n-' + crypto.randomUUID(),
+    type: 'workflow',
+    position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
+    data: { kind, config: kind === 'action' ? { action_id: id } : {} }
+  };
+  nodes.value = [...nodes.value, node];
+  selectedId.value = node.id;
+}
+function drag(event: DragEvent, id: string, kind: string) {
+  event.dataTransfer?.setData('application/workflow-node', JSON.stringify([kind, id]));
+}
+function drop(event: DragEvent) {
+  const data = event.dataTransfer?.getData('application/workflow-node');
+  if (!data || !flow.value) return;
+  try {
+    const [kind, id] = JSON.parse(data);
+    add(kind, id, flow.value.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  } catch {
+    return;
+  }
+}
+function validEdge(edge: Connection | Edge) {
+  return validConnection(
+    graph.value.nodes,
+    graph.value.edges,
+    { source: edge.source, target: edge.target, source_handle: edge.sourceHandle ?? undefined },
+    edge.targetHandle
+  );
+}
+function invalidEdge() {
+  window.$message?.warning($t('workflow.invalidEdge'));
+}
+function startDrag() {
+  dragging = true;
+}
+function stopDrag() {
+  dragging = false;
+  remember();
+  schedule();
+}
+function connect(edge: Connection) {
+  if (editable.value && validEdge(edge)) edges.value = addEdge(edge, edges.value);
+}
+async function load() {
+  const current = ++generation;
+  clearTimeout(timer);
+  inFlight = undefined;
+  saving.value = false;
+  publishing.value = false;
+  loading.value = true;
+  saveFailed.value = false;
+  selectedId.value = '';
+  records.value = {};
+  detail.value = null;
+  nodes.value = [];
+  edges.value = [];
+  catalog.value = { node_types: [], actions: [] };
+  tab.value = route.query.tab === 'runs' ? 'runs' : 'canvas';
+  const [result, types] = await Promise.all([
+    workflows.get(code.value),
+    hasAuth('workflow.node_catalog') ? workflows.catalog() : null
+  ]);
+  if (current !== generation) return;
+  loading.value = false;
+  if (!result.data || result.data.version.graph_json.schema_version !== 1) return;
+  catalog.value = types?.data ?? catalog.value;
+  restore(writeJson(result.data.version.graph_json));
+  saved.value = raw.value;
+  timeline.value = history(raw.value);
+  detail.value = result.data;
+}
+async function persist() {
+  if (inFlight) return inFlight;
+  if (!dirty.value) return true;
+  if (!detail.value || !editable.value || !valid.value) return false;
+  const current = generation,
+    model = graph.value,
+    snapshot = raw.value;
+  saving.value = true;
+  saveFailed.value = false;
+  inFlight = workflows
+    .update(code.value, detail.value.revision, { graph_json: model })
+    .then(({ data }) => {
+      if (current !== generation || !detail.value) return false;
+      if (!data) {
+        saveFailed.value = true;
+        return false;
+      }
+      detail.value.revision = data.revision;
+      // The first edit after publication creates a new draft. update returns only its revision.
+      if (detail.value.version.status === 'published') {
+        detail.value.version.id = '';
+        records.value = {};
+      }
+      detail.value.version.status = 'draft';
+      detail.value.version.graph_json = model;
+      saved.value = snapshot;
+      return true;
+    })
+    .finally(() => {
+      if (current === generation) {
+        saving.value = false;
+        inFlight = undefined;
+        if (dirty.value && !saveFailed.value) schedule();
+      }
+    });
+  return inFlight;
+}
+function schedule() {
+  clearTimeout(timer);
+  if (dirty.value && editable.value && valid.value && !dragging) timer = setTimeout(() => void persist(), 650);
+}
+watch(raw, () => {
+  saveFailed.value = false;
+  schedule();
+});
+async function publish() {
+  if (!detail.value || !hasAuth('workflow.publish') || publishing.value) return;
+  const current = generation;
+  if (!(await persist()) || current !== generation || dirty.value || publishing.value) return;
+  publishing.value = true;
+  try {
+    const { data } = await workflows.publish(code.value, detail.value.revision);
+    if (data && current === generation) await load();
+  } finally {
+    if (current === generation) publishing.value = false;
+  }
+}
+const unpublished = computed(() => dirty.value || detail.value?.version.status === 'draft');
+function guard() {
+  return !unpublished.value || window.confirm($t('workflow.leave'));
+}
+onBeforeRouteLeave(guard);
+onBeforeRouteUpdate((to, from) => to.params.code === from.params.code || guard());
+function unload(event: BeforeUnloadEvent) {
+  if (unpublished.value) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+}
+function applyRunSnapshot(version: string, rows: Record<string, NodeRun>) {
+  records.value = version === detail.value?.version.id ? rows : {};
+}
+onMounted(() => window.addEventListener('beforeunload', unload));
+onScopeDispose(() => {
+  generation++;
+  clearTimeout(timer);
+  window.removeEventListener('beforeunload', unload);
+});
+watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { immediate: true });
+</script>
+
+<template>
+  <div class="editor">
+    <header>
+      <NButton text @click="router.push('/ai/workflows')">← {{ $t('common.back') }}</NButton>
+      <h2>{{ detail?.name }}</h2>
+      <small>{{ code }}</small>
+      <template v-if="detail">
+        <NTag size="small">
+          {{
+            saving
+              ? $t('workflow.saving')
+              : dirty
+                ? $t('workflow.unsaved')
+                : detail.version.status === 'draft'
+                  ? $t('workflow.draft')
+                  : $t('workflow.published')
+          }}
+        </NTag>
+        <NSpace class="ml-auto">
+          <NButton v-if="editable" :disabled="!dirty || !valid" :loading="saving" @click="persist">
+            {{ $t('workflow.save') }}
+          </NButton>
+          <NButton
+            v-if="hasAuth('workflow.publish')"
+            type="primary"
+            :loading="publishing"
+            :disabled="saving || (dirty && !valid) || !unpublished"
+            @click="publish"
+          >
+            {{ $t('workflow.publish') }}
+          </NButton>
+        </NSpace>
+      </template>
+    </header>
+    <NSpin v-if="loading" />
+    <NEmpty v-else-if="!detail" :description="$t('workflow.unknownGraph')" />
+    <template v-else>
+      <NAlert v-if="saveFailed" type="error">
+        {{ $t('workflow.saveFailed') }}
+        <NButton @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
+      </NAlert>
+      <NAlert v-else-if="dirty && !valid" type="warning">{{ $t('workflow.invalid') }}</NAlert>
+      <NTabs v-model:value="tab" type="line">
+        <NTabPane name="canvas" :tab="$t('workflow.canvas')" display-directive="show">
+          <div class="workspace">
+            <aside v-if="editable" class="palette">
+              <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
+              <section v-for="[group, entries] in palette" :key="group">
+                <h4>{{ group }}</h4>
+                <NButton
+                  v-for="item in entries"
+                  :key="item.kind + item.id"
+                  block
+                  quaternary
+                  size="small"
+                  draggable="true"
+                  :title="item.id"
+                  @dragstart="drag($event, item.id, item.kind)"
+                  @click="add(item.kind, item.id)"
+                >
+                  {{ item.title }}
+                </NButton>
+              </section>
+            </aside>
+            <main class="canvas" @dragover.prevent @drop.prevent="drop">
+              <VueFlow
+                v-model:nodes="nodes"
+                v-model:edges="edges"
+                fit-view
+                snap-to-grid
+                :snap-grid="[16, 16]"
+                selection-on-drag
+                :pan-on-drag="[1, 2]"
+                :nodes-draggable="editable"
+                :nodes-connectable="editable"
+                :delete-key-code="editable ? ['Delete', 'Backspace'] : null"
+                :edges-reconnectable="false"
+                :is-valid-connection="validEdge"
+                @init="flow = $event"
+                @connect="connect"
+                @connect-end="
+                  e => {
+                    if (e.connectionState.isValid === false) invalidEdge();
+                  }
+                "
+                @node-click="e => (selectedId = e.node.id)"
+                @node-drag-start="startDrag"
+                @node-drag-stop="stopDrag"
+              >
+                <template #node-workflow="{ id, data, selected: active }">
+                  <component
+                    :is="rendererFor(data.kind)"
+                    :kind="data.kind"
+                    :selected="active"
+                    :title="labels.get(id) ?? data.kind"
+                    :editable="editable"
+                    :summary="String(data.config.action_id ?? data.config.condition ?? id)"
+                    :status="records[id]?.status"
+                  />
+                </template>
+                <Background />
+                <Controls :show-interactive="false" />
+                <MiniMap pannable zoomable />
+              </VueFlow>
+              <NSpace v-if="editable" class="tools">
+                <NButton size="small" :disabled="!timeline.canUndo" @click="travel('undo')">
+                  {{ $t('workflow.undo') }}
+                </NButton>
+                <NButton size="small" :disabled="!timeline.canRedo" @click="travel('redo')">
+                  {{ $t('workflow.redo') }}
+                </NButton>
+              </NSpace>
+            </main>
+          </div>
+        </NTabPane>
+        <NTabPane name="runs" :tab="$t('workflow.runs')" display-directive="show:lazy">
+          <RunPanel :detail="detail" :catalog="catalog" :active="tab === 'runs'" @snapshot="applyRunSnapshot" />
+        </NTabPane>
+      </NTabs>
+      <NDrawer
+        :show="Boolean(selected)"
+        :width="410"
+        @update:show="
+          v => {
+            if (!v) selectedId = '';
+          }
+        "
+      >
+        <NDrawerContent v-if="selected" closable :title="spec?.title ?? selected.type">
+          <small>{{ selected.id }}</small>
+          <SchemaForm
+            :key="selected.id"
+            :schema="configSchema"
+            :condition-sources="selected.type === 'branch' ? refs : undefined"
+            :value="selected.config"
+            :disabled="!editable"
+            @change="updateConfig"
+          />
+          <SchemaForm
+            v-if="spec?.action?.input_schema?.properties"
+            :schema="spec.action.input_schema"
+            :value="isObject(selected.config.arguments) ? selected.config.arguments : {}"
+            :mapping="isObject(selected.config.mapping) ? selected.config.mapping : {}"
+            :sources="refs"
+            :disabled="!editable"
+            @change="v => updateConfig({ ...selected!.config, arguments: v })"
+            @map="v => updateConfig({ ...selected!.config, mapping: v })"
+          />
+          <NodeSnapshot v-if="records[selected.id]" :record="records[selected.id]" :output="spec?.output" />
+        </NDrawerContent>
+      </NDrawer>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+}
+h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.workspace {
+  display: flex;
+  height: calc(100dvh - 155px);
+  min-height: 360px;
+}
+.palette {
+  width: 240px;
+  overflow-y: auto;
+  padding: 12px;
+  border-right: 1px solid #8993a540;
+}
+.palette h4 {
+  margin: 14px 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.tools {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 5;
+}
+</style>

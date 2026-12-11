@@ -1,0 +1,192 @@
+import { parse, stringify } from 'lossless-json';
+import type { Edge, Node } from '@xyflow/vue';
+
+export type Values = Record<string, unknown>;
+export interface Schema {
+  title?: string;
+  description?: string;
+  type?: string;
+  enum?: unknown[];
+  required?: string[];
+  properties?: Record<string, Schema>;
+  items?: Schema;
+  minLength?: number;
+  maxLength?: number;
+  minimum?: number;
+  maximum?: number;
+}
+export interface GraphNode {
+  id: string;
+  type: string;
+  config: Values;
+  position: { x: number; y: number };
+}
+export interface GraphEdge {
+  source: string;
+  target: string;
+  source_handle?: string;
+}
+export interface Graph {
+  schema_version: number;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+export type CanvasNode = Node<{ kind: string; config: Values }>;
+
+export function readJson(raw: string): unknown {
+  return parse(raw, undefined, token => {
+    const n = Number(token);
+    return /^-?\d+$/.test(token) && !Number.isSafeInteger(n) ? BigInt(token) : n;
+  });
+}
+export function writeJson(value: unknown, pretty = false) {
+  return stringify(value, undefined, pretty ? 2 : undefined) ?? '';
+}
+export function isObject(value: unknown): value is Values {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+export function fields(schema?: Schema | null) {
+  return Object.entries(schema?.properties ?? {}).map(([key, spec]) => ({
+    key,
+    spec,
+    label: spec.title || key,
+    help: spec.description,
+    required: schema?.required?.includes(key) ?? false
+  }));
+}
+export function matches(spec: Schema, value: unknown): boolean {
+  if (spec.enum && !spec.enum.includes(value)) return false;
+  switch (spec.type) {
+    case 'number':
+    case 'integer':
+      return (
+        (typeof value === 'bigint' ||
+          (typeof value === 'number' &&
+            Number.isFinite(value) &&
+            (spec.type !== 'integer' || Number.isInteger(value)))) &&
+        (spec.minimum === undefined || value >= spec.minimum) &&
+        (spec.maximum === undefined || value <= spec.maximum)
+      );
+    case 'string':
+      return (
+        typeof value === 'string' &&
+        (spec.minLength === undefined || [...value].length >= spec.minLength) &&
+        (spec.maxLength === undefined || [...value].length <= spec.maxLength)
+      );
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'array':
+      return Array.isArray(value) && value.every(item => !spec.items || matches(spec.items, item));
+    case 'object':
+      return (
+        isObject(value) &&
+        (spec.required ?? []).every(k => Object.hasOwn(value, k)) &&
+        fields(spec).every(f => !Object.hasOwn(value, f.key) || matches(f.spec, value[f.key]))
+      );
+    default:
+      return true;
+  }
+}
+const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+const normalize = (key: string) =>
+  key
+    .replaceAll('-', '_')
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase();
+
+export function portable(value: unknown): boolean {
+  if (typeof value === 'string')
+    return !uuid.test(value) && !/[a-z][a-z\d+.-]*:\/\//i.test(value) && !value.startsWith('//');
+  if (Array.isArray(value)) return value.every(portable);
+  if (!isObject(value)) return true;
+  return Object.entries(value).every(([raw, child]) => {
+    const key = normalize(raw);
+    if (['action_id', 'agent_code', 'credential_name'].includes(key)) {
+      if (typeof child !== 'string' || !/^[a-z][a-z\d_.-]{0,127}$/i.test(child) || uuid.test(child)) return false;
+      if (
+        key === 'agent_code' &&
+        !Object.entries(value).some(
+          ([k, v]) =>
+            ['agent_version', 'version'].includes(normalize(k)) &&
+            ((typeof v === 'number' && v > 0) || (typeof v === 'string' && Boolean(v.trim())))
+        )
+      )
+        return false;
+    } else if (
+      /(^|_)(ids?|token)$/.test(key) ||
+      /credential|password|passwd|secret|apikey|accesskey|privatekey|authorization/.test(key.replaceAll('_', ''))
+    )
+      return false;
+    return portable(child);
+  });
+}
+export function validConnection(nodes: GraphNode[], edges: GraphEdge[], edge: GraphEdge, targetHandle?: string | null) {
+  const from = nodes.find(n => n.id === edge.source);
+  const to = nodes.find(n => n.id === edge.target);
+  if (!from || !to || from === to || to.type.startsWith('trigger.') || (targetHandle && targetHandle !== 'input'))
+    return false;
+  if (from.type === 'branch') {
+    if (
+      !['true', 'false'].includes(edge.source_handle ?? '') ||
+      edges.some(e => e.source === from.id && (e.source_handle === edge.source_handle || e.target === to.id))
+    )
+      return false;
+  } else if (edge.source_handle && edge.source_handle !== 'default') return false;
+  return !edges.some(e => e.source === from.id && e.target === to.id);
+}
+export function toCanvas(graph: Graph) {
+  if (graph.schema_version !== 1) throw new Error('schema_version');
+  return {
+    nodes: graph.nodes.map(
+      (n): CanvasNode => ({
+        id: n.id,
+        type: 'workflow',
+        position: { ...n.position },
+        data: { kind: n.type, config: n.config }
+      })
+    ),
+    edges: graph.edges.map(
+      (e, i): Edge => ({ id: 'edge-' + i, source: e.source, target: e.target, sourceHandle: e.source_handle })
+    )
+  };
+}
+export function fromCanvas(nodes: CanvasNode[], edges: Edge[]): Graph {
+  return {
+    schema_version: 1,
+    nodes: nodes.map(n => ({ id: n.id, type: n.data.kind, position: { ...n.position }, config: n.data.config })),
+    edges: edges.map(e => ({
+      source: e.source,
+      target: e.target,
+      ...(e.sourceHandle ? { source_handle: e.sourceHandle } : {})
+    }))
+  };
+}
+export function history(first: string) {
+  const stack = [first];
+  let cursor = 0;
+  return {
+    record(snapshot: string) {
+      if (stack[cursor] === snapshot) return;
+      stack.splice(cursor + 1, Infinity, snapshot);
+      if (stack.length > 80) stack.shift();
+      cursor = stack.length - 1;
+    },
+    undo() {
+      cursor = Math.max(0, cursor - 1);
+      return stack[cursor];
+    },
+    redo() {
+      cursor = Math.min(stack.length - 1, cursor + 1);
+      return stack[cursor];
+    },
+    get canUndo() {
+      return cursor > 0;
+    },
+    get canRedo() {
+      return cursor < stack.length - 1;
+    }
+  };
+}
+export function byNode<T extends { node_id: string }>(records: T[]) {
+  return Object.fromEntries(records.map(item => [item.node_id, item]));
+}

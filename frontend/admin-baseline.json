@@ -10,12 +10,13 @@
     "core",
     "demo",
     "operations",
-    "system"
+    "system",
+    "workflow"
   ],
   "files": {
-    "src/composition/application.ts": "3dcbf186bbfd4448b115155245046c147bbc9fe7b60ef42ec3ec3fa9f8869afd",
-    "src/composition/contract.ts": "e456db216f109c06beece8e81ac2f35dfa5d42a0a9261117cbce096d449e0dc3",
-    "src/composition/define-app.ts": "d119c0445509f795700ad9a7503468a609942f8a07c019cf2c1be1e905720b4c",
+    "src/composition/application.ts": "6252bb32b7d3b3916f27a7ec5d636a3d61ded937238daccfb9b25957c065c4d3",
+    "src/composition/contract.ts": "3e897ce733847442f9ab664e00d69cbed527703080b94013786ddc584437682b",
+    "src/composition/define-app.ts": "a914fdb706b78b39d6f0f5474e0211388af08904c464de64756d5c7070814058",
     "src/composition/index.ts": "cfd44f6fc1a64db6c16da30ed98d324985a01975b63accfff0448cc5738b45c3",
     "src/composition/page.ts": "98cd700e6e19cda19d91da9087eebb3f92fc25f92b1f63b04864fd3121061132",
     "src/composition/profile-extension.ts": "90c448c63fdbda5bd88d3cc0a9b96c291495ae8649b57f547e01d5c533d621f9",
@@ -25,6 +26,7 @@
     "src/composition/operations-pages.ts": "3b0c6990dae7ee67501e36ef88036aa44c552f896b94a5ec0fd657fa3a4df264",
     "src/composition/ai-pages.ts": "3692fc673762cd1447eee0081bfc51290d34c8b6678021a256cf562aee7f9d0e",
     "src/composition/demo-pages.ts": "54f82ee3f247b153d0e131f63f5e37180fdf4fca3928bc01bbc4a6e92a47e69c",
+    "src/composition/workflow-pages.ts": "0d4cf09cebfebb8bf8121e39ad2318a9d7a127a9302d2c312e44e8e35903183f",
     "src/composition/platform-layouts.ts": "ab66c7cacf6375a660bdbc94ad967e69a01a09a0f7b7796f46d79a41450edd77",
     "src/composition/runtime.ts": "af76d0cf5ce1acaac37ffbcad616af899f64e0c27ffc06f83f7bbde3d80e7e9c"
   }

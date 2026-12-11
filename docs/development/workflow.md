@@ -99,6 +99,11 @@ Eino compose 按 DAG 编译，分支使用 GraphBranch，节点通过 framework/
 
 action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0，可设 0 至 5，表示失败后的额外尝试次数。每次尝试使用稳定的节点与尝试幂等键；Action 应消费 context 取消信号。若进程在外部副作用发生后、成功快照提交前退出，该窗口的重复副作用保护依赖目标 Action 自身的幂等契约。
 
+## 管理后台画布
+
+默认管理后台通过 `workflowPages` 装配列表与编辑器。下游需要同时启用 `ai` 和 `workflow` 并显式装配工作流页面。页面权限来自后端菜单，节点和动作来自当前账号的 `workflow.node_catalog`。画布使用 `@xyflow/vue@2.1.0` 的受控节点与连线模型，扩展节点沿用同一节点插槽和目录 Schema；运行状态、选区和视口都属于显示状态。
+
+草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
 ## Action 完成事件
 
 启用工作流调度时，租户内成功执行的 write、destructive 动作在审计后写入 `action.completed`。幂等回放沿用首次执行的事件。Envelope 的 aggregate_id 是规范 Action ID，tenant_id 和 actor_id 来自执行身份。输入摘要和输出引用来自 Action Metadata 的 CompletionFields 白名单，每个字段保留最多 1024 字节的 JSON 标量。目录的 event_trigger_candidate 和 event_fields 给出可绑定动作及其字段。资源审计提供 resource_id、resource_type 时可一并映射。示例动作 demo.doc_create 提供输入 title 和输出 id、revision。

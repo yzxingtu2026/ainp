@@ -1,0 +1,122 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import {
+  byNode,
+  fields,
+  fromCanvas,
+  history,
+  matches,
+  portable,
+  readJson,
+  toCanvas,
+  validConnection,
+  writeJson
+} from '@/utils/workflow/graph';
+import type { Graph, Schema } from '@/utils/workflow/graph';
+import { upstream, validDraft } from '@/views/ai/workflow-editor/catalog';
+import type { Catalog } from '@/service/api/workflows';
+const fixture = readFileSync(resolve('../platform/tests/testdata/workflow/v1.json'), 'utf8');
+const graph = readJson(fixture) as Graph;
+const schema: Schema = {
+  type: 'object',
+  required: ['name'],
+  properties: {
+    name: { type: 'string', title: '收件人' },
+    count: { type: 'integer', description: 'Item count' },
+    on: { type: 'boolean' },
+    tags: { type: 'array', items: { type: 'string' } },
+    options: { type: 'object' },
+    mode: { enum: ['a', 'b'] }
+  }
+};
+const catalog: Catalog = {
+  node_types: graph.nodes.map(n => ({
+    id: n.type,
+    title: n.type,
+    category: 'test',
+    config_schema: { type: 'object' },
+    output_schema: { type: 'object', properties: { 'a/b': { title: '结果' } } }
+  })),
+  actions: [{ action_id: 'demo.hello', name: 'Hello', capability: 'demo', input_schema: schema, output_schema: null }]
+};
+describe('workflow editor', () => {
+  it('preserves the backend fixture including exact integers and strips canvas-only state', () => {
+    const { nodes, edges } = toCanvas(graph);
+    nodes[0].selected = true;
+    const wire = writeJson(fromCanvas(nodes, edges));
+    expect(wire).toContain('9007199254740993');
+    expect(readJson(wire)).toEqual(graph);
+    expect(() => toCanvas({ ...graph, schema_version: 2 })).toThrow();
+  });
+  it('rejects credentials, physical keys and URLs recursively before saving', () => {
+    for (const config of [
+      { items: [{ tenantId: '5' }] },
+      { nested: { apiKey: 'x' } },
+      { credential_name: '123' },
+      { url: 'https://example.org' },
+      { value: 'dd81ca63-e48a-4127-b0d1-802286214e36' }
+    ]) {
+      expect(portable(config)).toBe(false);
+      expect(validDraft({ ...graph, nodes: [{ ...graph.nodes[0], config }] }, catalog)).toBe(false);
+    }
+    expect(portable({ action_id: 'demo.hello', credential_name: 'mail', max_tokens: 100 })).toBe(true);
+  });
+  it('matches default and branch ports, rejects self, missing, duplicate and incoming trigger edges', () => {
+    const nodes = [...graph.nodes, { ...graph.nodes[1], id: 'b', type: 'branch' }];
+    expect(validConnection(nodes, [], graph.edges[0])).toBe(true);
+    expect(validConnection(nodes, [], { source: 'b', target: 'hello', source_handle: 'true' })).toBe(true);
+    for (const edge of [
+      { source: 'b', target: 'hello' },
+      { source: 'start', target: 'hello', source_handle: 'true' },
+      { source: 'b', target: 'start', source_handle: 'true' },
+      { source: 'hello', target: 'hello' },
+      { source: 'missing', target: 'hello' }
+    ])
+      expect(validConnection(nodes, [], edge)).toBe(false);
+    expect(validConnection(nodes, graph.edges, graph.edges[0])).toBe(false);
+    expect(validConnection(nodes, [], graph.edges[0], 'unknown')).toBe(false);
+  });
+  it('projects form titles, descriptions and required typed values', () => {
+    const [name, count] = fields(schema);
+    expect(name).toMatchObject({ label: '收件人', required: true });
+    expect(count).toMatchObject({ label: 'count', help: 'Item count', required: false });
+    expect(matches(schema, { name: 'A', count: 1, on: true, tags: ['a'], mode: 'a', options: {} })).toBe(true);
+    for (const bad of [
+      {},
+      { name: 2 },
+      { name: 'A', count: 1.2 },
+      { name: 'A', on: 'false' },
+      { name: 'A', tags: [42] },
+      { name: 'A', mode: 'z' },
+      { name: 'A', options: [] }
+    ])
+      expect(matches(schema, bad)).toBe(false);
+  });
+  it('accepts a required action argument supplied by a direct upstream mapping', () => {
+    expect(validDraft(graph, catalog)).toBe(false);
+    const mapped = { ...graph.nodes[1], config: { action_id: 'demo.hello', mapping: { name: '$nodes/start/a~1b' } } };
+    expect(validDraft({ ...graph, nodes: [graph.nodes[0], mapped] }, catalog)).toBe(true);
+    expect(upstream(graph, 'hello', catalog).map(x => x.value)).toContain('$nodes/start/a~1b');
+  });
+  it('truncates redo after new edits and ignores identical snapshots', () => {
+    const h = history('a');
+    h.record('b');
+    h.record('b');
+    expect(h.undo()).toBe('a');
+    expect(h.canUndo).toBe(false);
+    expect(h.redo()).toBe('b');
+    h.undo();
+    h.record('c');
+    expect(h.canRedo).toBe(false);
+  });
+  it('keys only the selected run records by canvas node ID', () => {
+    expect(
+      byNode([
+        { node_id: 'n1', status: 'succeeded' },
+        { node_id: 'n2', status: 'failed' }
+      ]).n2.status
+    ).toBe('failed');
+    expect(byNode([])).toEqual({});
+  });
+});

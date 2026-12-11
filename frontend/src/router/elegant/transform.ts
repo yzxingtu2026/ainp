@@ -174,6 +174,8 @@ const routeMap: RouteMap = {
   "ai_models": "/ai/models",
   "ai_providers": "/ai/providers",
   "ai_runners": "/ai/runners",
+  "ai_workflow-editor": "/ai/workflows/:code/edit",
+  "ai_workflows": "/ai/workflows",
   "ai_workspace": "/ai/workspace",
   "auth-callback": "/auth-callback",
   "demo": "/demo",

@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -18,10 +19,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
 
-const workflowV1 = `{"schema_version":1,"nodes":[
-{"id":"start","type":"trigger.manual","config":{},"position":{"x":0,"y":0}},
-{"id":"hello","type":"action","config":{"action_id":"demo.hello","arguments":{"amount":9007199254740993}},"position":{"x":20,"y":10}}
-],"edges":[{"source":"start","target":"hello","source_handle":"default"}]}`
+//go:embed testdata/workflow/v1.json
+var workflowV1 string
 
 func TestWorkflowPortableGraphV1(t *testing.T) {
 	r := &graph.Registry{}
