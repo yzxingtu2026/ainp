@@ -34,6 +34,7 @@ const catalog: Catalog = {
       action_id: 'demo.echo',
       name: '回声',
       capability: 'demo',
+      workflow_candidate: true,
       input_schema: { type: 'object', properties: { note: { type: 'string' } } },
       output_schema: { type: 'object', properties: { ok: { type: 'boolean' } } }
     },
@@ -41,6 +42,7 @@ const catalog: Catalog = {
       action_id: 'demo.sink',
       name: '接收',
       capability: 'demo',
+      workflow_candidate: true,
       input_schema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
       output_schema: null
     }
