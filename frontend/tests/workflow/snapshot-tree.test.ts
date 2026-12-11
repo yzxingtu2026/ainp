@@ -1,0 +1,94 @@
+import { mount } from '@vue/test-utils';
+import { describe, expect, it, vi } from 'vitest';
+import NodeSnapshot from '@/views/ai/workflow-editor/node-snapshot.vue';
+import SnapshotTree from '@/views/ai/workflow-editor/snapshot-tree.vue';
+import { writeJson } from '@/utils/workflow/graph';
+import type { Schema } from '@/utils/workflow/graph';
+
+vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
+vi.mock('@/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@/components/common/code-tag.vue', () => ({
+  default: { props: ['codeSet', 'value'], template: '<i class="code-tag">{{ value }}</i>' }
+}));
+const box = { template: '<div><slot /></div>' };
+const global = {
+  stubs: {
+    NAlert: { props: ['title'], template: '<div class="alert">{{ title }}<slot /></div>' },
+    NSpace: box,
+    NTag: box,
+    NButton: { template: '<button><slot /></button>' }
+  }
+};
+const output: Schema = {
+  type: 'object',
+  properties: {
+    user: { type: 'object', title: '用户', properties: { name: { type: 'string', title: '姓名' } } }
+  }
+};
+const record = {
+  id: 'nr',
+  node_id: 'step',
+  status: 'failed',
+  started_at: '2026-12-11T00:00:00Z',
+  finished_at: '2026-12-11T00:00:00.025Z',
+  input_json: { count: 1 },
+  output_json: { user: { name: 'Alice' } },
+  error: 'boom',
+  trigger_source: 'node_debug'
+};
+
+describe('snapshot tree', () => {
+  it('expands nested values on demand', async () => {
+    const wrapper = mount(SnapshotTree, {
+      props: { value: { user: { name: 'Alice' } }, schema: output },
+      global
+    });
+    expect(wrapper.findAll('.tree-name').map(el => el.text())).toEqual(['用户']);
+    const toggle = wrapper.get('.tree-toggle');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    await toggle.trigger('click');
+    expect(wrapper.findAll('.tree-name').map(el => el.text())).toEqual(['用户', '姓名']);
+    expect(wrapper.get('.tree-toggle').attributes('aria-expanded')).toBe('true');
+    expect(wrapper.text()).toContain('Alice');
+    await wrapper.get('.tree-toggle').trigger('click');
+    expect(wrapper.findAll('.tree-name').map(el => el.text())).toEqual(['用户']);
+  });
+});
+
+describe('node snapshot', () => {
+  it('puts the error first and shows status, source and duration badges with schema trees', () => {
+    const wrapper = mount(NodeSnapshot, { props: { record, output }, global });
+    const alert = wrapper.get('.alert');
+    expect(alert.text()).toContain('boom');
+    expect(wrapper.element.firstElementChild).toBe(alert.element);
+    expect(wrapper.get('.code-tag').text()).toBe('failed');
+    expect(wrapper.text()).toContain('workflow.nodeDebug');
+    expect(wrapper.text()).toContain('25 ms');
+    expect(wrapper.findAll('.tree-name').map(el => el.text())).toContain('用户');
+    expect(wrapper.find('pre').exists()).toBe(false);
+  });
+  it('toggles structured and JSON views round-trip', async () => {
+    const wrapper = mount(NodeSnapshot, { props: { record, output }, global });
+    await wrapper.get('.mode-toggle').trigger('click');
+    const blocks = wrapper.findAll('pre');
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0].text()).toBe(writeJson(record.input_json, true));
+    expect(blocks[1].text()).toBe(writeJson(record.output_json, true));
+    expect(wrapper.find('.snapshot-tree').exists()).toBe(false);
+    await wrapper.get('.mode-toggle').trigger('click');
+    expect(wrapper.find('pre').exists()).toBe(false);
+    expect(wrapper.findAll('.snapshot-tree')).toHaveLength(2);
+  });
+  it('uses run headings, hides absent run output and keeps the toggle without meta badges', () => {
+    const wrapper = mount(NodeSnapshot, {
+      props: { record: { ...record, output_json: null }, level: 'run', meta: false },
+      global
+    });
+    expect(wrapper.text()).toContain('workflow.input');
+    expect(wrapper.text()).not.toContain('workflow.nodeInput');
+    expect(wrapper.text()).not.toContain('workflow.runOutput');
+    expect(wrapper.find('.code-tag').exists()).toBe(false);
+    expect(wrapper.find('.mode-toggle').exists()).toBe(true);
+    expect(wrapper.findAll('.snapshot-tree')).toHaveLength(1);
+  });
+});

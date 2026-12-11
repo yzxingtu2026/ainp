@@ -137,9 +137,18 @@ describe('workflow schema rendering', () => {
           output_json: { amount: 1, other: 2 }
         },
         output: { properties: { amount: { title: '金额' }, other: { description: 'Legacy output' } } }
+      },
+      global: {
+        stubs: {
+          CodeTag: true,
+          NAlert: true,
+          NSpace: { template: '<div><slot /></div>' },
+          NTag: true,
+          NButton: { template: '<button><slot /></button>' }
+        }
       }
     });
-    expect(view.text()).toContain('Legacy output');
-    expect(view.findAll('dt').map(x => x.text())).toEqual(['金额', 'other']);
+    expect(view.findAll('.tree-name').map(x => x.text())).toEqual(['金额', 'other']);
+    expect(view.findAll('.tree-label').map(el => el.attributes('title'))).toContain('Legacy output');
   });
 });

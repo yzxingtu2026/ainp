@@ -253,3 +253,11 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 `workflow.node_run_latest` 接受 `{code, node_id}`，权限为同名 Action 权限；在当前租户、当前工作流内按节点开始时间倒序取最近快照，无记录返回 null。结果在节点快照上增加 `run_id`、`trigger_source` 与来源运行的 `run_input`。弹窗轮询 run_get/node_run_list 展示输出、错误和节点起止时间差，历史支持节点调试来源过滤与徽标；这些查询分别使用原有权限。HTTP 预览继续保持原行为。无新增环境变量。
 
 离线验证：`go test ./tests -run 'TestWorkflow(NodeDebug|DraftRun)'`；有 PostgreSQL/Redis 测试夹具时覆盖独立 Worker 的单节点、mock 映射、历史来源和租户隔离，缺失时按约定跳过。前端 `pnpm test:workflow` 包含 Vitest 组件与 tsx 纯逻辑双 runner。
+
+## 节点检查器与运行时间线
+
+画布卡片左下角的放大镜打开独立的检查器抽屉（与配置抽屉互斥，自定义 card 节点同样提供入口）。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（与配置抽屉同一弹窗，只读或草稿不可用时禁用），调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
+
+`NodeSnapshot` 升级为单一结构化组件，在检查器、配置抽屉快照区、节点调试结果与运行详情四处复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
+
+运行详情以时间线替代原折叠面板：顶部为运行输入/运行输出（含 end 结果，无 end 时为全量 map，输出为空时隐藏）/状态/总耗时/触发来源；节点按开始时间排序为垂直时间线，失败节点红色高亮并在顶部汇总摘要，展开查看与检查器一致的结构化 I/O。草稿/节点调试运行同视图并带徽标。只读账号可查看检查器与快照，调试入口禁用。不新增后端日志基础设施与实时推送，沿用现有轮询；无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts` 与 `run-panel.test.ts`。

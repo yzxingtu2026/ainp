@@ -7,13 +7,18 @@ import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
 import { byNode, isObject, writeJson } from '@/utils/workflow/graph';
 import type { Graph, Values } from '@/utils/workflow/graph';
+import { debugDuration } from '@/utils/workflow/node-debug';
+import { runTimeline } from '@/utils/workflow/run-timeline';
 import { describe } from './catalog';
+import { nodeTitle } from './node-title';
 import RunInput from './run-input.vue';
 import NodeSnapshot from './node-snapshot.vue';
 import AppSelect from '@/components/common/app-select.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 const props = defineProps<{ detail: Detail; catalog: Catalog; active: boolean; started?: Run | null }>();
-const emit = defineEmits<{ snapshot: [version: string, records: Record<string, NodeRun>, graph?: Graph] }>();
+const emit = defineEmits<{
+  snapshot: [version: string, records: Record<string, NodeRun>, graph?: Graph, run?: Run];
+}>();
 const { hasAuth } = useAuth();
 const list = ref<Run[]>([]),
   total = ref(0),
@@ -21,6 +26,7 @@ const list = ref<Run[]>([]),
 const selected = ref<Run | null>(null),
   records = ref<NodeRun[]>([]),
   version = ref<Version | null>(null);
+const expandedNodes = ref(new Set<string>());
 const form = ref<Values>({ input: {} }),
   busy = ref(false);
 const runInput = computed(() => form.value.input ?? {});
@@ -35,6 +41,9 @@ const sourceOptions = computed(() => [
   { label: $t('workflow.source_action_event'), value: 'action_event' }
 ]);
 const running = computed(() => selected.value && ['queued', 'running'].includes(selected.value.status));
+const ordered = computed(() => runTimeline(records.value));
+const failed = computed(() => records.value.filter(record => record.status === 'failed'));
+const totalDuration = computed(() => debugDuration(selected.value?.started_at, selected.value?.finished_at));
 let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0,
   listGeneration = 0,
@@ -88,7 +97,7 @@ async function refresh(id: string, current: number) {
       next.push(...data.items);
       if (next.length >= data.total || !data.items.length) {
         records.value = next;
-        emit('snapshot', selected.value.version_id, byNode(next), selected.value.graph_snapshot);
+        emit('snapshot', selected.value.version_id, byNode(next), selected.value.graph_snapshot, selected.value);
         break;
       }
     }
@@ -102,7 +111,8 @@ function select(run: Run) {
   selected.value = run;
   version.value = null;
   records.value = [];
-  emit('snapshot', run.version_id, {});
+  expandedNodes.value = new Set();
+  emit('snapshot', run.version_id, {}, undefined, run);
   const current = ++generation;
   if (run.graph_snapshot)
     version.value = { id: run.version_id, number: 0, status: 'draft', graph_json: run.graph_snapshot };
@@ -138,6 +148,29 @@ async function cancel() {
 function outputSchema(id: string) {
   const node = version.value?.graph_json.nodes.find(n => n.id === id);
   return node ? describe(node, props.catalog).output : undefined;
+}
+function inputSchema(id: string) {
+  const node = version.value?.graph_json.nodes.find(n => n.id === id);
+  return node ? describe(node, props.catalog).input : undefined;
+}
+function titleOf(id: string) {
+  const node = version.value?.graph_json.nodes.find(n => n.id === id);
+  return node ? nodeTitle(node, props.catalog) : id;
+}
+function nodeDuration(record: NodeRun) {
+  return debugDuration(record.started_at, record.finished_at);
+}
+function timelineType(status: string) {
+  if (status === 'failed') return 'error';
+  if (status === 'succeeded') return 'success';
+  if (status === 'running' || status === 'queued') return 'info';
+  return 'default';
+}
+function toggleNode(id: string) {
+  const next = new Set(expandedNodes.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expandedNodes.value = next;
 }
 watch(source, () => {
   page.value = 1;
@@ -200,30 +233,55 @@ onScopeDispose(() => {
       <NPagination v-if="total > 20" v-model:page="page" :page-size="20" :item-count="total" />
     </NCard>
     <NCard v-if="selected" :title="selected.id" size="small">
-      <NSpace>
+      <NSpace align="center">
         <CodeTag code-set="workflow.run_status" :value="selected.status" />
         <NTag v-if="selected.trigger_source === 'node_debug'" size="small" type="info">
           {{ $t('workflow.nodeDebug') }}
         </NTag>
-        <NTag v-if="selected.trigger_source === 'draft_debug'" size="small" type="warning">
+        <NTag v-else-if="selected.trigger_source === 'draft_debug'" size="small" type="warning">
           {{ $t('workflow.draftRunBadge') }}
         </NTag>
+        <NTag v-else size="small">{{ $t('workflow.published') }}</NTag>
+        <small>{{ formatDateTime(selected.started_at) }}</small>
+        <small v-if="totalDuration !== null">{{ $t('workflow.nodeDebugDuration') }}: {{ totalDuration }} ms</small>
         <NButton v-if="running && hasAuth('workflow.run_cancel')" :loading="busy" @click="cancel">
           {{ $t('workflow.cancel') }}
         </NButton>
       </NSpace>
       <NAlert v-if="selected.error" type="error" :title="$t('workflow.error')">{{ selected.error }}</NAlert>
-      <template v-if="selected.status === 'succeeded' && version?.graph_json.nodes.some(n => n.type === 'end')">
-        <h3>{{ $t('workflow.runOutput') }}</h3>
-        <pre>{{ writeJson(selected.output_json, true) }}</pre>
-      </template>
+      <NodeSnapshot :record="selected" level="run" :meta="false" />
       <h3>{{ $t('workflow.nodes') }}</h3>
-      <NCollapse>
-        <NCollapseItem v-for="record in records" :key="record.id" :name="record.node_id" :title="record.node_id">
-          <template #header-extra><CodeTag code-set="workflow.run_status" :value="record.status" /></template>
-          <NodeSnapshot :record="record" :output="outputSchema(record.node_id)" />
-        </NCollapseItem>
-      </NCollapse>
+      <NAlert v-if="failed.length" type="error" :title="$t('workflow.timelineFailed')">
+        <p v-for="record in failed" :key="record.id" class="failed-summary">
+          {{ titleOf(record.node_id) }} · {{ record.error || record.node_id }}
+        </p>
+      </NAlert>
+      <NEmpty v-if="!ordered.length" :description="$t('workflow.noNodes')" />
+      <NTimeline v-else>
+        <NTimelineItem v-for="record in ordered" :key="record.id" :type="timelineType(record.status)">
+          <template #header>
+            <NSpace align="center" size="small">
+              <span class="timeline-title" :class="{ failed: record.status === 'failed' }">
+                {{ titleOf(record.node_id) }}
+              </span>
+              <CodeTag code-set="workflow.run_status" :value="record.status" />
+              <small v-if="nodeDuration(record) !== null">{{ nodeDuration(record) }} ms</small>
+            </NSpace>
+          </template>
+          <template #default>
+            <p v-if="record.error" class="error-summary">{{ record.error }}</p>
+            <NButton size="tiny" quaternary class="io-toggle" @click="toggleNode(record.id)">
+              {{ $t(expandedNodes.has(record.id) ? 'workflow.collapse' : 'workflow.expand') }}
+            </NButton>
+            <NodeSnapshot
+              v-if="expandedNodes.has(record.id)"
+              :record="record"
+              :input="inputSchema(record.node_id)"
+              :output="outputSchema(record.node_id)"
+            />
+          </template>
+        </NTimelineItem>
+      </NTimeline>
     </NCard>
   </section>
 </template>
@@ -243,5 +301,17 @@ pre {
 h3 {
   margin: 16px 0 8px;
   font-weight: 600;
+}
+.timeline-title.failed {
+  color: #d03050;
+  font-weight: 600;
+}
+.failed-summary,
+.error-summary {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.error-summary {
+  color: #d03050;
 }
 </style>

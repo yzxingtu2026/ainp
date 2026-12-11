@@ -16,6 +16,7 @@ vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: () => api.a
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 const box = defineComponent({ setup: (_, ctx) => () => h('div', ctx.slots.default?.()) });
 const button = { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' };
+const snapshotStub = { props: ['record', 'input', 'output'], template: '<div class="snapshot" />' };
 const make = () =>
   mount(NodeDebug, {
     props: {
@@ -34,7 +35,7 @@ const make = () =>
         NButton: button,
         RunInput: true,
         SchemaValue: true,
-        NodeSnapshot: { template: '<div class="snapshot" />' }
+        NodeSnapshot: snapshotStub
       }
     }
   });
@@ -89,10 +90,13 @@ it('prefills, submits manual overrides and renders terminal output and duration'
       { start: { title: 'manual' } },
       expect.any(String)
     );
-    expect(wrapper.text()).toContain('25 ms');
-    expect(wrapper.find('.snapshot').exists()).toBe(true);
-    await wrapper.get('.result-mode').trigger('click');
-    expect(wrapper.get('pre').text()).toContain('manual');
+    const snapshot = wrapper.findComponent(snapshotStub);
+    expect(snapshot.props('record')).toMatchObject({
+      node_id: 'step',
+      output_json: { title: 'manual' },
+      started_at: '2026-12-11T00:00:00Z',
+      finished_at: '2026-12-11T00:00:00.025Z'
+    });
     expect(wrapper.emitted('started')?.[0]).toEqual([run]);
   } finally {
     wrapper.unmount();

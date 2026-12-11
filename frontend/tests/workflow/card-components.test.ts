@@ -172,4 +172,12 @@ describe('workflow node card', () => {
     const branch = mount(WorkflowNode, { props: { ...props, kind: 'branch' } });
     expect(branch.findAll('.handle').map(handle => handle.attributes('data-id'))).toEqual(['input', 'true', 'false']);
   });
+  it('exposes the inspector entry on default and custom cards', async () => {
+    const wrapper = mount(WorkflowNode, { props });
+    await wrapper.get('.inspect').trigger('click');
+    expect(wrapper.emitted('inspect')).toHaveLength(1);
+    const custom = mount(WorkflowNode, { props, slots: { default: '<strong class="custom">custom</strong>' } });
+    await custom.get('.inspect').trigger('click');
+    expect(custom.emitted('inspect')).toHaveLength(1);
+  });
 });
