@@ -110,9 +110,8 @@ const isDirty = computed(() =>
   })
 );
 
-const showActions = computed(
-  () => isDirty.value && (can(SYSTEM_ACTIONS.settingUpdate) || can(SYSTEM_ACTIONS.settingReset))
-);
+const showSave = computed(() => isDirty.value && can(SYSTEM_ACTIONS.settingUpdate));
+const showReset = computed(() => (props.definition.source === 'tenant' || isDirty.value) && can(SYSTEM_ACTIONS.settingReset));
 
 const formRules = computed<FormRules>(() => {
   const rules: FormRules = {};
@@ -319,11 +318,11 @@ onBeforeUnmount(clearIndexPoll);
 <template>
   <NCard :title="definition.title" size="small" class="card-wrapper">
     <template #header-extra>
-      <NSpace v-if="showActions">
-        <NButton v-if="can(SYSTEM_ACTIONS.settingUpdate)" type="primary" size="small" :loading="saving" @click="handleSave">
+      <NSpace v-if="showSave || showReset">
+        <NButton v-if="showSave" type="primary" size="small" :loading="saving" @click="handleSave">
           {{ $t('common.confirm') }}
         </NButton>
-        <NPopconfirm v-if="can(SYSTEM_ACTIONS.settingReset)" @positive-click="handleReset">
+        <NPopconfirm v-if="showReset" @positive-click="handleReset">
           <template #trigger>
             <NButton size="small" :loading="saving">{{ $t('page.setting.reset') }}</NButton>
           </template>

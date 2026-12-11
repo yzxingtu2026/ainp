@@ -16,6 +16,7 @@ type ActionNode struct {
 	ActionID              string                  `json:"action_id" title:"动作标识"`
 	Name                  string                  `json:"name" title:"名称"`
 	Capability            string                  `json:"capability" title:"能力分组"`
+	WorkflowCandidate     bool                    `json:"workflow_candidate" title:"工作流面板候选"`
 	InputSchema           json.RawMessage         `json:"input_schema" title:"输入参数"`
 	OutputSchema          json.RawMessage         `json:"output_schema" title:"输出参数"`
 	Risk                  string                  `json:"risk" title:"风险"`
@@ -60,7 +61,7 @@ func catalog(nodes *workflow.Registry, actions *action.Registry, capabilities *c
 			if !action.AllowsActor(ac, a.Meta, a.ID) {
 				continue
 			}
-			item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Capability: a.Meta.Capability}
+			item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Capability: a.Meta.Capability, WorkflowCandidate: a.Meta.WorkflowCandidate()}
 			if ai := a.Meta.AI; ai != nil {
 				item.InputSchema = action.ToolInputSchema(ai.InputSchema)
 				item.OutputSchema = ai.OutputSchema

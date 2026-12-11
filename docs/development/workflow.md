@@ -77,7 +77,16 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 迁移 `0091_workflow_execution.sql` 增加必填 owner_id，清理首次发布前无创建者的开发样例。创建时从认证上下文写入 owner，创建审计的资源标识指向工作流。owner 固定为创建者。发布者需要 workflow.publish 权限，服务还逐个校验创建者当前对动作的访问面与执行权限。草稿可暂存不完整的拓扑，发布要求唯一的无入边触发器、可达的无环图、已注册的可执行类型和有效连线。
 
-工作流 Action 节点接受 `low` 或 `medium` 风险的已鉴权只读或无副作用操作。发布与执行均检查当前 Action 元数据，需确认、付费、写入、外部和危险操作无法通过发布校验。历史节点的 `waive_confirmation` 声明也受此规则约束。事件源仍可订阅由有权用户完成的写入操作。
+原生 Action 节点和绑定 Action 的扩展节点只接受已鉴权、AI 风险已分为 `low` 或 `medium` 的动作。商户管理员在「系统设置 → 工作流 → 节点执行策略」管理本租户的执行范围。
+
+| 动作副作用 | 发布与执行条件 |
+| --- | --- |
+| `read`、`none` | 允许，独立于写入和删除开关 |
+| `write` | 「允许工作流执行写入/更新动作」开启，默认开启 |
+| `destructive` | 写入与「允许工作流执行删除类动作」同时开启，删除默认关闭 |
+| 付费、外部或未识别的副作用 | 拒绝 |
+
+发布、节点的每次执行尝试和实际调用均校验策略。写入或删除读取本租户已提交的设置。管理员关闭开关后，后续对应节点失败并在快照中记录设置项，已经完成的动作保留结果。节点无人值守执行，历史 `waive_confirmation` 可继续载入。连接器的外部调用声明见[连接器契约](./workflow-connectors.md)。
 
 手动触发时，worker 从持久化 Run 恢复触发账号、会话、授权版本和客户端，再加载 owner 当前权限。每个 Action 节点只获得发布版本中该节点声明的 Action ID 与对应权限。事件触发使用 owner 的身份和授权版本。助手调用 `action:workflow.run` 的确认仍由 Tool Runtime 执行。
 
@@ -122,6 +131,8 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 默认管理后台通过 `workflowPages` 装配列表与编辑器。下游需要同时启用 `ai` 和 `workflow` 并显式装配工作流页面。页面权限来自后端菜单，节点和动作来自当前账号的 `workflow.node_catalog`。画布使用 `@xyflow/vue@2.1.0` 的受控节点与连线模型，扩展节点沿用同一节点插槽和目录 Schema；运行状态、选区和视口都属于显示状态。
 
 节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
+
+动作面板只展示 `workflow_candidate=true` 的动作，搜索与计数共用此候选集合，空能力组不显示。候选计算为 AI 工具暴露底线加 `Metadata.WorkflowExcluded` opt-out，详见[动作元数据](./action-metadata.md#工作流面板候选)。完整 catalog 不裁剪非候选动作；存量草稿、发布版本与节点快照继续据其 Schema 解析，选中非候选动作时抽屉提示「该动作不在推荐目录」，仍可编辑。发布与执行继续遵循各自原有的权限、风险和执行策略，不受候选标记改变。
 
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
 

@@ -86,6 +86,15 @@ func (p *Provider) Invalidate(tenantID, settingKey string) {
 func (p *Provider) SecretCipher() SecretCipher { return p.cipher }
 
 func (p *Provider) Get(ctx context.Context, tenantID, settingKey string) (*Effective, error) {
+	return p.get(ctx, tenantID, settingKey, true)
+}
+
+// GetFresh reads committed settings without the process cache for execution-time policy checks.
+func (p *Provider) GetFresh(ctx context.Context, tenantID, settingKey string) (*Effective, error) {
+	return p.get(ctx, tenantID, settingKey, false)
+}
+
+func (p *Provider) get(ctx context.Context, tenantID, settingKey string, useCache bool) (*Effective, error) {
 	if tenantID == "" {
 		return nil, fmt.Errorf("tenant id required")
 	}
@@ -95,6 +104,9 @@ func (p *Provider) Get(ctx context.Context, tenantID, settingKey string) (*Effec
 	}
 	if def.Scope != ScopeTenant {
 		return nil, fmt.Errorf("setting scope %q is not supported by tenant provider: %s", def.Scope, settingKey)
+	}
+	if !useCache {
+		return p.load(ctx, tenantID, def)
 	}
 	key := cacheKey(tenantID, settingKey)
 	p.mu.RLock()
@@ -107,7 +119,23 @@ func (p *Provider) Get(ctx context.Context, tenantID, settingKey string) (*Effec
 	}
 	p.mu.RUnlock()
 
-	stored, err := p.store.Get(ctx, tenantID, settingKey)
+	eff, err := p.load(ctx, tenantID, def)
+	if err != nil {
+		return nil, err
+	}
+	p.mu.Lock()
+	if p.version[key] == version {
+		p.cache[key] = cacheEntry{value: &Effective{
+			Definition: eff.Definition, Values: cloneMap(eff.Values), Revision: eff.Revision,
+			SchemaVersion: eff.SchemaVersion, Source: eff.Source,
+		}, expiresAt: time.Now().Add(CacheTTL)}
+	}
+	p.mu.Unlock()
+	return eff, nil
+}
+
+func (p *Provider) load(ctx context.Context, tenantID string, def Definition) (*Effective, error) {
+	stored, err := p.store.Get(ctx, tenantID, def.Key)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +161,7 @@ func (p *Provider) Get(ctx context.Context, tenantID, settingKey string) (*Effec
 			if !ok || p.cipher == nil {
 				return nil, ErrSecretUnavailable
 			}
-			plaintext, decryptErr := p.cipher.Decrypt(ctx, ciphertext, SecretAAD(tenantID, settingKey, field.Key, stored.SchemaVersion))
+			plaintext, decryptErr := p.cipher.Decrypt(ctx, ciphertext, SecretAAD(tenantID, def.Key, field.Key, stored.SchemaVersion))
 			if decryptErr != nil || plaintext == "" {
 				return nil, ErrSecretUnavailable
 			}
@@ -143,14 +171,6 @@ func (p *Provider) Get(ctx context.Context, tenantID, settingKey string) (*Effec
 		eff.SchemaVersion = stored.SchemaVersion
 		eff.Source = "tenant"
 	}
-	p.mu.Lock()
-	if p.version[key] == version {
-		p.cache[key] = cacheEntry{value: &Effective{
-			Definition: def, Values: cloneMap(eff.Values), Revision: eff.Revision,
-			SchemaVersion: eff.SchemaVersion, Source: eff.Source,
-		}, expiresAt: time.Now().Add(CacheTTL)}
-	}
-	p.mu.Unlock()
 	return eff, nil
 }
 

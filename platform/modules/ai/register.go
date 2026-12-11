@@ -506,7 +506,16 @@ func Register(a *app.App) error {
 		if aiMeta == nil {
 			aiMeta = action.ExcludeFromAI(action.AIExcludeInternalRuntime)
 		}
-		if err := a.RegisterAction(action.Action{ID: d.id, Handler: d.handler, Meta: action.Metadata{Capability: "ai", Access: access, Name: d.name, NameKey: "action." + d.id + ".name", Description: d.name, DescriptionKey: "action." + d.id + ".description", PermissionGroup: d.group, PermissionGroupName: d.groupName, PermissionGroupNameKey: "permission_group." + d.group, Audit: &auditOn, AI: aiMeta, HTTP: &action.HTTPMeta{Method: "POST", Path: d.path}}}); err != nil {
+		// Management writes remain AI tools, but are not orchestration steps.
+		workflowExcluded := false
+		switch d.id {
+		case ActionAgentCreate, ActionAgentUpdate, ActionAgentDuplicate, ActionAgentStatus,
+			ActionAgentVersionCreate, ActionAgentVersionPublish, ActionAgentToolBind, ActionAgentToolUnbind,
+			ActionAgentSlotUpdate, ActionAgentSlotReset, ActionAgentSlotPreferenceUpdate, ActionAgentSlotPreferenceReset,
+			ActionConversationUpdate, ActionConversationArchive, ActionConversationRestore:
+			workflowExcluded = true
+		}
+		if err := a.RegisterAction(action.Action{ID: d.id, Handler: d.handler, Meta: action.Metadata{Capability: "ai", Access: access, Name: d.name, NameKey: "action." + d.id + ".name", Description: d.name, DescriptionKey: "action." + d.id + ".description", PermissionGroup: d.group, PermissionGroupName: d.groupName, PermissionGroupNameKey: "permission_group." + d.group, Audit: &auditOn, AI: aiMeta, WorkflowExcluded: workflowExcluded, HTTP: &action.HTTPMeta{Method: "POST", Path: d.path}}}); err != nil {
 			return err
 		}
 	}

@@ -332,6 +332,7 @@ declare namespace App {
         create: string;
         search: string;
         searchEmpty: string;
+        actionNotRecommended: string;
         undo: string;
         redo: string;
         publish: string;

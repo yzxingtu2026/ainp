@@ -129,7 +129,7 @@ func (s *Service) actor(ctx context.Context, r WorkflowRun, target action.Action
 	scope := []string{}
 	perms := []string{}
 	ownerActor := &auth.Context{Authenticated: true, Realm: auth.RealmTenant, Principal: owner.Principal, PrincipalID: owner.PrincipalID, ClientSurface: auth.TenantConsoleSurface, Permissions: owner.Permissions}
-	if target.ID != "" && action.RunSafe(target.Meta) && action.AllowsActor(ownerActor, target.Meta, target.ID) && action.AllowsActor(trigger, target.Meta, target.ID) {
+	if target.ID != "" && action.AllowsActor(ownerActor, target.Meta, target.ID) && action.AllowsActor(trigger, target.Meta, target.ID) {
 		scope = append(scope, target.ID)
 		if target.Meta.AccessMode() == action.AccessPermission {
 			perms = append(perms, target.Meta.PermissionCode(target.ID))

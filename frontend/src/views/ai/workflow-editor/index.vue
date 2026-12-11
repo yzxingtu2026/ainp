@@ -13,7 +13,7 @@ import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import { bindingIssue, describe, endDraftIssue, projectCapability, upstream, validDraft } from './catalog';
+import { bindingIssue, describe, endDraftIssue, paletteActions, projectCapability, upstream, validDraft } from './catalog';
 import { bindingLabel, cardFields } from './card-fields';
 import { bindPlan, edgeDependents, pickerTree, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
@@ -185,7 +185,7 @@ const palette = computed<PaletteGroup[]>(() => {
       });
     }
   }
-  for (const a of catalog.value.actions) {
+  for (const a of paletteActions(catalog.value)) {
     collect('capability', a.capability, { id: a.action_id, kind: 'action', title: a.name });
   }
   return [...groups.values()].sort(
@@ -761,6 +761,9 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
       >
         <NDrawerContent v-if="selected" closable :title="spec?.title ?? selected.type">
           <small>{{ selected.id }}</small>
+          <NAlert v-if="spec?.recommendation" type="info" class="my-3">
+            {{ $t(spec.recommendation) }}
+          </NAlert>
           <component
             :is="renderers.panel(selected.type)"
             :key="selected.id"
@@ -793,6 +796,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         </NDrawerContent>
       </NDrawer>
       <NPopover
+        v-if="bindPicker"
         :show="Boolean(bindPicker)"
         :x="bindPicker?.x"
         :y="bindPicker?.y"

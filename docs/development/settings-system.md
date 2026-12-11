@@ -86,6 +86,8 @@ VisibleWhen: &setting.VisibleWhen{Field: "mode", In: []any{"a", "b"}}
 
 跨进程缓存失效：tenant 设置 Update、UpdateSecret、Reset 与 `system.setting.changed.v1` Outbox 事件在同一事务提交；事件只含 key 与 operation，tenant 与 actor 由 Envelope 承载，不包含设置值或密文。API 实例和独立 worker 各自轮询已提交事件并调用本进程 Provider.Invalidate；每进程独立读取事件，不能依赖 Outbox 单消费者 Handler 广播。重放仅清缓存，天然幂等。Provider 缓存 TTL 为 3 秒，事件通道延迟或故障时读旧值窗口仍有界；同进程写后立即失效和 ChangeRegistry 派生 Hook 保持原语义。
 
+租户设置 `workflow.execution_policy` 使用工作流分类。写入默认开启，删除默认关闭，删除开关通过 `visible_when` 随写入开关显隐。隐藏字段可能保留上次保存的值，删除始终要求两个开关同时开启。工作流通过 `workflow.ReadExecutionPolicy` 读取，内部调用 `setting.Provider.GetFresh` 获取已提交值，使独立 worker 在下次副作用调用前即可看到变更。设置读取失败时拒绝执行写入和删除动作。
+
 长期记忆租户默认值注册为 `ai.memory_policy`。Agent 模块只能通过注入的 `setting.Provider` 读取并类型化解析；管理员修改默认值不会改写已经发布的 Agent Version。
 
 `ai.agent_runtime_budget` 已废弃，不再注册或读取；Agent Run 仅按所选 Deployment 的单次上下文窗口限制请求。

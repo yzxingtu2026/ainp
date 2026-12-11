@@ -88,6 +88,7 @@ func Register(a *app.App) error {
 	}
 	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
 	a.WorkflowSandboxEvents = &s
+	a.Actions.SetWorkflowNodePolicy(s.allowNodeAction)
 	script := management[bool]("script_execute", "执行工作流脚本", "write", func(context.Context, struct{}) (any, error) { return true, nil })
 	script.Meta.HTTP = nil // Registers the assignable permission. Dispatch is worker-only.
 	defs := []action.Action{script,
