@@ -107,6 +107,8 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
 
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
+
+节点参数表单中，array/object 复杂类型由 `schema-value.vue` 提供结构化编辑：有 properties 的对象按子字段递归渲染控件并透传 title/required/help；自由对象用键值行编辑（键名空或重复时标红且不写入）；数组逐项增删与上下移动，空数组与缺省显式区分，可选字段清除后不写入 config。每个复杂字段可在「结构化 / JSON」间切换，JSON 解析失败显式标红、不再把非法文本当字符串保存，合法 JSON 切回结构化时同步进编辑器；schema 含 oneOf/anyOf/allOf/not 组合器时强制 JSON 态并提示。嵌套层级默认展开一层、可折叠。已绑定（mapping 存在）字段仍整体跳过值编辑；自定义 panel 注册节点不受影响。纯逻辑（三态解析、键值行、排序）沉淀在 `src/utils/workflow/schema-value.ts`，由 vitest 组件测试与 tsx node 测试双 runner 覆盖。
 ## Action 完成事件
 
 启用工作流调度时，租户内成功执行的 write、destructive 动作在审计后写入 `action.completed`。幂等回放沿用首次执行的事件。Envelope 的 aggregate_id 是规范 Action ID，tenant_id 和 actor_id 来自执行身份。输入摘要和输出引用来自 Action Metadata 的 CompletionFields 白名单，每个字段保留最多 1024 字节的 JSON 标量。目录的 event_trigger_candidate 和 event_fields 给出可绑定动作及其字段。资源审计提供 resource_id、resource_type 时可一并映射。示例动作 demo.doc_create 提供输入 title 和输出 id、revision。
