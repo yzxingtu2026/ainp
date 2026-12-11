@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/access/model"
@@ -89,10 +90,22 @@ func TestSandboxRunTokenAccess(t *testing.T) {
 				w := publishSandboxWorkflow(t, f, "start", "trigger.manual")
 				run := studio.WorkflowRun{ID: runID, TenantID: "tenant-a", WorkflowID: w.ID, VersionID: w.Version.ID, TriggeredBy: "user-a", AuthVersion: 1, OwnerAuthVersion: 1, Audience: auth.TenantAudience, ClientSurface: auth.TenantConsoleSurface, TriggerSource: "action_event", Depth: 1, RunSnapshot: studio.RunSnapshot{Status: studio.Running, StartedAt: time.Now()}}
 				node := studio.WorkflowNodeRun{ID: step, TenantID: "tenant-a", RunID: runID, NodeID: "start", RunSnapshot: run.RunSnapshot}
-				if err := f.fresh().Create(&run).Error; err != nil {
+				tdb, err := tenant.TenantDB(ctx, f.platform.DB)
+				if err != nil {
 					t.Fatal(err)
 				}
-				if err := f.fresh().Create(&node).Error; err != nil {
+				runs, err := tenant.NewTenantRepository[studio.WorkflowRun](tdb)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := runs.Create(&run); err != nil {
+					t.Fatal(err)
+				}
+				nodes, err := tenant.NewTenantRepository[studio.WorkflowNodeRun](tdb)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := nodes.Create(&node); err != nil {
 					t.Fatal(err)
 				}
 				root, err := app.Tokens.IssueRun("tenant-a", runID, auth.RunBinding{Type: kind, Owner: actor.Principal}, 1, time.Now().Add(time.Minute))

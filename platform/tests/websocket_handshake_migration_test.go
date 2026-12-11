@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
@@ -54,6 +55,9 @@ func TestWebSocketHandshakeMigrationThenAutoMigratePostgres(t *testing.T) {
 	// install already carries the AI runtime tables (migrations 0016/0021), which
 	// later migrations such as 0070 reference via composite foreign keys, so the
 	// simulated schema must include them too.
+	if err = audit.NewGormRecorder(db).AutoMigrate(); err != nil {
+		t.Fatal(err)
+	}
 	if err = system.AutoMigrate(db); err != nil {
 		t.Fatal(err)
 	}
