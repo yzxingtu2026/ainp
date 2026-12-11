@@ -1,0 +1,128 @@
+package tests
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"unicode"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
+	wf "github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+type workflowTestStore struct {
+	data   []byte
+	writes int
+}
+
+func (s *workflowTestStore) Get(context.Context, string) ([]byte, bool, error) {
+	return s.data, len(s.data) > 0, nil
+}
+func (s *workflowTestStore) Set(_ context.Context, _ string, data []byte) error {
+	s.data = data
+	s.writes++
+	return nil
+}
+
+type workflowExecFunc func(context.Context, wf.Node, wf.Outputs) (json.RawMessage, error)
+
+func (f workflowExecFunc) ExecuteNode(c context.Context, n wf.Node, o wf.Outputs) (json.RawMessage, error) {
+	return f(c, n, o)
+}
+
+func TestWorkflowCompileAndCheckpoint(t *testing.T) {
+	r := new(wf.Registry)
+	if err := wf.RegisterBuiltins(r); err != nil {
+		t.Fatal(err)
+	}
+	g, err := wf.LoadGraph([]byte(workflowV1), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(f func(*wf.Graph)) wf.Graph {
+		x, e := wf.LoadGraph([]byte(workflowV1), r)
+		if e != nil {
+			t.Fatal(e)
+		}
+		f(&x)
+		return x
+	}
+	for _, bad := range []wf.Graph{
+		mutate(func(x *wf.Graph) { x.Edges = append(x.Edges, wf.Edge{Source: "hello", Target: "hello"}) }),
+		mutate(func(x *wf.Graph) { x.Edges[0].Target = "absent" }),
+		mutate(func(x *wf.Graph) { x.Nodes[1].Type = "unknown" }),
+		mutate(func(x *wf.Graph) { x.Nodes[1].Type = "trigger.manual"; x.Nodes[1].Config = map[string]any{} }),
+	} {
+		if _, err := workflowgraph.Compile(context.Background(), bad, r, nil, nil); err == nil || strings.IndexFunc(err.Error(), func(r rune) bool { return unicode.Is(unicode.Han, r) }) < 0 {
+			t.Fatalf("accepted graph or missing Chinese diagnostic: %v", err)
+		}
+	}
+
+	store := new(workflowTestStore)
+	executor := workflowExecFunc(func(_ context.Context, n wf.Node, o wf.Outputs) (json.RawMessage, error) {
+		if n.ID == "start" {
+			return json.RawMessage(`{"amount":9007199254740993}`), nil
+		}
+		if o["start"] != `{"amount":9007199254740993}` {
+			return nil, errors.New("parent output lost")
+		}
+		n.Config["mapping"] = map[string]any{"copy": "$nodes/start/amount"}
+		return wf.Arguments(n, nil, o)
+	})
+	p, err := workflowgraph.Compile(context.Background(), g, r, executor, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.Run(context.Background(), "run")
+	if err != nil || store.writes == 0 || !strings.Contains(string(out["hello"]), `"copy":9007199254740993`) {
+		t.Fatalf("checkpoint/precision: %v %v writes=%d", out, err, store.writes)
+	}
+}
+
+func TestWorkflowCheckpointedBranchFanIn(t *testing.T) {
+	r := new(wf.Registry)
+	if err := wf.RegisterBuiltins(r); err != nil {
+		t.Fatal(err)
+	}
+	base, err := wf.LoadGraph([]byte(workflowV1), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := wf.Graph{SchemaVersion: 1, Nodes: []wf.Node{base.Nodes[0]}}
+	for _, id := range []string{"choose", "left", "right", "parallel", "join"} {
+		n := base.Nodes[1]
+		n.ID = id
+		if id == "choose" {
+			n.Type = "branch"
+			n.Config = map[string]any{"condition": "$input/bool"}
+		}
+		spec.Nodes = append(spec.Nodes, n)
+	}
+	spec.Edges = []wf.Edge{{Source: "start", Target: "choose"}, {Source: "start", Target: "parallel"}, {Source: "choose", Target: "left", SourceHandle: "true"}, {Source: "choose", Target: "right", SourceHandle: "false"}, {Source: "left", Target: "join"}, {Source: "right", Target: "join"}, {Source: "parallel", Target: "join"}}
+	for _, route := range []string{"true", "false"} {
+		p, err := workflowgraph.Compile(context.Background(), spec, r, workflowExecFunc(func(_ context.Context, n wf.Node, in wf.Outputs) (json.RawMessage, error) {
+			switch n.ID {
+			case "choose":
+				return json.RawMessage(route), nil
+			case "join":
+				branch := "left"
+				if route == "false" {
+					branch = "right"
+				}
+				if len(in) != 2 || in[branch] == "" || in["parallel"] == "" {
+					return nil, errors.New("join received wrong outputs")
+				}
+			}
+			return json.Marshal(n.ID)
+		}), new(workflowTestStore))
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := p.Run(context.Background(), "branch")
+		if err != nil || string(out["join"]) != `"join"` {
+			t.Fatal(route, out, err)
+		}
+	}
+}

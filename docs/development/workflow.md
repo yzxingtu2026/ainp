@@ -1,6 +1,6 @@
 # 工作流领域与节点目录
 
-工作流由 Host 为 API 和 Worker 注册。AI 中心下的列表入口是 `/ai/workflows`，隐藏的沉浸式编辑路由是 `/ai/workflows/:code/edit`。运行历史在编辑器中查询，连接器管理预留在列表页。画布和执行内核由后续工单实现。
+工作流由 Host 为 API 和 Worker 注册。AI 中心下的列表入口是 `/ai/workflows`，隐藏的沉浸式编辑路由是 `/ai/workflows/:code/edit`。运行历史在编辑器中查询，连接器管理预留在列表页。运行由独立 worker 承载，画布可按运行标识轮询。
 
 ## 租户与版本
 
@@ -45,17 +45,19 @@
 | trigger.action_event | 必填 action_id，表示事件来源 |
 | branch | 必填 condition 条件字符串 |
 
-ExecutorRef 为后续执行内核解析节点实现时使用的稳定标识。
+本期可执行 trigger.manual、action 和 branch。trigger.action_event 的配置可保存为草稿，执行能力由事件触发工单扩展。
 
 ## 管理 Action 与目录
 
-HTTP 入口为 `POST /api/v1/workflows/<动词>`。各 Action 的权限码等于 Action ID。所有修改均经平台审计链，支持可选 Idempotency-Key。管理 Action 的 AI 分类为 pending-safety-review。
+HTTP 入口为 `POST /api/v1/workflows/<动词>`。各 Action 的权限码等于 Action ID。所有修改均经平台审计链，支持可选 Idempotency-Key。接口中的启动动作经 AI 工具目录公开，其余管理动作的 AI 分类为 pending-safety-review。
 
 | Action | 参数与结果 |
 | --- | --- |
 | workflow.create / get | 以 code 创建或读取，返回工作流及最新编辑版本。创建还需 name。 |
 | workflow.update / publish / delete | 传 code 和当前 revision，成功返回新修订号。更新可传名称、说明、启用标志或完整 graph_json。过期修订号产生冲突。 |
 | workflow.list / version_list | 使用标准分页结果；版本列表还需 code，按版本号倒序。 |
+| workflow.run | 传 code 和可选的 input 对象，启动已启用工作流的当前发布版本，返回含 id 的排队记录。 |
+| workflow.run_get / run_cancel | 传 run_id 查看快照或取消未结束的运行。 |
 | workflow.run_list / node_run_list | 按 code 查运行历史，按 run_id 查节点历史。只读，数据由执行内核产生。 |
 | workflow.node_catalog | 返回 node_types 和 actions。Action 按 ID 排序，含本地化名称、capability、输入输出 Schema、风险、副作用及确认要求。 |
 
@@ -64,3 +66,35 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。各 Action 的权限码等于
 ## 中文 title 契约
 
 新工作流 Action 的输入字段以及节点 ConfigSchema 的每个属性均声明中文 title。Go DTO 用 `title:"工作流编码"`，经 `action.InputSchemaFor` 或 `action.SchemaFor` 投影到属性的 JSON Schema title。英文 description 继续用于模型说明。响应 DTO 同样支持 title。目录保留输入输出 Schema 的字段标题；无 title 的存量字段由画布显示字段名，并将 description 作为辅助说明。节点类型、菜单和 Action 的名称由 zh-CN / en 语言包翻译。
+
+## 发布与执行身份
+
+迁移 `0091_workflow_execution.sql` 增加必填 owner_id，清理首次发布前无创建者的开发样例。创建时从认证上下文写入 owner，创建审计的资源标识指向工作流。owner 固定为创建者。发布者需要 workflow.publish 权限，服务还逐个校验创建者当前对动作的访问面与执行权限。草稿可暂存不完整的拓扑，发布要求唯一的手动触发器、可达的无环图、已注册的可执行类型和有效连线。
+
+每个 Action 需要明确的 low 或 medium 风险分级。声明 RequiresConfirmation 的动作还须在该节点 config 中显式写入 `"waive_confirmation":true`。high、critical 和未分级的动作发布时拒绝。已发布图执行前再次检查节点动作的风险和确认声明。
+
+手动运行以触发账号身份执行。全局助手以会话用户身份发现并调用标准 Action 工具 `action:workflow.run`，启动请求声明 medium/write、异步创建、RequiresConfirmation；确认交互沿用该 Agent Run 的工具权限模式。Worker 从 PostgreSQL 的 JobRun 恢复租户和主体，从 WorkflowRun 加载固定的会话、授权版本和访问面。每次调用动作前重新加载当前授权，通过 `action.Registry.Invoke` 执行。节点权限不足会写入失败节点和运行摘要。
+
+节点审计的 actor_id 为触发者，client 与 actor_type 为 workflow，trace_id 等于 WorkflowRun.ID。助手触发时保留 AgentRunID 和 ToolInvocationID。可信 AuthContext.WorkflowRunID 和 WorkflowDepth 标记工作流内执行，动作写入 Outbox 时同步附上 workflow_run_id 与 workflow_depth 元数据，供事件触发器过滤。最外层深度为 1，嵌套启动上限为 3。
+
+## 字段映射与分支
+
+动作的 arguments 提供字面输入，mapping 为目标顶层字段名到来源路径的对象。同名映射覆盖字面值。路径以 `$input`（本次运行的输入对象）或 `$nodes/<节点标识>`（实际执行的一条直接入边的输出）起始。后续斜线段依次选取对象属性或数组下标，段内的 `~1`、`~0` 分别表示斜线、波浪号。读取整个对象和 JSON null 均保留原类型，缺字段、越界下标或路径来源未执行会使节点失败。
+
+```json
+{
+  "action_id": "demo.hello",
+  "arguments": {"name": "同事"},
+  "mapping": {"name": "$input/recipient/name"}
+}
+```
+
+branch 的 condition 使用同样的路径语法，结果必须为布尔值。两条出边分别设置 source_handle 为 true、false 字符串，且目标必须不同。普通出边可以并行执行。汇合节点等待被选中路径的前驱完成，未选择的路径不产生 NodeRun。Run 的 output_json 以终点节点标识为键保存所有被选择的终点输出。
+
+## 调度、检查点与恢复
+
+启动在同一事务内固定版本、保存输入并写入 workflow.run_requested.v1。Outbox 消费者以 Run ID 为幂等键投递 workflow.execute（default 队列、单次任务一小时、最多五次尝试）。运行状态通过 workflow.run_status 状态机推进，终态和 workflow.run_changed.v1 事件同事务提交。run_get、run_list、node_run_list 提供租户隔离的轮询读取。取消立即记录终态，正在运行的节点收到上下文取消信号。
+
+Eino compose 按 DAG 编译，分支使用 GraphBranch，节点通过 framework/workflow.NodeExecutor 调用。各执行轮次结束后，Eino 将序列化的检查点写入同一 PostgreSQL 的 workflow_runs.checkpoint。Worker 重启后按同一 Run ID 从检查点继续；节点运行由租户、Run 和节点标识唯一确定。若 NodeRun 已成功而检查点尚未写入，恢复时直接使用其输出。Job 的重试序号参与状态及检查点条件更新，过期 worker 无法覆盖新尝试的结果。
+
+action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0，可设 0 至 5，表示失败后的额外尝试次数。每次尝试使用稳定的节点与尝试幂等键；Action 应消费 context 取消信号。若进程在外部副作用发生后、成功快照提交前退出，该窗口的重复副作用保护依赖目标 Action 自身的幂等契约。

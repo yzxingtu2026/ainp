@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,7 +77,14 @@ func (w *gormWriter) Append(ctx context.Context, tx *gorm.DB, in AppendInput) (E
 	if err != nil {
 		return Envelope{}, err
 	}
-	metaBytes, err := marshalMetadata(in.Metadata)
+	metadata := in.Metadata
+	if ac := auth.MustFromContext(ctx); ac.WorkflowRunID != "" {
+		metadata = make(map[string]string, len(in.Metadata)+2)
+		maps.Copy(metadata, in.Metadata)
+		metadata["workflow_run_id"] = ac.WorkflowRunID
+		metadata["workflow_depth"] = strconv.Itoa(ac.WorkflowDepth)
+	}
+	metaBytes, err := marshalMetadata(metadata)
 	if err != nil {
 		return Envelope{}, err
 	}

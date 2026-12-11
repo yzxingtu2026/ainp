@@ -315,7 +315,7 @@ func TestSystemOperationsContractUsesProgressiveActionScope(t *testing.T) {
 	if !ok || compatibilityContract.BaseInstructions != contract.BaseInstructions {
 		t.Fatal("temporary 2.2.0 compatibility contract is not registered")
 	}
-	if !slices.Equal(contract.AllowedToolSources, []string{"action"}) || !slices.Equal(contract.AllowedToolCapabilities, []string{"system", "operations", "ai"}) {
+	if !slices.Equal(contract.AllowedToolSources, []string{"action"}) || !slices.Equal(contract.AllowedToolCapabilities, []string{"system", "operations", "ai", "workflow"}) {
 		t.Fatalf("unexpected progressive tool scope: %#v", contract)
 	}
 	if !slices.Contains(contract.RequiredToolSelectors, "builtin:navigation.search") {

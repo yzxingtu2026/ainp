@@ -344,11 +344,11 @@ func (c *Composition) OpenInstalled(ctx context.Context, cfg *config.Config) (*P
 	if err := operations.Register(application, system.NewOperationsNotificationDeliveryService(application)); err != nil {
 		return nil, fmt.Errorf("register operations: %w", err)
 	}
-	if err := ai.Register(application); err != nil {
-		return nil, fmt.Errorf("register ai: %w", err)
-	}
 	if err := workflow.Register(application); err != nil {
 		return nil, fmt.Errorf("register workflow: %w", err)
+	}
+	if err := ai.Register(application); err != nil {
+		return nil, fmt.Errorf("register ai: %w", err)
 	}
 	setupSvc.SetInitialDataHook(application.AgentTenantInitializer)
 	if c.demoEnabled {

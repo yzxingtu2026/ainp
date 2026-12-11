@@ -38,6 +38,8 @@ type Context struct {
 	Client            string
 	MCPClientID       string // 可信 MCP OAuth 适配器注入；仅用于授权关联与审计。
 	MCPGrantID        string // 可信 MCP OAuth 适配器注入；仅用于授权关联与审计。
+	WorkflowRunID     string // Trusted workflow execution marker. TraceID links node audits to this run.
+	WorkflowDepth     int
 	AgentRunID        string // 可信 Agent Runtime 注入；用于审计关联，不参与授权。
 	ToolInvocationID  string // 可信 Tool Runtime 注入；用于审计关联，不参与授权。
 	Language          string // 由 Accept-Language 中间件协商；空表示未设置

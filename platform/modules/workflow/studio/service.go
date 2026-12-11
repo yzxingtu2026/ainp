@@ -4,18 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"gorm.io/gorm/clause"
 	"regexp"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+	"gorm.io/gorm/clause"
 )
 
 type Service struct {
+	app   *app.App
 	db    tenant.GuardedDatabase
 	nodes *workflow.Registry
 }
@@ -93,7 +96,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := Workflow{ID: uuid.NewString(), Code: req.Code, Name: req.Name, Description: req.Description, Enabled: req.Enabled, Revision: 1}
+	ac := auth.MustFromContext(ctx)
+	w := Workflow{OwnerID: ac.PrincipalID, ID: uuid.NewString(), Code: req.Code, Name: req.Name, Description: req.Description, Enabled: req.Enabled, Revision: 1}
 	v := WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: 1, Status: Draft, GraphJSON: *g}
 	err = db.Transaction(func(tx tenant.TenantDatabase) error {
 		ws, err := tenant.NewTenantRepository[Workflow](tx)
@@ -109,6 +113,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (any, error) {
 		}
 		return vs.Create(&v)
 	})
+	if err == nil {
+		ac.AuditResourceID = w.ID
+		ac.AuditResourceType = "workflow"
+	}
 	return Detail{w, v}, translateDB(err)
 }
 
@@ -221,8 +229,8 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 		if v.Status != Draft {
 			return errs.NewKey(errs.CodeConflict, "workflow.no_draft", "没有可发布的草稿")
 		}
-		if err := v.GraphJSON.Validate(s.nodes); err != nil {
-			return errs.ValidationKey("workflow.invalid_graph", err.Error())
+		if err := s.validatePublish(ctx, w, v.GraphJSON); err != nil {
+			return errs.ValidationKey("workflow.invalid_graph", err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
 		}
 		vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
 		if err != nil {
