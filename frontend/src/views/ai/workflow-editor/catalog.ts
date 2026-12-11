@@ -1,4 +1,5 @@
 import type { Capability, Catalog } from '@/service/api/workflows';
+import { deriveEventOutput, validEventConfig } from '@/utils/workflow/action-event';
 import { isObject, matches, portable } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 
@@ -22,7 +23,10 @@ export function describe(node: GraphNode, catalog: Catalog) {
     input: capability?.input_schema ?? action?.input_schema,
     action,
     title: capability?.name || action?.name || type?.title || node.type,
-    output: action?.output_schema ?? type?.output_schema
+    output:
+      node.type === 'trigger.action_event'
+        ? deriveEventOutput(node.config, catalog)
+        : (action?.output_schema ?? type?.output_schema)
   };
 }
 export function validDraft(graph: Graph, catalog: Catalog) {
@@ -31,6 +35,7 @@ export function validDraft(graph: Graph, catalog: Catalog) {
   return graph.nodes.every(node => {
     const { type, input } = describe(node, catalog);
     if (!type || !portable(node.config) || !matches(type.config_schema, node.config)) return false;
+    if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (
       (node.type === 'action' || node.type === 'connector.call') &&

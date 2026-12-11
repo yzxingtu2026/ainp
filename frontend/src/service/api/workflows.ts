@@ -56,6 +56,8 @@ export interface Catalog {
     capability: string;
     input_schema: Schema | null;
     output_schema: Schema | null;
+    event_trigger_candidate?: boolean;
+    event_fields?: { input?: string[]; output?: string[] };
   }[];
 }
 interface Snapshot {

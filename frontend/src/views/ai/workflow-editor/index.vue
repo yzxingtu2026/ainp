@@ -569,6 +569,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :key="selected.id"
             :schema="configSchema"
             :condition-sources="selected.type === 'branch' ? refs : undefined"
+            :catalog="selected.type === 'trigger.action_event' ? catalog : undefined"
             :value="selected.config"
             :disabled="!editable"
             @change="updateConfig"

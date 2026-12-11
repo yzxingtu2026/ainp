@@ -107,6 +107,12 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
 
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
+
+### 动作事件节点面板
+
+`trigger.action_event` 使用专用配置面板 `action-event-panel.vue`，经 `node-renderers.ts` 的内置面板表注册（`trigger.*` 为引擎保留，下游组合不可注册）；其余节点仍走通用 SchemaForm。来源动作下拉候选 = catalog 中 `event_trigger_candidate=true` 的动作（服务端已按权限过滤），显示名称 + action_id 并支持搜索；存量配置动作失效时显示错误态与重选入口。选中后展示事件字段树（`event_fields.input/output` + resource_id/resource_type），条件行与映射行的路径选择器由此生成合法 `$input/...` 路径（含 `~0`/`~1` 转义），也允许手写路径。
+
+条件行按字段类型给比较值控件（JSON 兜底），增删行，空条件 = 不过滤；映射行为「运行输入字段名 + 来源路径」，「一键默认映射」将来源动作 output 字段同名全映射（显式操作，不自动执行），空映射时抽屉警告运行输入为空。客户端校验与服务端 validateBinding 对齐（路径 ≤512 字节、键 ≤128 字节、比较值 ≤1024 字节、filters ≤32、mapping ≤64），并复用图可移植性规则对物理主键/凭据类保留名标红。`describe()` 按 `config.mapping` 键派生触发器输出 Schema（类型尽力从事件字段推断，未知为通用值），下游绑定选择器实时枚举映射键；后端 OutputSchema、compile 与 schema_version 不变。纯逻辑沉淀于 `utils/workflow/action-event.ts`，测试见 `tests/workflow/action-event.test.ts`。
 ## Action 完成事件
 
 启用工作流调度时，租户内成功执行的 write、destructive 动作在审计后写入 `action.completed`。幂等回放沿用首次执行的事件。Envelope 的 aggregate_id 是规范 Action ID，tenant_id 和 actor_id 来自执行身份。输入摘要和输出引用来自 Action Metadata 的 CompletionFields 白名单，每个字段保留最多 1024 字节的 JSON 标量。目录的 event_trigger_candidate 和 event_fields 给出可绑定动作及其字段。资源审计提供 resource_id、resource_type 时可一并映射。示例动作 demo.doc_create 提供输入 title 和输出 id、revision。

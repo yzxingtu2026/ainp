@@ -2,6 +2,10 @@ import { defineAsyncComponent } from 'vue';
 import type { WorkflowNodeRegistration } from '@/composition/contract';
 import SchemaForm from './schema-form.vue';
 
+const builtinPanels: Record<string, ReturnType<typeof defineAsyncComponent>> = {
+  'trigger.action_event': defineAsyncComponent(() => import('./action-event-panel.vue'))
+};
+
 export function workflowRenderers(nodes: readonly WorkflowNodeRegistration[]) {
   const entries = new Map(
     nodes.map(node => [
@@ -14,6 +18,6 @@ export function workflowRenderers(nodes: readonly WorkflowNodeRegistration[]) {
   );
   return {
     card: (id: string) => entries.get(id)?.card,
-    panel: (id: string) => entries.get(id)?.panel ?? SchemaForm
+    panel: (id: string) => entries.get(id)?.panel ?? builtinPanels[id] ?? SchemaForm
   };
 }
