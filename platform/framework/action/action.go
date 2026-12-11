@@ -177,6 +177,7 @@ type HTTPRoute struct {
 }
 
 type Registry struct {
+	nodePolicy          func(context.Context, Metadata) error
 	onCompleted         CompletionHandler
 	items               map[string]Action
 	aliases             map[string]Alias
@@ -435,6 +436,24 @@ func (r *Registry) SetIdempotencyExecutor(executor IdempotencyExecutor) {
 }
 
 func (r *Registry) Invoke(ctx context.Context, actionID string, input json.RawMessage) (any, error) {
+	return r.invoke(ctx, actionID, input, nil)
+}
+
+// SetWorkflowNodePolicy installs the workflow module's tenant policy during assembly.
+func (r *Registry) SetWorkflowNodePolicy(policy func(context.Context, Metadata) error) {
+	r.nodePolicy = policy
+}
+
+// InvokeWorkflowNode rechecks the tenant policy at the point of invocation.
+// Only the native node callback uses this entry point. Nested and sandbox calls use Invoke.
+func (r *Registry) InvokeWorkflowNode(ctx context.Context, actionID string, input json.RawMessage) (any, error) {
+	if r.nodePolicy == nil {
+		return nil, errs.New(errs.CodeForbidden, "缺少工作流节点执行策略")
+	}
+	return r.invoke(ctx, actionID, input, r.nodePolicy)
+}
+
+func (r *Registry) invoke(ctx context.Context, actionID string, input json.RawMessage, nodePolicy func(context.Context, Metadata) error) (any, error) {
 	start := time.Now()
 	if alias, ok := r.aliases[actionID]; ok {
 		logging.Warn(ctx, "identity compatibility alias used", "compatibility_kind", "action", "alias_id", alias.ID, "canonical_id", alias.TargetID)
@@ -446,8 +465,7 @@ func (r *Registry) Invoke(ctx context.Context, actionID string, input json.RawMe
 		return nil, err
 	}
 	ac := NormalizeActor(auth.MustFromContext(ctx))
-	if !allowsScope(ac, a.Meta, a.ID) {
-		err := errs.New(errs.CodeForbidden, "action is outside the run grant")
+	if err := checkInvocationScope(ctx, ac, a, nodePolicy); err != nil {
 		r.writeAudit(ctx, a, a.Meta.PermissionCode(a.ID), "failure", err)
 		return nil, err
 	}

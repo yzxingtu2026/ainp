@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
 func RegisterExampleSettings(a *app.App) error {
@@ -61,7 +62,31 @@ func RegisterExampleSettings(a *app.App) error {
 	if err := registerNavigationSearchSetting(a); err != nil {
 		return err
 	}
+	if err := registerWorkflowExecutionPolicy(a); err != nil {
+		return err
+	}
 	return registerAssistantPersonalizationSetting(a)
+}
+
+func registerWorkflowExecutionPolicy(a *app.App) error {
+	if err := a.RegisterSettingCategory(setting.Category{
+		Key: "workflow", Title: "工作流", TitleKey: "setting.category.workflow.title",
+		Icon: "mdi:sitemap", Order: 40, Surface: auth.RealmTenant,
+	}); err != nil {
+		return err
+	}
+	return a.RegisterSettingDefinition(setting.Definition{
+		Key: workflow.SettingExecutionPolicy, CategoryKey: "workflow",
+		Title: "节点执行策略", TitleKey: "setting.definition.workflow.execution_policy.title",
+		Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, SchemaVersion: 1,
+		Fields: []setting.Field{
+			{Key: workflow.FieldAllowWrite, Type: setting.FieldBoolean, Default: true, Required: true,
+				Label: "允许工作流执行写入/更新动作", LabelKey: "setting.field.workflow.execution_policy.allow_write.label"},
+			{Key: workflow.FieldAllowDestructive, Type: setting.FieldBoolean, Default: false,
+				Label: "允许工作流执行删除类动作", LabelKey: "setting.field.workflow.execution_policy.allow_destructive.label",
+				VisibleWhen: &setting.VisibleWhen{Field: workflow.FieldAllowWrite, Eq: true}},
+		},
+	})
 }
 
 func registerRichtextDemoSetting(a *app.App) error {

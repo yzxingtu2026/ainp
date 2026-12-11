@@ -233,7 +233,11 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 			return err
 		}
 		if err := s.validatePublish(ctx, w, v.GraphJSON); err != nil {
-			return errs.ValidationKey("workflow.invalid_graph", err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
+			key := "workflow.invalid_graph"
+			if validation, ok := errs.AsAppError(err); ok && validation.Code == errs.CodeValidation {
+				key = validation.Key()
+			}
+			return errs.ValidationKey(key, err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
 		}
 		vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
 		if err != nil {

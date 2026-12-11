@@ -25,6 +25,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
@@ -32,6 +33,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/demo/showcase"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/model"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 	"gorm.io/gorm"
@@ -55,7 +58,7 @@ func (workflowAuthorization) CurrentAccountPermissions(_ context.Context, owner 
 func (workflowAuthorization) LoadAuthorization(_ context.Context, r auth.AuthorizationRequest) (*auth.AuthorizationSnapshot, error) {
 	perms := []string{"workflow.run"}
 	if r.PrincipalID != "restricted" {
-		perms = append(perms, "demo.step", "demo.doc_create", "demo.echo_text")
+		perms = append(perms, "demo.step", "demo.doc_create", "demo.discard", "demo.echo_text")
 	}
 	return &auth.AuthorizationSnapshot{TenantID: r.TenantID, PrincipalID: r.PrincipalID, Principal: r.Principal, AuthVersion: r.AuthVersion, Permissions: perms}, nil
 }
@@ -90,6 +93,8 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 	a.Jobs, err = job.NewRuntime(db, job.RuntimeOptions{Enabled: true, Transport: workflowTransport{asynqadapter.NewClientTransport(opt), queue}})
 	check(err)
 	t.Cleanup(func() { a.Jobs.Close() })
+	check(settings.RegisterExampleSettings(a))
+	a.SettingValues = settings.NewSettingService(db, a.Settings).Provider()
 	check(module.Register(a))
 	check((workflowdemo.Module{}).Register(a))
 	check(a.WorkflowNodes.RegisterExtension("fixture", workflow.NodeType{ID: "fixture.step", Title: "测试扩展", ConfigSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}, workflow.Extension{ActionID: "demo.step", Execute: func(_ context.Context, _ workflow.Node, input json.RawMessage, invoke workflow.InvokeAction) (json.RawMessage, error) {
@@ -103,6 +108,24 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 	}
 	var retryCalls atomic.Int32
 	check(a.RegisterAction(action.Action{ID: "demo.step", Meta: action.Metadata{Capability: "demo", Name: "测试节点", AI: meta}, Handler: action.JSON(func(ctx context.Context, in input) (any, error) {
+		if in.Value == "wait-for-write-disable" {
+			tick := time.NewTicker(50 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				policy, err := workflow.ReadExecutionPolicy(ctx, a.SettingValues)
+				if err != nil {
+					return nil, err
+				}
+				if !policy.AllowWrite {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-tick.C:
+				}
+			}
+		}
 		if in.Value == "fail" || (in.Value == "retry" && retryCalls.Add(1) == 1) {
 			return nil, fmt.Errorf("test failure")
 		}
@@ -119,6 +142,9 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 		m.RequiresConfirmation = true
 		check(a.RegisterAction(action.Action{ID: "demo." + risk, Meta: action.Metadata{Capability: "demo", Name: risk, AI: &m}, Handler: func(context.Context, json.RawMessage) (any, error) { return nil, nil }}))
 	}
+	discard := *meta
+	discard.Risk, discard.SideEffect, discard.RequiresConfirmation = "medium", "destructive", true
+	check(a.RegisterAction(action.Action{ID: "demo.discard", Meta: action.Metadata{Capability: "demo", Name: "删除测试数据", AI: &discard}, Handler: func(context.Context, json.RawMessage) (any, error) { return map[string]bool{"discarded": true}, nil }}))
 	return a
 }
 
@@ -222,9 +248,9 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 		}
 		actor.PrincipalID = "creator"
 	}
-	if _, err := call(ctx, "publish", map[string]any{"code": "owner-denied", "revision": 1}); err == nil {
-		t.Fatal("a waiver must not authorize a confirmation-required action")
-	}
+	// The creator has permission for both graphs. Their legacy waiver values are irrelevant.
+	publish("missing")
+	publish("owner-denied")
 	w := create("graph", []any{trigger, step("once", "first"), node("choose", "branch", map[string]any{"condition": "$input/route"}), step("selected", "pause"), step("skipped", "fail"), step("parallel", "other"), node("join", "action", map[string]any{"action_id": "demo.step", "mapping": map[string]string{"value": "$nodes/selected/value"}})},
 		[]any{edge("start", "once", ""), edge("once", "choose", ""), edge("once", "parallel", ""), edge("choose", "selected", "true"), edge("choose", "skipped", "false"), edge("selected", "join", ""), edge("skipped", "join", ""), edge("parallel", "join", "")})
 	if w.OwnerID != "creator" {
@@ -264,6 +290,54 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 	check(db.Model(&audit.Record{}).Where("trace_id=? AND action_id=? AND actor_id=? AND client=? AND result=?", r.ID, "demo.step", "publisher", "workflow", "success").Count(&count).Error)
 	if count != 4 {
 		t.Fatalf("expected each selected action exactly once, audit count=%d", count)
+	}
+
+	// A policy change after publication applies to the worker process on its next node.
+	actor.PrincipalID = "creator"
+	writeNode := node("write", "action", map[string]any{"action_id": "demo.doc_create", "arguments": map[string]string{"title": "手动工作流产物"}})
+	readNode := node("read", "action", map[string]any{"action_id": "demo.step", "mapping": map[string]string{"value": "$input/value"}})
+	writeGraph := []any{trigger, readNode, writeNode}
+	writeEdges := []any{edge("start", "read", ""), edge("read", "write", "")}
+	create("write-policy", writeGraph, writeEdges)
+	publish("write-policy")
+	blocked := run("write-policy", "wait-for-write-disable")
+	wait(15*time.Second, func() bool { return nodesFor(blocked.ID)["read"].Status == studio.Running })
+	updatePolicy := settings.NewSettingService(db, a.Settings)
+	_, err := updatePolicy.Update(ctx, json.RawMessage(`{"key":"workflow.execution_policy","revision":0,"values":{"allow_write":false,"allow_destructive":true}}`))
+	check(err)
+	create("publish-disabled", writeGraph, writeEdges)
+	if _, err := call(ctx, "publish", map[string]any{"code": "publish-disabled", "revision": 1}); err != nil {
+		if ae, ok := errs.AsAppError(err); !ok || ae.Key() != "workflow.write_disabled" {
+			t.Fatalf("disabled write publication: %v", err)
+		}
+	} else {
+		t.Fatal("published a disabled write")
+	}
+	wait(15*time.Second, func() bool { return get(blocked.ID).FinishedAt != nil })
+	snapshots := nodesFor(blocked.ID)
+	if snapshots["read"].Status != studio.Succeeded || snapshots["write"].Status != studio.Failed || !strings.Contains(snapshots["write"].Error, "允许工作流执行写入/更新动作") {
+		t.Fatalf("disabled write dispatch: %+v", snapshots)
+	}
+	_, err = updatePolicy.Reset(ctx, json.RawMessage(`{"key":"workflow.execution_policy","revision":1}`))
+	check(err)
+	allowed := run("write-policy", "")
+	wait(15*time.Second, func() bool { return get(allowed.ID).FinishedAt != nil })
+	if got := nodesFor(allowed.ID)["write"]; got.Status != studio.Succeeded || !strings.Contains(string(got.OutputJSON), "手动工作流产物") {
+		t.Fatalf("write after reset: %+v", got)
+	}
+
+	deleteNode := node("discard", "action", map[string]any{"action_id": "demo.discard"})
+	create("delete-policy", []any{trigger, deleteNode}, []any{edge("start", "discard", "")})
+	if _, err := call(ctx, "publish", map[string]any{"code": "delete-policy", "revision": 1}); err == nil || !strings.Contains(err.Error(), "允许工作流执行删除类动作") {
+		t.Fatalf("default deletion policy: %v", err)
+	}
+	_, err = updatePolicy.Update(ctx, json.RawMessage(`{"key":"workflow.execution_policy","revision":0,"values":{"allow_write":true,"allow_destructive":true}}`))
+	check(err)
+	publish("delete-policy")
+	enabled := run("delete-policy", "")
+	wait(15*time.Second, func() bool { return get(enabled.ID).FinishedAt != nil })
+	if got := nodesFor(enabled.ID)["discard"]; got.Status != studio.Succeeded || !strings.Contains(string(got.OutputJSON), "discarded") {
+		t.Fatalf("enabled deletion: %+v", got)
 	}
 
 	create("linear", []any{trigger, node("act", "action", map[string]any{"action_id": "demo.step", "timeout_seconds": 1, "retries": 1, "mapping": map[string]string{"value": "$input/value"}})}, []any{edge("start", "act", "")})
@@ -311,6 +385,7 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 		check(db.Exec(m.SQL).Error)
 	}
 	check(db.Exec("ALTER TABLE workflow_runs ADD COLUMN owner_auth_version bigint NOT NULL DEFAULT 0").Error)
+	check(db.AutoMigrate(&model.TenantSettingValue{}))
 	check(outbox.AutoMigrate(db))
 	check(job.AutoMigrate(db))
 	check(idempotency.AutoMigrate(db))
@@ -368,7 +443,7 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 		}
 		return result
 	}
-	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create"},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.step","mapping":{"value":"$input/forward"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
+	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create"},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.doc_create","arguments":{"title":"事件工作流产物"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
 	call("workflow.create", map[string]any{"code": "loop", "name": "循环", "enabled": true, "graph_json": graph})
 	call("workflow.publish", map[string]any{"code": "loop", "revision": 1})
 	bind := func(revision int, match string, enabled, allow bool) string {
@@ -474,6 +549,15 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 		} else if r.Status != studio.Succeeded || len(r.OutputJSON) == 0 {
 			t.Fatalf("worker did not finish: %+v", r)
 		}
+	}
+	written := 0
+	for _, doc := range call("demo.doc_list", struct{}{}).(map[string]any)["items"].([]showcase.RevisionDoc) {
+		if doc.Title == "事件工作流产物" && doc.CreatedBy == "creator" {
+			written++
+		}
+	}
+	if written != 4 {
+		t.Fatalf("expected four documents created by the event workflow owner, got %d", written)
 	}
 	for i := 1; i <= studio.MaxTriggerDepth+1; i++ {
 		if !seen[i] {
