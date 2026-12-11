@@ -1,14 +1,27 @@
-import type { Catalog } from '@/service/api/workflows';
+import type { Capability, Catalog } from '@/service/api/workflows';
 import { isObject, matches, portable } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 
+export function projectCapability(code: string, capability: Capability) {
+  return { connector_code: code, capability: capability.name, fingerprint: capability.fingerprint };
+}
 export function describe(node: GraphNode, catalog: Catalog) {
   const type = catalog.node_types.find(n => n.id === node.type);
   const action = node.type === 'action' ? catalog.actions.find(a => a.action_id === node.config.action_id) : undefined;
+  const capability =
+    node.type === 'connector.call' &&
+    catalog.previews &&
+    Object.hasOwn(catalog.previews, String(node.config.connector_code))
+      ? catalog.previews?.[String(node.config.connector_code)]?.find(
+          c => c.name === node.config.capability && c.fingerprint === node.config.fingerprint
+        )
+      : undefined;
   return {
     type,
+    capability,
+    input: capability?.input_schema ?? action?.input_schema,
     action,
-    title: action?.name || type?.title || node.type,
+    title: capability?.name || action?.name || type?.title || node.type,
     output: action?.output_schema ?? type?.output_schema
   };
 }
@@ -16,11 +29,11 @@ export function validDraft(graph: Graph, catalog: Catalog) {
   const ids = new Set(graph.nodes.map(n => n.id));
   if (ids.size !== graph.nodes.length || graph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) return false;
   return graph.nodes.every(node => {
-    const { type, action } = describe(node, catalog);
+    const { type, input } = describe(node, catalog);
     if (!type || !portable(node.config) || !matches(type.config_schema, node.config)) return false;
     const mapped = node.config.mapping;
     if (
-      node.type === 'action' &&
+      (node.type === 'action' || node.type === 'connector.call') &&
       mapped !== undefined &&
       (!isObject(mapped) ||
         !Object.values(mapped).every(path => {
@@ -33,12 +46,12 @@ export function validDraft(graph: Graph, catalog: Catalog) {
         }))
     )
       return false;
-    if (!action?.input_schema) return true;
+    if (!input) return true;
     const mapping = isObject(mapped) ? mapped : {};
     const args = isObject(node.config.arguments) ? node.config.arguments : {};
     const schema = {
-      ...action.input_schema,
-      required: action.input_schema.required?.filter(k => !Object.hasOwn(mapping, k))
+      ...input,
+      required: input.required?.filter(k => !Object.hasOwn(mapping, k))
     };
     return matches(schema, Object.fromEntries(Object.entries(args).filter(([k]) => !Object.hasOwn(mapping, k))));
   });

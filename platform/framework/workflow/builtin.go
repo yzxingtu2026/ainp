@@ -14,6 +14,14 @@ type actionConfig struct {
 	ActionID          string            `json:"action_id" validate:"required" title:"动作标识"`
 	Arguments         map[string]any    `json:"arguments,omitempty" title:"输入参数"`
 }
+type connectorConfig struct {
+	ConnectorCode     string            `json:"connector_code" validate:"required" title:"连接器编码"`
+	Capability        string            `json:"capability" validate:"required" title:"能力名称"`
+	Fingerprint       string            `json:"fingerprint" validate:"required" title:"能力签名"`
+	Arguments         map[string]any    `json:"arguments,omitempty" title:"输入参数"`
+	Mapping           map[string]string `json:"mapping,omitempty" title:"字段映射"`
+	WaiveConfirmation bool              `json:"waive_confirmation,omitempty" title:"允许工作流执行外部调用"`
+}
 type ActionEventConfig struct {
 	Filters       map[string]json.RawMessage `json:"filters,omitempty" validate:"omitempty,max=32" title:"字段相等条件"`
 	Mapping       map[string]string          `json:"mapping,omitempty" validate:"omitempty,max=64" title:"运行输入映射"`
@@ -26,6 +34,7 @@ type branchConfig struct {
 
 func RegisterBuiltins(r *Registry) error {
 	for _, n := range []NodeType{
+		{ID: "connector.call", Title: "调用连接器", Category: "connector", ConfigSchema: action.SchemaFor[connectorConfig]()},
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[struct{}]()},
 		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[ActionEventConfig]()},

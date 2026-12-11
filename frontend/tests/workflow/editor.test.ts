@@ -5,7 +5,14 @@ import Editor from '@/views/ai/workflow-editor/index.vue';
 import type { CanvasNode, Graph } from '@/utils/workflow/graph';
 import type { Detail } from '@/service/api/workflows';
 
-const api = vi.hoisted(() => ({ get: vi.fn(), catalog: vi.fn(), update: vi.fn(), publish: vi.fn() }));
+const api = vi.hoisted(() => ({
+  connectors: vi.fn(),
+  preview: vi.fn(),
+  get: vi.fn(),
+  catalog: vi.fn(),
+  update: vi.fn(),
+  publish: vi.fn()
+}));
 vi.mock('@iconify/vue', async original => ({
   ...(await original<typeof import('@iconify/vue')>()),
   Icon: { render: () => null }
@@ -103,6 +110,59 @@ it('serializes overlapping draft edits, advances revision and publishes only the
     await button!.trigger('click');
     await flushPromises();
     expect(api.publish).toHaveBeenCalledWith('orders', 3);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('previews an enabled connector and projects only the selected portable capability onto the canvas', async () => {
+  const cap = {
+    name: 'lookup',
+    description: '查询订单',
+    input_schema: { type: 'object', properties: {} },
+    risk: 'medium',
+    fingerprint: 'abc',
+    side_effect: 'external'
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 2, version: { graph_json: initial, status: 'draft' } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'connector.call', title: '调用连接器', config_schema: { type: 'object' } }]
+    }
+  });
+  api.connectors.mockResolvedValue({
+    data: {
+      total: 2,
+      items: [
+        { name: '订单系统', code: 'merchant', enabled: true },
+        { name: '禁用', code: 'off', enabled: false }
+      ]
+    }
+  });
+  api.preview.mockResolvedValue({ data: { capabilities: [cap] } });
+  const wrapper = mount(Editor, {
+    global: { stubs: { ...stubs, NButton: { template: '<button><slot /></button>' }, VueFlow: flow } }
+  });
+  try {
+    await flushPromises();
+    const button = (label: string) => wrapper.findAll('button').find(b => b.text() === label);
+    expect(button('禁用')).toBeUndefined();
+    expect(button('merchant · lookup')).toBeUndefined();
+    await button('订单系统')!.trigger('click');
+    await flushPromises();
+    expect(api.preview).toHaveBeenCalledWith('merchant');
+    await button('merchant · lookup')!.trigger('click');
+    expect(wrapper.getComponent(flow).props('nodes')).toMatchObject([
+      {
+        data: {
+          kind: 'connector.call',
+          config: { connector_code: 'merchant', capability: 'lookup', fingerprint: 'abc' }
+        }
+      }
+    ]);
   } finally {
     wrapper.unmount();
   }

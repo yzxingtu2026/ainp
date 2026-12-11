@@ -21,7 +21,27 @@ export interface Version {
 export interface Detail extends Workflow {
   version: Version;
 }
+export interface Connector {
+  code: string;
+  name: string;
+  kind: 'mcp' | 'openapi';
+  endpoint: string;
+  spec_url?: string;
+  credential_name?: string;
+  enabled: boolean;
+  revision: number;
+  snapshot_version: number;
+}
+export interface Capability {
+  name: string;
+  description: string;
+  input_schema: Schema;
+  fingerprint: string;
+  risk: string;
+  side_effect: 'external';
+}
 export interface Catalog {
+  previews?: Record<string, Capability[]>;
   node_types: { id: string; title: string; category: string; config_schema: Schema; output_schema: Schema }[];
   actions: {
     action_id: string;
@@ -65,6 +85,12 @@ export const workflows = {
   update: (code: string, revision: number, changes: { graph_json?: Graph; enabled?: boolean }) =>
     post<{ revision: number }>('update', { code, revision, ...changes }),
   publish: (code: string, revision: number) => post<{ revision: number }>('publish', { code, revision }),
+  connectors: (number = 1) => page<Connector>('connector_list', {}, number, 20),
+  preview: (code: string) =>
+    post<{ snapshot_version: number; capabilities: Capability[] }>('capability_preview', { code }),
+  saveConnector: (config: Omit<Connector, 'snapshot_version'> & { spec?: string }) =>
+    post<Connector>('connector_save', { ...config }),
+  refreshConnector: (code: string, revision: number) => post<Connector>('connector_refresh', { code, revision }),
   catalog: () => post<Catalog>('node_catalog'),
   runs: (code: string, number = 1, size = 20) => page<Run>('run_list', { code }, number, size),
   run: (code: string, input: Values, key: string) => post<Run>('run', { code, input }, key),

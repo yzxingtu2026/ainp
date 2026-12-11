@@ -30,6 +30,8 @@ func (x *nodeRunner) inputs(n workflow.Node, parents workflow.Outputs) (json.Raw
 	switch n.Type {
 	case "trigger.manual", "trigger.action_event":
 		return x.run.InputJSON, nil
+	case "connector.call":
+		return json.Marshal(map[string]any{"connector_code": n.Config["connector_code"], "capability": n.Config["capability"]})
 	case "http":
 		return json.Marshal(map[string]any{"credential_name": n.Config["credential_name"]})
 	case "branch":
@@ -53,6 +55,7 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 	db := x.service.db.WithContext(ctx)
 	// Serialize node admission with cancellation. After admission only status=running
 	// can be finished, so a late result cannot resurrect a cancelled node.
+	resumed := false
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := dblock.LockForTenant(tx, "workflow_runs", x.run.TenantID, x.run.ID); err != nil {
 			return err
@@ -67,6 +70,7 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 		var previous WorkflowNodeRun
 		err := tx.Take(&previous, "run_id = ? AND node_id = ?", x.run.ID, n.ID).Error
 		if err == nil {
+			resumed = true
 			row = previous
 			return nil
 		}
@@ -90,6 +94,12 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 	failure := mapErr
 	if failure == nil && (custom || n.Type == "action") {
 		out, failure = x.invoke(ctx, n, row, extension)
+	}
+	if resumed && n.Type == "connector.call" {
+		failure = fmt.Errorf("上次外部调用结果未知，请核对外部系统后重新运行")
+	}
+	if failure == nil && n.Type == "connector.call" {
+		out, failure = x.connector(ctx, n, parents)
 	}
 	if failure == nil && n.Type == "http" {
 		out, failure = x.http(ctx, n, parents)

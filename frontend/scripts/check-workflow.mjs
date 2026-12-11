@@ -22,6 +22,9 @@ const contracts = [
     'src/views/ai/workflow-editor/index.vue',
     [
       'workflows.catalog()',
+      'workflows.connectors(',
+      'workflows.preview(',
+      'projectCapability(',
       'workflow.node_catalog',
       'workflow.update',
       'workflow.publish',

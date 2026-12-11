@@ -5,13 +5,13 @@ import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
 import type { Connection, Edge, VueFlowInstance } from '@xyflow/vue';
 import '@xyflow/vue/style.css';
 import { workflows } from '@/service/api/workflows';
-import type { Catalog, Detail, NodeRun } from '@/service/api/workflows';
+import type { Catalog, Connector, Detail, NodeRun } from '@/service/api/workflows';
 import { fromCanvas, history, toCanvas, readJson, writeJson, isObject, validConnection } from '@/utils/workflow/graph';
 import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import { describe, upstream, validDraft } from './catalog';
+import { describe, projectCapability, upstream, validDraft } from './catalog';
 import { getAdminApplication } from '@/composition/runtime';
 import { workflowRenderers } from './node-renderers';
 import WorkflowNode from './workflow-node.vue';
@@ -28,6 +28,27 @@ const code = computed(() => String(route.params.code || ''));
 const detail = ref<Detail | null>(null),
   catalog = ref<Catalog>({ node_types: [], actions: [] }),
   loading = ref(false);
+const connectorRows = ref<Connector[]>([]);
+const connectorPage = ref(1);
+const connectorTotal = ref(0);
+let generation = 0;
+let listRequest = 0;
+async function listConnectors(page: number) {
+  const current = generation;
+  const request = ++listRequest;
+  const { data } = await workflows.connectors(page);
+  if (current !== generation || request !== listRequest || !data) return;
+  connectorPage.value = page;
+  connectorTotal.value = data.total;
+  connectorRows.value = data.items.filter(c => c.enabled);
+}
+async function preview(connectorCode: string) {
+  const current = generation;
+  const { data } = await workflows.preview(connectorCode);
+  if (current === generation && data) {
+    catalog.value.previews = { ...catalog.value.previews, [connectorCode]: data.capabilities };
+  }
+}
 const nodes = shallowRef<CanvasNode[]>([]),
   edges = shallowRef<Edge[]>([]),
   flow = shallowRef<VueFlowInstance<CanvasNode, Edge>>();
@@ -49,11 +70,16 @@ const selected = computed(() => graph.value.nodes.find(n => n.id === selectedId.
 const spec = computed(() => selected.value && describe(selected.value, catalog.value));
 const configSchema = computed(() => {
   const schema = spec.value?.type?.config_schema ?? {};
-  if (!spec.value?.action?.input_schema?.properties) return schema;
+  if (!spec.value?.input?.properties) return schema;
   return {
     ...schema,
     properties: Object.fromEntries(
-      Object.entries(schema.properties ?? {}).filter(([k]) => k !== 'arguments' && k !== 'mapping')
+      Object.entries(schema.properties ?? {}).filter(
+        ([k]) =>
+          k !== 'arguments' &&
+          k !== 'mapping' &&
+          !(spec.value?.capability && ['connector_code', 'capability', 'fingerprint'].includes(k))
+      )
     )
   };
 });
@@ -61,10 +87,22 @@ const refs = computed(() => upstream(graph.value, selectedId.value, catalog.valu
 const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).title])));
 const palette = computed(() => {
   const needle = search.value.trim().toLowerCase();
-  const all = [
+  const all: { id: string; kind: string; title: string; group: string; hint?: string; config?: Values }[] = [
     ...catalog.value.node_types
-      .filter(n => n.id !== 'action')
+      .filter(n => n.id !== 'action' && n.id !== 'connector.call')
       .map(n => ({ id: n.id, title: n.title, group: n.category, kind: n.id })),
+    ...Object.entries(catalog.value.previews ?? {}).flatMap(([connectorCode, caps]) =>
+      caps.map(cap => ({
+        id: JSON.stringify([connectorCode, cap.name]),
+        kind: 'connector.call',
+        title: connectorCode + ' · ' + cap.name,
+        group: $t('workflow.connectors'),
+        config: projectCapability(connectorCode, cap),
+        hint: [cap.description, cap.risk, ...Object.values(cap.input_schema.properties ?? {}).map(field => field.title)]
+          .filter(Boolean)
+          .join(' · ')
+      }))
+    ),
     ...catalog.value.actions.map(a => ({ id: a.action_id, title: a.name, group: a.capability, kind: 'action' }))
   ];
   const groups = new Map<string, typeof all>();
@@ -75,8 +113,7 @@ const palette = computed(() => {
   }
   return groups;
 });
-let generation = 0,
-  timer: ReturnType<typeof setTimeout> | undefined,
+let timer: ReturnType<typeof setTimeout> | undefined,
   dragging = false;
 let inFlight: Promise<boolean> | undefined;
 function restore(text: string) {
@@ -106,12 +143,13 @@ function updateConfig(config: Values) {
 function add(kind: string, id: string, point?: { x: number; y: number }) {
   if (!editable.value) return;
   const options = [...palette.value.values()].flat();
-  if (!options.some(entry => entry.kind === kind && entry.id === id)) return;
+  const entry = options.find(item => item.kind === kind && item.id === id);
+  if (!entry) return;
   const node: CanvasNode = {
     id: 'n-' + crypto.randomUUID(),
     type: 'workflow',
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
-    data: { kind, config: kind === 'action' ? { action_id: id } : {} }
+    data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
   nodes.value = [...nodes.value, node];
   selectedId.value = node.id;
@@ -162,6 +200,9 @@ async function load() {
   selectedId.value = '';
   records.value = {};
   detail.value = null;
+  connectorRows.value = [];
+  connectorTotal.value = 0;
+  connectorPage.value = 1;
   nodes.value = [];
   edges.value = [];
   catalog.value = { node_types: [], actions: [] };
@@ -178,6 +219,17 @@ async function load() {
   saved.value = raw.value;
   timeline.value = history(raw.value);
   detail.value = result.data;
+  if (
+    hasAuth('workflow.connector_list') &&
+    hasAuth('workflow.capability_preview') &&
+    catalog.value.node_types.some(n => n.id === 'connector.call')
+  ) {
+    void listConnectors(1);
+    const codes = new Set(
+      graph.value.nodes.filter(n => n.type === 'connector.call').map(n => String(n.config.connector_code))
+    );
+    for (const key of codes) void preview(key);
+  }
 }
 async function persist() {
   if (inFlight) return inFlight;
@@ -307,6 +359,20 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           <div class="workspace">
             <aside v-if="editable" class="palette">
               <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
+              <section v-if="connectorRows.length || connectorTotal">
+                <h4>{{ $t('workflow.previewConnector') }}</h4>
+                <NButton v-for="item in connectorRows" :key="item.code" size="small" @click="preview(item.code)">
+                  {{ item.name }}
+                </NButton>
+                <NPagination
+                  v-if="connectorTotal > 20"
+                  simple
+                  :page="connectorPage"
+                  :page-size="20"
+                  :item-count="connectorTotal"
+                  @update:page="listConnectors"
+                />
+              </section>
               <section v-for="[group, entries] in palette" :key="group">
                 <h4>{{ group }}</h4>
                 <NButton
@@ -316,7 +382,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                   quaternary
                   size="small"
                   draggable="true"
-                  :title="item.id"
+                  :title="item.hint ?? item.id"
                   @dragstart="drag($event, item.id, item.kind)"
                   @click="add(item.kind, item.id)"
                 >
@@ -407,8 +473,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @change="updateConfig"
           />
           <SchemaForm
-            v-if="spec?.action?.input_schema?.properties"
-            :schema="spec.action.input_schema"
+            v-if="spec?.input?.properties"
+            :schema="spec.input"
             :value="isObject(selected.config.arguments) ? selected.config.arguments : {}"
             :mapping="isObject(selected.config.mapping) ? selected.config.mapping : {}"
             :sources="refs"
