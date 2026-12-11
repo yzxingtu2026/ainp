@@ -279,6 +279,7 @@ var (
 	workflowSort = pagination.SortWhitelist{
 		"code": "code", "name": "name", "enabled": "enabled", "revision": "revision", "created_at": "created_at", "updated_at": "updated_at",
 	}
+	workflowTriggerSort = pagination.SortWhitelist{"created_at": "created_at", "updated_at": "updated_at", "action_id": "action_id"}
 	workflowVersionSort = pagination.SortWhitelist{
 		"number": "number", "status": "status", "created_at": "created_at",
 	}

@@ -1,6 +1,10 @@
 package workflow
 
-import "github.com/yzxingtu2026/ainp/platform/framework/action"
+import (
+	"encoding/json"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+)
 
 type actionConfig struct {
 	Mapping           map[string]string `json:"mapping,omitempty" title:"字段映射"`
@@ -10,8 +14,11 @@ type actionConfig struct {
 	ActionID          string            `json:"action_id" validate:"required" title:"动作标识"`
 	Arguments         map[string]any    `json:"arguments,omitempty" title:"输入参数"`
 }
-type eventConfig struct {
-	ActionID string `json:"action_id" validate:"required" title:"来源动作标识"`
+type ActionEventConfig struct {
+	Filters       map[string]json.RawMessage `json:"filters,omitempty" validate:"omitempty,max=32" title:"字段相等条件"`
+	Mapping       map[string]string          `json:"mapping,omitempty" validate:"omitempty,max=64" title:"运行输入映射"`
+	AllowWorkflow bool                       `json:"allow_workflow,omitempty" validate:"omitempty" title:"允许工作流内动作触发"`
+	ActionID      string                     `json:"action_id" validate:"required" title:"来源动作标识"`
 }
 type branchConfig struct {
 	Condition string `json:"condition" validate:"required" title:"分支条件"`
@@ -21,7 +28,7 @@ func RegisterBuiltins(r *Registry) error {
 	for _, n := range []NodeType{
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[struct{}]()},
-		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[eventConfig]()},
+		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[ActionEventConfig]()},
 		{ID: "branch", Title: "条件分支", Category: "control", ConfigSchema: action.SchemaFor[branchConfig]()},
 	} {
 		n.TitleKey = "workflow.node." + n.ID + ".title"

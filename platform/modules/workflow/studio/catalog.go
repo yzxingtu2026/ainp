@@ -12,15 +12,16 @@ import (
 )
 
 type ActionNode struct {
-	ActionID              string          `json:"action_id" title:"动作标识"`
-	Name                  string          `json:"name" title:"名称"`
-	Capability            string          `json:"capability" title:"能力分组"`
-	InputSchema           json.RawMessage `json:"input_schema" title:"输入参数"`
-	OutputSchema          json.RawMessage `json:"output_schema" title:"输出参数"`
-	Risk                  string          `json:"risk" title:"风险"`
-	SideEffect            string          `json:"side_effect" title:"副作用"`
-	RequiresConfirmation  bool            `json:"requires_confirmation" title:"需要确认"`
-	EventTriggerCandidate bool            `json:"event_trigger_candidate" title:"可用作事件触发器"`
+	ActionID              string                  `json:"action_id" title:"动作标识"`
+	Name                  string                  `json:"name" title:"名称"`
+	Capability            string                  `json:"capability" title:"能力分组"`
+	InputSchema           json.RawMessage         `json:"input_schema" title:"输入参数"`
+	OutputSchema          json.RawMessage         `json:"output_schema" title:"输出参数"`
+	Risk                  string                  `json:"risk" title:"风险"`
+	SideEffect            string                  `json:"side_effect" title:"副作用"`
+	RequiresConfirmation  bool                    `json:"requires_confirmation" title:"需要确认"`
+	EventFields           action.CompletionFields `json:"event_fields" title:"可映射事件字段"`
+	EventTriggerCandidate bool                    `json:"event_trigger_candidate" title:"可用作事件触发器"`
 }
 type Catalog struct {
 	NodeTypes []workflow.NodeType `json:"node_types" title:"节点类型"`
@@ -54,7 +55,8 @@ func catalog(nodes *workflow.Registry, actions *action.Registry) action.TypedHan
 				item.Risk = ai.Risk
 				item.SideEffect = ai.SideEffect
 				item.RequiresConfirmation = ai.RequiresConfirmation
-				item.EventTriggerCandidate = ai.SideEffect == "write" || ai.SideEffect == "destructive"
+				item.EventTriggerCandidate = a.Meta.EmitsCompletion()
+				item.EventFields = a.Meta.CompletionFields
 			}
 			out.Actions = append(out.Actions, item)
 		}

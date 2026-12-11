@@ -81,6 +81,8 @@ type IdempotencyMeta struct {
 }
 
 type Metadata struct {
+	// CompletionFields declares scalar business facts safe to persist in an Action event.
+	CompletionFields       CompletionFields
 	Capability             string
 	Access                 AccessMode
 	PermissionGroup        string
@@ -175,6 +177,7 @@ type HTTPRoute struct {
 }
 
 type Registry struct {
+	onCompleted         CompletionHandler
 	items               map[string]Action
 	aliases             map[string]Alias
 	httpRoutes          []HTTPRoute
@@ -496,6 +499,9 @@ func (r *Registry) Invoke(ctx context.Context, actionID string, input json.RawMe
 			return nil, execErr
 		}
 		r.writeAuditWithReplay(ctx, a, perm, "success", nil, isReplay)
+		if !isReplay {
+			r.completed(ctx, a, input, data)
+		}
 		logging.Info(ctx, "action finished", "action_id", a.ID, "capability", a.Meta.Capability, "duration_ms", time.Since(start).Milliseconds(), "ok", true, "replay", isReplay)
 		return data, nil
 	}
@@ -508,6 +514,7 @@ func (r *Registry) Invoke(ctx context.Context, actionID string, input json.RawMe
 		return nil, err
 	}
 	r.writeAudit(ctx, a, perm, "success", nil)
+	r.completed(ctx, a, input, data)
 	logging.Info(ctx, "action finished", "action_id", a.ID, "capability", a.Meta.Capability, "duration_ms", time.Since(start).Milliseconds(), "ok", true, "replay", false)
 	return data, nil
 }

@@ -42,10 +42,10 @@
 | --- | --- |
 | action | 必填 action_id，可选 arguments 对象 |
 | trigger.manual | 空对象 |
-| trigger.action_event | 必填 action_id，表示事件来源 |
+| trigger.action_event | 必填 action_id，可配置 filters、mapping、allow_workflow |
 | branch | 必填 condition 条件字符串 |
 
-本期可执行 trigger.manual、action 和 branch。trigger.action_event 的配置可保存为草稿，执行能力由事件触发工单扩展。
+执行内核支持 trigger.manual、trigger.action_event、action 和 branch。两种触发器节点都将本次 Run 的输入交给下游节点。
 
 ## 管理 Action 与目录
 
@@ -69,7 +69,7 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。各 Action 的权限码等于
 
 ## 发布与执行身份
 
-迁移 `0091_workflow_execution.sql` 增加必填 owner_id，清理首次发布前无创建者的开发样例。创建时从认证上下文写入 owner，创建审计的资源标识指向工作流。owner 固定为创建者。发布者需要 workflow.publish 权限，服务还逐个校验创建者当前对动作的访问面与执行权限。草稿可暂存不完整的拓扑，发布要求唯一的手动触发器、可达的无环图、已注册的可执行类型和有效连线。
+迁移 `0091_workflow_execution.sql` 增加必填 owner_id，清理首次发布前无创建者的开发样例。创建时从认证上下文写入 owner，创建审计的资源标识指向工作流。owner 固定为创建者。发布者需要 workflow.publish 权限，服务还逐个校验创建者当前对动作的访问面与执行权限。草稿可暂存不完整的拓扑，发布要求唯一的无入边触发器、可达的无环图、已注册的可执行类型和有效连线。
 
 每个 Action 需要明确的 low 或 medium 风险分级。声明 RequiresConfirmation 的动作还须在该节点 config 中显式写入 `"waive_confirmation":true`。high、critical 和未分级的动作发布时拒绝。已发布图执行前再次检查节点动作的风险和确认声明。
 
@@ -104,3 +104,40 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 默认管理后台通过 `workflowPages` 装配列表与编辑器。下游需要同时启用 `ai` 和 `workflow` 并显式装配工作流页面。页面权限来自后端菜单，节点和动作来自当前账号的 `workflow.node_catalog`。画布使用 `@xyflow/vue@2.1.0` 的受控节点与连线模型，扩展节点沿用同一节点插槽和目录 Schema；运行状态、选区和视口都属于显示状态。
 
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
+## Action 完成事件
+
+启用工作流调度时，租户内成功执行的 write、destructive 动作在审计后写入 `action.completed`。幂等回放沿用首次执行的事件。Envelope 的 aggregate_id 是规范 Action ID，tenant_id 和 actor_id 来自执行身份。输入摘要和输出引用来自 Action Metadata 的 CompletionFields 白名单，每个字段保留最多 1024 字节的 JSON 标量。目录的 event_trigger_candidate 和 event_fields 给出可绑定动作及其字段。资源审计提供 resource_id、resource_type 时可一并映射。示例动作 demo.doc_create 提供输入 title 和输出 id、revision。
+
+源业务提交与完成事件追加分属两个事务。追加失败会记录告警，成功响应和审计仍有效；此窗口可能遗漏事件。已入库事件按 Outbox 策略重试。独立 worker 从已提交事件恢复租户，按 action_id 匹配事发时已存在、消费时仍启用且配置未变的绑定。工作流须已启用并有发布版本。
+
+### 触发器绑定 API
+
+每个工作流可有多个独立绑定。图中触发器的 ConfigSchema 提供抽屉字段契约，实际订阅通过下表的 Action 保存。更新配置、启停或删除绑定即时生效。读取走对应 Action 权限，修改还要求调用者是工作流 owner。所有写操作使用工作流当前 revision，返回新 revision 和 trigger_id。
+
+| Action | 参数 |
+| --- | --- |
+| workflow.trigger_create | code、revision、kind（action_event）、config、enabled（默认 false） |
+| workflow.trigger_update | code、revision、trigger_id、完整 config |
+| workflow.trigger_set_enabled | code、revision、trigger_id、enabled |
+| workflow.trigger_delete | code、revision、trigger_id |
+| workflow.trigger_get / trigger_list | code 加 trigger_id 获取单条，或 code 加标准分页参数列举 |
+
+例如，将演示文档创建事件的输出引用映射到 Run 输入：
+
+```json
+{
+  "code": "document-review",
+  "revision": 2,
+  "kind": "action_event",
+  "enabled": true,
+  "config": {
+    "action_id": "demo.doc_create",
+    "filters": {"$input/input/title": "待复核"},
+    "mapping": {"document_id": "$input/output/id"}
+  }
+}
+```
+
+事件的 `$input` 指向摘要对象。filters 中每个键是已有字段映射语法的路径，所有路径存在且值与声明的 JSON 值相等时才启动。mapping 的键是 Run 输入的顶层字段；缺失映射来源会写入失败记录。消费时固定发布版本、owner 当前授权版本、source_event_id 和 trigger_id。逐节点鉴权复用工作流执行内核。运行记录与入队请求在一个事务提交，租户、事件、绑定的数据库唯一约束保证重复或并发投递只启动一次。删除绑定后运行记录仍保留原始标识。
+
+来自工作流节点的事件默认跳过。绑定设置 `allow_workflow: true` 时从源事件继承深度并加一。外层从 1 开始，第 4 层写入中文失败原因和来源引用，调度到此终止。可用 workflow.run_list / run_get 查看记录。

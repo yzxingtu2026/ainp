@@ -201,6 +201,8 @@ func applyValidation(schema map[string]any, rules []string, t reflect.Type) {
 					schema["minLength"] = number(parts[1])
 				} else if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 					schema["minItems"] = number(parts[1])
+				} else if t.Kind() == reflect.Map {
+					schema["minProperties"] = number(parts[1])
 				} else {
 					schema["minimum"] = number(parts[1])
 				}
@@ -211,6 +213,8 @@ func applyValidation(schema map[string]any, rules []string, t reflect.Type) {
 					schema["maxLength"] = number(parts[1])
 				} else if t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 					schema["maxItems"] = number(parts[1])
+				} else if t.Kind() == reflect.Map {
+					schema["maxProperties"] = number(parts[1])
 				} else {
 					schema["maximum"] = number(parts[1])
 				}
