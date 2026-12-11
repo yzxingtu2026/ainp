@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onScopeDispose, onMounted, shallowRef, triggerRef } from 'vue';
+import { computed, ref, watch, onScopeDispose, onMounted, nextTick, shallowRef, triggerRef } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
@@ -13,9 +13,13 @@ import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
 import { describe, endDraftIssue, projectCapability, upstream, validDraft } from './catalog';
+import { cardFields } from './card-fields';
+import { copyPlainText } from '@/components/ai/clipboard';
 import { getAdminApplication } from '@/composition/runtime';
 import { workflowRenderers } from './node-renderers';
 import WorkflowNode from './workflow-node.vue';
+import NodeCardFields from './node-card-fields.vue';
+import OutputSchemaTree from './output-schema-tree.vue';
 import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
 import { expandedGroups, toggleGroup } from './palette-state';
 import SchemaForm from './schema-form.vue';
@@ -95,6 +99,32 @@ const labels = computed(
       graph.value.nodes.map(n => [n.id, n.type === 'end' ? $t('workflow.endTitle') : describe(n, catalog.value).title])
     )
 );
+const cards = computed(() => new Map(graph.value.nodes.map(n => [n.id, cardFields(n, catalog.value, graph.value)])));
+function wideCard(id: string, kind: string) {
+  if (renderers.card(kind)) return false;
+  const card = cards.value.get(id);
+  return Boolean(card?.inputs.length || card?.outputs.length);
+}
+function locateField(id: string, key: string) {
+  selectedId.value = id;
+  if (!key) return;
+  let attempts = 12;
+  const focus = () => {
+    const target = document.querySelector(`.n-drawer [data-field-key=${CSS.escape(key)}]`);
+    if (target) {
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      target.classList.add('field-anchor');
+      setTimeout(() => target.classList.remove('field-anchor'), 1700);
+    } else if (attempts-- > 0) {
+      setTimeout(focus, 90);
+    }
+  };
+  void nextTick(() => setTimeout(focus, 60));
+}
+async function copyPath(path: string) {
+  if (await copyPlainText(path)) window.$message?.success($t('workflow.pathCopied'));
+  else window.$message?.warning($t('workflow.copyFailed'));
+}
 interface PaletteEntry {
   id: string;
   kind: string;
@@ -538,12 +568,21 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :editable="editable"
                     :summary="String(data.config.action_id ?? data.config.condition ?? id)"
                     :status="records[id]?.status"
+                    :wide="wideCard(id, data.kind)"
                   >
                     <template v-if="renderers.card(data.kind)" #default>
                       <component
                         :is="renderers.card(data.kind)"
                         :config="data.config"
                         :title="labels.get(id) ?? data.kind"
+                      />
+                    </template>
+                    <template v-else #fields>
+                      <NodeCardFields
+                        :inputs="cards.get(id)?.inputs ?? []"
+                        :outputs="cards.get(id)?.outputs ?? []"
+                        @locate="key => locateField(id, key)"
+                        @copy="copyPath"
                       />
                     </template>
                   </WorkflowNode>
@@ -599,6 +638,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
             @map="v => updateConfig({ ...selected!.config, mapping: v })"
           />
+          <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
           <NodeSnapshot v-if="records[selected.id]" :record="records[selected.id]" :output="spec?.output" />
         </NDrawerContent>
       </NDrawer>

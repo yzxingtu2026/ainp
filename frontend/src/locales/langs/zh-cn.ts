@@ -101,7 +101,12 @@ const local: App.I18n.Schema = {
     duplicateKey: '键名不能为空或重复',
     unset: '未填（缺省）',
     noItems: '空数组，暂无条目',
-    typeMismatch: '值类型与 schema 不符'
+    typeMismatch: '值类型与 schema 不符',
+    cardMore: '+{count} 更多',
+    cardOutput: '输出',
+    outputSchema: '输出字段',
+    pathCopied: '已复制取值路径',
+    copyFailed: '复制失败，请手动复制'
   },
   common: {
     action: '操作',

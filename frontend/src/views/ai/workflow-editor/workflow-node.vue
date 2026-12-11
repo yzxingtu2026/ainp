@@ -3,13 +3,21 @@ import { Handle, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
 import CodeTag from '@/components/common/code-tag.vue';
 import { nodeIcon } from './node-icons';
-defineProps<{ kind: string; title: string; summary: string; selected: boolean; status?: string; editable: boolean }>();
+defineProps<{
+  kind: string;
+  title: string;
+  summary: string;
+  selected: boolean;
+  status?: string;
+  editable: boolean;
+  wide?: boolean;
+}>();
 </script>
 
 <template>
   <article
     class="workflow-node"
-    :class="{ selected, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' }"
+    :class="{ selected, wide, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' }"
   >
     <Handle
       v-if="!kind.startsWith('trigger.')"
@@ -25,6 +33,7 @@ defineProps<{ kind: string; title: string; summary: string; selected: boolean; s
       </header>
       <small v-if="summary">{{ summary }}</small>
     </slot>
+    <slot name="fields" />
     <CodeTag v-if="status" code-set="workflow.run_status" :value="status" />
     <template v-if="kind === 'branch'">
       <span class="port yes">true</span>
@@ -53,6 +62,10 @@ defineProps<{ kind: string; title: string; summary: string; selected: boolean; s
   border-left: 4px solid #477cbd;
   background: var(--xy-node-background-color, white);
   color: var(--xy-node-color, #253449);
+}
+.wide {
+  min-width: 220px;
+  max-width: 320px;
 }
 header {
   display: flex;
