@@ -334,7 +334,7 @@ function bindingDragMove(event: PointerEvent) {
     .elementFromPoint(event.clientX, event.clientY)
     ?.closest<HTMLElement>('[data-bind-node][data-bind-key]');
   let target: { nodeId: string; key: string; valid: boolean; reason?: string } | null = null;
-  if (hit?.dataset.bindNode && hit.dataset.bindKey) {
+  if (hit?.dataset.bindNode && hit.dataset.bindKey !== undefined) {
     const candidate = { nodeId: hit.dataset.bindNode, key: hit.dataset.bindKey };
     const plan = bindPlan(graph.value, state.path, candidate);
     target = { ...candidate, valid: plan.ok, reason: plan.ok ? undefined : plan.reason };
@@ -703,6 +703,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :summary="String(data.config.action_id ?? data.config.condition ?? id)"
                     :status="records[id]?.status"
                     :wide="wideCard(id, data.kind)"
+                    :data-bind-node="id"
+                    :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
                   >
                     <template v-if="renderers.card(data.kind)" #default>
                       <component
