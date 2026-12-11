@@ -16,7 +16,7 @@ const contracts = [
   ],
   [
     'src/service/api/workflows.ts',
-    ["'/api/v1/workflows/'", "'node_catalog'", "'node_run_list'", "'publish'", "'run_cancel'"]
+    ["'/api/v1/workflows/'", "'node_catalog'", "'node_run_list'", "'publish'", "'run_cancel'", 'CatalogGroup']
   ],
   [
     'src/views/ai/workflow-editor/index.vue',
@@ -32,7 +32,9 @@ const contracts = [
       'v-model:edges',
       'SchemaForm',
       'RunPanel',
-      'workflows.update'
+      'workflows.update',
+      'catalog.value.groups',
+      'toggleGroup'
     ]
   ],
   [

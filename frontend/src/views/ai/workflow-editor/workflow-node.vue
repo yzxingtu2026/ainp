@@ -2,6 +2,7 @@
 import { Handle, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
 import CodeTag from '@/components/common/code-tag.vue';
+import { nodeIcon } from './node-icons';
 defineProps<{ kind: string; title: string; summary: string; selected: boolean; status?: string; editable: boolean }>();
 </script>
 
@@ -16,15 +17,7 @@ defineProps<{ kind: string; title: string; summary: string; selected: boolean; s
     />
     <slot>
       <header>
-        <Icon
-          :icon="
-            kind.startsWith('trigger.')
-              ? 'mdi:lightning-bolt'
-              : kind === 'branch'
-                ? 'mdi:source-branch'
-                : 'mdi:play-box-outline'
-          "
-        />
+        <Icon :icon="nodeIcon(kind)" />
         {{ title }}
       </header>
       <small v-if="summary">{{ summary }}</small>

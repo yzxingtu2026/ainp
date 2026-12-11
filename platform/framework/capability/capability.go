@@ -9,6 +9,7 @@ type Capability struct {
 	Description    string
 	DescriptionKey string // i18n key，如 capability.system.description
 	Module         string
+	Icon           string // 可选 Iconify 图标名，与菜单图标同格式，如 mdi:cog-outline
 	Order          int
 }
 

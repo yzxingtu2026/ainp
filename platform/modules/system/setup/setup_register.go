@@ -18,6 +18,7 @@ func RegisterSetupActions(a *app.App, svc *SetupService) error {
 		Description:    "系统初始化安装向导",
 		DescriptionKey: "capability.setup.description",
 		Module:         "system",
+		Icon:           "mdi:cog-outline",
 		Order:          -1,
 	}); err != nil {
 		return err

@@ -40,8 +40,15 @@ export interface Capability {
   risk: string;
   side_effect: 'external';
 }
+export interface CatalogGroup {
+  id: string;
+  title: string;
+  kind: 'category' | 'capability';
+  icon?: string;
+}
 export interface Catalog {
   previews?: Record<string, Capability[]>;
+  groups?: CatalogGroup[];
   node_types: { id: string; title: string; category: string; config_schema: Schema; output_schema: Schema }[];
   actions: {
     action_id: string;

@@ -2,6 +2,7 @@ import { defineComponent, h, nextTick } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import Editor from '@/views/ai/workflow-editor/index.vue';
+import { expandedGroups } from '@/views/ai/workflow-editor/palette-state';
 import type { CanvasNode, Graph } from '@/utils/workflow/graph';
 import type { Detail } from '@/service/api/workflows';
 
@@ -39,9 +40,17 @@ const flow = defineComponent({
   emits: ['update:nodes', 'update:edges'],
   setup: () => () => h('div')
 });
-const stubs = Object.fromEntries(
-  'NTabs NTabPane NTag NSpace NButton NAlert NDrawer NDrawerContent NEmpty NSpin NInput'.split(' ').map(k => [k, box])
-);
+const stubs = {
+  ...Object.fromEntries(
+    'NTabs NTabPane NTag NSpace NButton NAlert NDrawer NDrawerContent NEmpty NSpin NInput'.split(' ').map(k => [k, box])
+  ),
+  NTooltip: { template: '<div><slot name="trigger" /><slot /></div>' }
+};
+const searchInput = {
+  props: ['value'],
+  emits: ['update:value'],
+  template: '<input :value="value" @input="$emit(\'update:value\', $event.target.value)" />'
+};
 const node: CanvasNode = {
   id: 'start',
   type: 'workflow',
@@ -52,6 +61,7 @@ const initial: Graph = { schema_version: 1, nodes: [], edges: [] };
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  expandedGroups.value = new Set();
 });
 it('serializes overlapping draft edits, advances revision and publishes only the saved graph', async () => {
   vi.useFakeTimers();
@@ -220,7 +230,8 @@ it('drops a catalog Action, renders an example extension and edits nodes without
   try {
     await flushPromises();
     const transfer = new DataTransfer();
-    await wrapper.get('[title="demo.echo_text"]').trigger('dragstart', { dataTransfer: transfer });
+    expect(wrapper.get('[data-entry-id="demo.echo_text"]').attributes('title')).toBeUndefined();
+    await wrapper.get('[data-entry-id="demo.echo_text"]').trigger('dragstart', { dataTransfer: transfer });
     await wrapper.get('main').trigger('drop', { dataTransfer: transfer });
     expect(wrapper.getComponent(canvas).props('nodes')[0]).toMatchObject({
       position: { x: 16, y: 32 },
@@ -228,15 +239,85 @@ it('drops a catalog Action, renders an example extension and edits nodes without
     });
     expect(wrapper.text()).toContain('输入文本');
 
-    await wrapper.get('[title="demo.echo_transform"]').trigger('click');
+    await wrapper.get('[data-entry-id="demo.echo_transform"]').trigger('click');
     await vi.waitFor(() => expect(wrapper.find('fieldset input').exists()).toBe(true));
     await wrapper.get('fieldset input').setValue('收到：');
     await vi.waitFor(() => expect(wrapper.get('article.selected').text()).toContain('收到：…'));
 
-    await wrapper.get('[title="demo.generic"]').trigger('click');
+    await wrapper.get('[data-entry-id="demo.generic"]').trigger('click');
     expect(wrapper.text()).toContain('Text prefix');
     expect(wrapper.getComponent(canvas).props('nodes')).toHaveLength(3);
   } finally {
     wrapper.unmount();
+  }
+});
+
+it('renders localized collapsible groups in order, highlights search hits and remembers manual expansion', async () => {
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      groups: [
+        { id: 'trigger', kind: 'category', title: '触发器' },
+        { id: 'control', kind: 'category', title: '流程控制' },
+        { id: 'action', kind: 'category', title: '执行动作' },
+        { id: 'workflow', kind: 'capability', title: '工作流', icon: 'mdi:workflow-outline' },
+        { id: 'ai', kind: 'capability', title: 'AI 中心', icon: 'mdi:creation-outline' }
+      ],
+      node_types: [
+        { id: 'trigger.manual', title: '手动触发', category: 'trigger', config_schema: { type: 'object' } },
+        { id: 'branch', title: '条件分支', category: 'control', config_schema: { type: 'object' } },
+        { id: 'http', title: 'HTTP 请求', category: 'action', config_schema: { type: 'object' } }
+      ],
+      actions: [
+        { action_id: 'workflow.list', name: '工作流列表', capability: 'workflow' },
+        { action_id: 'ai.chat', name: '模型对话', capability: 'ai' }
+      ]
+    }
+  });
+  const mountEditor = () => mount(Editor, { global: { stubs: { ...stubs, NInput: searchInput, VueFlow: flow } } });
+  const titles = (wrapper: ReturnType<typeof mountEditor>) =>
+    wrapper.findAll('.group-header .group-title').map(el => el.text());
+  const openTitles = (wrapper: ReturnType<typeof mountEditor>) =>
+    wrapper.findAll('.palette-group.open .group-title').map(el => el.text());
+  const wrapper = mountEditor();
+  try {
+    await flushPromises();
+    expect(titles(wrapper)).toEqual(['触发器', '流程控制', '执行动作', 'AI 中心', '工作流']);
+    expect(wrapper.findAll('.group-count').map(el => el.text())).toEqual(['1', '1', '1', '1', '1']);
+    expect(openTitles(wrapper)).toEqual([]);
+
+    await wrapper.findAll('.group-header')[1].trigger('click');
+    expect(openTitles(wrapper)).toEqual(['流程控制']);
+
+    const input = wrapper.get('.palette-search input');
+    await input.setValue('分支');
+    expect(titles(wrapper)).toEqual(['流程控制']);
+    expect(openTitles(wrapper)).toEqual(['流程控制']);
+    expect(wrapper.get('.palette-group mark').text()).toBe('分支');
+
+    await input.setValue('没有这个节点');
+    expect(wrapper.findAll('.palette-group')).toHaveLength(0);
+    expect(wrapper.find('.palette-empty').exists()).toBe(true);
+
+    await input.setValue('');
+    expect(titles(wrapper)).toHaveLength(5);
+    expect(openTitles(wrapper)).toEqual(['流程控制']);
+
+    await wrapper.findAll('.group-header')[1].trigger('click');
+    expect(openTitles(wrapper)).toEqual([]);
+    await wrapper.findAll('.group-header')[3].trigger('click');
+    expect(openTitles(wrapper)).toEqual(['AI 中心']);
+  } finally {
+    wrapper.unmount();
+  }
+
+  const returned = mountEditor();
+  try {
+    await flushPromises();
+    expect(openTitles(returned)).toEqual(['AI 中心']);
+  } finally {
+    returned.unmount();
   }
 });

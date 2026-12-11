@@ -26,6 +26,7 @@ const local: App.I18n.Schema = {
     edit: 'Open editor',
     create: 'Create workflow',
     search: 'Search nodes or actions',
+    searchEmpty: 'No matching nodes or actions',
     undo: 'Undo',
     redo: 'Redo',
     publish: 'Publish',

@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/yzxingtu2026/ainp/platform/examples/workflowdemo"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -230,12 +231,82 @@ func TestWorkflowCatalogAndMenus(t *testing.T) {
 			t.Fatalf("missing menu translations: %s", m.TitleKey)
 		}
 	}
-	for _, key := range []string{"capability.workflow.description", "action.workflow.create.description", "workflow.no_changes"} {
+	for _, key := range []string{"capability.workflow.description", "action.workflow.create.description", "workflow.no_changes", "workflow.category.control", "workflow.category.trigger", "workflow.category.action"} {
 		if zh, en := i18n.T("zh-CN", key), i18n.T("en", key); zh == en || zh == key || en == key {
 			t.Fatalf("missing workflow translation: %s", key)
 		}
 	}
 	if seen != 2 {
 		t.Fatal("missing workflow menus")
+	}
+}
+
+func TestWorkflowCatalogGroups(t *testing.T) {
+	a := app.New(nil, nil, nil, nil)
+	if err := workflow.Register(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := (workflowdemo.Module{}).Register(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := i18n.LoadDir("../i18n"); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(lang string) studio.Catalog {
+		t.Helper()
+		v, err := a.Actions.Invoke(i18n.WithLang(workflowActor("a", "*"), lang), "workflow.node_catalog", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.(studio.Catalog)
+	}
+	zh := invoke("zh-CN")
+	byKey := map[string]studio.CatalogGroup{}
+	for _, g := range zh.Groups {
+		byKey[g.Kind+":"+g.ID] = g
+	}
+	for i, id := range []string{"trigger", "control", "action"} {
+		if zh.Groups[i].Kind != "category" || zh.Groups[i].ID != id {
+			t.Fatalf("builtin category order broken: %+v", zh.Groups)
+		}
+	}
+	for key, want := range map[string]string{
+		"category:trigger":    "触发器",
+		"category:control":    "流程控制",
+		"category:action":     "执行动作",
+		"category:demo":       "demo",
+		"capability:workflow": "工作流",
+		"capability:demo":     "文本演示",
+	} {
+		if g, ok := byKey[key]; !ok || g.Title != want {
+			t.Fatalf("group %s: want title %q, got %+v", key, want, byKey[key])
+		}
+	}
+	if byKey["capability:workflow"].Icon != "mdi:workflow-outline" {
+		t.Fatalf("registered capability icon lost: %+v", byKey["capability:workflow"])
+	}
+	if byKey["capability:demo"].Icon != "mdi:puzzle-outline" {
+		t.Fatalf("missing capability icon must fall back to puzzle: %+v", byKey["capability:demo"])
+	}
+	en := invoke("en")
+	enByKey := map[string]studio.CatalogGroup{}
+	for _, g := range en.Groups {
+		enByKey[g.Kind+":"+g.ID] = g
+	}
+	for key, want := range map[string]string{
+		"category:trigger":    "Triggers",
+		"category:control":    "Flow Control",
+		"category:action":     "Actions",
+		"category:demo":       "demo",
+		"capability:workflow": "Workflows",
+	} {
+		if g, ok := enByKey[key]; !ok || g.Title != want {
+			t.Fatalf("en group %s: want title %q, got %+v", key, want, enByKey[key])
+		}
+	}
+	for _, g := range zh.Groups {
+		if g.ID == "" || g.Title == "" {
+			t.Fatalf("empty group identity: %+v", g)
+		}
 	}
 }
