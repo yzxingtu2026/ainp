@@ -35,7 +35,7 @@ MCP OAuth 注册、授权、换 Token、Refresh、撤销、逐次确认和后续
 | `occurred_at` | time | 发生时间，存 UTC |
 | `tenant_id` | string | 租户；System 操作可空或平台约定值，须可区分 |
 | `actor_id` | string | 操作发起者；系统任务可空 |
-| `actor_type` | string | `account` / `system` / `agent` / `job` / `mcp` |
+| `actor_type` | string | `account` / `system` / `agent` / `job` / `mcp` / `workflow` |
 | `action_id` | string | 如 `purchase.order_create` |
 | `result` | string | `success` / `failure` |
 | `request_id` | string | 与 API 信封、运行日志关联 |
@@ -50,7 +50,7 @@ Agent 代表认证主体执行 Action 时，`actor_id` 保留责任与授权归�
 | `error_code` | 失败时的业务错误码；成功为空 |
 | `resource_type` | 如 `purchase_order` |
 | `resource_id` | 业务主键 |
-| `client` | `web` / `mcp` / `agent` / `job` |
+| `client` | `web` / `mcp` / `agent` / `job` / `workflow` |
 | `summary` | 短句摘要，无密钥与大段敏感正文 |
 | `trace_id` | 跨请求、Run、ToolInvocation 与日志的稳定追踪 ID |
 | `agent_run_id` | 发起本次 Action 的 Agent Run；非 Agent 调用为空 |

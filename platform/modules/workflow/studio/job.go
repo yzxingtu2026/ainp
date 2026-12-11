@@ -114,7 +114,10 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 						WorkerAttempt int
 					}
 					err := s.db.WithContext(execCtx).Model(&WorkflowRun{}).Select("status", "worker_attempt").Take(&row, "id = ?", id).Error
-					if err != nil || row.Status != Running || row.WorkerAttempt != env.Attempt {
+					if err != nil {
+						continue
+					}
+					if row.Status != Running || row.WorkerAttempt != env.Attempt {
 						cancel()
 						return
 					}
@@ -126,6 +129,29 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 		<-done
 	}
 	if ctx.Err() != nil {
+		if env.Attempt >= jobAttempts {
+			finishCtx := context.WithoutCancel(ctx)
+			current, readErr := s.getRun(finishCtx, id)
+			if readErr != nil {
+				return readErr
+			}
+			switch current.Status {
+			case Succeeded:
+				return nil
+			case Failed:
+				return job.Permanent(errors.New(current.Error))
+			case Cancelled:
+				return job.Cancelled(nil)
+			}
+			msg := "工作流执行超时，已达最大尝试次数"
+			if errors.Is(ctx.Err(), context.Canceled) {
+				msg = "工作流执行已中止，已达最大尝试次数"
+			}
+			if finishErr := s.transition(finishCtx, id, Failed, msg, nil, env.Attempt); finishErr != nil {
+				return finishErr
+			}
+			return job.Permanent(errors.New(msg))
+		}
 		return ctx.Err()
 	}
 	if err != nil {

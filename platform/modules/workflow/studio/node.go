@@ -156,6 +156,9 @@ func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNo
 		if appErr, ok := errs.AsAppError(err); ok && (appErr.Code == errs.CodeForbidden || appErr.Code == errs.CodeUnauthorized) {
 			return nil, fmt.Errorf("触发者无权执行该动作")
 		}
+		if appErr, ok := errs.AsAppError(err); ok && (appErr.Code == errs.CodeValidation || appErr.Code == errs.CodeConflict) && appErr.Message != "" {
+			return nil, fmt.Errorf("%s", appErr.Message)
+		}
 		failure = fmt.Errorf("动作执行失败")
 	}
 	return nil, failure
