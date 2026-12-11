@@ -274,6 +274,7 @@ func TestWorkflowCatalogGroups(t *testing.T) {
 		"category:trigger":    "触发器",
 		"category:control":    "流程控制",
 		"category:action":     "执行动作",
+		"category:connector":  "连接器",
 		"category:demo":       "demo",
 		"capability:workflow": "工作流",
 		"capability:demo":     "文本演示",
@@ -297,6 +298,7 @@ func TestWorkflowCatalogGroups(t *testing.T) {
 		"category:trigger":    "Triggers",
 		"category:control":    "Flow Control",
 		"category:action":     "Actions",
+		"category:connector":  "Connectors",
 		"category:demo":       "demo",
 		"capability:workflow": "Workflows",
 	} {

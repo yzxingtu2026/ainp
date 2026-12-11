@@ -95,7 +95,9 @@ func catalogGroups(ctx context.Context, out Catalog, capabilities *capability.Re
 		seen["capability:"+item.Capability] = true
 		group := CatalogGroup{ID: item.Capability, Kind: "capability", Title: item.Capability, Icon: fallbackGroupIcon}
 		if c, ok := capabilities.Get(item.Capability); ok {
-			group.Title = localized(ctx, c.NameKey, c.Name)
+			if title := localized(ctx, c.NameKey, c.Name); title != "" {
+				group.Title = title
+			}
 			if c.Icon != "" {
 				group.Icon = c.Icon
 			}

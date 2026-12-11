@@ -288,15 +288,22 @@ it('renders localized collapsible groups in order, highlights search hits and re
     expect(wrapper.findAll('.group-count').map(el => el.text())).toEqual(['1', '1', '1', '1', '1']);
     expect(openTitles(wrapper)).toEqual([]);
 
+    const input = wrapper.get('.palette-search input');
+    await input.setValue('手动');
+    expect(openTitles(wrapper)).toEqual(['触发器']);
+    await wrapper.get('.group-header').trigger('click');
+    await input.setValue('');
+    expect(openTitles(wrapper)).toEqual([]);
+
     await wrapper.findAll('.group-header')[1].trigger('click');
     expect(openTitles(wrapper)).toEqual(['流程控制']);
 
-    const input = wrapper.get('.palette-search input');
     await input.setValue('分支');
     expect(titles(wrapper)).toEqual(['流程控制']);
     expect(openTitles(wrapper)).toEqual(['流程控制']);
     expect(wrapper.get('.palette-group mark').text()).toBe('分支');
 
+    await wrapper.get('.group-header').trigger('click');
     await input.setValue('没有这个节点');
     expect(wrapper.findAll('.palette-group')).toHaveLength(0);
     expect(wrapper.find('.palette-empty').exists()).toBe(true);

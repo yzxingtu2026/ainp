@@ -452,7 +452,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                   type="button"
                   class="group-header"
                   :aria-expanded="expanded(group.key)"
-                  @click="toggleGroup(group.key)"
+                  @click="!searching && toggleGroup(group.key)"
                 >
                   <Icon :icon="group.icon" class="group-icon" />
                   <span class="group-title">{{ group.title }}</span>
