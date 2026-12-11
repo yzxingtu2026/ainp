@@ -17,6 +17,16 @@ func ValidPath(path string) bool {
 	return ok && rest != "" && rest[0] != '/'
 }
 
+// PathSource returns the decoded predecessor ID for a valid $nodes path.
+func PathSource(path string) (string, bool) {
+	rest, ok := strings.CutPrefix(path, "$nodes/")
+	if !ok {
+		return "", false
+	}
+	id, _, _ := strings.Cut(rest, "/")
+	return unescape(id), true
+}
+
 // Resolve selects a JSON value from run input or one selected predecessor.
 func Resolve(path string, input json.RawMessage, parents Outputs) (any, error) {
 	if !ValidPath(path) {
@@ -25,8 +35,8 @@ func Resolve(path string, input json.RawMessage, parents Outputs) (any, error) {
 	parts := strings.Split(path, "/")
 	raw := input
 	idx := 1
-	if parts[0] == "$nodes" {
-		v, ok := parents[unescape(parts[1])]
+	if source, mapped := PathSource(path); mapped {
+		v, ok := parents[source]
 		if !ok {
 			return nil, fmt.Errorf("找不到映射所需的上游节点")
 		}

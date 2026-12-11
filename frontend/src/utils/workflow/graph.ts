@@ -130,7 +130,14 @@ export function validConnection(
 ) {
   const from = nodes.find(n => n.id === edge.source);
   const to = nodes.find(n => n.id === edge.target);
-  if (!from || !to || from === to || to.type.startsWith('trigger.') || (targetHandle && targetHandle !== 'input'))
+  if (
+    !from ||
+    !to ||
+    from === to ||
+    from.type === 'end' ||
+    to.type.startsWith('trigger.') ||
+    (targetHandle && targetHandle !== 'input')
+  )
     return false;
   let rest = edges;
   if (existing) {

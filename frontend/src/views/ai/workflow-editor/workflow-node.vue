@@ -7,7 +7,10 @@ defineProps<{ kind: string; title: string; summary: string; selected: boolean; s
 </script>
 
 <template>
-  <article class="workflow-node" :class="{ selected, trigger: kind.startsWith('trigger.'), branch: kind === 'branch' }">
+  <article
+    class="workflow-node"
+    :class="{ selected, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' }"
+  >
     <Handle
       v-if="!kind.startsWith('trigger.')"
       id="input"
@@ -29,7 +32,13 @@ defineProps<{ kind: string; title: string; summary: string; selected: boolean; s
       <span class="port no">false</span>
       <Handle id="false" type="source" :position="Position.Right" :style="{ top: '72%' }" :is-connectable="editable" />
     </template>
-    <Handle v-else id="default" type="source" :position="Position.Right" :is-connectable="editable" />
+    <Handle
+      v-else-if="kind !== 'end'"
+      id="default"
+      type="source"
+      :position="Position.Right"
+      :is-connectable="editable"
+    />
   </article>
 </template>
 
@@ -59,6 +68,10 @@ small {
 }
 .trigger {
   border-left-color: #248866;
+}
+.end {
+  border-left-width: 1px;
+  border-right: 4px solid #248866;
 }
 .branch {
   border-left-color: #bd791c;

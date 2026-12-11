@@ -12,7 +12,7 @@ import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import { describe, projectCapability, upstream, validDraft } from './catalog';
+import { describe, endDraftIssue, projectCapability, upstream, validDraft } from './catalog';
 import { getAdminApplication } from '@/composition/runtime';
 import { workflowRenderers } from './node-renderers';
 import WorkflowNode from './workflow-node.vue';
@@ -69,6 +69,7 @@ const graph = computed(() => fromCanvas(nodes.value, edges.value, sandbox.value)
   raw = computed(() => writeJson(graph.value));
 const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value);
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
+const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
 const selected = computed(() => graph.value.nodes.find(n => n.id === selectedId.value));
 const spec = computed(() => selected.value && describe(selected.value, catalog.value));
@@ -88,7 +89,12 @@ const configSchema = computed(() => {
   };
 });
 const refs = computed(() => upstream(graph.value, selectedId.value, catalog.value));
-const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).title])));
+const labels = computed(
+  () =>
+    new Map(
+      graph.value.nodes.map(n => [n.id, n.type === 'end' ? $t('workflow.endTitle') : describe(n, catalog.value).title])
+    )
+);
 interface PaletteEntry {
   id: string;
   kind: string;
@@ -205,6 +211,10 @@ function updateConfig(config: Values) {
 }
 function add(kind: string, id: string, point?: { x: number; y: number }) {
   if (!editable.value) return;
+  if (kind === 'end' && nodes.value.some(n => n.data.kind === 'end')) {
+    window.$message?.warning($t('workflow.endDuplicate'));
+    return;
+  }
   const options = palette.value.flatMap(group => group.entries);
   const entry = options.find(item => item.kind === kind && item.id === id);
   if (!entry) return;
@@ -342,7 +352,7 @@ watch(raw, () => {
   schedule();
 });
 async function publish() {
-  if (!detail.value || !hasAuth('workflow.publish') || publishing.value) return;
+  if (!detail.value || !hasAuth('workflow.publish') || endIssue.value || publishing.value) return;
   const current = generation;
   if (!(await persist()) || current !== generation || dirty.value || publishing.value) return;
   publishing.value = true;
@@ -403,7 +413,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             v-if="hasAuth('workflow.publish')"
             type="primary"
             :loading="publishing"
-            :disabled="saving || (dirty && !valid) || !unpublished"
+            :disabled="saving || Boolean(endIssue) || (dirty && !valid) || !unpublished"
             @click="publish"
           >
             {{ $t('workflow.publish') }}
@@ -418,7 +428,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         {{ $t('workflow.saveFailed') }}
         <NButton @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
       </NAlert>
-      <NAlert v-else-if="dirty && !valid" type="warning">{{ $t('workflow.invalid') }}</NAlert>
+      <NAlert v-else-if="endIssue || (dirty && !valid)" type="warning">{{ $t(endIssue ?? 'workflow.invalid') }}</NAlert>
       <NTabs v-model:value="tab" type="line">
         <NTabPane name="canvas" :tab="$t('workflow.canvas')" display-directive="show">
           <div class="workspace">
@@ -572,6 +582,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :is="renderers.panel(selected.type)"
             :key="selected.id"
             :schema="configSchema"
+            :sources="selected.type === 'end' ? refs : undefined"
             :condition-sources="selected.type === 'branch' ? refs : undefined"
             :catalog="selected.type === 'trigger.action_event' ? catalog : undefined"
             :value="selected.config"

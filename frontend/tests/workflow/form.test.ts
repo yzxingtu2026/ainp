@@ -2,6 +2,8 @@ import { mount } from '@vue/test-utils';
 import { NButton, NForm, NFormItem, NInput, NInputNumber, NSwitch } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
 import SchemaForm from '@/views/ai/workflow-editor/schema-form.vue';
+import EndPanel from '@/views/ai/workflow-editor/end-panel.vue';
+import AppSelect from '@/components/common/app-select.vue';
 import NodeSnapshot from '@/views/ai/workflow-editor/node-snapshot.vue';
 
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
@@ -51,6 +53,21 @@ describe('workflow schema rendering', () => {
     const items = form.findAllComponents(NFormItem);
     expect(items.find(item => item.props('label') === 'name')?.props('validationStatus')).toBe('error');
     expect(items.find(item => item.props('label') === 'payload')?.props('validationStatus')).toBeUndefined();
+  });
+  it('edits output field names and sources and disables changes in read-only mode', async () => {
+    const props = {
+      value: { mapping: { total: '$input/total' } },
+      sources: [{ label: 'Price', value: '$nodes/price' }]
+    };
+    const panel = mount(EndPanel, { global, props });
+    await panel.get('input').setValue('amount');
+    expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: { amount: '$input/total' } }]);
+    await panel.setProps({ value: { mapping: { amount: '$input/total' } } });
+    panel.getComponent(AppSelect).vm.$emit('update:value', '$nodes/price', null);
+    expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: { amount: '$nodes/price' } }]);
+    await panel.setProps({ disabled: true });
+    expect(panel.get('input').element.disabled).toBe(true);
+    expect(panel.findAllComponents(NButton).every(button => button.props('disabled'))).toBe(true);
   });
   it('renders output titles and falls back to the original field key', () => {
     const view = mount(NodeSnapshot, {

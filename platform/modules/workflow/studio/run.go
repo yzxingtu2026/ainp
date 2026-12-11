@@ -38,6 +38,14 @@ type RunRequest struct {
 func runAction(s *Service) action.Action {
 	a := management[WorkflowRun]("run", "运行工作流", "write", s.Start)
 	ai := a.Meta.AI
+	// A queued run has no output yet. A successful version always returns an object.
+	var schema map[string]any
+	_ = json.Unmarshal(ai.OutputSchema, &schema)
+	schema["properties"].(map[string]any)["output_json"] = map[string]any{
+		"title": "工作流输出", "type": []string{"object", "null"},
+		"description": "成功时为结束节点的映射对象，分支跳过结束节点时为空对象；无结束节点时按节点标识返回原有输出。",
+	}
+	ai.OutputSchema, _ = json.Marshal(schema)
 	ai.ExclusionReason = ""
 	ai.ExposeTool = true
 	ai.Operation = action.AIOperationCreate
@@ -45,7 +53,7 @@ func runAction(s *Service) action.Action {
 	ai.ToolTitle = "运行工作流"
 	ai.Summary = "按编码启动已发布的工作流"
 	ai.HumanDescription = "使用当前账号执行已启用的工作流，可能修改业务数据"
-	ai.ResultSummary = "返回运行标识及排队状态"
+	ai.ResultSummary = "返回运行标识及排队状态。按运行标识查询成功记录的 output_json：有结束节点时读取映射字段（分支跳过时为空对象），否则按节点标识读取输出"
 	return a
 }
 

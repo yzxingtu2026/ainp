@@ -189,6 +189,10 @@ onScopeDispose(() => {
         </NButton>
       </NSpace>
       <NAlert v-if="selected.error" type="error" :title="$t('workflow.error')">{{ selected.error }}</NAlert>
+      <template v-if="selected.status === 'succeeded' && version?.graph_json.nodes.some(n => n.type === 'end')">
+        <h3>{{ $t('workflow.runOutput') }}</h3>
+        <pre>{{ writeJson(selected.output_json, true) }}</pre>
+      </template>
       <h3>{{ $t('workflow.nodes') }}</h3>
       <NCollapse>
         <NCollapseItem v-for="record in records" :key="record.id" :name="record.node_id" :title="record.node_id">
@@ -207,6 +211,10 @@ onScopeDispose(() => {
   max-width: 1080px;
   margin: 0 auto;
   padding: 16px;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 h3 {
   margin: 16px 0 8px;

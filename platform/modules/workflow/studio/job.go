@@ -207,7 +207,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 		}
 		return job.Permanent(errors.New(msg))
 	}
-	raw, err := json.Marshal(outputs)
+	raw, err := v.GraphJSON.RunOutput(outputs)
 	if err != nil {
 		return err
 	}
