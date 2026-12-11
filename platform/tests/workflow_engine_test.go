@@ -187,3 +187,85 @@ func TestWorkflowActionEventPortableConfig(t *testing.T) {
 		t.Fatalf("event trigger draft rejected: %v", err)
 	}
 }
+
+func TestWorkflowEndOutput(t *testing.T) {
+	registry := new(wf.Registry)
+	if err := wf.RegisterBuiltins(registry); err != nil {
+		t.Fatal(err)
+	}
+	base, err := wf.LoadGraph([]byte(workflowV1), registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := json.RawMessage(`{"order":"A123"}`)
+	execute := workflowExecFunc(func(_ context.Context, n wf.Node, parents wf.Outputs) (json.RawMessage, error) {
+		switch n.Type {
+		case "end":
+			return wf.Arguments(n, input, parents)
+		case "trigger.manual":
+			return input, nil
+		default:
+			return json.RawMessage(`{"total":9007199254740993}`), nil
+		}
+	})
+	check := func(g wf.Graph, want string) {
+		t.Helper()
+		p, err := workflowgraph.Compile(t.Context(), g, registry, execute, new(workflowTestStore))
+		if err != nil {
+			t.Fatal(err)
+		}
+		outputs, err := p.Run(t.Context(), "run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := g.RunOutput(outputs)
+		if err != nil || string(got) != want {
+			t.Fatalf("got %s (%v), want %s", got, err, want)
+		}
+	}
+	check(base, `{"hello":{"total":9007199254740993}}`)
+	end := wf.Node{ID: "result", Type: "end", Config: map[string]any{"mapping": map[string]any{"order": "$input/order", "total": "$nodes/hello/total"}}, Position: base.Nodes[0].Position}
+	g := base
+	parallel := base.Nodes[1]
+	parallel.ID = "parallel"
+	g.Nodes = append(g.Nodes, parallel, end)
+	g.Edges = append(g.Edges, wf.Edge{Source: "hello", Target: end.ID}, wf.Edge{Source: "start", Target: "parallel"})
+	check(g, `{"order":"A123","total":9007199254740993}`)
+
+	for name, mutate := range map[string]func(*wf.Graph){
+		"duplicate": func(g *wf.Graph) {
+			other := end
+			other.ID = "another"
+			g.Nodes = append(g.Nodes, other)
+			g.Edges = append(g.Edges, wf.Edge{Source: "start", Target: other.ID})
+		},
+		"outgoing":     func(g *wf.Graph) { g.Edges = append(g.Edges, wf.Edge{Source: end.ID, Target: "parallel"}) },
+		"disconnected": func(g *wf.Graph) { g.Edges = base.Edges },
+		"unrelated source": func(g *wf.Graph) {
+			g.Nodes[len(g.Nodes)-1].Config = map[string]any{"mapping": map[string]any{"x": "$nodes/parallel/total"}}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := g
+			bad.Nodes = append([]wf.Node{}, g.Nodes...)
+			bad.Edges = append([]wf.Edge{}, g.Edges...)
+			mutate(&bad)
+			if _, err := workflowgraph.Compile(t.Context(), bad, registry, execute, nil); err == nil {
+				t.Fatal("accepted invalid end")
+			}
+		})
+	}
+	// A branch may finish on a leaf other than end, with its own node snapshot.
+	branch := parallel
+	branch.ID, branch.Type, branch.Config = "choose", "branch", map[string]any{"condition": "$input/test"}
+	g.Nodes = append(g.Nodes, branch)
+	g.Edges = []wf.Edge{{Source: "start", Target: "choose"}, {Source: "choose", Target: "hello", SourceHandle: "true"}, {Source: "choose", Target: "parallel", SourceHandle: "false"}, {Source: "hello", Target: end.ID}}
+	previous := execute
+	execute = func(ctx context.Context, n wf.Node, parents wf.Outputs) (json.RawMessage, error) {
+		if n.Type == "branch" {
+			return json.RawMessage("false"), nil
+		}
+		return previous(ctx, n, parents)
+	}
+	check(g, `{}`)
+}

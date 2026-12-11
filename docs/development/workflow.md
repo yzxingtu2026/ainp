@@ -34,6 +34,10 @@
 
 `schema_version` 单调递增。缺失或未知版本会被拒绝。扩展格式时必须保留已发布版本的读取与校验路径，或提供显式迁移函数；用版本 1 的样例验证历史文件可加载。执行策略、环境凭据、数据库 ID 和运行记录均位于导出图之外。
 
+### 工作流返回值
+
+`workflow.run` 异步返回运行标识和排队状态。调用方用该标识查询 `workflow.run_get`，在状态为 `succeeded` 时读取 `output_json`。图中有 `end` 时，返回值为该节点的映射对象。例如 `{"mapping":{"order":"$input/order","total":"$nodes/quote/total"}}` 返回 `{"order":"A123","total":42}`。结束节点至少需要一条入边，只能引用直接前驱或运行输入，并允许其他叶子独立结束。映射为空或所选分支未经过结束节点时，结果为 `{}`。图中没有 `end` 时，继续使用引擎原有的按节点标识组织的输出。逐节点运行记录可通过 `workflow.node_run_list` 查询。
+
 ## 节点类型注册
 
 下游模块在 `Register` 阶段调用 `application.WorkflowNodes.RegisterExtension(owner, workflow.NodeType{…}, workflow.Extension{…})`（包路径为 `framework/workflow`），成对提交节点类型与执行器；ID 必须使用 `owner.` 命名空间，两个 Schema 均以对象为根，注册时会编译校验并拒绝外部 Schema 引用。重复 ID、越界命名、缺少执行器或错误 Schema 会中止装配。`List` 提供按 ID 排序的快照，`ValidateConfig` 校验节点输入；`LoadGraph` 校验完整的图文件。零值 `Registry` 的 `Register` 仅用于离线草稿图校验；运行时共享注册表只接受 `RegisterExtension`。完整步骤见[工作流节点扩展](./workflow-node-extension.md)。
@@ -42,6 +46,7 @@
 | --- | --- |
 | http | 必填 method 和 url，可引用租户凭据并映射上游数据 |
 | action | 必填 action_id，可选 arguments 对象 |
+| end | 可选的唯一结束输出节点，通过 mapping 将字段名映射到运行输入或直接前驱 |
 | trigger.manual | 空对象 |
 | trigger.action_event | 必填 action_id，可配置 filters、mapping、allow_workflow |
 | branch | 必填 condition 条件字符串 |

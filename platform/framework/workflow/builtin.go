@@ -28,6 +28,13 @@ type ActionEventConfig struct {
 	AllowWorkflow bool                       `json:"allow_workflow,omitempty" validate:"omitempty" title:"允许工作流内动作触发"`
 	ActionID      string                     `json:"action_id" validate:"required" title:"来源动作标识"`
 }
+
+const endConfigSchema = `{
+	"type":"object",
+	"properties":{"mapping":{"title":"输出字段映射","type":"object","additionalProperties":{"type":"string"}}},
+	"additionalProperties":false
+}`
+
 type branchConfig struct {
 	Condition string `json:"condition" validate:"required" title:"分支条件"`
 }
@@ -38,6 +45,7 @@ func RegisterBuiltins(r *Registry) error {
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[struct{}]()},
 		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[ActionEventConfig]()},
+		{ID: "end", Title: "结束输出", Category: "control", ConfigSchema: json.RawMessage(endConfigSchema)},
 		{ID: "branch", Title: "条件分支", Category: "control", ConfigSchema: action.SchemaFor[branchConfig]()},
 	} {
 		n.TitleKey = "workflow.node." + n.ID + ".title"

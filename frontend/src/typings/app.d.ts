@@ -340,6 +340,14 @@ declare namespace App {
         unsaved: string;
         published: string;
         invalid: string;
+        endTitle: string;
+        endDuplicate: string;
+        endOutgoing: string;
+        endIncoming: string;
+        endMappingInvalid: string;
+        endFields: string;
+        endFieldName: string;
+        runOutput: string;
         invalidEdge: string;
         leave: string;
         source: string;

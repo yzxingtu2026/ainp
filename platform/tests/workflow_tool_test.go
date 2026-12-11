@@ -29,6 +29,17 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var schema struct{ Properties map[string]json.RawMessage }
+	if err := json.Unmarshal(def.OutputSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Type        []string
+		Description string
+	}
+	if err := json.Unmarshal(schema.Properties["output_json"], &result); err != nil || !slices.Equal(result.Type, []string{"object", "null"}) || !strings.Contains(result.Description, "结束节点") {
+		t.Fatalf("invalid workflow result contract: %s", def.OutputSchema)
+	}
 	for mode, want := range map[aitool.PermissionMode]bool{aitool.PermissionAsk: true, aitool.PermissionAuto: false, aitool.PermissionFull: false} {
 		got, _ := mode.Confirmation(*def)
 		if got != want || !def.RequiresConfirmation || def.SideEffect != aitool.SideEffectWrite {

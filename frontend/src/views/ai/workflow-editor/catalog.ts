@@ -29,7 +29,34 @@ export function describe(node: GraphNode, catalog: Catalog) {
         : (action?.output_schema ?? type?.output_schema)
   };
 }
+function validSource(graph: Graph, target: string, path: unknown) {
+  if (typeof path !== 'string') return false;
+  if (path === '$input' || path.startsWith('$input/')) return true;
+  const [root, encoded] = path.split('/');
+  if (root !== '$nodes' || !encoded) return false;
+  const source = encoded.replaceAll('~1', '/').replaceAll('~0', '~');
+  return graph.edges.some(e => e.target === target && e.source === source) && graph.nodes.some(n => n.id === source);
+}
+
+export function endDraftIssue(graph: Graph) {
+  const ends = graph.nodes.filter(node => node.type === 'end');
+  if (ends.length > 1) return 'workflow.endDuplicate';
+  const end = ends[0];
+  if (!end) return;
+  if (Object.keys(end.config).some(key => key !== 'mapping')) return 'workflow.invalid';
+  if (graph.edges.some(e => e.source === end.id)) return 'workflow.endOutgoing';
+  if (!graph.edges.some(e => e.target === end.id)) return 'workflow.endIncoming';
+  const mapping = end.config.mapping;
+  if (
+    mapping !== undefined &&
+    (!isObject(mapping) || Object.entries(mapping).some(([key, path]) => !key || !validSource(graph, end.id, path)))
+  ) {
+    return 'workflow.endMappingInvalid';
+  }
+}
+
 export function validDraft(graph: Graph, catalog: Catalog) {
+  if (endDraftIssue(graph)) return false;
   const ids = new Set(graph.nodes.map(n => n.id));
   if (ids.size !== graph.nodes.length || graph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) return false;
   return graph.nodes.every(node => {
@@ -41,15 +68,7 @@ export function validDraft(graph: Graph, catalog: Catalog) {
     if (
       (node.type === 'action' || node.type === 'connector.call') &&
       mapped !== undefined &&
-      (!isObject(mapped) ||
-        !Object.values(mapped).every(path => {
-          if (typeof path !== 'string') return false;
-          if (path === '$input' || path.startsWith('$input/')) return true;
-          const [root, encoded] = path.split('/');
-          if (root !== '$nodes' || !encoded) return false;
-          const source = encoded.replaceAll('~1', '/').replaceAll('~0', '~');
-          return graph.edges.some(e => e.target === node.id && e.source === source);
-        }))
+      (!isObject(mapped) || !Object.values(mapped).every(path => validSource(graph, node.id, path)))
     )
       return false;
     if (!input) return true;

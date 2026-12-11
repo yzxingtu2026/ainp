@@ -44,33 +44,48 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 	}
 	g := compose.NewGraph[workflow.Outputs, workflow.Outputs]()
 	outgoing := map[string][]workflow.Edge{}
-	incoming := map[string]int{}
+	parents := map[string]map[string]bool{}
 	for _, edge := range spec.Edges {
 		outgoing[edge.Source] = append(outgoing[edge.Source], edge)
-		incoming[edge.Target]++
+		if parents[edge.Target] == nil {
+			parents[edge.Target] = map[string]bool{}
+		}
+		parents[edge.Target][edge.Source] = true
 	}
 	start := ""
+	hasEnd := false
 	var boundaries []string
 	for _, n := range spec.Nodes {
 		switch n.Type {
 		case "trigger.manual", "trigger.action_event":
-			if start != "" || incoming[n.ID] != 0 {
+			if start != "" || len(parents[n.ID]) != 0 {
 				return nil, fmt.Errorf("工作流只能有一个无入边的触发器")
 			}
 			start = n.ID
+		case "end":
+			if hasEnd {
+				return nil, fmt.Errorf("工作流至多包含一个结束输出节点")
+			}
+			if len(outgoing[n.ID]) > 0 {
+				return nil, fmt.Errorf("结束输出节点不能有出边")
+			}
+			hasEnd = true
 		default:
 			if _, ok := types.Extension(n.Type); !ok && n.Type != "branch" && n.Type != "action" && n.Type != "http" && n.Type != "connector.call" {
 				return nil, fmt.Errorf("节点 %s 的执行器尚未注册", n.ID)
 			}
-			if incoming[n.ID] == 0 {
-				return nil, fmt.Errorf("节点 %s 无法从触发器到达", n.ID)
-			}
+		}
+		if n.ID != start && len(parents[n.ID]) == 0 {
+			return nil, fmt.Errorf("节点 %s 无法从触发器到达", n.ID)
 		}
 		if mapping, ok := n.Config["mapping"].(map[string]any); ok {
 			for field, value := range mapping {
 				path, ok := value.(string)
 				if field == "" || !ok || !workflow.ValidPath(path) {
 					return nil, fmt.Errorf("节点 %s 的字段映射无效", n.ID)
+				}
+				if source, mapped := workflow.PathSource(path); n.Type == "end" && mapped && !parents[n.ID][source] {
+					return nil, fmt.Errorf("结束输出字段 %s 必须引用直接上游节点", field)
 				}
 			}
 		}
