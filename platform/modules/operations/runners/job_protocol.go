@@ -6,7 +6,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
-
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"gorm.io/gorm"
 )
@@ -99,6 +98,9 @@ func (s *Service) Claim(ctx context.Context, req protocol.Claim) (protocol.Claim
 		}
 		if payload.UserID == "" || row.TenantID == "" {
 			return errs.New(errs.CodeForbidden, "无法确认沙箱作业的工作目录归属")
+		}
+		if !payload.Scoped {
+			payload.Env = map[string]string{}
 		}
 		row.LeaseID = uuid.NewString()
 		row.LeaseOwner = node.ID

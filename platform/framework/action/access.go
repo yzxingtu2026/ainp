@@ -1,6 +1,8 @@
 package action
 
 import (
+	"slices"
+
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 )
 
@@ -59,7 +61,7 @@ func AllowsAccessSurface(ac *auth.Context, meta Metadata) bool {
 // ClientSurface + permission. Authenticated Actions without permission refs
 // still require a matching access surface.
 func AllowsActor(ac *auth.Context, meta Metadata, actionID string) bool {
-	if !AllowsAccessSurface(ac, meta) {
+	if !allowsScope(ac, meta, actionID) || !AllowsAccessSurface(ac, meta) {
 		return false
 	}
 	if meta.AccessMode() == AccessPublic {
@@ -73,4 +75,18 @@ func AllowsActor(ac *auth.Context, meta Metadata, actionID string) bool {
 		return false
 	}
 	return true
+}
+
+// RunSafe is checked at publication, dispatch and invocation, including when
+// the Action metadata changed after a workflow version was published.
+func RunSafe(meta Metadata) bool {
+	ai := meta.AI
+	return ai != nil && !ai.RequiresConfirmation && (ai.Risk == "low" || ai.Risk == "medium") && (ai.SideEffect == "read" || ai.SideEffect == "none") && meta.AccessMode() != AccessPublic
+}
+
+func allowsScope(ac *auth.Context, meta Metadata, id string) bool {
+	if ac == nil || (ac.Principal.Kind != auth.PrincipalKindRun && ac.ActionScope == nil) {
+		return true
+	}
+	return RunSafe(meta) && slices.Contains(ac.ActionScope, id)
 }

@@ -29,6 +29,9 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 		}
 		ac = &auth.Context{Realm: auth.RealmTenant, TenantID: ac.TenantID, Authenticated: true, PrincipalID: w.OwnerID, Permissions: perms, ClientSurface: auth.TenantConsoleSurface}
 	}
+	if err := s.validateSandbox(ac, g.Sandbox); err != nil {
+		return err
+	}
 	for _, n := range g.Nodes {
 		e, _ := s.nodes.Extension(n.Type)
 		if n.Type != "action" && e.ActionID == "" {
@@ -58,9 +61,8 @@ func (s *Service) checkAction(n workflow.Node) (action.Action, error) {
 	if ai == nil || (ai.Risk != "low" && ai.Risk != "medium") {
 		return a, fmt.Errorf("节点 %s 的动作风险过高或未分级", n.ID)
 	}
-	waived, _ := n.Config["waive_confirmation"].(bool)
-	if ai.RequiresConfirmation && !waived {
-		return a, fmt.Errorf("节点 %s 未声明工作流内免确认", n.ID)
+	if !action.RunSafe(a.Meta) {
+		return a, fmt.Errorf("节点 %s 引用了需确认或不可委托的动作", n.ID)
 	}
 	return a, nil
 }

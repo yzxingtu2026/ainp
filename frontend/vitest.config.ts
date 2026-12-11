@@ -1,6 +1,6 @@
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 
 const applicationEntry = process.env.AINP_ADMIN_APPLICATION || './src/composition/application.ts';
@@ -15,6 +15,7 @@ export default defineConfig({
     }
   },
   test: {
-    environment: 'happy-dom'
+    environment: 'happy-dom',
+    exclude: [...configDefaults.exclude, '**/*.node.test.ts']
   }
 });

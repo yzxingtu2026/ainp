@@ -75,6 +75,22 @@ const local: App.I18n.Schema = {
     eventKeyForbidden: '字段名不能是物理主键或凭据类保留名，请改名',
     eventAddMapping: '新增映射',
     eventAllowWorkflow: '允许工作流内动作触发'
+    structured: '结构化',
+    jsonMode: 'JSON',
+    jsonInvalid: 'JSON 解析失败，请修正后再试',
+    schemaUnsupported: '此字段 schema 使用不受支持的组合器，请用 JSON 编辑',
+    addItem: '添加项',
+    addField: '添加字段',
+    emptyArray: '置为空数组',
+    emptyObject: '置为空对象',
+    clearValue: '清除',
+    moveUp: '上移',
+    moveDown: '下移',
+    keyLabel: '键名',
+    duplicateKey: '键名不能为空或重复',
+    unset: '未填（缺省）',
+    noItems: '空数组，暂无条目',
+    typeMismatch: '值类型与 schema 不符'
   },
   common: {
     action: '操作',

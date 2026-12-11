@@ -1,13 +1,14 @@
 import { mount } from '@vue/test-utils';
-import { NForm, NFormItem, NInput, NInputNumber, NSwitch } from 'naive-ui';
+import { NButton, NForm, NFormItem, NInput, NInputNumber, NSwitch } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
 import SchemaForm from '@/views/ai/workflow-editor/schema-form.vue';
 import NodeSnapshot from '@/views/ai/workflow-editor/node-snapshot.vue';
 
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
-const global = { components: { NForm, NFormItem, NInput, NInputNumber, NSwitch } };
+vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
+const global = { components: { NButton, NForm, NFormItem, NInput, NInputNumber, NSwitch } };
 describe('workflow schema rendering', () => {
-  it('renders schema controls, Chinese titles and fallback descriptions and emits exact integer input', async () => {
+  it('renders schema controls, Chinese titles, structured complex editors and emits exact integer input', async () => {
     const form = mount(SchemaForm, {
       global,
       props: {
@@ -27,9 +28,29 @@ describe('workflow schema rendering', () => {
     expect(form.text()).toContain('联系人');
     expect(form.text()).toContain('amount');
     expect(form.text()).toContain('Item count');
-    expect(form.findAll('textarea')).toHaveLength(2);
+    expect(form.findAll('textarea')).toHaveLength(0);
+    expect(form.findAll('.complex')).toHaveLength(2);
+    expect(form.text()).toContain('workflow.structured');
     await form.find('input[inputmode="numeric"]').setValue('9007199254740993');
     expect(form.emitted('change')?.at(-1)).toEqual([{ amount: 9007199254740993n }]);
+  });
+  it('keeps bound fields out of value editing and marks required missing fields', () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: {
+        value: {},
+        mapping: { payload: '$nodes/a/output' },
+        sources: [{ label: 'a.output', value: '$nodes/a/output' }],
+        schema: {
+          properties: { payload: { type: 'object' }, name: { type: 'string' } },
+          required: ['name']
+        }
+      }
+    });
+    expect(form.findAll('.complex')).toHaveLength(0);
+    const items = form.findAllComponents(NFormItem);
+    expect(items.find(item => item.props('label') === 'name')?.props('validationStatus')).toBe('error');
+    expect(items.find(item => item.props('label') === 'payload')?.props('validationStatus')).toBeUndefined();
   });
   it('renders output titles and falls back to the original field key', () => {
     const view = mount(NodeSnapshot, {

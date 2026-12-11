@@ -21,6 +21,8 @@ func NormalizeRealm(r Realm) Realm {
 type contextKey struct{}
 
 type Context struct {
+	ActionScope       []string // Server-resolved Action IDs, nil for unscoped legacy callers.
+	OnBehalfOf        string
 	RequestID         string
 	TraceID           string
 	TenantID          string
@@ -39,6 +41,7 @@ type Context struct {
 	MCPClientID       string // 可信 MCP OAuth 适配器注入；仅用于授权关联与审计。
 	MCPGrantID        string // 可信 MCP OAuth 适配器注入；仅用于授权关联与审计。
 	WorkflowRunID     string // Trusted workflow execution marker. TraceID links node audits to this run.
+	WorkflowNodeRunID string // Trusted node execution that may dispatch its own sandbox job.
 	WorkflowDepth     int
 	AgentRunID        string // 可信 Agent Runtime 注入；用于审计关联，不参与授权。
 	ToolInvocationID  string // 可信 Tool Runtime 注入；用于审计关联，不参与授权。

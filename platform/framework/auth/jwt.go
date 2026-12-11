@@ -8,6 +8,7 @@ import (
 )
 
 type TokenClaims struct {
+	Run           *RunBinding   `json:"run,omitempty"`
 	TenantID      string        `json:"tid"`
 	PrincipalKind PrincipalKind `json:"principal_kind"`
 	ClientSurface string        `json:"surface"`
@@ -52,7 +53,7 @@ func (s *TokenService) Issue(tenantID, principalID, sessionID string, authVersio
 }
 
 func (s *TokenService) IssueFor(tenantID string, principal PrincipalRef, surface, audience, sessionID string, authVersion uint64) (string, time.Time, error) {
-	if tenantID == "" || !principal.Valid() || surface == "" || audience == "" || sessionID == "" || authVersion == 0 {
+	if principal.Kind == PrincipalKindRun || tenantID == "" || !principal.Valid() || surface == "" || audience == "" || sessionID == "" || authVersion == 0 {
 		return "", time.Time{}, fmt.Errorf("tenant, principal, session and auth version are required")
 	}
 	now := time.Now().UTC()
@@ -117,7 +118,13 @@ func (s *TokenService) ParseFor(tokenString, audience string) (*TokenClaims, err
 	if claims.ClientSurface == "" && audience == TenantAudience {
 		claims.ClientSurface = TenantConsoleSurface
 	}
-	if claims.TenantID == "" || !(PrincipalRef{Kind: claims.PrincipalKind, ID: claims.PrincipalID}).Valid() || claims.ClientSurface == "" || claims.SessionID == "" || claims.Realm != RealmTenant || claims.AuthVersion == 0 {
+	if claims.PrincipalKind == PrincipalKindRun {
+		if audience != RunAudience || claims.ClientSurface != RunSurface || claims.SessionID != "" || !claims.Run.valid() || claims.Subject == "" || claims.TenantID == "" || claims.Realm != RealmTenant || claims.AuthVersion == 0 || claims.ExpiresAt == nil {
+			return nil, ErrAuthorizationInvalid
+		}
+		return claims, nil
+	}
+	if claims.Run != nil || claims.TenantID == "" || !(PrincipalRef{Kind: claims.PrincipalKind, ID: claims.PrincipalID}).Valid() || claims.ClientSurface == "" || claims.SessionID == "" || claims.Realm != RealmTenant || claims.AuthVersion == 0 {
 		return nil, fmt.Errorf("token missing tenant, principal or session")
 	}
 	return claims, nil

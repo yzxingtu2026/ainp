@@ -72,11 +72,23 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 迁移 `0091_workflow_execution.sql` 增加必填 owner_id，清理首次发布前无创建者的开发样例。创建时从认证上下文写入 owner，创建审计的资源标识指向工作流。owner 固定为创建者。发布者需要 workflow.publish 权限，服务还逐个校验创建者当前对动作的访问面与执行权限。草稿可暂存不完整的拓扑，发布要求唯一的无入边触发器、可达的无环图、已注册的可执行类型和有效连线。
 
-每个 Action 需要明确的 low 或 medium 风险分级。声明 RequiresConfirmation 的动作还须在该节点 config 中显式写入 `"waive_confirmation":true`。high、critical 和未分级的动作发布时拒绝。已发布图执行前再次检查节点动作的风险和确认声明。
+工作流 Action 节点接受 `low` 或 `medium` 风险的已鉴权只读或无副作用操作。发布与执行均检查当前 Action 元数据，需确认、付费、写入、外部和危险操作无法通过发布校验。历史节点的 `waive_confirmation` 声明也受此规则约束。事件源仍可订阅由有权用户完成的写入操作。
 
-手动运行以触发账号身份执行。全局助手以会话用户身份发现并调用标准 Action 工具 `action:workflow.run`，启动请求声明 medium/write、异步创建、RequiresConfirmation；确认交互沿用该 Agent Run 的工具权限模式。Worker 从 PostgreSQL 的 JobRun 恢复租户和主体，从 WorkflowRun 加载固定的会话、授权版本和访问面。每次调用动作前重新加载当前授权，通过 `action.Registry.Invoke` 执行。节点权限不足会写入失败节点和运行摘要。
+手动触发时，worker 从持久化 Run 恢复触发账号、会话、授权版本和客户端，再加载 owner 当前权限。每个 Action 节点只获得发布版本中该节点声明的 Action ID 与对应权限。事件触发使用 owner 的身份和授权版本。助手调用 `action:workflow.run` 的确认仍由 Tool Runtime 执行。
 
-节点审计的 actor_id 为触发者，client 与 actor_type 为 workflow，trace_id 等于 WorkflowRun.ID。助手触发时保留 AgentRunID 和 ToolInvocationID。可信 AuthContext.WorkflowRunID 和 WorkflowDepth 标记工作流内执行，动作写入 Outbox 时同步附上 workflow_run_id 与 workflow_depth 元数据，供事件触发器过滤。最外层深度为 1，嵌套启动上限为 3。
+### 沙箱运行身份
+
+图的可选 `sandbox` 字段把可派发的节点与运行 API 的 Action 清单固化在发布版本中。以下片段授权逻辑节点 `inspect` 查询角色列表。
+
+```json
+{"sandbox":{"nodes":["inspect"],"actions":["system.role_list"]}}
+```
+
+发布时检查 owner 的 `workflow.script_execute` 和清单中每项权限。手动启动同时检查触发者，事件启动检查 owner。运行记录固定 owner 的授权版本。worker 启动带沙箱授权的 Run 时签发一小时内有效的根令牌，仅保存在当前执行上下文。受信执行器调用 `App.SandboxJobs.Create`，将执行上下文的 `WorkflowRunID`、`WorkflowNodeRunID` 分别传给 `Submit.WorkflowRunID`、`Submit.NodeRunID`。服务器验证根令牌、固定版本、节点清单和两级运行状态，再签发独立作业令牌。
+
+脚本使用 `AINP_TOKEN` 作为 Bearer 凭据，向 `AINP_API_BASE_URL` 下的 `actions/<action_id>` POST JSON。路径 `/api/run/v1/` 由最长前缀匹配到专用 surface `ainp.run-api` 和 audience `ainp:run-api`。Action 必须显式接受 `ainp.run` 和此 surface。平台已接入 `system.role_list` 和 `workflow.list`。当前 owner 权限、触发者权限与发布清单共同决定可调用项，清单外调用返回 403。权限版本变化、Run 或节点结束、租约或令牌过期后返回 401。
+
+运行 API 的审计以 Run ID 为 actor_id，actor_type 为 workflow 或 agent，on_behalf_of 记录 owner。原生动作节点保留触发账号与 workflow_run_id。助手触发的节点保留 AgentRunID 和 ToolInvocationID。动作事件携带可信 workflow_run_id 与 workflow_depth，最外层深度为 1，嵌套启动上限为 3。
 
 ## 字段映射与分支
 
@@ -107,6 +119,8 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
 
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
+
+节点参数表单中，array/object 复杂类型由 `schema-value.vue` 提供结构化编辑：有 properties 的对象按子字段递归渲染控件并透传 title/required/help；自由对象用键值行编辑（键名空或重复时标红且不写入）；数组逐项增删与上下移动，空数组与缺省显式区分，可选字段清除后不写入 config。每个复杂字段可在「结构化 / JSON」间切换，JSON 解析失败显式标红、不再把非法文本当字符串保存，合法 JSON 切回结构化时同步进编辑器；schema 含 oneOf/anyOf/allOf/not 组合器时强制 JSON 态并提示。嵌套层级默认展开一层、可折叠。已绑定（mapping 存在）字段仍整体跳过值编辑；自定义 panel 注册节点不受影响。纯逻辑（三态解析、键值行、排序）沉淀在 `src/utils/workflow/schema-value.ts`，由 vitest 组件测试与 tsx node 测试双 runner 覆盖。
 
 ### 动作事件节点面板
 

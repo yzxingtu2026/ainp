@@ -34,9 +34,7 @@ func TestSandboxExecDetachedJailAcrossProcesses(t *testing.T) {
 	// The production worker revalidates the actor independently of the source
 	// run fixture's model and authorization providers.
 	user := model.TenantAccount{ID: "user-a", TenantID: "tenant-a", Username: "exec-owner", AuthVersion: 1}
-	if err := f.fresh().Create(&user).Error; err != nil {
-		t.Fatal(err)
-	}
+
 	now := time.Now()
 	session := model.AuthSession{ID: "sess-owner", TenantID: user.TenantID, PrincipalKind: string(auth.PrincipalKindAccount), PrincipalID: user.ID, AccountID: &user.ID, Realm: "tenant", ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, AuthVersion: 1, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
 	if err := f.fresh().Create(&session).Error; err != nil {

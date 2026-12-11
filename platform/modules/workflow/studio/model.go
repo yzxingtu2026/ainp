@@ -50,6 +50,7 @@ type RunSnapshot struct {
 	FinishedAt *time.Time      `json:"finished_at" title:"结束时间"`
 }
 type WorkflowRun struct {
+	OwnerAuthVersion uint64  `json:"-"`
 	SourceEventID    *string `json:"source_event_id,omitempty" title:"来源事件标识"`
 	TriggerID        *string `json:"trigger_id,omitempty" title:"触发器标识"`
 	WorkerJobID      string  `json:"-"`

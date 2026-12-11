@@ -54,6 +54,12 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	if err := db.Exec("CREATE TABLE tenant_accounts (id text PRIMARY KEY)").Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec("CREATE TABLE sandbox_jobs (tenant_id text, run_id text NOT NULL, invocation_id text NOT NULL, conversation_id text NOT NULL)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.NewGormRecorder(db).AutoMigrate(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := migrations.BaselineThrough(db, 89); err != nil {
 		t.Fatal(err)
 	}

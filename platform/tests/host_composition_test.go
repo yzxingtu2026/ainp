@@ -174,6 +174,7 @@ func TestHostDemoSelectionControlsRegistriesAndSeedData(t *testing.T) {
 func hostTestConfig(dsn, storageRoot string) *config.Config {
 	disabled := false
 	return &config.Config{
+		MCP:      config.MCPConfig{BaseURL: "http://127.0.0.1:8080"},
 		Database: config.DatabaseConfig{DSN: dsn},
 		Auth: config.AuthConfig{
 			JWT:        config.JWTConfig{Secret: "host-demo-test-secret", Issuer: "ainp-test", TTL: "15m"},

@@ -68,10 +68,13 @@ func (s *Service) sendHTTP(ctx context.Context, c httpnode.Config) (httpnode.Res
 	return result, nil
 }
 func (x *nodeRunner) http(ctx context.Context, n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
-	ac, err := x.service.actor(ctx, x.run)
+	ac, err := x.service.triggerActor(ctx, x.run)
 	if err != nil {
 		return nil, errs.Validation("触发者身份或授权已失效")
 	}
+	ac.Permissions = nil
+	ac.Roles = nil
+	ac.ActionScope = []string{}
 	c, err := workflow.HTTPConfig(n.Config, x.run.InputJSON, parents)
 	if err != nil {
 		return nil, err

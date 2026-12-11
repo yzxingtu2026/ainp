@@ -380,6 +380,22 @@ declare namespace App {
         eventKeyForbidden: string;
         eventAddMapping: string;
         eventAllowWorkflow: string;
+        structured: string;
+        jsonMode: string;
+        jsonInvalid: string;
+        schemaUnsupported: string;
+        addItem: string;
+        addField: string;
+        emptyArray: string;
+        emptyObject: string;
+        clearValue: string;
+        moveUp: string;
+        moveDown: string;
+        keyLabel: string;
+        duplicateKey: string;
+        unset: string;
+        noItems: string;
+        typeMismatch: string;
       };
       system: {
         title: string;

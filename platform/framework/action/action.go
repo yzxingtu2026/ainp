@@ -446,6 +446,11 @@ func (r *Registry) Invoke(ctx context.Context, actionID string, input json.RawMe
 		return nil, err
 	}
 	ac := NormalizeActor(auth.MustFromContext(ctx))
+	if !allowsScope(ac, a.Meta, a.ID) {
+		err := errs.New(errs.CodeForbidden, "action is outside the run grant")
+		r.writeAudit(ctx, a, a.Meta.PermissionCode(a.ID), "failure", err)
+		return nil, err
+	}
 	if auth.NormalizeRealm(ac.Realm) != a.Meta.Surface {
 		err := errs.New(errs.CodeForbidden, "action is not available in current realm")
 		r.writeAudit(ctx, a, a.Meta.PermissionCode(a.ID), "failure", err)
@@ -598,7 +603,7 @@ func (r *Registry) writeAudit(ctx context.Context, a Action, perm, result string
 }
 
 func (r *Registry) writeAuditWithReplay(ctx context.Context, a Action, perm, result string, err error, replay bool) {
-	if r.auditor == nil || !a.Meta.ShouldAudit() {
+	if r.auditor == nil || (!a.Meta.ShouldAudit() && auth.MustFromContext(ctx).OnBehalfOf == "") {
 		return
 	}
 	ac := auth.MustFromContext(ctx)
@@ -607,10 +612,11 @@ func (r *Registry) writeAuditWithReplay(ctx context.Context, a Action, perm, res
 		principal = auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: ac.PrincipalID}
 	}
 	rec := audit.Record{
-		OccurredAt:       time.Now().UTC(),
-		TenantID:         ac.TenantID,
-		Realm:            string(auth.NormalizeRealm(ac.Realm)),
-		ActorID:          ac.PrincipalID,
+		OccurredAt: time.Now().UTC(),
+		TenantID:   ac.TenantID,
+		Realm:      string(auth.NormalizeRealm(ac.Realm)),
+		ActorID:    ac.PrincipalID,
+		OnBehalfOf: ac.OnBehalfOf, WorkflowRunID: optionalAuditValue(ac.WorkflowRunID),
 		ActorType:        actorType(ac),
 		PrincipalKind:    string(principal.Kind),
 		ClientSurface:    ac.ClientSurface,

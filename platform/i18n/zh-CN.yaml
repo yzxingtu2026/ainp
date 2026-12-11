@@ -925,3 +925,6 @@ workflow.connector_protocol: "MCP 协议错误或工具请求失败"
 workflow.connector_spec: "OpenAPI 文档格式或操作定义无效"
 workflow.connector_confirmation: "外部调用节点需要显式允许工作流内免确认"
 workflow.connector_stale: "连接器能力已失效，请重新预览并发布"
+
+action.workflow.script_execute.name: "执行工作流脚本"
+action.workflow.script_execute.description: "授权已发布的工作流节点派发沙箱作业"

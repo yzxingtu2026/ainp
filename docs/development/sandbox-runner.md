@@ -44,7 +44,7 @@ API 和 ai-worker 共用 PostgreSQL；API 负责节点协议，ai-worker 周期�
 | `sandbox_runner.exec_default_timeout` | `60s` | exec 工具未传 `timeout_seconds` 时的默认执行超时 |
 | `sandbox_runner.exec_max_timeout` | `10m` | exec 工具 `timeout_seconds` 上限，超过拒绝派发 |
 
-无新增环境变量；命令和租户 env 的临时载荷使用已有 Credential Cipher 及包含 tenant/job/field 的 AAD 加密持久化，终态清除密文载荷。所有节点端点复用 runner Bearer 鉴权、协议版本和 tenant 绑定；节点编号还须属于当前凭据，节点必须在线且未吊销。claim 通过事务序列化并检查节点容量，失效租约不可重新领取。
+作业命令、运行令牌和显式授予的租户 env 的临时载荷使用已有 Credential Cipher 及包含 tenant/job/field 的 AAD 加密持久化，终态清除密文载荷。所有节点端点复用 runner Bearer 鉴权、协议版本和 tenant 绑定；节点编号还须属于当前凭据，节点必须在线且未吊销。claim 通过事务序列化并检查节点容量，失效租约不可重新领取。
 
 | POST 路径（前缀 `/api/v1/sandbox-runners`） | 请求与返回 |
 | --- | --- |
@@ -63,9 +63,17 @@ runner（#114）须从 claim 返回的身份确定 `<root>/<tenant>/<user>`，�
 
 stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`、`run.sandbox_terminal`，不是另建回放页面。env 值在输出中精确脱敏；跨分片可能命中 secret 的尾部仅以密文暂存，在后续分片或终态处理。命令/env 不进入管理 DTO、工具参数、审计与日志；job 终态审计仅记录状态和资源标识，不记录输出。变形/编码后的 secret 无法靠精确匹配识别，runner 本地隔离与输出策略仍由节点负责。
 
-### sandbox_env 预留契约
+### 运行令牌与作业归属
 
-设置组命名空间键为 `ai.sandbox_env`（遵循统一设置键要求），本期不注册管理 Definition 或 UI。缺少 Definition 时按空 env 创建作业。后续通过统一 Settings 注册该 Definition，使用 secret 字段 `variables` 存 JSON 字符串，例如变量名到字符串值的对象。Provider 负责解密，类型化读取器检查变量名、数量（64）、值长（8KiB）、总 JSON 大小（64KiB）；解密、结构或类型异常必须阻止派发。该字段保留大写 env 名，不能将每个变量名直接当成设置字段 key。禁止业务代码直接读取设置表。
+`owner_type=agent` 保留 Run、ToolInvocation、Conversation 的绑定。Agent 派发时从该调用的 ToolScope 读取已加载的 Action，经可见性、当前 owner 权限及运行 API 访问面过滤。作业记录保存派发时的 Action ID 上限，每次请求再次投影。确认过执行 shell 的权限仅适用于本次工具调用。
+
+`owner_type=workflow` 使用租户、WorkflowRun、NodeRun 复合外键，以租户和 NodeRun 去重。workflow 输出与终态由 worker 按作业游标写入 `workflow.sandbox_event.v1` Outbox，聚合 ID 为 WorkflowRun ID。事件写入和游标推进共用事务。迁移 0095 将存量行归为 agent。手工回滚脚本位于 `platform/migrations/down/0095_run_sandbox.sql`，恢复旧约束前需归档并清理 workflow 作业及关联事件，仍有此类行时整笔回滚会中止。
+
+`AINP_API_BASE_URL` 取部署的后端公开基址 `mcp.base_url` 并附加 `/api/run/v1/`。作业 JWT 绑定租户、owner、授权版本、Run、调用或节点和作业 ID，有效期到作业 deadline 加 15 秒，最长一小时。API 还实时要求作业持有有效租约、对应运行仍活跃。签发和失效审计只保存身份和引用。领取后进程可使用 `AINP_TOKEN`，stdout/stderr 按原值跨帧脱敏，作业终态清除加密载荷。旧版待领取载荷缺少授权标记时按空环境执行。
+
+### 租户环境变量授权
+
+可选设置 `ai.sandbox_env` 通过统一 Settings Provider 读取。secret 字段 `variables` 保存变量名到值的 JSON，`grants` 字段保存租户管理员为每个工作流或单次 Agent Run 授予的变量名列表。例如 `{"workflow:<workflow_id>":["REPORT_KEY"],"agent:<run_id>":["API_TOKEN"]}`。缺少 Definition 或授权列表时，仅提供平台运行变量。变量集合最多 64 项、单个值最多 8 KiB、变量 JSON 最大 64 KiB。平台保留 `AINP_TOKEN` 与 `AINP_API_BASE_URL`。工作流 HTTP 凭据仍只由绑定目标源的 HTTP 执行器解析。
 
 ### 记录与验证
 

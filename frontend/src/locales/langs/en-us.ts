@@ -75,6 +75,22 @@ const local: App.I18n.Schema = {
     eventKeyForbidden: 'Field name must not be a physical-key or credential-like reserved name; rename it',
     eventAddMapping: 'Add mapping',
     eventAllowWorkflow: 'Allow triggering by workflow actions'
+    structured: 'Structured',
+    jsonMode: 'JSON',
+    jsonInvalid: 'Invalid JSON. Fix it before continuing.',
+    schemaUnsupported: 'This field schema uses unsupported combinators; edit it as JSON.',
+    addItem: 'Add item',
+    addField: 'Add field',
+    emptyArray: 'Set empty array',
+    emptyObject: 'Set empty object',
+    clearValue: 'Clear',
+    moveUp: 'Move up',
+    moveDown: 'Move down',
+    keyLabel: 'Key',
+    duplicateKey: 'Keys must be non-empty and unique',
+    unset: 'Not set',
+    noItems: 'Empty array, no items',
+    typeMismatch: 'Value type does not match the schema'
   },
   common: {
     action: 'Action',

@@ -9,6 +9,7 @@ import (
 type Job struct {
 	protocol.Receipt  `gorm:"embedded"`
 	TenantID          string     `gorm:"not null" json:"-"`
+	ActionScope       []string   `gorm:"serializer:json;type:jsonb" json:"-"`
 	PayloadCipher     string     `json:"-"`
 	PendingCipher     string     `json:"-"`
 	LeaseOwner        string     `json:"-"`
