@@ -14,19 +14,21 @@ defineProps<{ kind: string; title: string; summary: string; selected: boolean; s
       :position="Position.Left"
       :is-connectable="editable"
     />
-    <header>
-      <Icon
-        :icon="
-          kind.startsWith('trigger.')
-            ? 'mdi:lightning-bolt'
-            : kind === 'branch'
-              ? 'mdi:source-branch'
-              : 'mdi:play-box-outline'
-        "
-      />
-      {{ title }}
-    </header>
-    <small v-if="summary">{{ summary }}</small>
+    <slot>
+      <header>
+        <Icon
+          :icon="
+            kind.startsWith('trigger.')
+              ? 'mdi:lightning-bolt'
+              : kind === 'branch'
+                ? 'mdi:source-branch'
+                : 'mdi:play-box-outline'
+          "
+        />
+        {{ title }}
+      </header>
+      <small v-if="summary">{{ summary }}</small>
+    </slot>
     <CodeTag v-if="status" code-set="workflow.run_status" :value="status" />
     <template v-if="kind === 'branch'">
       <span class="port yes">true</span>

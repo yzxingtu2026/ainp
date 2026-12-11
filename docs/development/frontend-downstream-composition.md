@@ -6,6 +6,8 @@ AINP Vue 管理后台使用编译期静态装配。`frontend/src/composition/con
 
 下游从固定 SemVer Tag/Commit 初始化基线，只替换自有 `application.ts` 并在自有目录注册页面、i18n、Store 初始化器和 service。平台页面从稳定入口显式选择 `corePages`、`systemPages`、`operationsPages`、`aiPages`、`demoPages`；未引用的模块不进入依赖图。禁止深层导入 AINP 内部实现，禁止修改 `router/elegant/imports.ts`、`routes.ts`、`transform.ts`，也禁止 URL、文件路径拼接或后端字符串触发动态 import。
 
+工作流节点扩展通过 `workflowNodes` 注册，仅在应用启用 `workflow` 模块时生效。注册项 ID 必须使用 `owner.` namespace，`card`/`panel` 为编译期可解析的 lazy component 且至少提供一个；重复 ID、非法 owner/namespace、非法组件在 `defineAdminApp` 阶段 fail-closed。未提供组件的节点回退通用卡片或 Schema 表单，配置面板契约与示例见[工作流节点扩展](./workflow-node-extension.md)。
+
 三类所有权边界：`frontend/packages/@sa/*` 是 Soybean 通用基础包，当前 workspace 包不承诺公共 npm 契约；`frontend/src/composition/*` 是稳定装配契约；其余 `frontend/src/*` 是 AINP 内部实现。AppSelect、请求、CodeSet、附件和时间展示仍按对应规范使用，不得复制分叉。
 
 个人中心只开放 `profileExtensions` 的 `tab` placement。注册项 ID 必须使用 `owner.` namespace，提供 `label` 或下游 i18n `labelKey`、非负整数 `order`（默认 1000）以及编译期可解析的 lazy component；相同 order 按 ID 排序。`basic`、`preferences`、`memory`、`mcp`、`security` 是平台保留 ID。重复 ID、保留 ID、未知 placement、非法 owner/namespace、无效 label/component 会在 `defineAdminApp` 阶段立即失败。扩展只追加在平台内置 Tab 之后，不能替换内置 Tab、整页或注入 selector/DOM/文件路径。

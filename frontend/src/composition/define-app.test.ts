@@ -218,3 +218,13 @@ test('fails closed before generated router transformation', () => {
     /unknown page/
   );
 });
+
+test('validates workflow renderer ownership and omits renderers when the module is excluded', () => {
+  const entry = { id: 'demo.transform', owner: 'demo', panel: async () => ({ default: {} }) };
+  const base = { ...validDefinition(), modules: ['core', 'ai', 'workflow'] as const };
+  assert.deepEqual(defineAdminApp({ ...validDefinition(), workflowNodes: [entry] }).workflowNodes, []);
+  assert.deepEqual(defineAdminApp({ ...base, workflowNodes: [entry] }).workflowNodes, [entry]);
+  assert.throws(() => defineAdminApp({ ...base, workflowNodes: [entry, entry] }), /duplicate/);
+  assert.throws(() => defineAdminApp({ ...base, workflowNodes: [{ ...entry, owner: 'other' }] }), /namespace/);
+  assert.throws(() => defineAdminApp({ ...base, workflowNodes: [{ ...entry, panel: undefined }] }), /component/);
+});

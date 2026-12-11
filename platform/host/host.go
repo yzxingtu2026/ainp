@@ -28,7 +28,6 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/demo"
 	"github.com/yzxingtu2026/ainp/platform/modules/operations"
 	"github.com/yzxingtu2026/ainp/platform/modules/system"
-	"github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	builtinprompts "github.com/yzxingtu2026/ainp/platform/prompts"
 	"gorm.io/gorm"
 )
@@ -344,7 +343,7 @@ func (c *Composition) OpenInstalled(ctx context.Context, cfg *config.Config) (*P
 	if err := operations.Register(application, system.NewOperationsNotificationDeliveryService(application)); err != nil {
 		return nil, fmt.Errorf("register operations: %w", err)
 	}
-	if err := workflow.Register(application); err != nil {
+	if err := registerWorkflow(application); err != nil {
 		return nil, fmt.Errorf("register workflow: %w", err)
 	}
 	if err := ai.Register(application); err != nil {

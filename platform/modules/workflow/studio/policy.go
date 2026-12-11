@@ -30,7 +30,8 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 		ac = &auth.Context{Realm: auth.RealmTenant, TenantID: ac.TenantID, Authenticated: true, PrincipalID: w.OwnerID, Permissions: perms, ClientSurface: auth.TenantConsoleSurface}
 	}
 	for _, n := range g.Nodes {
-		if n.Type != "action" {
+		e, _ := s.nodes.Extension(n.Type)
+		if n.Type != "action" && e.ActionID == "" {
 			continue
 		}
 		a, err := s.checkAction(n)
@@ -46,6 +47,9 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 
 func (s *Service) checkAction(n workflow.Node) (action.Action, error) {
 	id, _ := n.Config["action_id"].(string)
+	if e, ok := s.nodes.Extension(n.Type); ok {
+		id = e.ActionID
+	}
 	a, ok := s.app.Actions.Get(id)
 	if !ok {
 		return a, fmt.Errorf("节点 %s 引用的动作不存在", n.ID)

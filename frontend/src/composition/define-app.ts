@@ -128,6 +128,23 @@ export function defineAdminApp(definition: AdminAppDefinition): ResolvedAdminApp
   assertUnique('initializer', initializers);
   assertUnique('service', services);
 
+  const nodes = enabled.has('workflow') ? (definition.workflowNodes ?? []) : [];
+  assertUnique('workflow node', nodes);
+  const workflowNodes = Object.freeze(
+    nodes.map(node => {
+      if (!node.id.startsWith(node.owner + '.') || node.id.startsWith('trigger.')) {
+        throw new Error(`[admin-composition] invalid workflow node namespace "${node.id}"`);
+      }
+      if (
+        (!node.card && !node.panel) ||
+        [node.card, node.panel].some(load => load !== undefined && typeof load !== 'function')
+      ) {
+        throw new Error(`[admin-composition] invalid workflow node component "${node.id}"`);
+      }
+      return Object.freeze({ ...node });
+    })
+  );
+
   const pageMap = Object.fromEntries(pages.map(page => [page.id, page.component]));
   for (const route of routes) {
     if (!SAFE_PATH_PATTERN.test(route.path) || route.path.includes('..')) {
@@ -148,6 +165,7 @@ export function defineAdminApp(definition: AdminAppDefinition): ResolvedAdminApp
     services: Object.freeze(services),
     profileExtensions,
     shellExtensions,
+    workflowNodes,
     pageMap: Object.freeze(pageMap),
     servicesMap: new Map(services.map(item => [item.id, item.service]))
   });

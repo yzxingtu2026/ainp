@@ -42,9 +42,10 @@ describe('workflow schema rendering', () => {
           input_json: {},
           output_json: { amount: 1, other: 2 }
         },
-        output: { properties: { amount: { title: '金额' } } }
+        output: { properties: { amount: { title: '金额' }, other: { description: 'Legacy output' } } }
       }
     });
+    expect(view.text()).toContain('Legacy output');
     expect(view.findAll('dt').map(x => x.text())).toEqual(['金额', 'other']);
   });
 });

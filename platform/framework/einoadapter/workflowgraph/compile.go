@@ -58,12 +58,13 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 				return nil, fmt.Errorf("工作流只能有一个无入边的触发器")
 			}
 			start = n.ID
-		case "branch", "action", "http":
+		default:
+			if _, ok := types.Extension(n.Type); !ok && n.Type != "branch" && n.Type != "action" && n.Type != "http" {
+				return nil, fmt.Errorf("节点 %s 的执行器尚未注册", n.ID)
+			}
 			if incoming[n.ID] == 0 {
 				return nil, fmt.Errorf("节点 %s 无法从触发器到达", n.ID)
 			}
-		default:
-			return nil, fmt.Errorf("节点 %s 的执行器尚未注册", n.ID)
 		}
 		if mapping, ok := n.Config["mapping"].(map[string]any); ok {
 			for field, value := range mapping {
