@@ -5,15 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 const SchemaVersion = 1
 
+// SandboxGrant authorizes the named nodes of an immutable published graph.
+type SandboxGrant struct {
+	Nodes   []string `json:"nodes" title:"脚本节点"`
+	Actions []string `json:"actions" title:"脚本可调用动作"`
+}
 type Graph struct {
-	SchemaVersion int    `json:"schema_version" title:"图格式版本"`
-	Nodes         []Node `json:"nodes" title:"节点"`
-	Edges         []Edge `json:"edges" title:"连线"`
+	Sandbox       *SandboxGrant `json:"sandbox,omitempty" title:"沙箱授权"`
+	SchemaVersion int           `json:"schema_version" title:"图格式版本"`
+	Nodes         []Node        `json:"nodes" title:"节点"`
+	Edges         []Edge        `json:"edges" title:"连线"`
 }
 type Node struct {
 	ID       string         `json:"id" title:"画布节点标识"`
@@ -66,11 +73,24 @@ func (g Graph) Validate(r *Registry) error {
 			return fmt.Errorf("画布节点标识为空或重复")
 		}
 		ids[n.ID] = true
+		if n.Type == "script" && (g.Sandbox == nil || !slices.Contains(g.Sandbox.Nodes, n.ID)) {
+			return fmt.Errorf("脚本节点缺少显式沙箱授权")
+		}
 		if n.Position == nil || n.Position.X == nil || n.Position.Y == nil {
 			return fmt.Errorf("节点缺少画布坐标")
 		}
 		if err := r.ValidateConfig(n.Type, n.Config); err != nil {
 			return err
+		}
+	}
+	if g.Sandbox != nil {
+		if len(g.Sandbox.Nodes) == 0 || len(g.Sandbox.Actions) > 128 {
+			return fmt.Errorf("沙箱授权需要绑定节点，动作数最多 128")
+		}
+		for _, node := range g.Sandbox.Nodes {
+			if !ids[node] {
+				return fmt.Errorf("沙箱授权引用了不存在的节点")
+			}
 		}
 	}
 	for _, e := range g.Edges {

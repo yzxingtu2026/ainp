@@ -55,7 +55,27 @@ func (s *AgentRuntimeService) ValidateJob(ctx context.Context, runID, invocation
 	if !authorized {
 		return protocol.JobOwner{}, errs.New(errs.CodeForbidden, "作业必须关联当前已授权的工具调用")
 	}
-	return protocol.JobOwner{ConversationID: run.ConversationID, UserID: run.UserID}, nil
+	principal := auth.PrincipalRef{Kind: auth.PrincipalKind(run.PrincipalKind), ID: run.UserID}
+	if !principal.Valid() || run.AuthVersion == 0 || (ac.Principal.Valid() && ac.Principal != principal) || (ac.AuthVersion != 0 && ac.AuthVersion != run.AuthVersion) {
+		return protocol.JobOwner{}, auth.ErrAuthorizationInvalid
+	}
+	if s.authorization == nil {
+		return protocol.JobOwner{}, auth.ErrAuthorizationInvalid
+	}
+	current, err := s.authorization.LoadAuthorization(ctx, auth.AuthorizationRequest{TenantID: run.TenantID, Realm: auth.RealmTenant, Principal: principal, PrincipalID: run.UserID, AuthVersion: run.AuthVersion, ClientSurface: run.ClientSurface, Audience: run.Audience})
+	if err != nil || current == nil || current.Principal != principal || current.TenantID != run.TenantID || current.AuthVersion != run.AuthVersion {
+		return protocol.JobOwner{}, auth.ErrAuthorizationInvalid
+	}
+	actor := *ac
+	actor.Permissions = current.Permissions
+	actor.Principal = principal
+	actor.SessionID, actor.AuthVersion = run.SessionID, run.AuthVersion
+	actor.ClientSurface, actor.Audience = run.ClientSurface, run.Audience
+	actions, err := s.tools.SandboxActions(auth.WithContext(ctx, &actor), invocation.ScopeID, runID)
+	if err != nil {
+		return protocol.JobOwner{}, err
+	}
+	return protocol.JobOwner{ConversationID: run.ConversationID, UserID: run.UserID, Principal: principal, AuthVersion: run.AuthVersion, ActionIDs: actions, EnvGrantKey: "agent:" + run.ID}, nil
 }
 func (s *AgentRuntimeService) DeliverJobEvent(ctx context.Context, event protocol.Event) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

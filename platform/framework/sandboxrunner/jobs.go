@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 )
 
 const (
@@ -81,13 +83,15 @@ type StreamAck struct {
 // Submit is an internal ai-worker contract, never an Action/tool DTO. The caller
 // supplies a confirmed tool invocation, not environment values or credentials.
 type Submit struct {
-	UserID       string // Optional assertion; the persisted owner comes from the validated Run.
-	RunnerID     string
-	RunID        string
-	InvocationID string
-	Command      string
-	Workdir      string
-	Timeout      time.Duration
+	WorkflowRunID string
+	NodeRunID     string
+	UserID        string // Optional assertion; the persisted owner comes from the validated Run.
+	RunnerID      string
+	RunID         string
+	InvocationID  string
+	Command       string
+	Workdir       string
+	Timeout       time.Duration
 }
 
 // ValidWorkdir checks the portable slash-separated path on the wire. The runner
@@ -103,6 +107,9 @@ func ValidWorkdir(dir string) bool {
 }
 
 type Receipt struct {
+	OwnerType       string     `json:"owner_type"`
+	WorkflowRunID   string     `json:"workflow_run_id,omitempty"`
+	NodeRunID       string     `json:"node_run_id,omitempty"`
 	ID              string     `json:"id"`
 	RunnerID        string     `json:"runner_id"`
 	RunID           string     `json:"run_id"`
@@ -133,6 +140,8 @@ type Dispatcher interface {
 
 // Event identity (JobID, Sequence) is durable and must be deduplicated by the sink.
 type Event struct {
+	WorkflowRunID   string `json:"workflow_run_id,omitempty"`
+	NodeRunID       string `json:"node_run_id,omitempty"`
 	JobID           string `json:"job_id"`
 	RunID           string `json:"run_id"`
 	InvocationID    string `json:"invocation_id"`
@@ -146,6 +155,11 @@ type Event struct {
 
 // JobOwner is the trusted Run identity returned by the dispatch authorization check.
 type JobOwner struct {
+	Principal      auth.PrincipalRef
+	AuthVersion    uint64
+	ActionIDs      []string
+	EnvGrantKey    string
+	WorkflowDepth  int
 	ConversationID string
 	UserID         string
 }

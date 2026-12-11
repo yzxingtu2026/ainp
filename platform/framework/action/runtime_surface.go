@@ -78,7 +78,7 @@ func ProjectRuntimeSurfaces(actions *Registry, surfaces *auth.ClientSurfaceRegis
 		kinds := append([]auth.PrincipalKind(nil), current.Meta.PrincipalKinds...)
 		surfaceIDs := append([]string(nil), current.Meta.ClientSurfaces...)
 		for _, surface := range surfaces.List() {
-			if surface.ID == auth.TenantConsoleSurface {
+			if surface.ID == auth.TenantConsoleSurface || surface.ID == auth.RunSurface {
 				continue
 			}
 			if !slices.Contains(surfaceIDs, surface.ID) {

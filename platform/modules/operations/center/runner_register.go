@@ -29,15 +29,30 @@ type issuedSecret struct {
 }
 
 func registerRunnerActions(a *app.App) error {
+	var apiBase string
 	var cfg config.SandboxRunnerConfig
 	if a.Config != nil {
 		cfg = a.Config.SandboxRunner
+		if a.Config.MCP.BaseURL != "" {
+			apiBase = strings.TrimRight(a.Config.MCP.BaseURL, "/") + auth.RunPrefix
+		}
 	}
 	svc, err := runners.New(a.DB, a.Auditor, cfg.TTL())
 	if err != nil {
 		return err
 	}
-	svc.ConfigureJobs(runners.JobOptions{Config: cfg, Cipher: a.CredentialCipher, Settings: a.SettingValues, Registry: a.Settings, Events: func() protocol.RunEvents { return a.SandboxRunEvents }})
+	if err := a.Principals.Register(svc); err != nil {
+		return err
+	}
+	if err := a.ClientSurfaces.Register(auth.ClientSurface{ID: auth.RunSurface, Audience: auth.RunAudience, PathPrefix: auth.RunPrefix, PrincipalKinds: []auth.PrincipalKind{auth.PrincipalKindRun}}); err != nil {
+		return err
+	}
+	svc.ConfigureJobs(runners.JobOptions{
+		Config: cfg, Cipher: a.CredentialCipher, Settings: a.SettingValues, Registry: a.Settings,
+		APIBase: apiBase, Tokens: a.Tokens, Principals: a.Principals, Actions: a.Actions,
+		Events:         func() protocol.RunEvents { return a.SandboxRunEvents },
+		WorkflowEvents: func() protocol.RunEvents { return a.WorkflowSandboxEvents },
+	})
 	a.SandboxJobs = svc
 	if err := a.RegisterCodeSet(codeset.CodeSet{Key: "operations.sandbox_job_status", Name: "沙箱作业状态", NameKey: "codeset.operations.sandbox_job_status.name", Surface: auth.RealmTenant, Permission: "operations.runner_job_list", Items: []codeset.CodeItem{
 		{Value: protocol.Queued, LabelKey: "codeset.operations.sandbox_job_status.queued", Semantic: codeset.SemanticMuted},
