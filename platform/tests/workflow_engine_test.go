@@ -231,6 +231,10 @@ func TestWorkflowEndOutput(t *testing.T) {
 	g.Nodes = append(g.Nodes, parallel, end)
 	g.Edges = append(g.Edges, wf.Edge{Source: "hello", Target: end.ID}, wf.Edge{Source: "start", Target: "parallel"})
 	check(g, `{"order":"A123","total":9007199254740993}`)
+	named := g
+	named.Nodes = append([]wf.Node{}, g.Nodes...)
+	named.Nodes[len(named.Nodes)-1].Config = map[string]any{"mapping": map[string]any{"user_id": "$input/order"}}
+	check(named, `{"user_id":"A123"}`)
 
 	for name, mutate := range map[string]func(*wf.Graph){
 		"duplicate": func(g *wf.Graph) {

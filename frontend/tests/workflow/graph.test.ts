@@ -158,6 +158,12 @@ describe('workflow editor', () => {
     };
     const types = { ...catalog, node_types: [...catalog.node_types, { ...catalog.node_types[0], id: 'end' }] };
     expect(validDraft(model, types)).toBe(true);
+    expect(
+      validDraft(
+        { ...model, nodes: [start, { ...end, config: { mapping: { user_id: '$input/order' } } }, other] },
+        types
+      )
+    ).toBe(true);
     expect(validConnection(model.nodes, [], model.edges[1])).toBe(true);
     const outgoing = { source: end.id, target: other.id };
     expect(validConnection(model.nodes, [], outgoing)).toBe(false);

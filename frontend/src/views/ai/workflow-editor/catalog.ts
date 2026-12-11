@@ -62,7 +62,7 @@ export function validDraft(graph: Graph, catalog: Catalog) {
   return graph.nodes.every(node => {
     const { type, input } = describe(node, catalog);
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
-    if (!type || !portable(scanned) || !matches(type.config_schema, node.config)) return false;
+    if (!type || (node.type !== 'end' && !portable(scanned)) || !matches(type.config_schema, node.config)) return false;
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (
