@@ -27,6 +27,7 @@ const runInput = computed(() => form.value.input ?? {});
 const validInput = ref(true);
 const source = ref<string | null>(null);
 const sourceOptions = computed(() => [
+  { label: $t('workflow.nodeDebug'), value: 'node_debug' },
   { label: $t('workflow.draftRunBadge'), value: 'draft_debug' },
   { label: $t('workflow.source_manual'), value: 'manual' },
   { label: $t('workflow.source_workflow'), value: 'workflow' },
@@ -191,6 +192,7 @@ onScopeDispose(() => {
       <NSpace v-for="item in list" :key="item.id" align="center">
         <NButton text @click="select(item)">{{ formatDateTime(item.started_at) }} · {{ item.id }}</NButton>
         <CodeTag code-set="workflow.run_status" :value="item.status" />
+        <NTag v-if="item.trigger_source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>
         <NTag v-if="item.trigger_source === 'draft_debug'" size="small" type="warning">
           {{ $t('workflow.draftRunBadge') }}
         </NTag>
@@ -200,6 +202,9 @@ onScopeDispose(() => {
     <NCard v-if="selected" :title="selected.id" size="small">
       <NSpace>
         <CodeTag code-set="workflow.run_status" :value="selected.status" />
+        <NTag v-if="selected.trigger_source === 'node_debug'" size="small" type="info">
+          {{ $t('workflow.nodeDebug') }}
+        </NTag>
         <NTag v-if="selected.trigger_source === 'draft_debug'" size="small" type="warning">
           {{ $t('workflow.draftRunBadge') }}
         </NTag>

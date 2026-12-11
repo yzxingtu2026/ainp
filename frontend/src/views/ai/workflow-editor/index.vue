@@ -13,7 +13,15 @@ import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import { bindingIssue, describe, endDraftIssue, paletteActions, projectCapability, upstream, validDraft } from './catalog';
+import {
+  bindingIssue,
+  describe,
+  endDraftIssue,
+  paletteActions,
+  projectCapability,
+  upstream,
+  validDraft
+} from './catalog';
 import { bindingLabel, cardFields } from './card-fields';
 import { bindPlan, edgeDependents, pickerTree, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
@@ -28,6 +36,7 @@ import { expandedGroups, toggleGroup } from './palette-state';
 import SchemaForm from './schema-form.vue';
 import RunPanel from './run-panel.vue';
 import RunInput from './run-input.vue';
+import NodeDebug from './node-debug.vue';
 import { draftTopologyValid, sameRunGraph } from '@/utils/workflow/draft-run';
 import NodeSnapshot from './node-snapshot.vue';
 
@@ -80,11 +89,22 @@ const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value)
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
 const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
+const nodeDebugOpen = ref(false);
+async function prepareNodeDebug() {
+  const current = generation;
+  if (!editable.value || !(await persist()) || current !== generation || dirty.value) return false;
+  return detail.value?.revision ?? false;
+}
 const debugOpen = ref(false),
   debugBusy = ref(false),
   debugInput = ref<Values>({ input: {} }),
   debugInputValid = ref(true);
 const debugRun = ref<Run | null>(null);
+function nodeDebugStarted(run: Run) {
+  debugRun.value = run;
+  if (detail.value && run.graph_snapshot && sameRunGraph(run.graph_snapshot, graph.value))
+    detail.value.version.id = run.version_id;
+}
 let debugKey = crypto.randomUUID();
 const debugInvalid = computed(() => !valid.value || !draftTopologyValid(graph.value));
 const debugUnavailable = computed(
@@ -479,6 +499,7 @@ async function load() {
   debugOpen.value = false;
   debugBusy.value = false;
   debugRun.value = null;
+  nodeDebugOpen.value = false;
   saveFailed.value = false;
   selectedId.value = '';
   records.value = {};
@@ -668,7 +689,9 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
       </NAlert>
       <NAlert v-else-if="endIssue || (dirty && !valid)" type="warning">{{ $t(endIssue ?? 'workflow.invalid') }}</NAlert>
       <NSpace v-if="debugRun && tab === 'canvas'" align="center">
-        <NTag type="warning">{{ $t('workflow.draftRunBadge') }}</NTag>
+        <NTag type="warning">
+          {{ $t(debugRun.trigger_source === 'node_debug' ? 'workflow.nodeDebug' : 'workflow.draftRunBadge') }}
+        </NTag>
         <NButton @click="tab = 'runs'">{{ $t('workflow.runs') }}</NButton>
       </NSpace>
       <NModal v-model:show="debugOpen" preset="card" :title="$t('workflow.draftRun')" style="width: min(640px, 90vw)">
@@ -870,6 +893,25 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
       >
         <NDrawerContent v-if="selected" closable :title="spec?.title ?? selected.type">
           <small>{{ selected.id }}</small>
+          <NButton
+            data-testid="node-debug"
+            :disabled="!editable || !valid || (!dirty && detail?.version.status !== 'draft')"
+            @click="nodeDebugOpen = true"
+          >
+            {{ $t('workflow.nodeDebug') }}
+          </NButton>
+          <NodeDebug
+            v-if="nodeDebugOpen && detail"
+            :key="code + selected.id"
+            :code="code"
+            :node-id="selected.id"
+            :graph="graph"
+            :catalog="catalog"
+            :disabled="!editable"
+            :prepare="prepareNodeDebug"
+            @close="nodeDebugOpen = false"
+            @started="nodeDebugStarted"
+          />
           <NAlert v-if="spec?.recommendation" type="info" class="my-3">
             {{ $t(spec.recommendation) }}
           </NAlert>

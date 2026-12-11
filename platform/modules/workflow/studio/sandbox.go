@@ -69,7 +69,7 @@ func (s *Service) ValidateJob(ctx context.Context, runID, nodeID string) (protoc
 	if err = db.First(&version, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 		return result, err
 	}
-	if r.TriggerSource == DraftDebug {
+	if isDebugSource(r.TriggerSource) {
 		if r.GraphSnapshot == nil {
 			return result, auth.ErrAuthorizationInvalid
 		}
@@ -77,7 +77,7 @@ func (s *Service) ValidateJob(ctx context.Context, runID, nodeID string) (protoc
 	} else if version.Status != Published {
 		return result, auth.ErrAuthorizationInvalid
 	}
-	grant := version.GraphJSON.Sandbox
+	grant := nodeDebugGraph(version.GraphJSON, r.NodeDebugSnapshot).Sandbox
 	if grant == nil {
 		return result, auth.ErrAuthorizationInvalid
 	}

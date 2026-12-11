@@ -194,3 +194,18 @@ describe('JSON source mode', () => {
     expect(wrapper.find('.mode-structured').attributes('disabled')).toBeDefined();
   });
 });
+
+it('reports invalid JSON drafts without submitting the last valid mock output', async () => {
+  const wrapper = editor({ type: 'object', properties: { title: { type: 'string' } } }, { title: 'old' });
+  try {
+    await button(wrapper, 'workflow.jsonMode').trigger('click');
+    await wrapper.get('textarea').setValue('{bad');
+    expect(wrapper.emitted('valid')?.at(-1)).toEqual([false]);
+    await wrapper.get('textarea').setValue('{"title":"new"}');
+    await sync(wrapper);
+    expect(wrapper.emitted('valid')?.at(-1)).toEqual([true]);
+    expect(lastChange(wrapper)).toEqual({ title: 'new' });
+  } finally {
+    wrapper.unmount();
+  }
+});

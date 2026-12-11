@@ -7,6 +7,13 @@ const local: App.I18n.Schema = {
     updateCancel: '稍后再说'
   },
   workflow: {
+    nodeDebug: '节点调试',
+    nodeDebugWarning:
+      '调试会真实执行目标节点，可能修改业务数据；上游使用模拟值，下游不会执行。HTTP 预览仅查看请求构造。',
+    nodeDebugPrefill: '从最近运行预填',
+    nodeDebugNoHistory: '没有历史记录，请手动填写运行输入和上游输出。',
+    nodeDebugDuration: '执行耗时',
+
     draftRun: '试运行',
     draftRunBadge: '草稿',
     draftRunWarning: '试运行将真实执行动作，可能修改业务数据。写入和删除受租户节点执行策略约束，运行中不会逐次确认。',

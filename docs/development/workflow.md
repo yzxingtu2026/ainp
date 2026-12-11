@@ -243,3 +243,13 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 草稿运行 trigger_source 固定为 draft_debug；写入/删除仍受租户节点执行双开关约束，沿用身份重鉴权、审计、超时、取消和任务重试，无逐节点确认。action.completed 仍保留业务完成事实，但匹配触发器前按可信 metadata.workflow_run_id 在当前租户回查运行，草稿来源一律跳过，allow_workflow=true 也不例外，生产运行的深度规则不变。
 
 workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。历史和详情标记「草稿」，与生产运行共用轮询、节点快照和取消入口。画布仅回显与当前已保存图一致的运行，后续编辑立即清除旧状态，避免草稿行 ID 不变导致旧快照误标。
+
+## 单节点调试
+
+配置抽屉的「节点调试」入口要求 `workflow.update`，只读态禁用。弹窗默认调用 `workflow.node_run_latest` 预填，也可手动重新预填；无历史时手填。`$input` 复用 RunInput，每个直接上游的模拟输出按其 output_schema 编辑，支持结构化与 JSON 切换。提交前串行保存草稿，携带 revision 防止执行旧配置；调试真实执行，仅提示副作用说明，不弹逐次确认。
+
+`workflow.node_debug` 接受 `{code, node_id, input, upstream, revision?}`，upstream 只允许目标节点的直接前驱 ID。服务锁定工作流记录，读取当前草稿，保存完整 graph_snapshot 和独立 node_debug_snapshot（迁移 0097），再经现有 Outbox → Job 入队。不要求图可编译为完整流程；目标节点仍按现有配置、租户双开关、创建者与触发者权限准入。Worker 只调用目标节点的 nodeRunner，使用保存的模拟上游，不执行其他节点；复用身份重鉴权、审计、幂等、重试、超时与取消。运行来源为 `node_debug`，完成事件与草稿试运行一样永不扇出。
+
+`workflow.node_run_latest` 接受 `{code, node_id}`，权限为同名 Action 权限；在当前租户、当前工作流内按节点开始时间倒序取最近快照，无记录返回 null。结果在节点快照上增加 `run_id`、`trigger_source` 与来源运行的 `run_input`。弹窗轮询 run_get/node_run_list 展示输出、错误和节点起止时间差，历史支持节点调试来源过滤与徽标；这些查询分别使用原有权限。HTTP 预览继续保持原行为。无新增环境变量。
+
+离线验证：`go test ./tests -run 'TestWorkflow(NodeDebug|DraftRun)'`；有 PostgreSQL/Redis 测试夹具时覆盖独立 Worker 的单节点、mock 映射、历史来源和租户隔离，缺失时按约定跳过。前端 `pnpm test:workflow` 包含 Vitest 组件与 tsx 纯逻辑双 runner。

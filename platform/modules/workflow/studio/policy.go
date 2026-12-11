@@ -7,6 +7,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
@@ -14,6 +15,10 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 	if _, err := workflowgraph.Compile(ctx, g, s.nodes, nil, nil); err != nil {
 		return err
 	}
+	return s.validateExecution(ctx, w, g)
+}
+
+func (s *Service) validateExecution(ctx context.Context, w Workflow, g workflow.Graph) error {
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	if w.OwnerID != ac.PrincipalID {
 		provider, _ := s.app.Principals.Get(auth.PrincipalKindAccount)
@@ -29,6 +34,17 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 		}
 		ac = &auth.Context{Realm: auth.RealmTenant, TenantID: ac.TenantID, Authenticated: true, PrincipalID: w.OwnerID, Permissions: perms, ClientSurface: auth.TenantConsoleSurface}
 	}
+	return s.validateExecutionActor(ctx, ac, g)
+}
+
+// validateCallerExecution verifies that the account performing an isolated
+// execution can run the selected nodes itself. Publishing still uses the
+// workflow owner's permissions through validateExecution.
+func (s *Service) validateCallerExecution(ctx context.Context, g workflow.Graph) error {
+	return s.validateExecutionActor(ctx, action.NormalizeActor(auth.MustFromContext(ctx)), g)
+}
+
+func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, g workflow.Graph) error {
 	if err := s.validateSandbox(ac, g.Sandbox); err != nil {
 		return err
 	}
@@ -42,7 +58,7 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 			return err
 		}
 		if !action.AllowsActor(ac, a.Meta, a.ID) {
-			return fmt.Errorf("创建者无权执行节点 %s 的动作", n.ID)
+			return errs.ValidationKey("workflow.node_permission_denied", "当前账号无权执行所选节点的动作")
 		}
 	}
 	return nil
