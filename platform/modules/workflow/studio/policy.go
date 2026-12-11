@@ -37,7 +37,7 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 		if n.Type != "action" && e.ActionID == "" {
 			continue
 		}
-		a, err := s.checkAction(n)
+		a, err := s.checkAction(ctx, n)
 		if err != nil {
 			return err
 		}
@@ -48,7 +48,7 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 	return nil
 }
 
-func (s *Service) checkAction(n workflow.Node) (action.Action, error) {
+func (s *Service) checkAction(ctx context.Context, n workflow.Node) (action.Action, error) {
 	id, _ := n.Config["action_id"].(string)
 	if e, ok := s.nodes.Extension(n.Type); ok {
 		id = e.ActionID
@@ -57,12 +57,20 @@ func (s *Service) checkAction(n workflow.Node) (action.Action, error) {
 	if !ok {
 		return a, fmt.Errorf("节点 %s 引用的动作不存在", n.ID)
 	}
-	ai := a.Meta.AI
-	if ai == nil || (ai.Risk != "low" && ai.Risk != "medium") {
-		return a, fmt.Errorf("节点 %s 的动作风险过高或未分级", n.ID)
-	}
-	if !action.RunSafe(a.Meta) {
-		return a, fmt.Errorf("节点 %s 引用了需确认或不可委托的动作", n.ID)
+	if err := s.allowNodeAction(ctx, a.Meta); err != nil {
+		return a, fmt.Errorf("节点 %s：%w", n.ID, err)
 	}
 	return a, nil
+}
+
+func (s *Service) allowNodeAction(ctx context.Context, meta action.Metadata) error {
+	var policy workflow.ExecutionPolicy
+	if meta.AI != nil && (meta.AI.SideEffect == "write" || meta.AI.SideEffect == "destructive") {
+		var err error
+		policy, err = workflow.ReadExecutionPolicy(ctx, s.app.SettingValues)
+		if err != nil {
+			return err
+		}
+	}
+	return workflow.NodeAllowed(meta, policy)
 }

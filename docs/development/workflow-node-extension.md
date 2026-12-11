@@ -36,7 +36,7 @@ return a.WorkflowNodes.RegisterExtension(owner, workflow.NodeType{
 
 业务操作经回调 `invoke(args)` 进入注册时声明的 Action。执行器可直接做纯数据变换，此时省略 `ActionID`。禁止在节点中直接调用 Handler、访问业务数据库或另起后台业务任务。一次节点尝试内的业务工作应在返回前完成，并响应 `ctx.Done()`。多个独立业务操作分别编排成节点，以便分别审计与重试。
 
-发布时按工作流创建者校验绑定的 Action 权限与风险。仅允许 low/medium 风险；需确认的动作须在节点配置显式声明 `waive_confirmation`。运行时逐次重载触发者授权并沿用租户、身份、请求与 Run Trace。调用结果计入 Action 审计，节点输入、输出和状态保存在节点运行记录中。
+发布时按工作流创建者校验绑定的 Action 权限与风险。扩展通过执行器提供的回调调用声明的动作，适用租户工作流双开关与 low/medium 风险条件。节点无人值守执行，详见[工作流执行身份](./workflow.md#发布与执行身份)。运行时逐次重载触发者授权并沿用租户、身份、请求与 Run Trace。调用结果计入 Action 审计，节点输入、输出和状态保存在节点运行记录中。
 
 配置需要让用户调整超时或重试时，将整数 `timeout_seconds`（1–600，默认 60）和 `retries`（0–5，默认 0）纳入配置 Schema。超时和普通执行错误走统一重试策略；取消、权限拒绝和已持久化的成功节点均沿用内置 Action 节点语义。
 
