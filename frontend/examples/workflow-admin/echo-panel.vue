@@ -1,19 +1,24 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 
-const props = defineProps<{ value: Record<string, unknown>; disabled?: boolean }>();
+const props = defineProps<{ schema?: Record<string, unknown>; value: Record<string, unknown>; disabled?: boolean }>();
 const emit = defineEmits<{ change: [value: Record<string, unknown>] }>();
 const mapping = computed(() => (props.value.mapping ?? {}) as Record<string, unknown>);
 
 function update(key: 'prefix' | 'text', event: Event) {
   if (props.disabled) return;
   const value = (event.target as HTMLInputElement).value;
-  emit(
-    'change',
-    key === 'prefix'
-      ? { ...props.value, prefix: value }
-      : { ...props.value, mapping: { ...mapping.value, text: value } }
-  );
+  const next = { ...props.value };
+  if (key === 'prefix') {
+    next.prefix = value;
+  } else {
+    const nextMapping = { ...mapping.value };
+    if (value) nextMapping.text = value;
+    else Reflect.deleteProperty(nextMapping, 'text');
+    if (Object.keys(nextMapping).length) next.mapping = nextMapping;
+    else Reflect.deleteProperty(next, 'mapping');
+  }
+  emit('change', next);
 }
 </script>
 

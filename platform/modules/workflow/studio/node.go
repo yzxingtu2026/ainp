@@ -197,7 +197,9 @@ func (x *nodeRunner) attempt(ctx context.Context, ac *auth.Context, n workflow.N
 		return invoke(input)
 	}
 	if target.ID != "" && !action.AllowsActor(ac, target.Meta, target.ID) {
-		return nil, errs.New(errs.CodeForbidden, "触发者无权执行该动作")
+		err := errs.New(errs.CodeForbidden, "触发者无权执行该动作")
+		x.service.app.Actions.AuditRejected(auth.WithContext(ctx, ac), target.ID, err)
+		return nil, err
 	}
 	// The callback owns the authoritative actor; the executor sees a separate view.
 	actorView := *ac

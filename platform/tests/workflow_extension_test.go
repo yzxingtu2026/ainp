@@ -189,4 +189,8 @@ func TestWorkflowExampleWorker(t *testing.T) {
 	if got.Status != studio.Failed || !strings.Contains(got.Error, "无权") {
 		t.Fatalf("runtime permission: %+v", got)
 	}
+	var denied int64
+	if err := db.Model(&audit.Record{}).Where("tenant_id=? AND action_id=? AND actor_id=? AND result=?", "tenant-a", "demo.step", "restricted", "failure").Count(&denied).Error; err != nil || denied != 1 {
+		t.Fatalf("denied audit: %d %v", denied, err)
+	}
 }

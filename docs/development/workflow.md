@@ -36,7 +36,7 @@
 
 ## 节点类型注册
 
-下游模块在装配时调用 `application.WorkflowNodes.Register(workflow.NodeType{…})`（包路径为 `framework/workflow`）。声明稳定 ID、名称与 TitleKey、分类、ConfigSchema、OutputSchema 和 ExecutorRef。两个 Schema 均以对象为根，注册时编译校验，外部 Schema 引用被拒绝。重复 ID 或错误 Schema 会中止装配。`List` 提供按 ID 排序的快照，`ValidateConfig` 校验节点输入；`LoadGraph` 校验完整的图文件。
+下游模块在 `Register` 阶段调用 `application.WorkflowNodes.RegisterExtension(owner, workflow.NodeType{…}, workflow.Extension{…})`（包路径为 `framework/workflow`），成对提交节点类型与执行器；ID 必须使用 `owner.` 命名空间，两个 Schema 均以对象为根，注册时会编译校验并拒绝外部 Schema 引用。重复 ID、越界命名、缺少执行器或错误 Schema 会中止装配。`List` 提供按 ID 排序的快照，`ValidateConfig` 校验节点输入；`LoadGraph` 校验完整的图文件。零值 `Registry` 的 `Register` 仅用于离线草稿图校验；运行时共享注册表只接受 `RegisterExtension`。完整步骤见[工作流节点扩展](./workflow-node-extension.md)。
 
 | 内置 ID | 配置 |
 | --- | --- |
