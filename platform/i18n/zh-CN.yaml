@@ -935,3 +935,7 @@ workflow.connector_stale: "连接器能力已失效，请重新预览并发布"
 
 action.workflow.script_execute.name: "执行工作流脚本"
 action.workflow.script_execute.description: "授权已发布的工作流节点派发沙箱作业"
+
+action.workflow.draft_run.name: "试运行草稿"
+action.workflow.draft_run.description: "真实执行当前草稿，不触发其他工作流"
+workflow.no_debug_draft: "没有可试运行的草稿"

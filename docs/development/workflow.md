@@ -225,3 +225,13 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 节点输入快照只记录凭据名称。响应中过滤敏感头、敏感 JSON 字段和回显的注入值；错误摘要不包含请求 URL 或上游原文。业务密钥通过凭据管理录入，图中使用逻辑引用。
 
 配置抽屉通过 `POST /api/v1/workflows/http_test` 传入 `config`，可附示例 `input` 及以节点 ID 为键的 `parents`。服务使用当前编辑态配置发送一次真实请求，复用正式运行的凭据、连接检查、超时、响应上限和脱敏规则。权限为 `workflow.update`，平台审计记录操作者与成败。该接口可独立用于尚未发布的图。
+
+## 草稿试运行
+
+编辑器的「试运行」仅向有 workflow.update 权限的编辑账号开放。输入表单与发布运行共用 RunInput / SchemaForm；必须先确认「真实执行动作，可能修改业务数据」警告，再串行保存编辑内容并以当前 revision 调用 workflow.draft_run。此动作不暴露给 AI 工具，不要求已发布或启用；无草稿、revision 冲突、非法拓扑、节点准入或租户策略不满足时拒绝创建 Run。
+
+服务端锁定工作流父记录，读取当前草稿并执行 Validate + Eino Compile 和发布准入预检；运行固定 version_id（草稿行）及独立 graph_snapshot。后续保存或发布不得改变既有试运行的执行图；Worker、检查点恢复、沙箱授权和历史节点 Schema 读取均使用该快照。发布运行继续读取已发布版本，不读取草稿快照。升级前执行迁移 0096；不增加环境变量。
+
+草稿运行 trigger_source 固定为 draft_debug；写入/删除仍受租户节点执行双开关约束，沿用身份重鉴权、审计、超时、取消和任务重试，无逐节点确认。action.completed 仍保留业务完成事实，但匹配触发器前按可信 metadata.workflow_run_id 在当前租户回查运行，草稿来源一律跳过，allow_workflow=true 也不例外，生产运行的深度规则不变。
+
+workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。历史和详情标记「草稿」，与生产运行共用轮询、节点快照和取消入口。画布仅回显与当前已保存图一致的运行，后续编辑立即清除旧状态，避免草稿行 ID 不变导致旧快照误标。
