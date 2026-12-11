@@ -14,9 +14,9 @@ import (
 
 type NodeDebugRequest struct {
 	StartRequest
-	NodeID   string           `json:"node_id" validate:"required" title:"目标节点"`
-	Revision int64            `json:"revision,omitempty" validate:"omitempty,min=1" title:"草稿修订号"`
-	Upstream workflow.Outputs `json:"upstream,omitempty" validate:"omitempty" title:"上游模拟输出"`
+	NodeID   string                     `json:"node_id" validate:"required" title:"目标节点"`
+	Revision int64                      `json:"revision,omitempty" validate:"omitempty,min=1" title:"草稿修订号"`
+	Upstream map[string]json.RawMessage `json:"upstream,omitempty" validate:"omitempty" title:"上游模拟输出"`
 }
 
 // NodeDebugSnapshot is persisted with the Run, never in the mutable draft.
@@ -44,7 +44,11 @@ func nodeDebugAction(s *Service) action.Action {
 	return a
 }
 func (s *Service) NodeDebug(ctx context.Context, req NodeDebugRequest) (any, error) {
-	return s.start(ctx, req.StartRequest, req.Revision, &NodeDebugSnapshot{NodeID: req.NodeID, Upstream: req.Upstream})
+	upstream := make(workflow.Outputs, len(req.Upstream))
+	for nodeID, output := range req.Upstream {
+		upstream[nodeID] = string(output)
+	}
+	return s.start(ctx, req.StartRequest, req.Revision, &NodeDebugSnapshot{NodeID: req.NodeID, Upstream: upstream})
 }
 func debugNode(g workflow.Graph, debug NodeDebugSnapshot) (workflow.Node, error) {
 	var target workflow.Node

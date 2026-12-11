@@ -1,11 +1,13 @@
 package tests
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
@@ -83,6 +85,12 @@ func TestWorkflowNodeDebugSnapshotLatestAndIsolation(t *testing.T) {
 	if _, err := a.Actions.Invoke(restricted, "workflow.node_debug", json.RawMessage(`{"code":"single","node_id":"write"}`)); err == nil {
 		t.Fatal("target action permission bypassed")
 	}
+	// A non-owner must be checked with their own permissions, not the owner's.
+	other := workflowActor("tenant-a", "workflow.update")
+	auth.MustFromContext(other).PrincipalID = "other"
+	if _, err := a.Actions.Invoke(other, "workflow.node_debug", json.RawMessage(`{"code":"single","node_id":"write"}`)); err == nil || !strings.Contains(err.Error(), "无权执行") {
+		t.Fatalf("non-owner target action permission bypassed: %v", err)
+	}
 	run := invoke("node_debug", map[string]any{"code": "single", "node_id": "write", "revision": 2, "input": map[string]any{"title": "run-input"}, "upstream": map[string]any{"start": map[string]any{"title": "mock-edited"}}}).(studio.WorkflowRun)
 	if run.TriggerSource != studio.NodeDebug || run.GraphSnapshot == nil {
 		t.Fatalf("missing snapshot: %+v", run)
@@ -132,4 +140,44 @@ func TestWorkflowNodeDebugSnapshotLatestAndIsolation(t *testing.T) {
 		return
 	}
 	t.Fatal("debug worker timed out")
+}
+
+func TestWorkflowNodeDebugDestructivePolicy(t *testing.T) {
+	a, db, _ := newWorkflowWorkerFixture(t)
+	ctx := workflowActor("tenant-a", "*")
+	actor := auth.MustFromContext(ctx)
+	actor.PrincipalID = "creator"
+	actor.AuthVersion = 1
+	meta := action.ExcludeFromAI(action.AIExcludePendingSafetyReview)
+	meta.Risk = "medium"
+	meta.SideEffect = "destructive"
+	if err := a.RegisterAction(action.Action{ID: "demo.debug_destructive", Meta: action.Metadata{Capability: "demo", Name: "删除测试", AI: meta}, Handler: action.JSON(func(context.Context, struct{}) (any, error) { return map[string]any{"ok": true}, nil })}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(verb string, body any) (any, error) {
+		raw, _ := json.Marshal(body)
+		return a.Actions.Invoke(ctx, "workflow."+verb, raw)
+	}
+	invoke := func(verb string, body any) any {
+		t.Helper()
+		v, err := call(verb, body)
+		if err != nil {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		return v
+	}
+	invoke("create", map[string]any{"code": "destructive", "name": "删除开关", "enabled": false})
+	graph := map[string]any{"schema_version": 1, "nodes": []any{
+		map[string]any{"id": "start", "type": "trigger.manual", "config": map[string]any{}, "position": map[string]int{"x": 0, "y": 0}},
+		map[string]any{"id": "del", "type": "action", "config": map[string]any{"action_id": "demo.debug_destructive"}, "position": map[string]int{"x": 10, "y": 0}},
+	}, "edges": []any{map[string]string{"source": "start", "target": "del"}}}
+	invoke("update", map[string]any{"code": "destructive", "revision": 1, "graph_json": graph})
+	policy := settings.NewSettingService(db, a.Settings)
+	if _, err := policy.Update(ctx, json.RawMessage(`{"key":"workflow.execution_policy","revision":0,"values":{"allow_write":true,"allow_destructive":false}}`)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := call("node_debug", map[string]any{"code": "destructive", "node_id": "del", "revision": 2})
+	if err == nil || !strings.Contains(err.Error(), "允许工作流执行删除类动作") {
+		t.Fatalf("destructive switch ignored: %v", err)
+	}
 }

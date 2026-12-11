@@ -145,7 +145,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 					if err := v.GraphJSON.Validate(s.nodes); err != nil {
 						return err
 					}
-					return s.validateExecution(ctx, w, nodeDebugGraph(v.GraphJSON, debug))
+					return s.validateCallerExecution(ctx, nodeDebugGraph(v.GraphJSON, debug))
 				}
 			}
 			if err := validate(); err != nil {
