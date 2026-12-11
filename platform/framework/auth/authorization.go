@@ -12,6 +12,7 @@ var (
 
 // AuthorizationRequest contains only identity data verified from a signed token.
 type AuthorizationRequest struct {
+	Run           *RunBinding
 	TenantID      string
 	Principal     PrincipalRef
 	PrincipalID   string
@@ -24,6 +25,8 @@ type AuthorizationRequest struct {
 
 // AuthorizationSnapshot is the current server-side authorization state.
 type AuthorizationSnapshot struct {
+	ActionScope   []string
+	WorkflowDepth int
 	TenantID      string
 	Principal     PrincipalRef
 	PrincipalID   string

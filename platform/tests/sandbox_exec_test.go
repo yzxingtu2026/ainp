@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/httpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/mcpserver"
@@ -28,6 +29,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/sandboxexec"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/access/model"
 	"gorm.io/gorm"
 )
 
@@ -140,7 +142,7 @@ func (f *sandboxExecFixture) fresh() *gorm.DB {
 	return value
 }
 
-func newSandboxExecFixture(t *testing.T) *sandboxExecFixture {
+func newSandboxExecFixture(t *testing.T, configure ...func(*config.Config)) *sandboxExecFixture {
 	t.Helper()
 	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
 	if dsn == "" {
@@ -162,6 +164,9 @@ func newSandboxExecFixture(t *testing.T) *sandboxExecFixture {
 	cfg := hostTestConfig(dsn+" search_path="+schema, dir)
 	cfg.SandboxRunner.PollTimeout = 5 * time.Millisecond
 	cfg.SandboxRunner.LeaseTTL = time.Second
+	for _, setup := range configure {
+		setup(cfg)
+	}
 	p, err := host.OpenInstalled(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -174,6 +179,9 @@ func newSandboxExecFixture(t *testing.T) *sandboxExecFixture {
 	server := httptest.NewServer(httpserver.New(httpserver.Options{Mode: "test", Installed: &a.Installed, DevTokenEnabled: true, Tokens: a.Tokens, Authorization: a.Authorization, ClientSurfaces: a.ClientSurfaces, Actions: a.Actions, Menus: a.Menus, OnHTTP: a.OnHTTP}))
 	t.Cleanup(server.Close)
 	f := &sandboxExecFixture{platform: p, server: server, schema: schema}
+	if err := f.fresh().Create(&model.TenantAccount{ID: "user-a", TenantID: "tenant-a", Username: "exec-owner", AuthVersion: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
 	admin := "dev:tenant-a:user-a:*"
 	reply := f.post("/api/v1/operations/runners/tokens/create", admin, map[string]string{"name": "exec-test"})
 	f.expect(reply, "")

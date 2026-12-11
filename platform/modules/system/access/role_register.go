@@ -3,6 +3,7 @@ package access
 import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 )
 
@@ -29,10 +30,16 @@ func RegisterRoleActions(a *app.App, svc *RoleService) error {
 		if definition.id == ActionRoleCreate || definition.id == ActionRolePermissionsUpdate {
 			definition.ai.DynamicReferences = []action.DynamicReference{{Field: "permissions[]", ResolverID: "system.assignable_permissions", DiscoveryAction: ActionPermissionCatalog, RequireEvidence: true, MaxInvalidValues: 8, MaxInvalidBytes: 512}}
 		}
+		var kinds []auth.PrincipalKind
+		var surfaces []string
+		if definition.id == ActionRoleList {
+			kinds = []auth.PrincipalKind{auth.PrincipalKindAccount, auth.PrincipalKindRun}
+			surfaces = []string{auth.TenantConsoleSurface, auth.RunSurface}
+		}
 		if err := a.RegisterAction(action.Action{
 			ID: definition.id, Handler: definition.handler,
 			Meta: action.Metadata{
-				Capability: "system", Name: definition.name, NameKey: "action." + definition.id + ".name",
+				PrincipalKinds: kinds, ClientSurfaces: surfaces, Capability: "system", Name: definition.name, NameKey: "action." + definition.id + ".name",
 				PermissionGroup: "system.role_management", PermissionGroupName: "权限管理", PermissionGroupNameKey: "permission_group.system.role_management",
 				Description: definition.description, DescriptionKey: "action." + definition.id + ".description",
 				Audit: &auditOn, AI: definition.ai, HTTP: &action.HTTPMeta{Method: "POST", Path: definition.path},

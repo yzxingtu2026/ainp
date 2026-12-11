@@ -49,6 +49,12 @@ describe('workflow editor', () => {
     expect(readJson(wire)).toEqual(graph);
     expect(() => toCanvas({ ...graph, schema_version: 2 })).toThrow();
   });
+  it('preserves explicit sandbox grants on save and drops grants for deleted nodes', () => {
+    const sandbox = { nodes: ['hello'], actions: ['system.role_list'] };
+    const model = toCanvas({ ...graph, sandbox });
+    expect(fromCanvas(model.nodes, model.edges, model.sandbox).sandbox).toEqual(sandbox);
+    expect(fromCanvas(model.nodes.filter(n => n.id !== 'hello'), [], model.sandbox).sandbox).toBeUndefined();
+  });
   it('rejects credentials, physical keys and URLs recursively before saving', () => {
     for (const config of [
       { items: [{ tenantId: '5' }] },

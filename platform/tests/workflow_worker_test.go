@@ -222,7 +222,9 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 		}
 		actor.PrincipalID = "creator"
 	}
-	publish("owner-denied") // explicit medium-risk waiver and authorized owner
+	if _, err := call(ctx, "publish", map[string]any{"code": "owner-denied", "revision": 1}); err == nil {
+		t.Fatal("a waiver must not authorize a confirmation-required action")
+	}
 	w := create("graph", []any{trigger, step("once", "first"), node("choose", "branch", map[string]any{"condition": "$input/route"}), step("selected", "pause"), step("skipped", "fail"), step("parallel", "other"), node("join", "action", map[string]any{"action_id": "demo.step", "mapping": map[string]string{"value": "$nodes/selected/value"}})},
 		[]any{edge("start", "once", ""), edge("once", "choose", ""), edge("once", "parallel", ""), edge("choose", "selected", "true"), edge("choose", "skipped", "false"), edge("selected", "join", ""), edge("skipped", "join", ""), edge("parallel", "join", "")})
 	if w.OwnerID != "creator" {
@@ -308,6 +310,7 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 		check(e)
 		check(db.Exec(m.SQL).Error)
 	}
+	check(db.Exec("ALTER TABLE workflow_runs ADD COLUMN owner_auth_version bigint NOT NULL DEFAULT 0").Error)
 	check(outbox.AutoMigrate(db))
 	check(job.AutoMigrate(db))
 	check(idempotency.AutoMigrate(db))
@@ -365,7 +368,7 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 		}
 		return result
 	}
-	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create"},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.doc_create","waive_confirmation":true,"mapping":{"title":"$input/forward"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
+	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create"},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.step","mapping":{"value":"$input/forward"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
 	call("workflow.create", map[string]any{"code": "loop", "name": "循环", "enabled": true, "graph_json": graph})
 	call("workflow.publish", map[string]any{"code": "loop", "revision": 1})
 	bind := func(revision int, match string, enabled, allow bool) string {
@@ -394,6 +397,16 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 	}
 	if _, err := a.Actions.Invoke(workflowActor("tenant-b", "demo.doc_create"), "demo.doc_create", json.RawMessage(`{"title":"match"}`)); err != nil {
 		t.Fatal(err)
+	}
+	for depth := 1; depth <= studio.MaxTriggerDepth; depth++ {
+		parent := *auth.MustFromContext(source)
+		parent.WorkflowRunID, parent.WorkflowDepth = uuid.NewString(), depth
+		for _, value := range []string{"match", "external"} {
+			raw, _ := json.Marshal(map[string]string{"title": value})
+			if _, err := a.Actions.Invoke(auth.WithContext(source, &parent), "demo.doc_create", raw); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	startWorkflowWorker(t, schema, "events")
 	var runs []studio.WorkflowRun
@@ -458,7 +471,7 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 			if r.Status != studio.Failed || !strings.Contains(r.Error, "深度") || r.WorkerJobID != "" {
 				t.Fatalf("depth rejection: %+v", r)
 			}
-		} else if r.Status != studio.Succeeded || !strings.Contains(string(r.OutputJSON), "creator") {
+		} else if r.Status != studio.Succeeded || len(r.OutputJSON) == 0 {
 			t.Fatalf("worker did not finish: %+v", r)
 		}
 	}

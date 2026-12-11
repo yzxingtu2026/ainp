@@ -243,7 +243,7 @@ func Auth(opts AuthOptions) gin.HandlerFunc {
 				logging.Warn(c.Request.Context(), "identity compatibility token used", "compatibility_kind", "jwt_uid", "tenant_id", claims.TenantID)
 			}
 			snapshot, err := opts.Authorization.LoadAuthorization(c.Request.Context(), auth.AuthorizationRequest{
-				TenantID: claims.TenantID, Principal: auth.PrincipalRef{Kind: claims.PrincipalKind, ID: claims.PrincipalID}, PrincipalID: claims.PrincipalID, SessionID: claims.SessionID, Realm: claims.Realm, AuthVersion: claims.AuthVersion, Audience: surface.Audience, ClientSurface: surface.ID,
+				Run: claims.Run, TenantID: claims.TenantID, Principal: auth.PrincipalRef{Kind: claims.PrincipalKind, ID: claims.PrincipalID}, PrincipalID: claims.PrincipalID, SessionID: claims.SessionID, Realm: claims.Realm, AuthVersion: claims.AuthVersion, Audience: surface.Audience, ClientSurface: surface.ID,
 			})
 			if err != nil || snapshot == nil ||
 				snapshot.TenantID != claims.TenantID || snapshot.PrincipalID != claims.PrincipalID || snapshot.SessionID != claims.SessionID || snapshot.AuthVersion != claims.AuthVersion {
@@ -281,6 +281,16 @@ func Auth(opts AuthOptions) gin.HandlerFunc {
 			ac.Permissions = append([]string(nil), snapshot.Permissions...)
 			ac.Authenticated = true
 			ac.Client = "web"
+			if claims.PrincipalKind == auth.PrincipalKindRun {
+				ac.ActionScope = snapshot.ActionScope
+				ac.OnBehalfOf = claims.Run.Owner.ID
+				ac.Client = claims.Run.Type
+				if ac.Client == auth.WorkflowRun {
+					ac.WorkflowRunID, ac.WorkflowDepth = claims.Subject, snapshot.WorkflowDepth
+				} else {
+					ac.AgentRunID, ac.ToolInvocationID = claims.Subject, claims.Run.StepID
+				}
+			}
 			ctx := auth.WithContext(c.Request.Context(), ac)
 			c.Request = c.Request.WithContext(ctx)
 			c.Next()

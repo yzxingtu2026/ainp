@@ -1616,3 +1616,34 @@ func redactArguments(v json.RawMessage) json.RawMessage {
 func modelToolName(id string) string {
 	return aitool.ModelToolName(id)
 }
+
+// SandboxActions projects only Actions actually loaded by this invocation's
+// run. Search candidates and local tools do not delegate platform API access.
+func (s *ToolService) SandboxActions(ctx context.Context, scopeID, runID string) ([]string, error) {
+	ac := auth.MustFromContext(ctx)
+	scope, err := s.scope(ctx, ac, scopeID)
+	if err != nil || scope.AgentRunID == nil || *scope.AgentRunID != runID {
+		return nil, auth.ErrAuthorizationInvalid
+	}
+	loaded := decodeStrings(scope.LoadedToolsJSON)
+	if len(loaded) > 0 {
+		if err := s.registry.Refresh(ctx); err != nil {
+			return nil, err
+		}
+	}
+	ids := []string{}
+	for _, id := range loaded {
+		d, ok := s.registry.Get(id)
+		if !ok || d.Source != aitool.SourceAction || !scopeAllows(scope, d) || !toolVisible(ac, d) {
+			continue
+		}
+		d, ok, err = s.project(ctx, scope, d)
+		if err != nil {
+			return nil, err
+		}
+		if ok && !d.RequiresConfirmation && (d.Risk == aitool.RiskLow || d.Risk == aitool.RiskMedium) && (d.SideEffect == aitool.SideEffectRead || d.SideEffect == aitool.SideEffectNone) {
+			ids = append(ids, d.RuntimeRef)
+		}
+	}
+	return ids, nil
+}

@@ -158,10 +158,11 @@ func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNo
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		ac, err := x.service.actor(ctx, x.run)
+		ac, err := x.service.actor(ctx, x.run, target)
 		if err != nil {
 			return nil, fmt.Errorf("触发者身份或授权已失效")
 		}
+		ac.WorkflowNodeRunID = row.ID
 		ac.IdempotencyKey = row.ID + "-" + strconv.Itoa(attempt)
 		nodeCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
 		raw, err := x.attempt(nodeCtx, ac, n, row.InputJSON, target, extension)
@@ -215,6 +216,7 @@ func (x *nodeRunner) attempt(ctx context.Context, ac *auth.Context, n workflow.N
 	actorView := *ac
 	actorView.Permissions = slices.Clone(ac.Permissions)
 	actorView.Roles = slices.Clone(ac.Roles)
+	actorView.ActionScope = slices.Clone(ac.ActionScope)
 	raw, err := extension.Execute(auth.WithContext(ctx, &actorView), n, input, invoke)
 	if err != nil {
 		return nil, err

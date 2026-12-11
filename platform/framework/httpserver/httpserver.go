@@ -195,6 +195,18 @@ func New(opts Options) *gin.Engine {
 	}
 
 	if opts.Actions != nil {
+		if opts.ClientSurfaces != nil {
+			if _, ok := opts.ClientSurfaces.Get(auth.RunSurface); ok {
+				r.POST(auth.RunPrefix+"actions/:id", func(c *gin.Context) {
+					ac := auth.MustFromContext(c.Request.Context())
+					if !ac.Authenticated || ac.Principal.Kind != auth.PrincipalKindRun || ac.ClientSurface != auth.RunSurface {
+						response.Fail(c, errs.New(errs.CodeUnauthorized, "run credential required"))
+						return
+					}
+					actionHTTPHandler(opts.Actions, c.Param("id"))(c)
+				})
+			}
+		}
 		for _, a := range opts.Actions.List() {
 			if a.Meta.HTTP == nil || !a.Meta.HTTP.IsEnabled() {
 				continue

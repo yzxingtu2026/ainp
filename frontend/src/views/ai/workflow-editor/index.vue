@@ -49,6 +49,7 @@ async function preview(connectorCode: string) {
     catalog.value.previews = { ...catalog.value.previews, [connectorCode]: data.capabilities };
   }
 }
+const sandbox = shallowRef<Graph['sandbox']>();
 const nodes = shallowRef<CanvasNode[]>([]),
   edges = shallowRef<Edge[]>([]),
   flow = shallowRef<VueFlowInstance<CanvasNode, Edge>>();
@@ -61,7 +62,7 @@ const tab = ref('canvas'),
   publishing = ref(false);
 const timeline = shallowRef(history('')),
   records = shallowRef<Record<string, NodeRun>>({});
-const graph = computed(() => fromCanvas(nodes.value, edges.value)),
+const graph = computed(() => fromCanvas(nodes.value, edges.value, sandbox.value)),
   raw = computed(() => writeJson(graph.value));
 const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value);
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
@@ -118,6 +119,7 @@ let timer: ReturnType<typeof setTimeout> | undefined,
 let inFlight: Promise<boolean> | undefined;
 function restore(text: string) {
   const model = toCanvas(readJson(text) as Graph);
+  sandbox.value = model.sandbox;
   nodes.value = model.nodes;
   edges.value = model.edges;
 }
@@ -203,6 +205,7 @@ async function load() {
   connectorRows.value = [];
   connectorTotal.value = 0;
   connectorPage.value = 1;
+  sandbox.value = undefined;
   nodes.value = [];
   edges.value = [];
   catalog.value = { node_types: [], actions: [] };

@@ -9,6 +9,8 @@ import (
 )
 
 type Record struct {
+	OnBehalfOf       string    `gorm:"size:64" json:"on_behalf_of,omitempty"`
+	WorkflowRunID    *string   `gorm:"size:64" json:"workflow_run_id,omitempty"`
 	ID               string    `gorm:"primaryKey;size:64" json:"id"`
 	OccurredAt       time.Time `gorm:"index" json:"occurred_at"`
 	TenantID         string    `gorm:"size:64;index" json:"tenant_id"`

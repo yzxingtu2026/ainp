@@ -2,6 +2,7 @@ package runners
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -83,10 +84,6 @@ func (s *Service) expireJob(ctx context.Context, id string) error {
 	})
 }
 func (s *Service) forwardJob(ctx context.Context, id string) error {
-	sink := s.events()
-	if sink == nil {
-		return nil
-	}
 	// Hold the job row while advancing its delivery cursor. The sink deduplicates
 	// (job,sequence), covering a worker crash between delivery and cursor commit.
 	return s.jobTx(ctx, id, func(tx *gorm.DB, row *Job, _ time.Time) error {
@@ -94,8 +91,21 @@ func (s *Service) forwardJob(ctx context.Context, id string) error {
 		if err := tx.Where("job_id = ? AND sequence > ?", id, row.ForwardedSequence).Order("sequence").Limit(128).Find(&events).Error; err != nil {
 			return err
 		}
+		sink := s.events(row.OwnerType)
+		if len(events) > 0 && sink == nil {
+			return fmt.Errorf("sandbox events unavailable for %s", row.OwnerType)
+		}
 		for _, event := range events {
-			if err := sink.DeliverJobEvent(ctx, protocol.Event{JobID: id, RunID: row.RunID, InvocationID: row.InvocationID, Sequence: event.Sequence, Stream: event.Stream, Data: event.Data, Status: event.Status, Summary: event.Summary, FailureCategory: event.FailureCategory}); err != nil {
+			ev := protocol.Event{WorkflowRunID: row.WorkflowRunID, NodeRunID: row.NodeRunID, JobID: id, RunID: row.RunID, InvocationID: row.InvocationID, Sequence: event.Sequence, Stream: event.Stream, Data: event.Data, Status: event.Status, Summary: event.Summary, FailureCategory: event.FailureCategory}
+			var err error
+			if transactional, ok := sink.(interface {
+				DeliverJobEventTx(context.Context, *gorm.DB, protocol.Event) error
+			}); ok {
+				err = transactional.DeliverJobEventTx(ctx, tx, ev)
+			} else {
+				err = sink.DeliverJobEvent(ctx, ev)
+			}
+			if err != nil {
 				return err
 			}
 			row.ForwardedSequence = event.Sequence

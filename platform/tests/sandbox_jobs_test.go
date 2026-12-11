@@ -30,6 +30,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"github.com/yzxingtu2026/ainp/platform/modules/operations/runners"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/access/model"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	"gorm.io/gorm"
 )
@@ -39,7 +40,7 @@ func sandboxEnvDefinition(t *testing.T, p *host.Platform) {
 	if err := p.App.Settings.RegisterCategory(setting.Category{Key: "sandbox_test", Title: "sandbox test", Surface: auth.RealmTenant, Icon: "mdi:console"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.App.Settings.RegisterDefinition(setting.Definition{Key: runners.SandboxEnvSetting, CategoryKey: "sandbox_test", Title: "sandbox env", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: "variables", Type: setting.FieldSecret, Label: "variables"}}}); err != nil {
+	if err := p.App.Settings.RegisterDefinition(setting.Definition{Key: runners.SandboxEnvSetting, CategoryKey: "sandbox_test", Title: "sandbox env", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: "variables", Type: setting.FieldSecret, Label: "variables"}, {Key: "grants", Type: setting.FieldTextarea, Label: "grants"}}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -54,6 +55,13 @@ func sandboxRunFixture(t *testing.T, db *gorm.DB) (string, func() string) {
 		}
 	}
 	createConversationDocumentFixture(t, db, nil)
+	accountDB, err := tenant.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accountDB.Create(&model.TenantAccount{ID: "user-a", TenantID: "tenant-a", Username: "jobs-owner", AuthVersion: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
 	runID := uuid.NewString()
 	fixture, _ := tenant.MigrationDB(db)
 	run := ai.AgentRun{ID: runID, TenantID: "tenant-a", UserID: "user-a", ConversationID: "conversation-document", ConversationRevision: 1, TriggerMessageID: "message-document", AgentVersionID: "version-a", SessionID: "test", AuthVersion: 1, Status: "running", BudgetJSON: json.RawMessage(`{}`), IdempotencyKey: runID, Revision: 1}
@@ -237,8 +245,8 @@ func TestSandboxJobs(t *testing.T) {
 	if claimed.Workdir != "" {
 		t.Fatalf("default workdir = %q", claimed.Workdir)
 	}
-	if success != 1 || len(claimed.Env) != 0 {
-		t.Fatal("claim must be exclusive with empty env")
+	if success != 1 || len(claimed.Env) != 2 || claimed.Env["AINP_TOKEN"] == "" || claimed.Env["AINP_API_BASE_URL"] == "" {
+		t.Fatal("claim must be exclusive with only the run credential and API URL")
 	}
 	lease := protocol.Lease{Claim: claimReq, LeaseID: claimed.LeaseID}
 	bad := lease
@@ -417,12 +425,12 @@ func TestSandboxJobs(t *testing.T) {
 		}
 		sandboxEnvDefinition(t, p)
 		secretValue := "fixture-only-tenant-secret-118"
-		envJSON, _ := json.Marshal(map[string]string{"API_TOKEN": secretValue})
+		envJSON, _ := json.Marshal(map[string]string{"API_TOKEN": secretValue, "OTHER_SECRET": "ungranted"})
 		encrypted, err := a.CredentialCipher.Encrypt(ctx, string(envJSON), setting.SecretAAD("tenant-a", runners.SandboxEnvSetting, "variables", 1))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = settings.NewSettingValueStore(p.DB).Put(ctx, "tenant-a", runners.SandboxEnvSetting, 0, 1, map[string]any{"variables": encrypted}, "user-a"); err != nil {
+		if _, err = settings.NewSettingValueStore(p.DB).Put(ctx, "tenant-a", runners.SandboxEnvSetting, 0, 1, map[string]any{"variables": encrypted, "grants": fmt.Sprintf(`{"agent:%s":["API_TOKEN"]}`, runID)}, "user-a"); err != nil {
 			t.Fatal(err)
 		}
 		stateFile := filepath.Join(dir, "worker.yaml")
@@ -523,7 +531,7 @@ func TestSandboxJobs(t *testing.T) {
 		if claimed.Workdir != workerWorkdir {
 			t.Fatalf("worker workdir did not reach claim: %q", claimed.Workdir)
 		}
-		if claimed.Env["API_TOKEN"] != secretValue {
+		if claimed.Env["API_TOKEN"] != secretValue || claimed.Env["OTHER_SECRET"] != "" {
 			t.Fatal("encrypted tenant env was not delivered")
 		}
 		lease := protocol.Lease{Claim: claim, LeaseID: claimed.LeaseID}

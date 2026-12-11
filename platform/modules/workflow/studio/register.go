@@ -1,10 +1,12 @@
 package studio
 
 import (
+	"context"
 	"embed"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
@@ -36,6 +38,10 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 		ai.Risk = "high"
 	}
 	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".description", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
+	if verb == "list" {
+		meta.PrincipalKinds = []auth.PrincipalKind{auth.PrincipalKindAccount, auth.PrincipalKindRun}
+		meta.ClientSurfaces = []string{auth.TenantConsoleSurface, auth.RunSurface}
+	}
 	if mutation {
 		meta.CompletionFields = completionFields(verb)
 		meta.Idempotency = &action.IdempotencyMeta{Mode: "optional"}
@@ -81,7 +87,10 @@ func Register(a *app.App) error {
 		return err
 	}
 	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
-	defs := []action.Action{
+	a.WorkflowSandboxEvents = &s
+	script := management[bool]("script_execute", "执行工作流脚本", "write", func(context.Context, struct{}) (any, error) { return true, nil })
+	script.Meta.HTTP = nil // Registers the assignable permission. Dispatch is worker-only.
+	defs := []action.Action{script,
 		management[TriggerResult]("trigger_create", "创建触发器", "write", s.TriggerCreate),
 		management[TriggerResult]("trigger_update", "更新触发器", "write", s.TriggerUpdate),
 		management[TriggerResult]("trigger_set_enabled", "启停触发器", "write", s.TriggerEnable),

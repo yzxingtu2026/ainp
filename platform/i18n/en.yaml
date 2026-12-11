@@ -921,3 +921,6 @@ workflow.connector_protocol: "MCP protocol or tool request failed"
 workflow.connector_spec: "Invalid OpenAPI document or operation definition"
 workflow.connector_confirmation: "Explicit confirmation waiver required for external calls"
 workflow.connector_stale: "Connector capability changed or is unavailable. Preview the capability and publish again."
+
+action.workflow.script_execute.name: "Execute workflow scripts"
+action.workflow.script_execute.description: "Allow published workflow nodes to dispatch sandbox jobs"

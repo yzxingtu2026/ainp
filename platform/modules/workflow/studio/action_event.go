@@ -122,6 +122,18 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 		case mapErr != nil:
 			r.Error = "动作事件输入映射失败"
 		}
+		if r.Error == "" {
+			var version WorkflowVersion
+			if err := tx.Select("graph_json").First(&version, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
+				return err
+			}
+			if err := s.validateSandbox(owner, version.GraphJSON.Sandbox); err != nil {
+				r.Error = "工作流脚本执行授权已失效"
+			}
+			if version.GraphJSON.Sandbox != nil {
+				r.OwnerAuthVersion = owner.AuthVersion
+			}
+		}
 		if r.Error != "" {
 			r.Status = Failed
 			r.FinishedAt = &now
@@ -138,21 +150,11 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 }
 
 func (s *Service) eventOwner(ctx context.Context, r *WorkflowRun) (*auth.Context, error) {
-	provider, _ := s.app.Principals.Get(auth.PrincipalKindAccount)
-	lookup, ok := provider.(interface {
-		CurrentAccountAuthorization(context.Context, string) (*auth.AuthorizationSnapshot, error)
-	})
-	if !ok {
-		return nil, auth.ErrAuthorizationInvalid
-	}
-	snap, err := lookup.CurrentAccountAuthorization(ctx, r.TriggeredBy)
+	snap, err := s.currentOwner(ctx, r.TriggeredBy)
 	if err != nil {
 		return nil, err
 	}
-	principal := auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: r.TriggeredBy}
-	if snap == nil || snap.TenantID != auth.MustFromContext(ctx).TenantID || snap.Principal != principal || snap.PrincipalID != principal.ID || snap.AuthVersion == 0 {
-		return nil, auth.ErrAuthorizationInvalid
-	}
+	principal := snap.Principal
 	r.AuthVersion = snap.AuthVersion
 	return &auth.Context{
 		Authenticated: true, Realm: auth.RealmTenant, TenantID: snap.TenantID,

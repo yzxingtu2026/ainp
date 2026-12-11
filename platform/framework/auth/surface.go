@@ -74,7 +74,7 @@ func (r *ClientSurfaceRegistry) Register(surface ClientSurface) error {
 	surface.ID = strings.TrimSpace(surface.ID)
 	surface.Audience = strings.TrimSpace(surface.Audience)
 	surface.PathPrefix = strings.TrimSpace(surface.PathPrefix)
-	if !surfaceIDPattern.MatchString(surface.ID) || surface.Audience == "" || !strings.HasPrefix(surface.PathPrefix, "/") || len(surface.PrincipalKinds) == 0 || len(surface.Methods) == 0 {
+	if !surfaceIDPattern.MatchString(surface.ID) || surface.Audience == "" || !strings.HasPrefix(surface.PathPrefix, "/") || len(surface.PrincipalKinds) == 0 || (len(surface.Methods) == 0 && surface.ID != RunSurface) {
 		return fmt.Errorf("auth: invalid client surface %q", surface.ID)
 	}
 	if surface.AbsoluteTTL < 0 || surface.IdleTTL < 0 || surface.MaxActiveSessions < 0 {

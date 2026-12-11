@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
@@ -29,15 +30,29 @@ const summaryBytes = 8192
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 type JobOptions struct {
-	Config   config.SandboxRunnerConfig
-	Cipher   credential.Cipher
-	Settings *setting.Provider
-	Registry *setting.Registry
-	Events   func() protocol.RunEvents
+	Tokens         *auth.TokenService
+	Principals     *auth.PrincipalRegistry
+	Actions        *action.Registry
+	APIBase        string
+	WorkflowEvents func() protocol.RunEvents
+	Config         config.SandboxRunnerConfig
+	Cipher         credential.Cipher
+	Settings       *setting.Provider
+	Registry       *setting.Registry
+	Events         func() protocol.RunEvents
 }
 
 func (s *Service) ConfigureJobs(options JobOptions) { s.jobs = options }
-func (s *Service) events() protocol.RunEvents {
+func (s *Service) events(ownerType string) protocol.RunEvents {
+	if ownerType == auth.WorkflowRun {
+		if s.jobs.WorkflowEvents == nil {
+			return nil
+		}
+		return s.jobs.WorkflowEvents()
+	}
+	if ownerType != auth.AgentRun {
+		return nil
+	}
 	if s.jobs.Events == nil {
 		return nil
 	}
@@ -45,13 +60,14 @@ func (s *Service) events() protocol.RunEvents {
 }
 
 type jobPayload struct {
+	Scoped  bool              `json:"scoped,omitempty"`
 	UserID  string            `json:"user_id"`
 	Command string            `json:"command"`
 	Workdir string            `json:"workdir,omitempty"`
 	Env     map[string]string `json:"env"`
 }
 
-func (s *Service) env(ctx context.Context) (map[string]string, error) {
+func (s *Service) env(ctx context.Context, grantKey string) (map[string]string, error) {
 	values := map[string]string{}
 	// This release reserves the key and typed reader only. No definition means
 	// empty env. A future definition stores variables as JSON in one secret field.
@@ -60,6 +76,15 @@ func (s *Service) env(ctx context.Context) (map[string]string, error) {
 	}
 	def, ok := s.jobs.Registry.GetDefinition(SandboxEnvSetting)
 	if !ok {
+		return values, nil
+	}
+	hasGrants := false
+	for _, f := range def.Fields {
+		if f.Key == "grants" && (f.Type == setting.FieldTextarea || f.Type == setting.FieldSecret) {
+			hasGrants = true
+		}
+	}
+	if !hasGrants {
 		return values, nil
 	}
 	if s.jobs.Settings == nil {
@@ -94,7 +119,23 @@ func (s *Service) env(ctx context.Context) (map[string]string, error) {
 		}
 	}
 
-	return values, nil
+	// Tenant settings bind secret names to a stable workflow or individual
+	// agent run. A graph or tool argument cannot grant itself secret access.
+	granted := map[string]string{}
+	var grants map[string][]string
+	if raw, ok := effective.Values["grants"].(string); ok && raw != "" {
+		if json.Unmarshal([]byte(raw), &grants) != nil {
+			return nil, jobError(protocol.EnvUnavailable)
+		}
+	}
+	for _, name := range grants[grantKey] {
+		value, ok := values[name]
+		if !ok || name == "AINP_TOKEN" || name == "AINP_API_BASE_URL" {
+			return nil, jobError(protocol.EnvUnavailable)
+		}
+		granted[name] = value
+	}
+	return granted, nil
 }
 func jobError(key string) error {
 	code := errs.CodeConflict
@@ -137,7 +178,14 @@ func (s *Service) jobRepo(ctx context.Context) (*tenant.Repository[Job], error) 
 	return tenant.NewTenantRepository[Job](db)
 }
 func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Receipt, error) {
-	if req.Command == "" || len(req.Command) > 65536 || req.RunID == "" || req.InvocationID == "" || req.RunnerID == "" || req.Timeout < 0 {
+	ownerType, runID, step, key := auth.AgentRun, req.RunID, req.InvocationID, "invocation_id"
+	if req.WorkflowRunID != "" || req.NodeRunID != "" {
+		if runID != "" || step != "" || auth.MustFromContext(ctx).WorkflowRunID != req.WorkflowRunID || auth.MustFromContext(ctx).WorkflowNodeRunID != req.NodeRunID {
+			return protocol.Receipt{}, errs.New(errs.CodeForbidden, "作业工作流归属不符")
+		}
+		ownerType, runID, step, key = auth.WorkflowRun, req.WorkflowRunID, req.NodeRunID, "node_run_id"
+	}
+	if req.Command == "" || len(req.Command) > 65536 || runID == "" || step == "" || req.RunnerID == "" || req.Timeout < 0 {
 		return protocol.Receipt{}, errs.New(errs.CodeValidation, "invalid sandbox job")
 	}
 	if !protocol.ValidWorkdir(req.Workdir) {
@@ -150,23 +198,32 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	if req.UserID != "" && req.UserID != auth.MustFromContext(ctx).PrincipalID {
 		return protocol.Receipt{}, errs.New(errs.CodeForbidden, "作业用户与当前身份不符")
 	}
-	// The invocation is a durable idempotency identity, including after a worker restart.
-	existing, err := repo.First("invocation_id = ?", req.InvocationID)
+	sink := s.events(ownerType)
+	if sink == nil {
+		return protocol.Receipt{}, errors.New("sandbox run events unavailable")
+	}
+	owner, err := sink.ValidateJob(ctx, runID, step)
+	if err != nil {
+		return protocol.Receipt{}, err
+	}
+	if ownerType == auth.WorkflowRun {
+		if s.jobs.Tokens == nil {
+			return protocol.Receipt{}, auth.ErrAuthorizationInvalid
+		}
+		root, err := s.jobs.Tokens.ParseFor(auth.WorkflowCredential(ctx), auth.RunAudience)
+		if err != nil || root.Run == nil || root.Run.Type != auth.WorkflowRun || root.Run.JobID != "" || root.TenantID != auth.MustFromContext(ctx).TenantID || root.Subject != runID || root.Run.Owner != owner.Principal || root.AuthVersion != owner.AuthVersion {
+			return protocol.Receipt{}, auth.ErrAuthorizationInvalid
+		}
+	}
+	// The invocation or node execution is a durable idempotency identity, including after a worker restart.
+	existing, err := repo.First(key+" = ?", step)
 	if err == nil {
-		if existing.RunID != req.RunID || existing.RunnerID != req.RunnerID {
+		if bound, _ := existing.binding(); bound != runID || existing.RunnerID != req.RunnerID {
 			return protocol.Receipt{}, jobError(protocol.LeaseConflict)
 		}
 		return existing.Receipt, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return protocol.Receipt{}, err
-	}
-	sink := s.events()
-	if sink == nil {
-		return protocol.Receipt{}, errors.New("sandbox run events unavailable")
-	}
-	owner, err := sink.ValidateJob(ctx, req.RunID, req.InvocationID)
-	if err != nil {
 		return protocol.Receipt{}, err
 	}
 	online, err := s.OnlineRunners(ctx, auth.MustFromContext(ctx).TenantID)
@@ -183,7 +240,7 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	if !found {
 		return protocol.Receipt{}, unavailable()
 	}
-	env, err := s.env(ctx)
+	env, err := s.env(ctx, owner.EnvGrantKey)
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
@@ -196,22 +253,51 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	}
 	timeout = min(timeout, s.jobs.Config.JobDuration())
 	now := time.Now().UTC()
-	row := Job{Receipt: protocol.Receipt{ID: uuid.NewString(), RunnerID: req.RunnerID, RunID: req.RunID, InvocationID: req.InvocationID, ConversationID: owner.ConversationID, Status: protocol.Queued, CreatedAt: now, Deadline: now.Add(timeout)}}
-	payload, _ := json.Marshal(jobPayload{UserID: owner.UserID, Command: req.Command, Workdir: req.Workdir, Env: env})
+	row := Job{Receipt: protocol.Receipt{ID: uuid.NewString(), OwnerType: ownerType, WorkflowRunID: req.WorkflowRunID, NodeRunID: req.NodeRunID, RunnerID: req.RunnerID, RunID: req.RunID, InvocationID: req.InvocationID, ConversationID: owner.ConversationID, Status: protocol.Queued, CreatedAt: now, Deadline: now.Add(timeout)}}
+	binding := auth.RunBinding{Type: ownerType, Owner: owner.Principal, StepID: step, JobID: row.ID}
+	row.ActionScope = owner.ActionIDs
+	if row.ActionScope == nil {
+		row.ActionScope = []string{}
+	}
+	env["AINP_TOKEN"], err = s.jobs.Tokens.IssueRun(auth.MustFromContext(ctx).TenantID, runID, binding, owner.AuthVersion, minTime(row.Deadline.Add(15*time.Second), now.Add(time.Hour)))
+	if err != nil {
+		return protocol.Receipt{}, err
+	}
+	if s.jobs.APIBase == "" {
+		return protocol.Receipt{}, jobError(protocol.EnvUnavailable)
+	}
+	env["AINP_API_BASE_URL"] = s.jobs.APIBase
+	payload, _ := json.Marshal(jobPayload{Scoped: true, UserID: owner.UserID, Command: req.Command, Workdir: req.Workdir, Env: env})
 	row.PayloadCipher, err = s.jobs.Cipher.Encrypt(ctx, string(payload), s.jobAAD(ctx, row.ID, "payload"))
 	if err != nil {
 		return protocol.Receipt{}, jobError(protocol.EnvUnavailable)
 	}
 	// A competing Create can only return the original row; it cannot enqueue again.
-	err = s.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "invocation_id"}}, DoNothing: true}).Create(&row).Error
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		insert := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: key}}, DoNothing: true})
+		if ownerType == auth.WorkflowRun {
+			insert = insert.Omit("RunID", "InvocationID", "ConversationID")
+		} else {
+			insert = insert.Omit("WorkflowRunID", "NodeRunID")
+		}
+		res := insert.Create(&row)
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		recorder, ok := s.auditor.(audit.TransactionalRecorder)
+		if !ok {
+			return errors.New("run token requires transactional audit")
+		}
+		return recorder.WithDB(tx).Write(ctx, runAudit(auth.MustFromContext(ctx), runID, binding, "operations.run_token_issued", "success"))
+	})
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
-	original, err := repo.First("invocation_id = ?", req.InvocationID)
+	original, err := repo.First(key+" = ?", step)
 	if err != nil {
 		return protocol.Receipt{}, err
 	}
-	if original.RunID != req.RunID || original.RunnerID != req.RunnerID {
+	if bound, _ := original.binding(); bound != runID || original.RunnerID != req.RunnerID {
 		return protocol.Receipt{}, jobError(protocol.LeaseConflict)
 	}
 	return original.Receipt, nil
@@ -315,6 +401,10 @@ func (s *Service) finish(ctx context.Context, tx *gorm.DB, row *Job, status, cat
 	if category != "" {
 		row.Summary = jobSummary(category)
 	}
+	payload, err := s.payload(ctx, row)
+	if err != nil {
+		return err
+	}
 	// Keep encrypted payload for redaction until terminal; destroy it afterwards.
 	row.PayloadCipher = ""
 	row.PendingCipher = ""
@@ -344,7 +434,21 @@ func (s *Service) finish(ctx context.Context, tx *gorm.DB, row *Job, status, cat
 	if requestID == "" {
 		requestID = "sandbox-job:" + row.ID
 	}
-	return recorder.WithDB(tx).Write(ctx, audit.Record{TenantID: ac.TenantID, Realm: "tenant", ActorType: actorType, ActorID: actorID, ActionID: "operations.runner_job_terminal", Result: result, Client: client, ResourceType: "sandbox_job", ResourceID: row.ID, RequestID: requestID, AgentRunID: &row.RunID, ToolInvocationID: &row.InvocationID, Summary: "status=" + status + " category=" + category})
+	rec := audit.Record{TenantID: ac.TenantID, Realm: "tenant", ActorType: actorType, ActorID: actorID, ActionID: "operations.runner_job_terminal", Result: result, Client: client, ResourceType: "sandbox_job", ResourceID: row.ID, RequestID: requestID, AgentRunID: &row.RunID, ToolInvocationID: &row.InvocationID, Summary: "status=" + status + " category=" + category}
+	if row.OwnerType == auth.WorkflowRun {
+		rec.AgentRunID = nil
+		rec.ToolInvocationID = nil
+		rec.WorkflowRunID = &row.WorkflowRunID
+	}
+	writer := recorder.WithDB(tx)
+	if payload.Scoped {
+		runID, step := row.binding()
+		b := auth.RunBinding{Type: row.OwnerType, StepID: step, JobID: row.ID, Owner: auth.PrincipalRef{ID: payload.UserID}}
+		if err := writer.Write(ctx, runAudit(ac, runID, b, "operations.run_token_invalidated", "success")); err != nil {
+			return err
+		}
+	}
+	return writer.Write(ctx, rec)
 }
 
 type JobPageRequest struct {

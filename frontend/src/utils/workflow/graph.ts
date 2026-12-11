@@ -27,6 +27,7 @@ export interface GraphEdge {
   source_handle?: string;
 }
 export interface Graph {
+  sandbox?: { nodes: string[]; actions: string[] };
   schema_version: number;
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -137,6 +138,7 @@ export function validConnection(nodes: GraphNode[], edges: GraphEdge[], edge: Gr
 export function toCanvas(graph: Graph) {
   if (graph.schema_version !== 1) throw new Error('schema_version');
   return {
+    sandbox: graph.sandbox,
     nodes: graph.nodes.map(
       (n): CanvasNode => ({
         id: n.id,
@@ -150,9 +152,11 @@ export function toCanvas(graph: Graph) {
     )
   };
 }
-export function fromCanvas(nodes: CanvasNode[], edges: Edge[]): Graph {
+export function fromCanvas(nodes: CanvasNode[], edges: Edge[], sandbox?: Graph['sandbox']): Graph {
+  const grantedNodes = sandbox?.nodes.filter(id => nodes.some(node => node.id === id));
   return {
     schema_version: 1,
+    ...(sandbox && grantedNodes?.length ? { sandbox: { nodes: grantedNodes, actions: sandbox.actions } } : {}),
     nodes: nodes.map(n => ({ id: n.id, type: n.data.kind, position: { ...n.position }, config: n.data.config })),
     edges: edges.map(e => ({
       source: e.source,

@@ -9,7 +9,6 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
-
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
@@ -46,7 +45,7 @@ func (s *Service) registerRuntime() error {
 	if err := s.registerActionEvents(); err != nil {
 		return err
 	}
-	for _, t := range []string{runRequested, runChanged} {
+	for _, t := range []string{runRequested, runChanged, sandboxEvent} {
 		if err := s.app.Outbox.RegisterDefinition(outbox.Definition{EventType: t, SchemaVersion: 1, Description: "工作流运行状态事件"}); err != nil {
 			return err
 		}
@@ -110,6 +109,23 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 			return finishErr
 		}
 		return job.Permanent(err)
+	}
+	if v.GraphJSON.Sandbox != nil {
+		grant, err := s.ValidateJob(ctx, id, "")
+		if err == nil {
+			var token string
+			token, err = s.app.Tokens.IssueRun(r.TenantID, r.ID, auth.RunBinding{Type: auth.WorkflowRun, Owner: grant.Principal}, grant.AuthVersion, time.Now().Add(time.Hour))
+			if err == nil {
+				ctx = auth.WithWorkflowCredential(ctx, token)
+				err = s.auditRoot(ctx, r, grant.UserID, "operations.run_token_issued")
+			}
+		}
+		if err != nil {
+			if e := s.transition(ctx, id, Failed, "工作流脚本执行授权已失效", nil, env.Attempt); e != nil {
+				return e
+			}
+			return job.Permanent(err)
+		}
 	}
 	engine := nodeRunner{s, r}
 	program, err := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt})
@@ -198,7 +214,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 	return s.transition(ctx, id, Succeeded, "", raw, env.Attempt)
 }
 
-func (s *Service) actor(ctx context.Context, r WorkflowRun) (*auth.Context, error) {
+func (s *Service) triggerActor(ctx context.Context, r WorkflowRun) (*auth.Context, error) {
 	if s.app.Authorization == nil {
 		return nil, auth.ErrAuthorizationInvalid
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
@@ -92,6 +93,16 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (any, error) {
 		if err := checkConnectors(scoped, v.GraphJSON); err != nil {
 			return err
 		}
+		if grant := v.GraphJSON.Sandbox; grant != nil {
+			if err := s.validateSandbox(ac, grant); err != nil {
+				return err
+			}
+			owner, err := s.currentOwner(ctx, w.OwnerID)
+			if err != nil {
+				return err
+			}
+			r.OwnerAuthVersion = owner.AuthVersion
+		}
 		if err := tx.Create(&r).Error; err != nil {
 			return err
 		}
@@ -165,6 +176,19 @@ func (s *Service) transition(ctx context.Context, id, to, message string, output
 		}
 		if to == Cancelled || to == Failed {
 			if err := tx.Model(&WorkflowNodeRun{}).Where("run_id = ? AND status = ?", id, Running).Updates(map[string]any{"status": to, "finished_at": time.Now().UTC(), "error": message}).Error; err != nil {
+				return err
+			}
+		}
+		if r.OwnerAuthVersion != 0 && to != Running {
+			var w Workflow
+			if err := tx.Select("owner_id").First(&w, "id=?", r.WorkflowID).Error; err != nil {
+				return err
+			}
+			recorder, ok := s.app.Auditor.(audit.TransactionalRecorder)
+			if !ok {
+				return auth.ErrAuthorizationInvalid
+			}
+			if err := recorder.WithDB(tx).Write(ctx, rootTokenAudit(ctx, r, w.OwnerID, "operations.run_token_invalidated")); err != nil {
 				return err
 			}
 		}
