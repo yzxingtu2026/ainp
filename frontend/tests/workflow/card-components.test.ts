@@ -58,6 +58,59 @@ describe('node card fields', () => {
     });
     expect(wrapper.get('.output-name').text()).toBe('workflow.cardOutput');
   });
+  it('marks broken bindings, emits fix/unbind/bind and starts drag from the output port', async () => {
+    const rows: CardInputRow[] = [
+      {
+        key: 'text',
+        label: '文本',
+        required: true,
+        bindable: true,
+        binding: { path: '$nodes/echo/gone', label: '回声 · gone', issue: 'workflow.bindingFieldMissing' }
+      },
+      { key: 'note', label: '备注', required: false, bindable: true }
+    ];
+    const wrapper = mount(NodeCardFields, {
+      global,
+      props: { inputs: rows, outputs, nodeId: 'sink', editable: true }
+    });
+    const chip = wrapper.get('.binding-chip');
+    expect(chip.classes()).toContain('error');
+    expect(chip.attributes('title')).toBe('workflow.bindingFieldMissing');
+    expect(wrapper.get('.field-row').attributes('data-bind-node')).toBe('sink');
+    expect(wrapper.get('.field-row').attributes('data-bind-key')).toBe('text');
+    const actions = wrapper.findAll('.row-action');
+    expect(actions).toHaveLength(3);
+    await actions[0].trigger('click');
+    expect(wrapper.emitted('bind')?.at(-1)?.[0]).toBe('text');
+    await actions[1].trigger('click');
+    expect(wrapper.emitted('unbind')).toEqual([['text']]);
+    await actions[2].trigger('click');
+    expect(wrapper.emitted('bind')?.at(-1)?.[0]).toBe('note');
+    expect(wrapper.emitted('locate')).toBeUndefined();
+    await wrapper.get('.port-dot').trigger('pointerdown');
+    expect(wrapper.emitted('bindStart')?.at(-1)?.[0]).toBe('$nodes/echo/ok');
+    expect(wrapper.emitted('copy')).toBeUndefined();
+  });
+  it('highlights valid and forbidden drop targets and hides binding actions when read-only', async () => {
+    const rows: CardInputRow[] = [{ key: 'text', label: '文本', required: true, bindable: true }];
+    const wrapper = mount(NodeCardFields, {
+      global,
+      props: {
+        inputs: rows,
+        outputs,
+        nodeId: 'sink',
+        editable: true,
+        dragActive: true,
+        dropTarget: { key: 'text', valid: true }
+      }
+    });
+    expect(wrapper.get('.field-row').classes()).toContain('drop-ok');
+    await wrapper.setProps({ dropTarget: { key: 'text', valid: false } });
+    expect(wrapper.get('.field-row').classes()).toContain('drop-bad');
+    await wrapper.setProps({ editable: false, dragActive: false, dropTarget: null });
+    expect(wrapper.findAll('.row-action')).toHaveLength(0);
+    expect(wrapper.get('.port-dot').classes()).not.toContain('draggable');
+  });
 });
 
 describe('output schema tree', () => {

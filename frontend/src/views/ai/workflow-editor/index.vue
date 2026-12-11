@@ -4,6 +4,7 @@ import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vu
 import { Icon } from '@iconify/vue';
 import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
 import type { Connection, Edge, VueFlowInstance } from '@xyflow/vue';
+import type { TreeOption } from 'naive-ui';
 import '@xyflow/vue/style.css';
 import { workflows } from '@/service/api/workflows';
 import type { Catalog, Connector, Detail, NodeRun } from '@/service/api/workflows';
@@ -12,8 +13,10 @@ import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import { describe, endDraftIssue, paletteActions, projectCapability, upstream, validDraft } from './catalog';
-import { cardFields } from './card-fields';
+import { bindingIssue, describe, endDraftIssue, paletteActions, projectCapability, upstream, validDraft } from './catalog';
+import { bindingLabel, cardFields } from './card-fields';
+import { bindPlan, edgeDependents, pickerTree, unbindPlan } from './binding';
+import type { BindTarget } from './binding';
 import { copyPlainText } from '@/components/ai/clipboard';
 import { getAdminApplication } from '@/composition/runtime';
 import { workflowRenderers } from './node-renderers';
@@ -212,13 +215,18 @@ function segments(title: string) {
   return parts;
 }
 let timer: ReturnType<typeof setTimeout> | undefined,
-  dragging = false;
+  dragging = false,
+  restoring = false;
 let inFlight: Promise<boolean> | undefined;
 function restore(text: string) {
+  restoring = true;
   const model = toCanvas(readJson(text) as Graph);
   sandbox.value = model.sandbox;
   nodes.value = model.nodes;
   edges.value = model.edges;
+  void nextTick(() => {
+    restoring = false;
+  });
 }
 function remember() {
   timeline.value.record(raw.value);
@@ -238,6 +246,116 @@ watch(
 function updateConfig(config: Values) {
   if (!editable.value) return;
   nodes.value = nodes.value.map(n => (n.id === selectedId.value ? { ...n, data: { ...n.data, config } } : n));
+}
+const canvasEl = ref<HTMLElement>();
+const bindPicker = shallowRef<{ nodeId: string; key: string; x: number; y: number } | null>(null);
+const pickerSession = ref(0);
+const bindDrag = shallowRef<{
+  path: string;
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  target: { nodeId: string; key: string; valid: boolean; reason?: string } | null;
+} | null>(null);
+const pickerOptions = computed<TreeOption[]>(() =>
+  bindPicker.value ? (pickerTree(graph.value, catalog.value, bindPicker.value.nodeId) as TreeOption[]) : []
+);
+const pickerExpanded = computed(() => pickerOptions.value.map(option => String(option.key)));
+const drawerBindings = computed(() => {
+  const node = selected.value;
+  if (!node || !isObject(node.config.mapping)) return {};
+  return Object.fromEntries(
+    Object.entries(node.config.mapping).map(([key, path]) => [
+      key,
+      {
+        label: typeof path === 'string' ? bindingLabel(graph.value, catalog.value, path) : String(path),
+        issue: bindingIssue(graph.value, catalog.value, node.id, path)
+      }
+    ])
+  );
+});
+const bindPreviewPath = computed(() => {
+  const state = bindDrag.value;
+  if (!state) return '';
+  const mid = (state.from.x + state.to.x) / 2;
+  return `M ${state.from.x} ${state.from.y} C ${mid} ${state.from.y}, ${mid} ${state.to.y}, ${state.to.x} ${state.to.y}`;
+});
+function setNodeConfig(id: string, config: Values) {
+  nodes.value = nodes.value.map(n => (n.id === id ? { ...n, data: { ...n.data, config } } : n));
+}
+function applyBinding(path: string, target: BindTarget) {
+  if (!editable.value) return;
+  const plan = bindPlan(graph.value, path, target);
+  if (!plan.ok) {
+    window.$message?.warning($t(plan.reason));
+    return;
+  }
+  const node = graph.value.nodes.find(n => n.id === target.nodeId);
+  if (!node) return;
+  setNodeConfig(target.nodeId, { ...node.config, mapping: plan.mapping });
+  if (plan.edge)
+    edges.value = addEdge(
+      {
+        source: plan.edge.source,
+        target: plan.edge.target,
+        sourceHandle: plan.edge.source_handle ?? null,
+        targetHandle: 'input'
+      },
+      edges.value
+    );
+  window.$message?.success($t('workflow.bindSuccess'));
+}
+function unbind(nodeId: string, key: string) {
+  if (!editable.value) return;
+  const node = graph.value.nodes.find(n => n.id === nodeId);
+  if (!node || !isObject(node.config.mapping)) return;
+  setNodeConfig(nodeId, { ...node.config, mapping: unbindPlan(node.config.mapping, key) });
+  window.$message?.success($t('workflow.unbindSuccess'));
+}
+function openBindingPicker(nodeId: string, key: string, event: MouseEvent) {
+  if (!editable.value) return;
+  pickerSession.value++;
+  bindPicker.value = { nodeId, key, x: event.clientX, y: event.clientY };
+}
+function pickBinding(keys: Array<string | number | undefined>) {
+  const picker = bindPicker.value;
+  const path = keys.find(key => typeof key === 'string');
+  if (!picker || !path) return;
+  bindPicker.value = null;
+  applyBinding(path, { nodeId: picker.nodeId, key: picker.key });
+}
+function canvasPoint(event: { clientX: number; clientY: number }) {
+  const rect = canvasEl.value?.getBoundingClientRect();
+  return { x: event.clientX - (rect?.left ?? 0), y: event.clientY - (rect?.top ?? 0) };
+}
+function bindingDragMove(event: PointerEvent) {
+  const state = bindDrag.value;
+  if (!state) return;
+  const hit = document
+    .elementFromPoint(event.clientX, event.clientY)
+    ?.closest<HTMLElement>('[data-bind-node][data-bind-key]');
+  let target: { nodeId: string; key: string; valid: boolean; reason?: string } | null = null;
+  if (hit?.dataset.bindNode && hit.dataset.bindKey !== undefined) {
+    const candidate = { nodeId: hit.dataset.bindNode, key: hit.dataset.bindKey };
+    const plan = bindPlan(graph.value, state.path, candidate);
+    target = { ...candidate, valid: plan.ok, reason: plan.ok ? undefined : plan.reason };
+  }
+  bindDrag.value = { ...state, to: canvasPoint(event), target };
+}
+function bindingDragEnd() {
+  const state = bindDrag.value;
+  window.removeEventListener('pointermove', bindingDragMove);
+  window.removeEventListener('pointerup', bindingDragEnd);
+  bindDrag.value = null;
+  if (!state?.target) return;
+  applyBinding(state.path, { nodeId: state.target.nodeId, key: state.target.key });
+}
+function startBindingDrag(path: string, event: PointerEvent) {
+  if (!editable.value) return;
+  const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+  const from = rect ? canvasPoint({ clientX: rect.right, clientY: rect.top + rect.height / 2 }) : canvasPoint(event);
+  bindDrag.value = { path, from, to: canvasPoint(event), target: null };
+  window.addEventListener('pointermove', bindingDragMove);
+  window.addEventListener('pointerup', bindingDragEnd);
 }
 function add(kind: string, id: string, point?: { x: number; y: number }) {
   if (!editable.value) return;
@@ -293,6 +411,20 @@ function stopDrag() {
 function connect(edge: Connection) {
   if (editable.value && validEdge(edge)) edges.value = addEdge(edge, edges.value);
 }
+watch(edges, (next, previous) => {
+  if (restoring || !detail.value || !previous) return;
+  const removed = previous.filter(
+    edge =>
+      !next.some(
+        item =>
+          item.source === edge.source &&
+          item.target === edge.target &&
+          (item.sourceHandle ?? '') === (edge.sourceHandle ?? '')
+      )
+  );
+  const broken = removed.flatMap(edge => edgeDependents(graph.value, { source: edge.source, target: edge.target }));
+  if (broken.length) window.$message?.warning($t('workflow.bindingEdgeRemoved', { count: broken.length }));
+});
 async function load() {
   const current = ++generation;
   clearTimeout(timer);
@@ -413,6 +545,8 @@ onScopeDispose(() => {
   generation++;
   clearTimeout(timer);
   window.removeEventListener('beforeunload', unload);
+  window.removeEventListener('pointermove', bindingDragMove);
+  window.removeEventListener('pointerup', bindingDragEnd);
 });
 watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { immediate: true });
 </script>
@@ -535,7 +669,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 </div>
               </section>
             </aside>
-            <main class="canvas" @dragover.prevent @drop.prevent="drop">
+            <main ref="canvasEl" class="canvas" @dragover.prevent @drop.prevent="drop">
               <VueFlow
                 v-model:nodes="nodes"
                 v-model:edges="edges"
@@ -569,6 +703,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :summary="String(data.config.action_id ?? data.config.condition ?? id)"
                     :status="records[id]?.status"
                     :wide="wideCard(id, data.kind)"
+                    :data-bind-node="id"
+                    :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
                   >
                     <template v-if="renderers.card(data.kind)" #default>
                       <component
@@ -579,10 +715,17 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     </template>
                     <template v-else #fields>
                       <NodeCardFields
+                        :node-id="id"
                         :inputs="cards.get(id)?.inputs ?? []"
                         :outputs="cards.get(id)?.outputs ?? []"
+                        :editable="editable"
+                        :drag-active="Boolean(bindDrag)"
+                        :drop-target="bindDrag?.target?.nodeId === id ? bindDrag.target : null"
                         @locate="key => locateField(id, key)"
                         @copy="copyPath"
+                        @bind="(key, event) => openBindingPicker(id, key, event)"
+                        @unbind="key => unbind(id, key)"
+                        @bind-start="(path, event) => startBindingDrag(path, event)"
                       />
                     </template>
                   </WorkflowNode>
@@ -591,6 +734,9 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 <Controls :show-interactive="false" />
                 <MiniMap pannable zoomable />
               </VueFlow>
+              <svg v-if="bindDrag" class="bind-preview">
+                <path :d="bindPreviewPath" :class="{ invalid: bindDrag.target && !bindDrag.target.valid }" />
+              </svg>
               <NSpace v-if="editable" class="tools">
                 <NButton size="small" :disabled="!timeline.canUndo" @click="travel('undo')">
                   {{ $t('workflow.undo') }}
@@ -638,13 +784,41 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :mapping="isObject(selected.config.mapping) ? selected.config.mapping : {}"
             :sources="refs"
             :disabled="!editable"
+            :node-id="selected.id"
+            :bindings="drawerBindings"
+            :drag-active="Boolean(bindDrag)"
+            :drop-target="bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
             @map="v => updateConfig({ ...selected!.config, mapping: v })"
+            @bind="(key, event) => openBindingPicker(selected!.id, key, event)"
+            @unbind="key => unbind(selected!.id, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
           <NodeSnapshot v-if="records[selected.id]" :record="records[selected.id]" :output="spec?.output" />
         </NDrawerContent>
       </NDrawer>
+      <NPopover
+        v-if="bindPicker"
+        :show="Boolean(bindPicker)"
+        :x="bindPicker?.x"
+        :y="bindPicker?.y"
+        trigger="manual"
+        placement="bottom-start"
+        :width="320"
+        @clickoutside="bindPicker = null"
+      >
+        <div class="binding-picker">
+          <h4>{{ $t('workflow.bindPickerTitle') }}</h4>
+          <NTree
+            :key="pickerSession"
+            block-line
+            selectable
+            :data="pickerOptions"
+            :default-expanded-keys="pickerExpanded"
+            @update:selected-keys="keys => pickBinding(keys as string[])"
+          />
+        </div>
+      </NPopover>
     </template>
   </div>
 </template>
@@ -805,6 +979,32 @@ h2 {
   position: relative;
   flex: 1;
   min-width: 0;
+}
+.bind-preview {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.bind-preview path {
+  fill: none;
+  stroke: #4785cf;
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+.bind-preview path.invalid {
+  stroke: #d03050;
+}
+.binding-picker {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.binding-picker h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
 }
 .tools {
   position: absolute;

@@ -43,6 +43,32 @@ function validSource(graph: Graph, target: string, path: unknown) {
   return graph.edges.some(e => e.target === target && e.source === source) && graph.nodes.some(n => n.id === source);
 }
 
+export type BindingIssue =
+  | 'workflow.bindingPathInvalid'
+  | 'workflow.bindingNodeMissing'
+  | 'workflow.bindingEdgeMissing'
+  | 'workflow.bindingFieldMissing';
+export function bindingIssue(graph: Graph, catalog: Catalog, target: string, path: unknown): BindingIssue | undefined {
+  if (typeof path !== 'string' || !path) return 'workflow.bindingPathInvalid';
+  if (path === '$input' || path.startsWith('$input/')) return undefined;
+  const segments = path.split('/');
+  if (segments[0] !== '$nodes' || !segments[1]) return 'workflow.bindingPathInvalid';
+  const sourceId = segments[1].replaceAll('~1', '/').replaceAll('~0', '~');
+  const source = graph.nodes.find(n => n.id === sourceId);
+  if (!source) return 'workflow.bindingNodeMissing';
+  if (!graph.edges.some(e => e.target === target && e.source === sourceId)) return 'workflow.bindingEdgeMissing';
+  let schema = describe(source, catalog).output;
+  for (const segment of segments.slice(2)) {
+    const properties = schema?.properties;
+    if (!properties) return undefined;
+    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
+    const spec = properties[key];
+    if (!spec) return 'workflow.bindingFieldMissing';
+    schema = spec;
+  }
+  return undefined;
+}
+
 export function endDraftIssue(graph: Graph) {
   const ends = graph.nodes.filter(node => node.type === 'end');
   if (ends.length > 1) return 'workflow.endDuplicate';
@@ -64,6 +90,13 @@ export function validDraft(graph: Graph, catalog: Catalog) {
   if (endDraftIssue(graph)) return false;
   const ids = new Set(graph.nodes.map(n => n.id));
   if (ids.size !== graph.nodes.length || graph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) return false;
+  const end = graph.nodes.find(n => n.type === 'end');
+  if (
+    end &&
+    isObject(end.config.mapping) &&
+    Object.values(end.config.mapping).some(path => bindingIssue(graph, catalog, end.id, path))
+  )
+    return false;
   return graph.nodes.every(node => {
     const { type, input } = describe(node, catalog);
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
@@ -73,7 +106,7 @@ export function validDraft(graph: Graph, catalog: Catalog) {
     if (
       (node.type === 'action' || node.type === 'connector.call') &&
       mapped !== undefined &&
-      (!isObject(mapped) || !Object.values(mapped).every(path => validSource(graph, node.id, path)))
+      (!isObject(mapped) || !Object.values(mapped).every(path => !bindingIssue(graph, catalog, node.id, path)))
     )
       return false;
     if (!input) return true;
