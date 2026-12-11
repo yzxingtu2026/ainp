@@ -189,7 +189,10 @@ func RegisterRevisionDocActions(a *app.App, svc *RevisionDocService) error {
 		var ai *action.AIMeta
 		var fields action.CompletionFields
 		switch d.id {
-		case "demo.doc_create", "demo.doc_update":
+		case "demo.doc_create":
+			ai = &action.AIMeta{ExclusionReason: action.AIExcludePendingSafetyReview, Risk: "medium", SideEffect: "write", RequiresConfirmation: true}
+			fields = action.CompletionFields{Input: []string{"title"}, Output: []string{"id", "revision"}}
+		case "demo.doc_update":
 			ai = &action.AIMeta{ExclusionReason: action.AIExcludePendingSafetyReview, Risk: "medium", SideEffect: "write", RequiresConfirmation: true}
 			fields = action.CompletionFields{Input: []string{"id", "title", "revision"}, Output: []string{"id", "revision"}}
 		}

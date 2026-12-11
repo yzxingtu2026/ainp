@@ -63,7 +63,22 @@ func (s *Service) validateBinding(ctx context.Context, cfg workflow.ActionEventC
 		return errs.ValidationKey("workflow.invalid_trigger", "请选择当前账号可执行的写入或删除动作")
 	}
 	validPath := func(path string) bool {
-		return len(path) <= 512 && (path == "$input" || strings.HasPrefix(path, "$input/"))
+		if len(path) > 512 {
+			return false
+		}
+		if path == "$input" {
+			return true
+		}
+		rest, ok := strings.CutPrefix(path, "$input/")
+		if !ok {
+			return false
+		}
+		for _, segment := range strings.Split(rest, "/") {
+			if segment == "" {
+				return false
+			}
+		}
+		return true
 	}
 	for path, value := range cfg.Filters {
 		if !validPath(path) || len(value) > 1024 {
