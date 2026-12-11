@@ -37,6 +37,7 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 	}
 	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".description", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
 	if mutation {
+		meta.CompletionFields = action.CompletionFields{Input: []string{"code", "revision"}, Output: []string{"id", "revision", "trigger_id"}}
 		meta.Idempotency = &action.IdempotencyMeta{Mode: "optional"}
 	}
 	return action.Action{ID: id, Handler: action.JSON(h), Meta: meta}
@@ -57,6 +58,12 @@ func Register(a *app.App) error {
 	}
 	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
 	defs := []action.Action{
+		management[TriggerResult]("trigger_create", "创建触发器", "write", s.TriggerCreate),
+		management[TriggerResult]("trigger_update", "更新触发器", "write", s.TriggerUpdate),
+		management[TriggerResult]("trigger_set_enabled", "启停触发器", "write", s.TriggerEnable),
+		management[TriggerResult]("trigger_delete", "删除触发器", "destructive", s.TriggerDelete),
+		management[WorkflowTrigger]("trigger_get", "查看触发器", "read", s.TriggerGet),
+		management[pagination.Result[WorkflowTrigger]]("trigger_list", "触发器列表", "read", s.TriggerList),
 		runAction(&s),
 		management[WorkflowRun]("run_get", "查看运行", "read", s.RunGet),
 		management[WorkflowRun]("run_cancel", "取消运行", "write", s.RunCancel),

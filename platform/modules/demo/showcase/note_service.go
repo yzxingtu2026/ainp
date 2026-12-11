@@ -186,11 +186,19 @@ func RegisterRevisionDocActions(a *app.App, svc *RevisionDocService) error {
 
 	for _, d := range definitions {
 		d := d
+		var ai *action.AIMeta
+		var fields action.CompletionFields
+		switch d.id {
+		case "demo.doc_create", "demo.doc_update":
+			ai = &action.AIMeta{ExclusionReason: action.AIExcludePendingSafetyReview, Risk: "medium", SideEffect: "write", RequiresConfirmation: true}
+			fields = action.CompletionFields{Input: []string{"id", "title", "revision"}, Output: []string{"id", "revision"}}
+		}
 		if err := a.RegisterAction(action.Action{
 			ID:      d.id,
 			Handler: d.handler,
 			Meta: action.Metadata{
-				Capability:     "demo",
+				Capability: "demo",
+				AI:         ai, CompletionFields: fields,
 				Name:           d.name,
 				NameKey:        "action." + d.id + ".name",
 				Description:    d.description,

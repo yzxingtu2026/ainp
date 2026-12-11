@@ -24,10 +24,11 @@ type tenantModelClassification struct {
 }
 
 var tenantModelClassifications = map[string]tenantModelClassification{
-	"modules/workflow/studio/model.go:Workflow":        {Registered: true},
-	"modules/workflow/studio/model.go:WorkflowVersion": {Registered: true},
-	"modules/workflow/studio/model.go:WorkflowRun":     {Registered: true},
-	"modules/workflow/studio/model.go:WorkflowNodeRun": {Registered: true},
+	"modules/workflow/studio/trigger.go:WorkflowTrigger": {Registered: true},
+	"modules/workflow/studio/model.go:Workflow":          {Registered: true},
+	"modules/workflow/studio/model.go:WorkflowVersion":   {Registered: true},
+	"modules/workflow/studio/model.go:WorkflowRun":       {Registered: true},
+	"modules/workflow/studio/model.go:WorkflowNodeRun":   {Registered: true},
 
 	"framework/audit/audit.go:Record":                                                  {Reason: "mixed tenant/platform realm append-only audit fact"},
 	"framework/idempotency/model.go:Record":                                            {Registered: true},

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 )
@@ -84,4 +85,33 @@ func Arguments(n Node, input json.RawMessage, parents Outputs) (json.RawMessage,
 		args[k] = value
 	}
 	return json.Marshal(args)
+}
+
+// EventInput filters the completion summary before assembling the run input.
+func (cfg ActionEventConfig) EventInput(payload json.RawMessage) (json.RawMessage, bool, error) {
+	for path, want := range cfg.Filters {
+		got, err := Resolve(path, payload, nil)
+		if err != nil {
+			return nil, false, nil
+		}
+		var value any
+		decoder := json.NewDecoder(bytes.NewReader(want))
+		decoder.UseNumber()
+		if err := decoder.Decode(&value); err != nil {
+			return nil, false, err
+		}
+		if !reflect.DeepEqual(got, value) {
+			return nil, false, nil
+		}
+	}
+	input := make(map[string]any, len(cfg.Mapping))
+	for key, path := range cfg.Mapping {
+		v, err := Resolve(path, payload, nil)
+		if err != nil {
+			return nil, true, err
+		}
+		input[key] = v
+	}
+	raw, err := json.Marshal(input)
+	return raw, true, err
 }

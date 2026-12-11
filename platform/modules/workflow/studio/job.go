@@ -42,6 +42,9 @@ func (s *Service) registerRuntime() error {
 	if s.app.Jobs == nil || s.app.Outbox == nil {
 		return nil
 	}
+	if err := s.registerActionEvents(); err != nil {
+		return err
+	}
 	for _, t := range []string{runRequested, runChanged} {
 		if err := s.app.Outbox.RegisterDefinition(outbox.Definition{EventType: t, SchemaVersion: 1, Description: "工作流运行状态事件"}); err != nil {
 			return err

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,10 +23,12 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
+	"github.com/yzxingtu2026/ainp/platform/modules/demo/showcase"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 	"gorm.io/gorm"
@@ -33,6 +36,12 @@ import (
 
 type workflowAuthorization struct{}
 
+func (w workflowAuthorization) CurrentAccountAuthorization(ctx context.Context, owner string) (*auth.AuthorizationSnapshot, error) {
+	if owner == "panic-owner" {
+		panic("test event consumer failure")
+	}
+	return w.LoadAuthorization(ctx, auth.AuthorizationRequest{TenantID: auth.MustFromContext(ctx).TenantID, PrincipalID: owner, Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: owner}, AuthVersion: 1})
+}
 func (workflowAuthorization) Kind() auth.PrincipalKind { return auth.PrincipalKindAccount }
 func (workflowAuthorization) CurrentAccountPermissions(_ context.Context, owner string) ([]string, error) {
 	if owner == "creator" {
@@ -43,7 +52,7 @@ func (workflowAuthorization) CurrentAccountPermissions(_ context.Context, owner 
 func (workflowAuthorization) LoadAuthorization(_ context.Context, r auth.AuthorizationRequest) (*auth.AuthorizationSnapshot, error) {
 	perms := []string{"workflow.run"}
 	if r.PrincipalID != "restricted" {
-		perms = append(perms, "demo.step")
+		perms = append(perms, "demo.step", "demo.doc_create")
 	}
 	return &auth.AuthorizationSnapshot{TenantID: r.TenantID, PrincipalID: r.PrincipalID, Principal: r.Principal, AuthVersion: r.AuthVersion, Permissions: perms}, nil
 }
@@ -95,6 +104,7 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 		}
 		return map[string]string{"value": in.Value}, nil
 	})}))
+	check(showcase.RegisterRevisionDocActions(a, showcase.NewRevisionDocService(db)))
 	for _, risk := range []string{"high", "critical", "medium"} {
 		m := *meta
 		m.Risk = risk
@@ -114,6 +124,10 @@ func TestWorkflowAsynqWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := workflowRuntimeFixture(t, db, schema)
+	if os.Getenv("WORKFLOW_TEST_FIRST") == "events" {
+		a.Outbox.Start(context.Background())
+		defer a.Outbox.Stop()
+	}
 	server := asynq.NewServer(asynq.RedisClientOpt{Addr: os.Getenv("AINP_TEST_REDIS_ADDR")}, asynq.Config{Concurrency: 2, Queues: map[string]int{schema: 1}, TaskCheckInterval: 100 * time.Millisecond, DelayedTaskCheckInterval: time.Second, RetryDelayFunc: func(int, error, *asynq.Task) time.Duration { return time.Second }})
 	if err := server.Run(asynqadapter.NewMux(db, a.Jobs.Registry, a.Jobs.Store)); err != nil {
 		t.Fatal(err)
@@ -121,34 +135,13 @@ func TestWorkflowAsynqWorkerProcess(t *testing.T) {
 }
 
 func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
-	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
-	addr := os.Getenv("AINP_TEST_REDIS_ADDR")
-	if dsn == "" || addr == "" {
-		t.Skip("PostgreSQL and Redis fixtures required")
-	}
+	a, db, schema := newWorkflowWorkerFixture(t)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	admin, err := database.Open(dsn)
-	check(err)
-	schema := "workflow_job_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	check(admin.Exec("CREATE SCHEMA " + schema).Error)
-	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE"); pool, _ := admin.DB(); pool.Close() })
-	db, err := database.Open(dsn + " search_path=" + schema)
-	check(err)
-	t.Cleanup(func() { pool, _ := db.DB(); pool.Close() })
-	for _, n := range []int{90, 91} {
-		m, e := migrations.Find(n)
-		check(e)
-		check(db.Exec(m.SQL).Error)
-	}
-	check(outbox.AutoMigrate(db))
-	check(job.AutoMigrate(db))
-	check(audit.NewGormRecorder(db).AutoMigrate())
-	a := workflowRuntimeFixture(t, db, schema)
 	ctx := workflowActor("tenant-a", "*")
 	actor := auth.MustFromContext(ctx)
 	actor.PrincipalID = "creator"
@@ -237,32 +230,7 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 	if _, err := call(workflowActor("tenant-a", "workflow.get"), "run", map[string]string{"code": "graph"}); err == nil {
 		t.Fatal("trigger accepted without permission")
 	}
-	logPath := filepath.Join(t.TempDir(), "worker.log")
-	worker := func(first string) *exec.Cmd {
-		t.Helper()
-		cmd := exec.Command(os.Args[0], "-test.run=^TestWorkflowAsynqWorkerProcess$")
-		cmd.Env = append(os.Environ(), "WORKFLOW_TEST_SCHEMA="+schema, "WORKFLOW_TEST_FIRST="+first)
-		log, e := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-		check(e)
-		cmd.Stdout = log
-		cmd.Stderr = log
-		check(cmd.Start())
-		log.Close()
-		t.Cleanup(func() {
-			if cmd.ProcessState == nil {
-				cmd.Process.Kill()
-				cmd.Wait()
-			}
-			if t.Failed() {
-				b, _ := os.ReadFile(logPath)
-				t.Log(string(b))
-			}
-		})
-		return cmd
-	}
-	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: addr})
-	t.Cleanup(func() { inspector.DeleteQueue(schema, true); inspector.Close() })
-	first := worker("yes")
+	first := startWorkflowWorker(t, schema, "yes")
 	r := run("graph", "")
 	wait(25*time.Second, func() bool { return nodesFor(r.ID)["selected"].Status == studio.Running })
 	var bytes int
@@ -274,7 +242,7 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 	if err := first.Wait(); err == nil {
 		t.Fatal("worker exited without interruption")
 	}
-	worker("no")
+	startWorkflowWorker(t, schema, "no")
 	// Asynq's crash detector waits for lease expiry plus clock skew tolerance.
 	wait(4*time.Minute, func() bool { return get(r.ID).FinishedAt != nil })
 	done := get(r.ID)
@@ -303,5 +271,248 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 		if got.Status != tc.status || n.Status != tc.status || !strings.Contains(got.Error, tc.summary) {
 			t.Fatalf("%s: run=%+v node=%+v", tc.value, got, n)
 		}
+	}
+}
+
+func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
+	t.Helper()
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	addr := os.Getenv("AINP_TEST_REDIS_ADDR")
+	if dsn == "" || addr == "" {
+		t.Skip("PostgreSQL and Redis fixtures required")
+	}
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	admin, err := database.Open(dsn)
+	check(err)
+	schema := "workflow_job_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	check(admin.Exec("CREATE SCHEMA " + schema).Error)
+	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE"); pool, _ := admin.DB(); pool.Close() })
+	db, err := database.Open(dsn + " search_path=" + schema)
+	check(err)
+	t.Cleanup(func() { pool, _ := db.DB(); pool.Close() })
+	for _, n := range []int{90, 91, 92} {
+		m, e := migrations.Find(n)
+		check(e)
+		check(db.Exec(m.SQL).Error)
+	}
+	check(outbox.AutoMigrate(db))
+	check(job.AutoMigrate(db))
+	check(idempotency.AutoMigrate(db))
+	check(audit.NewGormRecorder(db).AutoMigrate())
+	a := workflowRuntimeFixture(t, db, schema)
+	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: addr})
+	t.Cleanup(func() { inspector.DeleteQueue(schema, true); inspector.Close() })
+	return a, db, schema
+}
+
+func startWorkflowWorker(t *testing.T, schema, first string) *exec.Cmd {
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	logPath := filepath.Join(t.TempDir(), "worker.log")
+
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestWorkflowAsynqWorkerProcess$")
+	cmd.Env = append(os.Environ(), "WORKFLOW_TEST_SCHEMA="+schema, "WORKFLOW_TEST_FIRST="+first)
+	log, e := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	check(e)
+	cmd.Stdout = log
+	cmd.Stderr = log
+	check(cmd.Start())
+	log.Close()
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			cmd.Process.Kill()
+			cmd.Wait()
+		}
+		if t.Failed() {
+			b, _ := os.ReadFile(logPath)
+			t.Log(string(b))
+		}
+	})
+	return cmd
+}
+
+func TestWorkflowActionEventWorker(t *testing.T) {
+	a, db, schema := newWorkflowWorkerFixture(t)
+	ctx := workflowActor("tenant-a", "*")
+	auth.MustFromContext(ctx).PrincipalID = "creator"
+	call := func(id string, body any) any {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := a.Actions.Invoke(ctx, id, raw)
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		return result
+	}
+	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create"},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.doc_create","waive_confirmation":true,"mapping":{"title":"$input/forward"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
+	call("workflow.create", map[string]any{"code": "loop", "name": "循环", "enabled": true, "graph_json": graph})
+	call("workflow.publish", map[string]any{"code": "loop", "revision": 1})
+	bind := func(revision int, match string, enabled, allow bool) string {
+		t.Helper()
+		cfg := map[string]any{"action_id": "demo.doc_create", "filters": map[string]string{"$input/input/title": match}, "mapping": map[string]string{"forward": "$input/input/title", "source_doc": "$input/output/id"}, "allow_workflow": allow}
+		return call("workflow.trigger_create", map[string]any{"code": "loop", "revision": revision, "kind": "action_event", "config": cfg, "enabled": enabled}).(studio.TriggerResult).TriggerID
+	}
+	recursive := bind(2, "match", true, true)
+	externalOnly := bind(3, "external", true, false)
+	bind(4, "miss", true, false)
+	disabled := bind(5, "match", true, true)
+	call("workflow.trigger_set_enabled", map[string]any{"code": "loop", "revision": 6, "trigger_id": disabled, "enabled": false})
+	if got := call("workflow.trigger_get", map[string]string{"code": "loop", "trigger_id": disabled}).(studio.WorkflowTrigger); got.Enabled {
+		t.Fatal("binding still enabled")
+	}
+	if got := call("workflow.trigger_list", map[string]string{"code": "loop"}).(pagination.Result[studio.WorkflowTrigger]); got.Total != 4 {
+		t.Fatalf("bindings: %+v", got)
+	}
+
+	source := workflowActor("tenant-a", "demo.doc_create")
+	for _, val := range []string{"match", "external", "ignored"} {
+		raw, _ := json.Marshal(map[string]string{"title": val})
+		if _, err := a.Actions.Invoke(source, "demo.doc_create", raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.Actions.Invoke(workflowActor("tenant-b", "demo.doc_create"), "demo.doc_create", json.RawMessage(`{"title":"match"}`)); err != nil {
+		t.Fatal(err)
+	}
+	startWorkflowWorker(t, schema, "events")
+	var runs []studio.WorkflowRun
+	until := time.Now().Add(45 * time.Second)
+	for time.Now().Before(until) {
+		runs = call("workflow.run_list", map[string]string{"code": "loop"}).(pagination.Result[studio.WorkflowRun]).Items
+		// This also waits for the default-excluded nested event to be handled.
+		var pending int64
+		if err := db.Model(&outbox.Event{}).Where("status <> ?", "published").Count(&pending).Error; err != nil {
+			t.Fatal(err)
+		}
+		allFinished := len(runs) == 5
+		for _, r := range runs {
+			allFinished = allFinished && r.FinishedAt != nil
+		}
+		if allFinished && pending == 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if len(runs) != 5 {
+		t.Fatalf("expected 3 completed + 1 rejected recursive run and one external-only run: %+v", runs)
+	}
+	seen := map[int]bool{}
+	var original outbox.Event
+	for _, r := range runs {
+		if r.TriggeredBy != "creator" || r.TriggerSource != "action_event" || r.SourceEventID == nil || r.TriggerID == nil || r.FinishedAt == nil {
+			t.Fatalf("run provenance/status: %+v", r)
+		}
+		switch *r.TriggerID {
+		case recursive:
+			seen[r.Depth] = true
+			if r.Depth == 1 {
+				if err := db.First(&original, "id = ?", *r.SourceEventID).Error; err != nil {
+					t.Fatal(err)
+				}
+				var summary action.Completion
+				if err := json.Unmarshal(original.PayloadJSON, &summary); err != nil {
+					t.Fatal(err)
+				}
+				var input struct {
+					SourceDoc string `json:"source_doc"`
+				}
+				if err := json.Unmarshal(r.InputJSON, &input); err != nil || input.SourceDoc == "" || string(summary.Output["id"]) != strconv.Quote(input.SourceDoc) {
+					t.Fatalf("output reference was not mapped: %s", r.InputJSON)
+				}
+				if original.ActorID != "tester" {
+					t.Fatalf("source actor: %s", original.ActorID)
+				}
+			}
+			if !strings.Contains(string(r.InputJSON), "match") {
+				t.Fatalf("mapped input: %s", r.InputJSON)
+			}
+		case externalOnly:
+			if r.Depth != 1 || !strings.Contains(string(r.InputJSON), "external") {
+				t.Fatalf("default exclusion: %+v", r)
+			}
+		default:
+			t.Fatalf("disabled or unmatched trigger fired: %+v", r)
+		}
+		if r.Depth == studio.MaxTriggerDepth+1 {
+			if r.Status != studio.Failed || !strings.Contains(r.Error, "深度") || r.WorkerJobID != "" {
+				t.Fatalf("depth rejection: %+v", r)
+			}
+		} else if r.Status != studio.Succeeded || !strings.Contains(string(r.OutputJSON), "creator") {
+			t.Fatalf("worker did not finish: %+v", r)
+		}
+	}
+	for i := 1; i <= studio.MaxTriggerDepth+1; i++ {
+		if !seen[i] {
+			t.Fatalf("missing depth %d", i)
+		}
+	}
+	h, ok := a.Outbox.Handlers.Get("workflow.match_action_event")
+	if !ok {
+		t.Fatal("missing subscriber")
+	}
+	event := outbox.Envelope{ID: original.ID, Realm: auth.RealmTenant, TenantID: original.TenantID, EventType: original.EventType, AggregateID: original.AggregateID, OccurredAt: original.OccurredAt, Payload: original.PayloadJSON}
+	if err := h.Handle(source, event); err != nil {
+		t.Fatal(err)
+	}
+	if got := call("workflow.run_list", map[string]string{"code": "loop"}).(pagination.Result[studio.WorkflowRun]); got.Total != 5 {
+		t.Fatal("duplicate delivery started another run")
+	}
+}
+
+type unavailableCompletionWriter struct{ outbox.Writer }
+
+func (w unavailableCompletionWriter) Append(ctx context.Context, tx *gorm.DB, in outbox.AppendInput) (outbox.Envelope, error) {
+	if in.EventType == "action.completed" {
+		return outbox.Envelope{}, fmt.Errorf("test outbox unavailable")
+	}
+	return w.Writer.Append(ctx, tx, in)
+}
+
+func TestWorkflowEventDeliveryFailurePreservesSource(t *testing.T) {
+	a, db, _ := newWorkflowWorkerFixture(t)
+	owner := workflowActor("tenant-a", "*")
+	auth.MustFromContext(owner).PrincipalID = "panic-owner"
+	invoke := func(ctx context.Context, id, raw string) any {
+		t.Helper()
+		v, err := a.Actions.Invoke(ctx, id, json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+		return v
+	}
+	invoke(owner, "workflow.create", `{"code":"fault","name":"故障隔离","enabled":true,"graph_json":{"schema_version":1,"nodes":[{"type":"trigger.manual","id":"source","config":{},"position":{"x":0,"y":0}}],"edges":[]}}`)
+	invoke(owner, "workflow.publish", `{"code":"fault","revision":1}`)
+	invoke(owner, "workflow.trigger_create", `{"code":"fault","revision":2,"kind":"action_event","enabled":true,"config":{"action_id":"demo.doc_create"}}`)
+	source := workflowActor("tenant-a", "demo.doc_create")
+	invoke(source, "demo.doc_create", `{"title":"已投递"}`)
+	if err := a.Outbox.Dispatcher.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var delivery outbox.Delivery
+	if err := db.Where("handler_name = ? AND last_error = ?", "workflow.match_action_event", "工作流事件处理异常").First(&delivery).Error; err != nil {
+		t.Fatal(err)
+	}
+	a.Outbox.Writer = unavailableCompletionWriter{a.Outbox.Writer}
+	invoke(source, "demo.doc_create", `{"title":"事件不可用"}`)
+	var successes int64
+	if err := db.Model(&audit.Record{}).Where("action_id = ? AND actor_id = ? AND result = ?", "demo.doc_create", "tester", "success").Count(&successes).Error; err != nil || successes != 2 {
+		t.Fatalf("source audit: %d %v", successes, err)
+	}
+	docs := invoke(owner, "demo.doc_list", "{}").(map[string]any)["items"].([]showcase.RevisionDoc)
+	if len(docs) != 2 {
+		t.Fatalf("source writes lost: %d", len(docs))
 	}
 }

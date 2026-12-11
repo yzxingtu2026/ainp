@@ -26,7 +26,7 @@ func (e *nodeFailure) Error() string { return fmt.Sprintf("节点 %s：%s", e.no
 
 func (x *nodeRunner) inputs(n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
 	switch n.Type {
-	case "trigger.manual":
+	case "trigger.manual", "trigger.action_event":
 		return x.run.InputJSON, nil
 	case "branch":
 		path, _ := n.Config["condition"].(string)

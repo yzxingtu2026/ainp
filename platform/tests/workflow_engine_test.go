@@ -126,3 +126,27 @@ func TestWorkflowCheckpointedBranchFanIn(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowActionEventFilterAndMapping(t *testing.T) {
+	raw := json.RawMessage(`{"input":{"code":"orders","large":9007199254740993},"output":{"id":"document","nullable":null}}`)
+	cfg := wf.ActionEventConfig{
+		Filters: map[string]json.RawMessage{"$input/input/large": json.RawMessage("9007199254740993"), "$input/output/nullable": json.RawMessage("null")},
+		Mapping: map[string]string{"id": "$input/output/id", "number": "$input/input/large"},
+	}
+	input, matched, err := cfg.EventInput(raw)
+	if err != nil || !matched || string(input) != `{"id":"document","number":9007199254740993}` {
+		t.Fatalf("mapping: %s %v %v", input, matched, err)
+	}
+	for _, key := range []string{"$input/output/absent", "$input/input/code"} {
+		cfg.Filters[key] = json.RawMessage("null")
+		_, matched, err = cfg.EventInput(raw)
+		if err != nil || matched {
+			t.Fatalf("unexpected match for %s", key)
+		}
+		delete(cfg.Filters, key)
+	}
+	cfg.Mapping["id"] = "$input/output/missing"
+	if _, matched, err = cfg.EventInput(raw); !matched || err == nil {
+		t.Fatal("missing mapped field did not fail")
+	}
+}
