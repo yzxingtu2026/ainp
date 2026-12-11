@@ -1,0 +1,75 @@
+import type { ListPageResult } from '@/hooks/common/table';
+import { toListPageQuery } from '@/hooks/common/table';
+import type { Graph, Schema, Values } from '@/utils/workflow/graph';
+import { readJson, writeJson } from '@/utils/workflow/graph';
+import { request } from '../request';
+
+export interface Workflow {
+  code: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  revision: number;
+  published_version_id: string | null;
+}
+export interface Version {
+  id: string;
+  number: number;
+  status: string;
+  graph_json: Graph;
+}
+export interface Detail extends Workflow {
+  version: Version;
+}
+export interface Catalog {
+  node_types: { id: string; title: string; category: string; config_schema: Schema; output_schema: Schema }[];
+  actions: {
+    action_id: string;
+    name: string;
+    capability: string;
+    input_schema: Schema | null;
+    output_schema: Schema | null;
+  }[];
+}
+interface Snapshot {
+  id: string;
+  status: string;
+  started_at: string;
+  input_json: unknown;
+  output_json: unknown;
+  error?: string;
+}
+export interface Run extends Snapshot {
+  version_id: string;
+}
+export interface NodeRun extends Snapshot {
+  node_id: string;
+}
+const root = '/api/v1/workflows/';
+function post<T>(verb: string, data: Values = {}, key?: string) {
+  return request<T>({
+    url: root + verb,
+    method: 'post',
+    data: writeJson(data),
+    headers: { 'Content-Type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
+    transformResponse: [raw => (typeof raw === 'string' && raw ? readJson(raw) : raw)]
+  });
+}
+function page<T>(verb: string, filter: Values, number: number, size: number) {
+  return post<ListPageResult<T>>(verb, { ...filter, ...toListPageQuery({ page: number, pageSize: size }) });
+}
+export const workflows = {
+  list: (number: number) => page<Workflow>('list', {}, number, 20),
+  get: (code: string) => post<Detail>('get', { code }),
+  create: (code: string, name: string, key: string) => post<Detail>('create', { code, name, enabled: true }, key),
+  update: (code: string, revision: number, changes: { graph_json?: Graph; enabled?: boolean }) =>
+    post<{ revision: number }>('update', { code, revision, ...changes }),
+  publish: (code: string, revision: number) => post<{ revision: number }>('publish', { code, revision }),
+  catalog: () => post<Catalog>('node_catalog'),
+  runs: (code: string, number = 1, size = 20) => page<Run>('run_list', { code }, number, size),
+  run: (code: string, input: Values, key: string) => post<Run>('run', { code, input }, key),
+  status: (run_id: string) => post<Run>('run_get', { run_id }),
+  cancel: (run_id: string) => post<Run>('run_cancel', { run_id }),
+  nodes: (run_id: string, number = 1) => page<NodeRun>('node_run_list', { run_id }, number, 100),
+  versions: (code: string, number: number) => page<Version>('version_list', { code }, number, 50)
+};

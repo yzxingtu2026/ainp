@@ -311,6 +311,43 @@ declare namespace App {
     };
 
     type Schema = {
+      workflow: {
+        canvas: string;
+        runs: string;
+        connectors: string;
+        code: string;
+        name: string;
+        enabled: string;
+        latest: string;
+        edit: string;
+        create: string;
+        search: string;
+        undo: string;
+        redo: string;
+        publish: string;
+        draft: string;
+        saving: string;
+        unsaved: string;
+        published: string;
+        invalid: string;
+        invalidEdge: string;
+        leave: string;
+        source: string;
+        run: string;
+        input: string;
+        output: string;
+        nodeInput: string;
+        cancel: string;
+        nodes: string;
+        noRun: string;
+        save: string;
+        error: string;
+        unknownGraph: string;
+        refresh: string;
+        reload: string;
+        runUnavailable: string;
+        saveFailed: string;
+      };
       system: {
         title: string;
         updateTitle: string;
@@ -504,6 +541,8 @@ declare namespace App {
           agent_slots: { title: string };
           knowledge: { title: string };
           workspace: { title: string };
+          workflows: { title: string };
+          workflow_editor: { title: string };
           agent_builder: { title: string };
         };
       };
@@ -1240,13 +1279,13 @@ declare namespace App {
         filterPlaceholder: string;
       };
       runners: {
-      jobRecords: string;
-      noJobs: string;
-      duration: string;
-      durationSeconds: string;
-      failureCategory: string;
-      viewRun: string;
-      exitCode: string;
+        jobRecords: string;
+        noJobs: string;
+        duration: string;
+        durationSeconds: string;
+        failureCategory: string;
+        viewRun: string;
+        exitCode: string;
 
         refresh: string;
         credentials: string;

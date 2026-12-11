@@ -18,6 +18,7 @@ const MODULE_DEPENDENCIES: Readonly<Record<AdminModule, readonly AdminModule[]>>
   system: ['core'],
   operations: ['core', 'system'],
   ai: ['core'],
+  workflow: ['ai'],
   demo: ['core']
 };
 

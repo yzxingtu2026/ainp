@@ -41,7 +41,7 @@ export default defineConfig(configEnv => {
             source: JSON.stringify(
               {
                 ...JSON.parse(readFileSync(fileURLToPath(new URL('./admin-baseline.json', import.meta.url)), 'utf8')),
-                modules: (process.env.AINP_ADMIN_MODULES || 'core,system,operations,ai,demo').split(',').sort()
+                modules: (process.env.AINP_ADMIN_MODULES || 'core,system,operations,ai,workflow,demo').split(',').sort()
               },
               null,
               2

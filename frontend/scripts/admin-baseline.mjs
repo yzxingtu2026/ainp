@@ -18,12 +18,15 @@ const baselineFiles = [
   'src/composition/operations-pages.ts',
   'src/composition/ai-pages.ts',
   'src/composition/demo-pages.ts',
+  'src/composition/workflow-pages.ts',
   'src/composition/platform-layouts.ts',
   'src/composition/runtime.ts'
 ];
 
 async function sha256(path) {
-  return createHash('sha256').update(await readFile(path)).digest('hex');
+  return createHash('sha256')
+    .update(await readFile(path))
+    .digest('hex');
 }
 
 async function buildManifest() {
@@ -37,7 +40,7 @@ async function buildManifest() {
     node: pkg.engines.node,
     pnpm: pkg.engines.pnpm,
     generatedFilesVersion: 1,
-    modules: (process.env.AINP_ADMIN_MODULES || 'core,system,operations,ai,demo').split(',').sort(),
+    modules: (process.env.AINP_ADMIN_MODULES || 'core,system,operations,ai,workflow,demo').split(',').sort(),
     files
   };
 }

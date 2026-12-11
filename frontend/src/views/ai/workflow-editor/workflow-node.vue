@@ -1,0 +1,86 @@
+<script setup lang="ts">
+import { Handle, Position } from '@xyflow/vue';
+import { Icon } from '@iconify/vue';
+import CodeTag from '@/components/common/code-tag.vue';
+defineProps<{ kind: string; title: string; summary: string; selected: boolean; status?: string; editable: boolean }>();
+</script>
+
+<template>
+  <article class="workflow-node" :class="{ selected, trigger: kind.startsWith('trigger.'), branch: kind === 'branch' }">
+    <Handle
+      v-if="!kind.startsWith('trigger.')"
+      id="input"
+      type="target"
+      :position="Position.Left"
+      :is-connectable="editable"
+    />
+    <header>
+      <Icon
+        :icon="
+          kind.startsWith('trigger.')
+            ? 'mdi:lightning-bolt'
+            : kind === 'branch'
+              ? 'mdi:source-branch'
+              : 'mdi:play-box-outline'
+        "
+      />
+      {{ title }}
+    </header>
+    <small v-if="summary">{{ summary }}</small>
+    <CodeTag v-if="status" code-set="workflow.run_status" :value="status" />
+    <template v-if="kind === 'branch'">
+      <span class="port yes">true</span>
+      <Handle id="true" type="source" :position="Position.Right" :style="{ top: '32%' }" :is-connectable="editable" />
+      <span class="port no">false</span>
+      <Handle id="false" type="source" :position="Position.Right" :style="{ top: '72%' }" :is-connectable="editable" />
+    </template>
+    <Handle v-else id="default" type="source" :position="Position.Right" :is-connectable="editable" />
+  </article>
+</template>
+
+<style scoped>
+.workflow-node {
+  position: relative;
+  min-width: 160px;
+  max-width: 240px;
+  padding: 12px 18px;
+  border-radius: 8px;
+  border: 1px solid #8893a3;
+  border-left: 4px solid #477cbd;
+  background: var(--xy-node-background-color, white);
+  color: var(--xy-node-color, #253449);
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trigger {
+  border-left-color: #248866;
+}
+.branch {
+  border-left-color: #bd791c;
+  padding-right: 40px;
+}
+.selected {
+  outline: 2px solid #4785cf;
+}
+.port {
+  position: absolute;
+  right: 6px;
+  font-size: 9px;
+}
+.yes {
+  top: 15%;
+}
+.no {
+  top: 55%;
+}
+</style>

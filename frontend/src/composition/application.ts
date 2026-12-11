@@ -1,4 +1,5 @@
 import { defineAdminApp } from './define-app';
+import { workflowPages } from './workflow-pages';
 import { aiPages } from './ai-pages';
 import { corePages } from './core-pages';
 import { demoPages } from './demo-pages';
@@ -18,6 +19,6 @@ export const adminApplication = defineAdminApp({
     loginVisualDark: '/brand/ainp-login-visual-dark.png',
     themeColor: '#646cff'
   },
-  modules: ['core', 'system', 'operations', 'ai', 'demo'],
-  pages: [...corePages, ...systemPages, ...operationsPages, ...aiPages, ...demoPages]
+  modules: ['core', 'system', 'operations', 'ai', 'workflow', 'demo'],
+  pages: [...corePages, ...systemPages, ...operationsPages, ...aiPages, ...workflowPages, ...demoPages]
 });

@@ -1,0 +1,4 @@
+{"schema_version":1,"nodes":[
+{"id":"start","type":"trigger.manual","config":{},"position":{"x":0,"y":0}},
+{"id":"hello","type":"action","config":{"action_id":"demo.hello","arguments":{"amount":9007199254740993}},"position":{"x":20,"y":10}}
+],"edges":[{"source":"start","target":"hello","source_handle":"default"}]}

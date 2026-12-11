@@ -28,6 +28,8 @@ declare module "@elegant-router/types" {
     "ai_models": "/ai/models";
     "ai_providers": "/ai/providers";
     "ai_runners": "/ai/runners";
+    "ai_workflow-editor": "/ai/workflows/:code/edit";
+    "ai_workflows": "/ai/workflows";
     "ai_workspace": "/ai/workspace";
     "auth-callback": "/auth-callback";
     "demo": "/demo";
@@ -135,6 +137,8 @@ declare module "@elegant-router/types" {
     | "ai_models"
     | "ai_providers"
     | "ai_runners"
+    | "ai_workflow-editor"
+    | "ai_workflows"
     | "ai_workspace"
     | "demo_attachments"
     | "demo_hello"
