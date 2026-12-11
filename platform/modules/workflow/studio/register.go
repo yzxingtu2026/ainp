@@ -37,9 +37,34 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 	}
 	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".description", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
 	if mutation {
+		meta.CompletionFields = completionFields(verb)
 		meta.Idempotency = &action.IdempotencyMeta{Mode: "optional"}
 	}
 	return action.Action{ID: id, Handler: action.JSON(h), Meta: meta}
+}
+
+// completionFields lists only the scalar fields each mutation actually receives
+// and returns, so a trigger cannot be bound to a path that never appears.
+func completionFields(verb string) action.CompletionFields {
+	switch verb {
+	case "trigger_create":
+		return action.CompletionFields{Input: []string{"code", "revision", "kind", "enabled"}, Output: []string{"revision", "trigger_id"}}
+	case "trigger_update":
+		return action.CompletionFields{Input: []string{"code", "revision", "trigger_id"}, Output: []string{"revision", "trigger_id"}}
+	case "trigger_set_enabled":
+		return action.CompletionFields{Input: []string{"code", "revision", "trigger_id", "enabled"}, Output: []string{"revision", "trigger_id"}}
+	case "trigger_delete":
+		return action.CompletionFields{Input: []string{"code", "revision", "trigger_id"}, Output: []string{"revision", "trigger_id"}}
+	case "create":
+		return action.CompletionFields{Input: []string{"code"}, Output: []string{"id", "revision"}}
+	case "update", "delete", "publish":
+		return action.CompletionFields{Input: []string{"code", "revision"}, Output: []string{"revision"}}
+	case "run":
+		return action.CompletionFields{Input: []string{"code"}, Output: []string{"id", "status", "trigger_source", "version_id", "workflow_id"}}
+	case "run_cancel":
+		return action.CompletionFields{Input: []string{"run_id"}, Output: []string{"id", "status"}}
+	}
+	return action.CompletionFields{}
 }
 
 func Register(a *app.App) error {
@@ -57,6 +82,12 @@ func Register(a *app.App) error {
 	}
 	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
 	defs := []action.Action{
+		management[TriggerResult]("trigger_create", "创建触发器", "write", s.TriggerCreate),
+		management[TriggerResult]("trigger_update", "更新触发器", "write", s.TriggerUpdate),
+		management[TriggerResult]("trigger_set_enabled", "启停触发器", "write", s.TriggerEnable),
+		management[TriggerResult]("trigger_delete", "删除触发器", "destructive", s.TriggerDelete),
+		management[WorkflowTrigger]("trigger_get", "查看触发器", "read", s.TriggerGet),
+		management[pagination.Result[WorkflowTrigger]]("trigger_list", "触发器列表", "read", s.TriggerList),
 		runAction(&s),
 		management[WorkflowRun]("run_get", "查看运行", "read", s.RunGet),
 		management[WorkflowRun]("run_cancel", "取消运行", "write", s.RunCancel),

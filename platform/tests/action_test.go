@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -295,5 +296,40 @@ func TestExposedAIActionRequiresToolTitle(t *testing.T) {
 	meta.ToolTitle = "   "
 	if err := action.ValidateAIClassification("demo.read", meta); err == nil {
 		t.Fatal("blank tool title must fail")
+	}
+}
+
+func TestActionCompletionFaultIsolation(t *testing.T) {
+	for _, failure := range []string{"append_error", "panic"} {
+		t.Run(failure, func(t *testing.T) {
+			auditLog := &identityAuditRecorder{}
+			r := action.NewRegistry(nil, auditLog)
+			meta := action.ExcludeFromAI(action.AIExcludePendingSafetyReview)
+			meta.SideEffect = "write"
+			a := action.Action{ID: "demo.save", Meta: action.Metadata{Capability: "demo", AI: meta, CompletionFields: action.CompletionFields{Input: []string{"code"}, Output: []string{"id"}}}, Handler: func(context.Context, json.RawMessage) (any, error) {
+				return map[string]string{"id": "saved", "private": "omit"}, nil
+			}}
+			if err := r.Register(a); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			r.SetCompletionHandler(func(_ context.Context, id string, e action.Completion) error {
+				calls++
+				if len(auditLog.records) != 1 || auditLog.records[0].Result != "success" || id != a.ID {
+					t.Fatal("observer ran before success audit")
+				}
+				if len(e.Input) != 1 || string(e.Input["code"]) != `"test"` || len(e.Output) != 1 || string(e.Output["id"]) != `"saved"` {
+					t.Fatalf("unsafe or incomplete summary: %+v", e)
+				}
+				if failure == "panic" {
+					panic("test")
+				}
+				return errors.New("writer unavailable")
+			})
+			got, err := r.Invoke(workflowActor("tenant", "*"), a.ID, json.RawMessage(`{"code":"test","password":"omit"}`))
+			if err != nil || got.(map[string]string)["id"] != "saved" || calls != 1 || len(auditLog.records) != 1 {
+				t.Fatalf("source action affected: %v %v", got, err)
+			}
+		})
 	}
 }

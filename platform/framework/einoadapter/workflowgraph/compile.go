@@ -53,9 +53,9 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 	var boundaries []string
 	for _, n := range spec.Nodes {
 		switch n.Type {
-		case "trigger.manual":
+		case "trigger.manual", "trigger.action_event":
 			if start != "" || incoming[n.ID] != 0 {
-				return nil, fmt.Errorf("工作流只能有一个无入边的手动触发器")
+				return nil, fmt.Errorf("工作流只能有一个无入边的触发器")
 			}
 			start = n.ID
 		case "branch", "action":
@@ -88,7 +88,7 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 		}
 	}
 	if start == "" {
-		return nil, fmt.Errorf("工作流缺少手动触发器")
+		return nil, fmt.Errorf("工作流缺少触发器")
 	}
 	if err := g.AddEdge(compose.START, nodeKey(start)); err != nil {
 		return nil, fmt.Errorf("触发器连线无效：%w", err)

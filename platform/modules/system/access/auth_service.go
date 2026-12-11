@@ -126,16 +126,26 @@ func (s *AuthService) BuildProfile(ctx context.Context, u *model.TenantAccount) 
 // CurrentAccountPermissions resolves an active owner's current rights for a
 // server-side publication check. The tenant comes from the authenticated caller.
 func (s *AuthService) CurrentAccountPermissions(ctx context.Context, accountID string) ([]string, error) {
+	snapshot, err := s.CurrentAccountAuthorization(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return snapshot.Permissions, nil
+}
+
+// CurrentAccountAuthorization resolves the current version for a background run
+// owned by an active tenant account, independently of the source actor's session.
+func (s *AuthService) CurrentAccountAuthorization(ctx context.Context, accountID string) (*auth.AuthorizationSnapshot, error) {
 	ac := auth.MustFromContext(ctx)
 	if !ac.Authenticated || ac.Realm != auth.RealmTenant || ac.TenantID == "" || accountID == "" {
 		return nil, auth.ErrAuthorizationInvalid
 	}
-	u, _, permissions, err := s.preAuth.loadAuthorization(ctx, ac.TenantID, accountID, "", 0)
+	u, roles, permissions, err := s.preAuth.loadAuthorization(ctx, ac.TenantID, accountID, "", 0)
 	if err != nil {
 		return nil, err
 	}
 	if u == nil {
 		return nil, auth.ErrAuthorizationInvalid
 	}
-	return permissions, nil
+	return &auth.AuthorizationSnapshot{Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: u.ID}, PrincipalID: u.ID, TenantID: u.TenantID, AuthVersion: u.AuthVersion, Permissions: permissions, Roles: roles, OrgID: u.OrgID, DeptID: u.DeptID}, nil
 }

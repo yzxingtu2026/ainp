@@ -50,21 +50,23 @@ type RunSnapshot struct {
 	FinishedAt *time.Time      `json:"finished_at" title:"结束时间"`
 }
 type WorkflowRun struct {
-	WorkerJobID      string `json:"-"`
-	WorkerAttempt    int    `json:"-"`
-	ID               string `gorm:"primaryKey" json:"id" title:"记录标识"`
-	TenantID         string `gorm:"not null" json:"-"`
-	WorkflowID       string `json:"workflow_id" title:"工作流标识"`
-	SessionID        string `json:"-"`
-	AuthVersion      uint64 `json:"-"`
-	ClientSurface    string `json:"-"`
-	Audience         string `json:"-"`
-	AgentRunID       string `json:"-"`
-	ToolInvocationID string `json:"-"`
-	Depth            int    `json:"depth" title:"触发深度"`
-	VersionID        string `json:"version_id" title:"版本标识"`
-	TriggerSource    string `json:"trigger_source" title:"触发来源"`
-	TriggeredBy      string `json:"triggered_by" title:"触发者"`
+	SourceEventID    *string `json:"source_event_id,omitempty" title:"来源事件标识"`
+	TriggerID        *string `json:"trigger_id,omitempty" title:"触发器标识"`
+	WorkerJobID      string  `json:"-"`
+	WorkerAttempt    int     `json:"-"`
+	ID               string  `gorm:"primaryKey" json:"id" title:"记录标识"`
+	TenantID         string  `gorm:"not null" json:"-"`
+	WorkflowID       string  `json:"workflow_id" title:"工作流标识"`
+	SessionID        string  `json:"-"`
+	AuthVersion      uint64  `json:"-"`
+	ClientSurface    string  `json:"-"`
+	Audience         string  `json:"-"`
+	AgentRunID       string  `json:"-"`
+	ToolInvocationID string  `json:"-"`
+	Depth            int     `json:"depth" title:"触发深度"`
+	VersionID        string  `json:"version_id" title:"版本标识"`
+	TriggerSource    string  `json:"trigger_source" title:"触发来源"`
+	TriggeredBy      string  `json:"triggered_by" title:"触发者"`
 	RunSnapshot
 }
 
@@ -81,7 +83,7 @@ type WorkflowNodeRun struct {
 func (WorkflowNodeRun) TableName() string { return "workflow_node_runs" }
 
 func init() {
-	for _, m := range []any{Workflow{}, WorkflowVersion{}, WorkflowRun{}, WorkflowNodeRun{}} {
+	for _, m := range []any{WorkflowTrigger{}, Workflow{}, WorkflowVersion{}, WorkflowRun{}, WorkflowNodeRun{}} {
 		if err := tenant.DefaultRegistry.Register(m, tenant.ModelOptions{Kind: tenant.TenantOwned, InjectOnCreate: true}); err != nil {
 			panic(err)
 		}
