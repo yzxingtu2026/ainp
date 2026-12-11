@@ -30,7 +30,7 @@
 
 节点 ID 在图内唯一，连线两端必须存在。可选的 `source_handle` 标记分支出口。`position` 的 x、y 可以为零或负数。草稿可以从空的 nodes 和 edges 数组开始。新建未指定图时服务生成版本 1 的空图。
 
-节点配置使用逻辑引用：Action 使用 `action_id`，Agent 使用 agent_code 与 agent_version，凭据使用 `credential_name`。执行时由运行环境解析引用并重新鉴权。图内禁止保存租户或资源的物理主键、明文密钥和环境 URL。校验会递归检查对象、数组中的引用字段、凭据字段、UUID 和地址；扩展类型仍须用 ConfigSchema 明确限制各字段的用途。节点参数中的大整数按 JSON 数字保留。
+节点配置使用逻辑引用：Action 使用 `action_id`，Agent 使用 agent_code 与 agent_version，凭据使用 `credential_name`。执行时由运行环境解析引用并重新鉴权。图内禁止保存租户或资源的物理主键、明文密钥和环境 URL。内置 HTTP 节点的 url 字段可保存外部服务地址，规则见下文「HTTP 请求节点」。校验会递归检查对象、数组中的引用字段、凭据字段、UUID 和地址；扩展类型仍须用 ConfigSchema 明确限制各字段的用途。节点参数中的大整数按 JSON 数字保留。
 
 `schema_version` 单调递增。缺失或未知版本会被拒绝。扩展格式时必须保留已发布版本的读取与校验路径，或提供显式迁移函数；用版本 1 的样例验证历史文件可加载。执行策略、环境凭据、数据库 ID 和运行记录均位于导出图之外。
 
@@ -40,16 +40,17 @@
 
 | 内置 ID | 配置 |
 | --- | --- |
+| http | 必填 method 和 url，可引用租户凭据并映射上游数据 |
 | action | 必填 action_id，可选 arguments 对象 |
 | trigger.manual | 空对象 |
 | trigger.action_event | 必填 action_id，可配置 filters、mapping、allow_workflow |
 | branch | 必填 condition 条件字符串 |
 
-执行内核支持 trigger.manual、trigger.action_event、action 和 branch。两种触发器节点都将本次 Run 的输入交给下游节点。
+执行内核支持 trigger.manual、trigger.action_event、action、branch 和 http。两种触发器节点都将本次 Run 的输入交给下游节点。
 
 ## 管理 Action 与目录
 
-HTTP 入口为 `POST /api/v1/workflows/<动词>`。各 Action 的权限码等于 Action ID。所有修改均经平台审计链，支持可选 Idempotency-Key。接口中的启动动作经 AI 工具目录公开，其余管理动作的 AI 分类为 pending-safety-review。
+HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 workflow.update，其余 Action 的权限码等于 Action ID。所有修改均经平台审计链，支持可选 Idempotency-Key。接口中的启动动作经 AI 工具目录公开，凭据创建标记为 sensitive-credential-boundary，其余管理动作标记为 pending-safety-review。
 
 | Action | 参数与结果 |
 | --- | --- |
@@ -136,3 +137,48 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 事件的 `$input` 指向摘要对象。filters 中每个键是已有字段映射语法的路径，所有路径存在且值与声明的 JSON 值相等时才启动。mapping 的键是 Run 输入的顶层字段；缺失映射来源会写入失败记录。消费时固定发布版本、owner 当前授权版本、source_event_id 和 trigger_id。逐节点鉴权复用工作流执行内核。运行记录与入队请求在一个事务提交，租户、事件、绑定的数据库唯一约束保证重复或并发投递只启动一次。删除绑定后运行记录仍保留原始标识。
 
 来自工作流节点的事件默认跳过。绑定设置 `allow_workflow: true` 时从源事件继承深度并加一。外层从 1 开始，第 4 层写入中文失败原因和来源引用，调度到此终止。可用 workflow.run_list / run_get 查看记录。
+
+## HTTP 请求节点
+
+用 `http` 节点把工作流数据发给外部服务。例如，手动触发器 `start` 收到订单号和订单对象后，下面的节点配置将订单同步到对应的外部 API。
+
+```json
+{
+  "method": "POST",
+  "url": "https://orders.example.com/orders/${$nodes/start/number}",
+  "headers": {"Accept": "application/json"},
+  "query": {"source": "ainp"},
+  "body_type": "json",
+  "body": "${$nodes/start/order}",
+  "credential_name": "orders-api",
+  "timeout_seconds": 30,
+  "success_min": 200,
+  "success_max": 299,
+  "retries": 0
+}
+```
+
+- 方法支持 GET、POST、PUT、PATCH、DELETE、HEAD。请求体可选 `none`（默认）、`json`、`form`（字符串键值对）或 `raw`（文本）。`url`、请求头值、查询值和请求体支持 `${$input/...}` 与 `${$nodes/<直接前驱>/...}`。整段表达式保留 JSON 类型，嵌在文本中的表达式接受标量。用 `query` 传查询参数时平台会执行 URL 编码。
+- 运行默认以 2xx 为成功，可调整包含两端的状态码区间。超时默认 30 秒，最大 600 秒，涵盖读取响应与所有尝试。重试默认为零，最多额外尝试五次。写操作重试可能再次提交同一订单，外部系统支持幂等键时可通过请求头传递稳定业务标识。
+- 节点返回 `status_code`、`headers`、`body`、`duration_ms`。响应头上限 64 KiB，响应体读取上限 1 MiB。JSON 及 `+json` 媒体类型按 JSON 值返回，超限或格式错误时节点失败；其他正文按文本截断，使用凭据时超长文本整体隐去。HEAD 和空响应的正文为空字符串。
+
+### 目标地址和连接检查
+
+共享 worker 和预览 API 均可访问任意公网 HTTP/HTTPS 域名和端口。每次建立连接先检查全部 DNS 结果，再连接选中的 IP，并在发送请求前核对套接字对端。每次重定向执行相同检查，最多跟随三次。请求走直接连接。
+
+| 固定拒绝的地址 | 范围或示例 |
+| --- | --- |
+| 环回、未指定、链路本地、组播 | IPv4 和 IPv6，包括 IPv4 映射的 IPv6 表示 |
+| 私网、共享地址、云平台内部地址 | RFC1918、IPv6 ULA、100.64.0.0/10、169.254.169.254、fd00:ec2::254、168.63.129.16 |
+| IPv4 特殊用途 | 当前网络、协议分配段中的非公网地址、文档地址、基准测试、已弃用的 6to4 中继段、保留地址 |
+| IPv6 特殊用途 | 全球单播范围以外的地址、Teredo、6to4、文档、基准测试与 ORCHID 段 |
+
+命中时显示「目标为内网地址，外网目标不受限制」。拒绝范围固化在代码中。云租户访问自有内网由后续工单通过租户自有 runner 出口承接。
+
+### 租户凭据和测试预览
+
+凭据管理使用 `workflow.credential_create`、`workflow.credential_list` 和 `workflow.credential_delete`。创建时传 `name`、`origin`（密钥所属服务的协议、主机与端口）、`mode` 和只写的 `value`。模式 `bearer` 注入 Authorization，`header`、`query` 另传 `key` 指定注入位置。密钥按租户加密，列表返回名称、服务源和注入方式。节点仅保存名称，运行时按当前租户解析。密钥只发送给其所属服务；跨源重定向重新检查目标，并去除凭据。
+
+节点输入快照只记录凭据名称。响应中过滤敏感头、敏感 JSON 字段和回显的注入值；错误摘要不包含请求 URL 或上游原文。业务密钥通过凭据管理录入，图中使用逻辑引用。
+
+配置抽屉通过 `POST /api/v1/workflows/http_test` 传入 `config`，可附示例 `input` 及以节点 ID 为键的 `parents`。服务使用当前编辑态配置发送一次真实请求，复用正式运行的凭据、连接检查、超时、响应上限和脱敏规则。权限为 `workflow.update`，平台审计记录操作者与成败。该接口可独立用于尚未发布的图。

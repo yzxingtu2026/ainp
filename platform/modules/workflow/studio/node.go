@@ -28,6 +28,8 @@ func (x *nodeRunner) inputs(n workflow.Node, parents workflow.Outputs) (json.Raw
 	switch n.Type {
 	case "trigger.manual", "trigger.action_event":
 		return x.run.InputJSON, nil
+	case "http":
+		return json.Marshal(map[string]any{"credential_name": n.Config["credential_name"]})
 	case "branch":
 		path, _ := n.Config["condition"].(string)
 		v, err := workflow.Resolve(path, x.run.InputJSON, parents)
@@ -85,6 +87,9 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 	failure := mapErr
 	if failure == nil && n.Type == "action" {
 		out, failure = x.invoke(ctx, n, row)
+	}
+	if failure == nil && n.Type == "http" {
+		out, failure = x.http(ctx, n, parents)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
