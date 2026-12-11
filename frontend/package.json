@@ -48,7 +48,7 @@
     "test:runners": "vitest run tests/ai/runners.test.ts tests/ai/runner-jobs.test.ts tests/ai/runner-job-run-link.test.ts && tsx --test tests/ai/runner-script.node.test.ts",
     "test:select": "vitest run --config vitest.config.ts src/components/common/app-select.test.ts",
     "test:service-url": "tsx --test src/utils/service.test.ts",
-    "test:workflow": "vitest run tests/workflow && tsx --test tests/workflow/schema-value.node.test.ts && node scripts/check-workflow.mjs",
+    "test:workflow": "vitest run tests/workflow && tsx --test tests/workflow/schema-value.node.test.ts tests/workflow/binding.node.test.ts && node scripts/check-workflow.mjs",
     "typecheck": "vue-tsc --noEmit --skipLibCheck",
     "update-pkg": "sa update-pkg"
   },

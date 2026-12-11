@@ -412,6 +412,23 @@ declare namespace App {
         outputSchema: string;
         pathCopied: string;
         copyFailed: string;
+        bind: string;
+        bindSuccess: string;
+        unbind: string;
+        unbindSuccess: string;
+        bindFix: string;
+        bindPickerTitle: string;
+        bindDragHint: string;
+        bindSelf: string;
+        bindTriggerTarget: string;
+        bindEndSource: string;
+        bindBranchAmbiguous: string;
+        bindTargetUnsupported: string;
+        bindingPathInvalid: string;
+        bindingNodeMissing: string;
+        bindingEdgeMissing: string;
+        bindingFieldMissing: string;
+        bindingEdgeRemoved: string;
       };
       system: {
         title: string;

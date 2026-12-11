@@ -1,7 +1,8 @@
 import type { Catalog } from '@/service/api/workflows';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { fields, isObject } from '@/utils/workflow/graph';
-import { describe } from './catalog';
+import { bindingIssue, describe } from './catalog';
+import type { BindingIssue } from './catalog';
 
 export interface CardInputRow {
   key: string;
@@ -9,7 +10,8 @@ export interface CardInputRow {
   required: boolean;
   preview?: string;
   badge?: string;
-  binding?: { path: string; label: string };
+  bindable?: boolean;
+  binding?: { path: string; label: string; issue?: BindingIssue };
 }
 export interface CardOutputRow {
   key: string;
@@ -88,13 +90,19 @@ export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): Card
           key: field.key,
           label: field.label,
           required: field.required,
-          binding: { path, label: bindingLabel(graph, catalog, path) }
+          bindable: true,
+          binding: {
+            path,
+            label: bindingLabel(graph, catalog, path),
+            issue: bindingIssue(graph, catalog, node.id, path)
+          }
         };
       }
       return {
         key: field.key,
         label: field.label,
         required: field.required,
+        bindable: true,
         ...(Object.hasOwn(args, field.key) ? valuePreview(args[field.key]) : {})
       };
     });
