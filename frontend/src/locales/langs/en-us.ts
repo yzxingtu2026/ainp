@@ -27,6 +27,7 @@ const local: App.I18n.Schema = {
     create: 'Create workflow',
     search: 'Search nodes or actions',
     searchEmpty: 'No matching nodes or actions',
+    actionNotRecommended: 'This action is outside the recommended catalog. Existing nodes can still be edited and run.',
     undo: 'Undo',
     redo: 'Redo',
     publish: 'Publish',

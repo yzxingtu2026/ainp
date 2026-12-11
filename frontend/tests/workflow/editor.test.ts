@@ -5,6 +5,7 @@ import Editor from '@/views/ai/workflow-editor/index.vue';
 import { expandedGroups } from '@/views/ai/workflow-editor/palette-state';
 import type { CanvasNode, Graph } from '@/utils/workflow/graph';
 import type { Detail } from '@/service/api/workflows';
+import { candidateFixture } from './candidate-fixture';
 
 const api = vi.hoisted(() => ({
   connectors: vi.fn(),
@@ -58,6 +59,47 @@ const node: CanvasNode = {
   data: { kind: 'trigger.manual', config: {} }
 };
 const initial: Graph = { schema_version: 1, nodes: [], edges: [] };
+
+it('counts and searches candidates only, and keeps excluded nodes editable with a recommendation notice', async () => {
+  const { catalog, graph } = candidateFixture();
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({ data: catalog });
+  const canvas = defineComponent({
+    name: 'CandidateCanvas',
+    props: ['nodes'],
+    emits: ['node-click'],
+    setup: (_, ctx) => () =>
+      h('button', { class: 'select-legacy', onClick: () => ctx.emit('node-click', { node: { id: 'n2' } }) })
+  });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, NInput: searchInput, VueFlow: canvas } } });
+  try {
+    await flushPromises();
+    expect(wrapper.findAll('.group-count').map(el => el.text())).toEqual(['1']);
+    expect(wrapper.find('[data-entry-id="ai.agent_get"]').exists()).toBe(true);
+    expect(wrapper.find('[data-entry-id="ai.agent_update"]').exists()).toBe(false);
+    expect(wrapper.find('[data-entry-id="ai.agent_run_cancel"]').exists()).toBe(false);
+    await wrapper.get('.palette-search input').setValue('取消');
+    expect(wrapper.find('.palette-empty').exists()).toBe(true);
+    await wrapper.get('.palette-search input').setValue('智能体详情');
+    expect(wrapper.findAll('.group-count').map(el => el.text())).toEqual(['1']);
+    await wrapper.get('.select-legacy').trigger('click');
+    expect(wrapper.text()).toContain('workflow.actionNotRecommended');
+    const form = wrapper.findAllComponents({ name: 'SchemaForm' }).at(-1);
+    expect(form?.props('disabled')).toBe(false);
+    expect(form?.props('value')).toEqual({ name: '原值' });
+    form?.vm.$emit('change', { name: '已修改' });
+    await nextTick();
+    const legacy = wrapper
+      .getComponent(canvas)
+      .props('nodes')
+      .find((n: CanvasNode) => n.id === 'n2');
+    expect(legacy.data.config.arguments).toEqual({ name: '已修改' });
+  } finally {
+    wrapper.unmount();
+  }
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
@@ -190,6 +232,7 @@ it('drops a catalog Action, renders an example extension and edits nodes without
           action_id: 'demo.echo_text',
           name: '回显文本',
           capability: 'demo',
+          workflow_candidate: true,
           input_schema: { type: 'object', properties: { text: { type: 'string', title: '输入文本' } } }
         }
       ],
@@ -271,8 +314,8 @@ it('renders localized collapsible groups in order, highlights search hits and re
         { id: 'http', title: 'HTTP 请求', category: 'action', config_schema: { type: 'object' } }
       ],
       actions: [
-        { action_id: 'workflow.list', name: '工作流列表', capability: 'workflow' },
-        { action_id: 'ai.chat', name: '模型对话', capability: 'ai' }
+        { action_id: 'workflow.list', name: '工作流列表', capability: 'workflow', workflow_candidate: true },
+        { action_id: 'ai.chat', name: '模型对话', capability: 'ai', workflow_candidate: true }
       ]
     }
   });

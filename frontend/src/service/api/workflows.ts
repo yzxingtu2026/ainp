@@ -54,6 +54,7 @@ export interface Catalog {
     action_id: string;
     name: string;
     capability: string;
+    workflow_candidate: boolean;
     input_schema: Schema | null;
     output_schema: Schema | null;
     event_trigger_candidate?: boolean;

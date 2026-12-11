@@ -41,6 +41,7 @@ const catalog: Catalog = {
       action_id: 'demo.echo',
       name: '回声',
       capability: 'demo',
+      workflow_candidate: true,
       input_schema: {
         type: 'object',
         required: ['name'],

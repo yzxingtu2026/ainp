@@ -38,7 +38,16 @@ const catalog: Catalog = {
     config_schema: { type: 'object' },
     output_schema: { type: 'object', properties: { 'a/b': { title: '结果' } } }
   })),
-  actions: [{ action_id: 'demo.hello', name: 'Hello', capability: 'demo', input_schema: schema, output_schema: null }]
+  actions: [
+    {
+      action_id: 'demo.hello',
+      name: 'Hello',
+      capability: 'demo',
+      workflow_candidate: true,
+      input_schema: schema,
+      output_schema: null
+    }
+  ]
 };
 describe('workflow editor', () => {
   it('preserves the backend fixture including exact integers and strips canvas-only state', () => {

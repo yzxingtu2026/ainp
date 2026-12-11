@@ -27,6 +27,7 @@ const local: App.I18n.Schema = {
     create: '创建工作流',
     search: '搜索节点或动作',
     searchEmpty: '未找到匹配的节点或动作',
+    actionNotRecommended: '该动作不在推荐目录，已有节点仍可编辑和运行。',
     undo: '撤销',
     redo: '重做',
     publish: '发布',
