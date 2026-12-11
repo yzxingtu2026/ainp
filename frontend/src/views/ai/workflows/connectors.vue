@@ -78,6 +78,7 @@ async function refresh(row: Connector) {
 }
 onMounted(() => list(1));
 </script>
+
 <template>
   <NSpace vertical>
     <NButton v-if="hasAuth('workflow.connector_save')" @click="edit()">{{ $t('common.add') }}</NButton>

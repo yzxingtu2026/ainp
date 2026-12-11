@@ -31,6 +31,7 @@ const detail = ref<Detail | null>(null),
 const connectorRows = ref<Connector[]>([]);
 const connectorPage = ref(1);
 const connectorTotal = ref(0);
+let generation = 0;
 let listRequest = 0;
 async function listConnectors(page: number) {
   const current = generation;
@@ -112,8 +113,7 @@ const palette = computed(() => {
   }
   return groups;
 });
-let generation = 0,
-  timer: ReturnType<typeof setTimeout> | undefined,
+let timer: ReturnType<typeof setTimeout> | undefined,
   dragging = false;
 let inFlight: Promise<boolean> | undefined;
 function restore(text: string) {
