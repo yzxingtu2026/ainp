@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { fields, matches, readJson, writeJson } from '@/utils/workflow/graph';
+import { fields, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
 import AppSelect from '@/components/common/app-select.vue';
+import SchemaValue from './schema-value.vue';
 
 const props = defineProps<{
   schema: Schema;
@@ -24,14 +25,6 @@ function invalid(field: ReturnType<typeof fields>[number]) {
   const value = props.value[field.key];
   return value === undefined ? field.required : !matches(field.spec, value);
 }
-function jsonInput(key: string, text: string) {
-  if (!text.trim()) return update(key, undefined);
-  try {
-    update(key, readJson(text));
-  } catch {
-    update(key, text);
-  }
-}
 </script>
 
 <template>
@@ -46,20 +39,7 @@ function jsonInput(key: string, text: string) {
       <div class="w-full">
         <template v-if="!mapping?.[field.key]">
           <AppSelect
-            v-if="field.spec.enum"
-            :value="field.spec.enum.indexOf(value[field.key]) < 0 ? null : field.spec.enum.indexOf(value[field.key])"
-            clearable
-            :disabled="disabled"
-            :options="field.spec.enum.map((v, i) => ({ label: String(v), value: i }))"
-            @update:value="i => update(field.key, typeof i === 'number' ? field.spec.enum?.[i] : undefined)"
-          />
-          <NSwitch
-            v-else-if="field.spec.type === 'boolean'"
-            :value="value[field.key] === true"
-            @update:value="v => update(field.key, v)"
-          />
-          <AppSelect
-            v-else-if="conditionSources && field.key === 'condition'"
+            v-if="conditionSources && field.key === 'condition' && !field.spec.enum"
             tag
             filterable
             clearable
@@ -68,30 +48,12 @@ function jsonInput(key: string, text: string) {
             :value="typeof value[field.key] === 'string' ? String(value[field.key]) : null"
             @update:value="v => update(field.key, v)"
           />
-          <NInput
-            v-else-if="field.spec.type === 'integer'"
-            :input-props="{ inputmode: 'numeric' }"
-            :value="String(value[field.key] ?? '')"
-            @update:value="v => jsonInput(field.key, v)"
-          />
-          <NInputNumber
-            v-else-if="field.spec.type === 'number' && typeof value[field.key] !== 'bigint'"
-            :value="typeof value[field.key] === 'number' ? Number(value[field.key]) : null"
-            :min="field.spec.minimum"
-            :max="field.spec.maximum"
-            @update:value="v => update(field.key, v)"
-          />
-          <NInput
-            v-else-if="field.spec.type === 'string'"
-            :value="String(value[field.key] ?? '')"
-            @update:value="v => update(field.key, v)"
-          />
-          <NInput
+          <SchemaValue
             v-else
-            type="textarea"
-            :value="typeof value[field.key] === 'string' ? String(value[field.key]) : writeJson(value[field.key], true)"
-            :placeholder="field.spec.type === 'array' ? '[]' : '{}'"
-            @update:value="v => jsonInput(field.key, v)"
+            :spec="field.spec"
+            :value="value[field.key]"
+            :disabled="disabled"
+            @change="item => update(field.key, item)"
           />
         </template>
         <small v-if="field.help">{{ field.help }}</small>

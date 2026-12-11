@@ -1,0 +1,453 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue';
+import { Icon } from '@iconify/vue';
+import { fields, isObject, matches, readJson, writeJson } from '@/utils/workflow/graph';
+import type { Schema, Values } from '@/utils/workflow/graph';
+import {
+  complexKind,
+  convertKind,
+  defaultValue,
+  entriesValid,
+  fromEntries,
+  isComplex,
+  jsonState,
+  kindOf,
+  kindSpec,
+  moveItem,
+  setKey,
+  shapeMatches,
+  unsupported,
+  valueKinds
+} from '@/utils/workflow/schema-value';
+import type { ValueKind } from '@/utils/workflow/schema-value';
+import { $t } from '@/locales';
+import AppSelect from '@/components/common/app-select.vue';
+
+defineOptions({ name: 'SchemaValue' });
+
+const props = withDefaults(defineProps<{ spec: Schema; value: unknown; disabled?: boolean; depth?: number }>(), {
+  disabled: false,
+  depth: 0
+});
+const emit = defineEmits<{ change: [value: unknown] }>();
+
+const complex = computed(() => isComplex(props.spec));
+const forcedJson = computed(() => unsupported(props.spec));
+const kind = computed(() => complexKind(props.spec));
+const mode = ref<'structured' | 'json'>(forcedJson.value ? 'json' : 'structured');
+const expanded = ref(props.depth < 1);
+const jsonText = ref(props.value === undefined ? '' : writeJson(props.value, true));
+const json = computed(() => jsonState(jsonText.value));
+const freeObject = computed(() => kind.value === 'object' && !props.spec.properties);
+const listSpec = computed(() => props.spec.items ?? {});
+const subFields = computed(() => fields(props.spec));
+const objectValue = computed<Values>(() => (isObject(props.value) ? props.value : {}));
+const items = computed<unknown[]>(() => (Array.isArray(props.value) ? props.value : []));
+const kindOptions = valueKinds.map(item => ({ label: item, value: item }));
+const rows = ref<{ id: number; key: string; value: unknown }[]>([]);
+const rowsValid = computed(() => entriesValid(rows.value));
+const canStructured = computed(() => json.value.status !== 'invalid' && shapeMatches(props.spec, json.value.value));
+let sequence = 0;
+let emitted: string | undefined;
+
+function syncRows(value: unknown) {
+  rows.value = isObject(value)
+    ? Object.entries(value).map(([key, item]) => ({ id: sequence++, key, value: item }))
+    : [];
+}
+syncRows(props.value);
+
+function commit(value: unknown) {
+  emitted = writeJson(value);
+  emit('change', value);
+}
+
+watch(
+  () => props.value,
+  incoming => {
+    const raw = writeJson(incoming);
+    if (raw === emitted) return;
+    if (mode.value === 'json') {
+      const state = jsonState(jsonText.value);
+      if (state.status !== 'invalid' && writeJson(state.value) === raw) return;
+      jsonText.value = incoming === undefined ? '' : writeJson(incoming, true);
+    }
+    if (freeObject.value) syncRows(incoming);
+  }
+);
+
+function scalarInput(text: string) {
+  if (!text.trim()) return commit(undefined);
+  try {
+    commit(readJson(text));
+  } catch {
+    commit(text);
+  }
+}
+
+function jsonInput(text: string) {
+  jsonText.value = text;
+  const state = jsonState(text);
+  if (state.status === 'invalid') return;
+  commit(state.value === null ? undefined : state.value);
+}
+
+function setMode(next: 'structured' | 'json') {
+  if (next === mode.value) return;
+  if (next === 'structured' && !canStructured.value) return;
+  if (next === 'json') jsonText.value = props.value === undefined ? '' : writeJson(props.value, true);
+  mode.value = next;
+}
+
+function updateKey(key: string, item: unknown) {
+  commit(setKey(objectValue.value, key, item));
+}
+
+function subInvalid(field: ReturnType<typeof fields>[number]) {
+  const item = objectValue.value[field.key];
+  return item === undefined ? field.required : !matches(field.spec, item);
+}
+
+function commitRows() {
+  if (rowsValid.value) commit(fromEntries(rows.value));
+}
+
+function addRow() {
+  rows.value = [...rows.value, { id: sequence++, key: '', value: '' }];
+}
+
+function removeRow(id: number) {
+  rows.value = rows.value.filter(row => row.id !== id);
+  commitRows();
+}
+
+function setRowKind(row: { value: unknown }, next: ValueKind) {
+  row.value = convertKind(row.value, next);
+  commitRows();
+}
+
+function setItem(index: number, item: unknown) {
+  const next = [...items.value];
+  next[index] = item;
+  commit(next);
+}
+
+function setItemKind(index: number, next: ValueKind) {
+  setItem(index, convertKind(items.value[index], next));
+}
+
+function addItem() {
+  commit([...items.value, defaultValue(listSpec.value)]);
+}
+
+function removeItem(index: number) {
+  commit(items.value.filter((_, position) => position !== index));
+}
+
+function move(index: number, offset: number) {
+  commit(moveItem(items.value, index, offset));
+}
+
+function clear() {
+  commit(undefined);
+  rows.value = [];
+  jsonText.value = '';
+}
+
+function empty() {
+  commit(kind.value === 'array' ? [] : {});
+}
+</script>
+
+<template>
+  <div v-if="!complex" class="schema-value">
+    <AppSelect
+      v-if="spec.enum"
+      clearable
+      :disabled="disabled"
+      :value="spec.enum.indexOf(value) < 0 ? null : spec.enum.indexOf(value)"
+      :options="spec.enum.map((option, index) => ({ label: String(option), value: index }))"
+      @update:value="index => commit(typeof index === 'number' ? spec.enum?.[index] : undefined)"
+    />
+    <NSwitch v-else-if="spec.type === 'boolean'" :value="value === true" @update:value="flag => commit(flag)" />
+    <NInput
+      v-else-if="spec.type === 'integer'"
+      :input-props="{ inputmode: 'numeric' }"
+      :value="String(value ?? '')"
+      @update:value="scalarInput"
+    />
+    <NInputNumber
+      v-else-if="spec.type === 'number' && typeof value !== 'bigint'"
+      :value="typeof value === 'number' ? Number(value) : null"
+      :min="spec.minimum"
+      :max="spec.maximum"
+      @update:value="num => commit(num ?? undefined)"
+    />
+    <NInput v-else-if="spec.type === 'string'" :value="String(value ?? '')" @update:value="text => commit(text)" />
+    <NInput
+      v-else
+      type="textarea"
+      placeholder="{}"
+      :value="typeof value === 'string' ? String(value) : writeJson(value, true)"
+      @update:value="scalarInput"
+    />
+  </div>
+  <div v-else class="schema-value complex">
+    <header class="head">
+      <NButton size="tiny" quaternary class="toggle" :disabled="false" @click="expanded = !expanded">
+        <Icon :icon="expanded ? 'mdi:chevron-down' : 'mdi:chevron-right'" />
+      </NButton>
+      <small class="kind">{{ kind }}</small>
+      <span class="spacer" />
+      <NButton v-if="value !== undefined" size="tiny" quaternary type="error" :disabled="disabled" @click="clear">
+        {{ $t('workflow.clearValue') }}
+      </NButton>
+      <NButton
+        size="tiny"
+        secondary
+        class="mode-structured"
+        :type="mode === 'structured' ? 'primary' : 'default'"
+        :disabled="forcedJson || !canStructured"
+        :title="forcedJson ? $t('workflow.schemaUnsupported') : canStructured ? undefined : $t('workflow.jsonInvalid')"
+        @click="setMode('structured')"
+      >
+        {{ $t('workflow.structured') }}
+      </NButton>
+      <NButton
+        size="tiny"
+        secondary
+        class="mode-json"
+        :type="mode === 'json' ? 'primary' : 'default'"
+        :disabled="false"
+        @click="setMode('json')"
+      >
+        {{ $t('workflow.jsonMode') }}
+      </NButton>
+    </header>
+    <div v-show="expanded" class="body">
+      <template v-if="mode === 'json'">
+        <NInput
+          type="textarea"
+          class="json-source"
+          :value="jsonText"
+          :status="json.status === 'invalid' ? 'error' : undefined"
+          :placeholder="kind === 'array' ? '[]' : '{}'"
+          :autosize="{ minRows: 3, maxRows: 12 }"
+          @update:value="jsonInput"
+        />
+        <small v-if="json.status === 'invalid'" class="error">{{ $t('workflow.jsonInvalid') }}</small>
+        <small v-else-if="!shapeMatches(spec, json.value)" class="error">{{ $t('workflow.typeMismatch') }}</small>
+        <small v-if="forcedJson" class="help">{{ $t('workflow.schemaUnsupported') }}</small>
+      </template>
+      <template v-else-if="kind === 'object' && spec.properties">
+        <NFormItem
+          v-for="field in subFields"
+          :key="field.key"
+          :label="field.label"
+          :required="field.required"
+          :validation-status="subInvalid(field) ? 'error' : undefined"
+        >
+          <div class="w-full">
+            <SchemaValue
+              :spec="field.spec"
+              :value="objectValue[field.key]"
+              :depth="depth + 1"
+              :disabled="disabled"
+              @change="item => updateKey(field.key, item)"
+            />
+            <small v-if="field.help">{{ field.help }}</small>
+          </div>
+        </NFormItem>
+        <div v-if="value === undefined" class="actions">
+          <NButton size="tiny" dashed :disabled="disabled" @click="empty">{{ $t('workflow.emptyObject') }}</NButton>
+        </div>
+      </template>
+      <template v-else-if="kind === 'object'">
+        <div v-for="row in rows" :key="row.id" class="row">
+          <NInput
+            size="small"
+            class="key"
+            :value="row.key"
+            :placeholder="$t('workflow.keyLabel')"
+            :status="row.key === '' || rows.filter(item => item.key === row.key).length > 1 ? 'error' : undefined"
+            @update:value="
+              text => {
+                row.key = text;
+                commitRows();
+              }
+            "
+          />
+          <AppSelect
+            size="small"
+            class="kind-select"
+            :value="kindOf(row.value)"
+            :options="kindOptions"
+            :disabled="disabled"
+            @update:value="next => setRowKind(row, next as ValueKind)"
+          />
+          <div class="grow">
+            <SchemaValue
+              :spec="kindSpec(kindOf(row.value))"
+              :value="row.value"
+              :depth="depth + 1"
+              :disabled="disabled"
+              @change="
+                item => {
+                  row.value = item;
+                  commitRows();
+                }
+              "
+            />
+          </div>
+          <NButton
+            size="tiny"
+            quaternary
+            type="error"
+            :disabled="disabled"
+            :title="$t('common.delete')"
+            @click="removeRow(row.id)"
+          >
+            <Icon icon="mdi:delete-outline" />
+          </NButton>
+        </div>
+        <small v-if="!rowsValid" class="error">{{ $t('workflow.duplicateKey') }}</small>
+        <div class="actions">
+          <NButton size="tiny" dashed class="add-row" :disabled="disabled" @click="addRow">
+            {{ $t('workflow.addField') }}
+          </NButton>
+          <NButton v-if="value === undefined" size="tiny" dashed :disabled="disabled" @click="empty">
+            {{ $t('workflow.emptyObject') }}
+          </NButton>
+        </div>
+      </template>
+      <template v-else>
+        <div v-for="(item, index) in items" :key="index" class="row">
+          <small class="index">{{ index + 1 }}</small>
+          <AppSelect
+            v-if="!spec.items"
+            size="small"
+            class="kind-select"
+            :value="kindOf(item)"
+            :options="kindOptions"
+            :disabled="disabled"
+            @update:value="next => setItemKind(index, next as ValueKind)"
+          />
+          <div class="grow">
+            <SchemaValue
+              :spec="spec.items ?? kindSpec(kindOf(item))"
+              :value="item"
+              :depth="depth + 1"
+              :disabled="disabled"
+              @change="next => setItem(index, next)"
+            />
+          </div>
+          <NButton
+            size="tiny"
+            quaternary
+            :disabled="disabled || index === 0"
+            :title="$t('workflow.moveUp')"
+            @click="move(index, -1)"
+          >
+            <Icon icon="mdi:arrow-up" />
+          </NButton>
+          <NButton
+            size="tiny"
+            quaternary
+            :disabled="disabled || index === items.length - 1"
+            :title="$t('workflow.moveDown')"
+            @click="move(index, 1)"
+          >
+            <Icon icon="mdi:arrow-down" />
+          </NButton>
+          <NButton
+            size="tiny"
+            quaternary
+            type="error"
+            :disabled="disabled"
+            :title="$t('common.delete')"
+            @click="removeItem(index)"
+          >
+            <Icon icon="mdi:delete-outline" />
+          </NButton>
+        </div>
+        <small v-if="value === undefined" class="help">{{ $t('workflow.unset') }}</small>
+        <small v-else-if="!items.length" class="help">{{ $t('workflow.noItems') }}</small>
+        <div class="actions">
+          <NButton size="tiny" dashed class="add-item" :disabled="disabled" @click="addItem">
+            {{ $t('workflow.addItem') }}
+          </NButton>
+          <NButton v-if="value === undefined" size="tiny" dashed :disabled="disabled" @click="empty">
+            {{ $t('workflow.emptyArray') }}
+          </NButton>
+        </div>
+      </template>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.schema-value {
+  width: 100%;
+}
+.complex {
+  padding: 6px 8px;
+  border: 1px solid #8993a540;
+  border-radius: 6px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.kind {
+  opacity: 0.65;
+}
+.spacer {
+  flex: 1;
+}
+.body {
+  padding-top: 6px;
+}
+.complex .body {
+  padding-left: 10px;
+  margin-left: 8px;
+  border-left: 1px solid #8993a540;
+}
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.key {
+  flex-shrink: 0;
+  width: 130px;
+}
+.kind-select {
+  flex-shrink: 0;
+  width: 110px;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.index {
+  width: 18px;
+  padding-top: 6px;
+  text-align: right;
+  opacity: 0.6;
+}
+.actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+.error {
+  display: block;
+  color: #d03050;
+}
+.help {
+  display: block;
+  opacity: 0.65;
+}
+</style>
