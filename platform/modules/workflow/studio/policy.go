@@ -1,0 +1,62 @@
+package studio
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Graph) error {
+	if _, err := workflowgraph.Compile(ctx, g, s.nodes, nil, nil); err != nil {
+		return err
+	}
+	ac := action.NormalizeActor(auth.MustFromContext(ctx))
+	if w.OwnerID != ac.PrincipalID {
+		provider, _ := s.app.Principals.Get(auth.PrincipalKindAccount)
+		lookup, ok := provider.(interface {
+			CurrentAccountPermissions(context.Context, string) ([]string, error)
+		})
+		if !ok {
+			return fmt.Errorf("无法校验工作流创建者的权限")
+		}
+		perms, err := lookup.CurrentAccountPermissions(ctx, w.OwnerID)
+		if err != nil {
+			return fmt.Errorf("工作流创建者不可用")
+		}
+		ac = &auth.Context{Realm: auth.RealmTenant, TenantID: ac.TenantID, Authenticated: true, PrincipalID: w.OwnerID, Permissions: perms, ClientSurface: auth.TenantConsoleSurface}
+	}
+	for _, n := range g.Nodes {
+		if n.Type != "action" {
+			continue
+		}
+		a, err := s.checkAction(n)
+		if err != nil {
+			return err
+		}
+		if !action.AllowsActor(ac, a.Meta, a.ID) {
+			return fmt.Errorf("创建者无权执行节点 %s 的动作", n.ID)
+		}
+	}
+	return nil
+}
+
+func (s *Service) checkAction(n workflow.Node) (action.Action, error) {
+	id, _ := n.Config["action_id"].(string)
+	a, ok := s.app.Actions.Get(id)
+	if !ok {
+		return a, fmt.Errorf("节点 %s 引用的动作不存在", n.ID)
+	}
+	ai := a.Meta.AI
+	if ai == nil || (ai.Risk != "low" && ai.Risk != "medium") {
+		return a, fmt.Errorf("节点 %s 的动作风险过高或未分级", n.ID)
+	}
+	waived, _ := n.Config["waive_confirmation"].(bool)
+	if ai.RequiresConfirmation && !waived {
+		return a, fmt.Errorf("节点 %s 未声明工作流内免确认", n.ID)
+	}
+	return a, nil
+}

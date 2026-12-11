@@ -2,10 +2,10 @@ package studio
 
 import (
 	"encoding/json"
-	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
 const (
@@ -16,6 +16,7 @@ const (
 type Workflow struct {
 	ID                 string    `gorm:"primaryKey" json:"id" title:"工作流标识"`
 	TenantID           string    `gorm:"not null" json:"-"`
+	OwnerID            string    `json:"owner_id" title:"创建主体"`
 	Code               string    `json:"code" title:"工作流编码"`
 	Name               string    `json:"name" title:"名称"`
 	Description        string    `json:"description" title:"说明"`
@@ -49,12 +50,21 @@ type RunSnapshot struct {
 	FinishedAt *time.Time      `json:"finished_at" title:"结束时间"`
 }
 type WorkflowRun struct {
-	ID            string `gorm:"primaryKey" json:"id" title:"记录标识"`
-	TenantID      string `gorm:"not null" json:"-"`
-	WorkflowID    string `json:"workflow_id" title:"工作流标识"`
-	VersionID     string `json:"version_id" title:"版本标识"`
-	TriggerSource string `json:"trigger_source" title:"触发来源"`
-	TriggeredBy   string `json:"triggered_by" title:"触发者"`
+	WorkerJobID      string `json:"-"`
+	WorkerAttempt    int    `json:"-"`
+	ID               string `gorm:"primaryKey" json:"id" title:"记录标识"`
+	TenantID         string `gorm:"not null" json:"-"`
+	WorkflowID       string `json:"workflow_id" title:"工作流标识"`
+	SessionID        string `json:"-"`
+	AuthVersion      uint64 `json:"-"`
+	ClientSurface    string `json:"-"`
+	Audience         string `json:"-"`
+	AgentRunID       string `json:"-"`
+	ToolInvocationID string `json:"-"`
+	Depth            int    `json:"depth" title:"触发深度"`
+	VersionID        string `json:"version_id" title:"版本标识"`
+	TriggerSource    string `json:"trigger_source" title:"触发来源"`
+	TriggeredBy      string `json:"triggered_by" title:"触发者"`
 	RunSnapshot
 }
 

@@ -657,7 +657,7 @@ func actorType(ac *auth.Context) string {
 	}
 	if ac.Client != "" {
 		switch ac.Client {
-		case "agent", "job", "mcp", "system":
+		case "agent", "job", "mcp", "system", "workflow":
 			return ac.Client
 		}
 	}

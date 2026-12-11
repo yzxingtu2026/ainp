@@ -2,11 +2,11 @@ package studio
 
 import (
 	"embed"
-	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
+	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -55,8 +55,11 @@ func Register(a *app.App) error {
 	if err := workflow.RegisterBuiltins(a.WorkflowNodes); err != nil {
 		return err
 	}
-	s := Service{db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
+	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
 	defs := []action.Action{
+		runAction(&s),
+		management[WorkflowRun]("run_get", "查看运行", "read", s.RunGet),
+		management[WorkflowRun]("run_cancel", "取消运行", "write", s.RunCancel),
 		management[Detail]("create", "创建工作流", "write", s.Create),
 		management[RevisionResult]("update", "更新工作流", "write", s.Update),
 		management[Detail]("get", "查看工作流", "read", s.Get),
@@ -85,6 +88,9 @@ func Register(a *app.App) error {
 		if err := a.RegisterMenu(menu.Menu{ID: act.ID + "_btn", ParentID: "ai.workflows", Title: act.Meta.Name, TitleKey: act.Meta.NameKey, Type: menu.TypeButton, BindAction: act.ID, Permission: act.ID, Module: "workflow", HideInMenu: true}); err != nil {
 			return err
 		}
+	}
+	if err := s.registerRuntime(); err != nil {
+		return err
 	}
 	return a.PageHelp.Load(help, "*.md")
 }

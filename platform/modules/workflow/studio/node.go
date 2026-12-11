@@ -1,0 +1,165 @@
+package studio
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+	"gorm.io/gorm"
+)
+
+type nodeRunner struct {
+	service *Service
+	run     WorkflowRun
+}
+type nodeFailure struct{ node, reason string }
+
+func (e *nodeFailure) Error() string { return fmt.Sprintf("节点 %s：%s", e.node, e.reason) }
+
+func (x *nodeRunner) inputs(n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
+	switch n.Type {
+	case "trigger.manual":
+		return x.run.InputJSON, nil
+	case "branch":
+		path, _ := n.Config["condition"].(string)
+		v, err := workflow.Resolve(path, x.run.InputJSON, parents)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := v.(bool); !ok {
+			return nil, fmt.Errorf("分支条件必须返回布尔值")
+		}
+		return json.Marshal(v)
+	default:
+		return workflow.Arguments(n, x.run.InputJSON, parents)
+	}
+}
+
+func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
+	args, mapErr := x.inputs(n, parents)
+	row := WorkflowNodeRun{ID: uuid.NewString(), RunID: x.run.ID, NodeID: n.ID, RunSnapshot: RunSnapshot{Status: Running, InputJSON: args, StartedAt: time.Now().UTC()}}
+	db := x.service.db.WithContext(ctx)
+	// Serialize node admission with cancellation. After admission only status=running
+	// can be finished, so a late result cannot resurrect a cancelled node.
+	err := db.Transaction(func(tx *gorm.DB) error {
+		if err := dblock.LockForTenant(tx, "workflow_runs", x.run.TenantID, x.run.ID); err != nil {
+			return err
+		}
+		var r WorkflowRun
+		if err := tx.Select("id", "status", "worker_attempt").Take(&r, "id = ?", x.run.ID).Error; err != nil {
+			return err
+		}
+		if r.Status != Running || r.WorkerAttempt != x.run.WorkerAttempt {
+			return fmt.Errorf("工作流已结束")
+		}
+		var previous WorkflowNodeRun
+		err := tx.Take(&previous, "run_id = ? AND node_id = ?", x.run.ID, n.ID).Error
+		if err == nil {
+			row = previous
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		return tx.Create(&row).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	switch row.Status {
+	case Succeeded:
+		return row.OutputJSON, nil
+	case Failed, Cancelled:
+		return nil, &nodeFailure{n.ID, row.Error}
+	}
+
+	out := args
+	failure := mapErr
+	if failure == nil && n.Type == "action" {
+		out, failure = x.invoke(ctx, n, row)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	fields := map[string]any{"status": Succeeded, "output_json": out, "finished_at": time.Now().UTC()}
+	if failure != nil {
+		fields["status"] = Failed
+		fields["output_json"] = nil
+		fields["error"] = failure.Error()
+	}
+	current := db.Model(&WorkflowRun{}).Select("id").Where("id = ? AND status = ? AND worker_attempt = ?", x.run.ID, Running, x.run.WorkerAttempt)
+	res := db.Model(&WorkflowNodeRun{}).Where("run_id IN (?)", current).Where("id = ? AND status = ?", row.ID, Running).Updates(fields)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected != 1 {
+		return nil, fmt.Errorf("节点运行状态已变化")
+	}
+	if failure != nil {
+		return nil, &nodeFailure{n.ID, failure.Error()}
+	}
+	return out, nil
+}
+
+func configInt(n workflow.Node, key string, fallback int) int {
+	v, ok := n.Config[key]
+	if !ok {
+		return fallback
+	}
+	num, _ := strconv.Atoi(fmt.Sprint(v))
+	return num
+}
+
+func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNodeRun) (json.RawMessage, error) {
+	a, err := x.service.checkAction(n)
+	if err != nil {
+		return nil, err
+	}
+	timeout := configInt(n, "timeout_seconds", 60)
+	retries := configInt(n, "retries", 0)
+	if timeout < 1 || timeout > 600 || retries < 0 || retries > 5 {
+		return nil, fmt.Errorf("节点超时或重试配置超出范围")
+	}
+	var failure error
+	for attempt := 0; attempt <= retries; attempt++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		ac, err := x.service.actor(ctx, x.run)
+		if err != nil {
+			return nil, fmt.Errorf("触发者身份或授权已失效")
+		}
+		ac.IdempotencyKey = row.ID + "-" + strconv.Itoa(attempt)
+		nodeCtx, cancel := context.WithTimeout(auth.WithContext(ctx, ac), time.Duration(timeout)*time.Second)
+		result, err := x.service.app.Actions.Invoke(nodeCtx, a.ID, row.InputJSON)
+		timedOut := errors.Is(nodeCtx.Err(), context.DeadlineExceeded)
+		cancel()
+		if timedOut {
+			failure = fmt.Errorf("动作执行超时")
+			continue
+		}
+		if err == nil {
+			raw, err := json.Marshal(result)
+			if err != nil {
+				return nil, fmt.Errorf("动作结果无法保存")
+			}
+			return raw, nil
+		}
+		if appErr, ok := errs.AsAppError(err); ok && (appErr.Code == errs.CodeForbidden || appErr.Code == errs.CodeUnauthorized) {
+			return nil, fmt.Errorf("触发者无权执行该动作")
+		}
+		if appErr, ok := errs.AsAppError(err); ok && (appErr.Code == errs.CodeValidation || appErr.Code == errs.CodeConflict) && appErr.Message != "" {
+			return nil, fmt.Errorf("%s", appErr.Message)
+		}
+		failure = fmt.Errorf("动作执行失败")
+	}
+	return nil, failure
+}

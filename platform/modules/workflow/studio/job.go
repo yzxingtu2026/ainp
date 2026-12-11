@@ -1,0 +1,195 @@
+package studio
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
+	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	"github.com/yzxingtu2026/ainp/platform/framework/statemachine"
+)
+
+const RunJobType = "workflow.execute"
+const jobAttempts = 5
+
+func (s *Service) registerRuntime() error {
+	const key = "workflow.run_status"
+	set := codeset.CodeSet{Key: key, NameKey: "codeset." + key}
+	for i, st := range []string{Queued, Running, Succeeded, Failed, Cancelled} {
+		set.Items = append(set.Items, codeset.CodeItem{Value: st, LabelKey: "codeset." + key + "." + st, Semantic: codeset.SemanticDefault, Order: i + 1})
+	}
+	if err := s.app.RegisterCodeSet(set); err != nil {
+		return err
+	}
+	m := statemachine.StateMachine{Key: key, CodeSetKey: key, Terminal: []string{Succeeded, Failed, Cancelled}}
+	m.Transitions = []statemachine.Transition{
+		{From: Queued, To: Running, Action: "workflow.run"},
+		{From: Running, To: Succeeded, Action: "workflow.run"},
+		{From: Running, To: Failed, Action: "workflow.run"},
+		{From: Queued, To: Cancelled, Action: "workflow.run_cancel"},
+		{From: Running, To: Cancelled, Action: "workflow.run_cancel"},
+	}
+	if err := s.app.RegisterStateMachine(m); err != nil {
+		return err
+	}
+	if s.app.Jobs == nil || s.app.Outbox == nil {
+		return nil
+	}
+	for _, t := range []string{runRequested, runChanged} {
+		if err := s.app.Outbox.RegisterDefinition(outbox.Definition{EventType: t, SchemaVersion: 1, Description: "工作流运行状态事件"}); err != nil {
+			return err
+		}
+	}
+	if err := s.app.Jobs.Register(job.Definition{Type: RunJobType, Queue: job.QueueDefault, SchemaVersion: 1, Timeout: time.Hour, MaxAttempts: jobAttempts, Description: "执行工作流并从检查点恢复"}, job.HandlerFunc{JobType: RunJobType, Fn: s.handle}); err != nil {
+		return err
+	}
+	return s.app.Outbox.RegisterHandler(outbox.HandlerFunc{HandlerName: "workflow.enqueue_run", Types: []string{runRequested}, Fn: func(ctx context.Context, e outbox.Envelope) error {
+		_, err := s.app.Jobs.Enqueuer.Enqueue(ctx, job.EnqueueInput{Type: RunJobType, CausationID: e.ID, IdempotencyKey: e.AggregateID, Payload: RunRequest{e.AggregateID}})
+		return err
+	}})
+}
+
+func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMessage, _ job.Reporter) error {
+	var req RunRequest
+	if err := json.Unmarshal(body, &req); err != nil || req.RunID == "" {
+		return job.Permanent(fmt.Errorf("运行标识无效"))
+	}
+	id := req.RunID
+	r, err := s.getRun(ctx, id)
+	if err != nil {
+		return err
+	}
+	if r.TriggeredBy != env.ActorID || r.TenantID != env.TenantID {
+		return job.Permanent(fmt.Errorf("工作流运行主体不匹配"))
+	}
+	switch r.Status {
+	case Cancelled:
+		return job.Cancelled(nil)
+	case Failed:
+		return job.Permanent(errors.New(r.Error))
+	case Succeeded:
+		return nil
+	}
+	// The queue retries the same trusted JobRun with an increasing attempt.
+	// Fence stale deliveries without holding a connection during an Action.
+	claim := s.db.WithContext(ctx).Model(&WorkflowRun{}).Where("id = ? AND status IN ? AND (worker_job_id = '' OR worker_job_id = ?) AND worker_attempt < ?", id, []string{Queued, Running}, env.ID, env.Attempt).Updates(map[string]any{"worker_job_id": env.ID, "worker_attempt": env.Attempt})
+	if claim.Error != nil {
+		return claim.Error
+	}
+	if claim.RowsAffected == 0 {
+		return job.Retryable(fmt.Errorf("运行已被其他任务接手"))
+	}
+	r.WorkerAttempt = env.Attempt
+	if err := s.transition(ctx, id, Running, "", nil, env.Attempt); err != nil {
+		return err
+	}
+	var v WorkflowVersion
+	if err := s.db.WithContext(ctx).First(&v, "id = ? AND workflow_id = ?", r.VersionID, r.WorkflowID).Error; err != nil {
+		return err
+	}
+	engine := nodeRunner{s, r}
+	program, err := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt})
+	var outputs map[string]json.RawMessage
+	if err == nil {
+		execCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			ticker := time.NewTicker(300 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-execCtx.Done():
+					return
+				case <-ticker.C:
+					var row struct {
+						Status        string
+						WorkerAttempt int
+					}
+					err := s.db.WithContext(execCtx).Model(&WorkflowRun{}).Select("status", "worker_attempt").Take(&row, "id = ?", id).Error
+					if err != nil {
+						continue
+					}
+					if row.Status != Running || row.WorkerAttempt != env.Attempt {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		outputs, err = program.Run(execCtx, id)
+		cancel()
+		<-done
+	}
+	if ctx.Err() != nil {
+		if env.Attempt >= jobAttempts {
+			finishCtx := context.WithoutCancel(ctx)
+			current, readErr := s.getRun(finishCtx, id)
+			if readErr != nil {
+				return readErr
+			}
+			switch current.Status {
+			case Succeeded:
+				return nil
+			case Failed:
+				return job.Permanent(errors.New(current.Error))
+			case Cancelled:
+				return job.Cancelled(nil)
+			}
+			msg := "工作流执行超时，已达最大尝试次数"
+			if errors.Is(ctx.Err(), context.Canceled) {
+				msg = "工作流执行已中止，已达最大尝试次数"
+			}
+			if finishErr := s.transition(finishCtx, id, Failed, msg, nil, env.Attempt); finishErr != nil {
+				return finishErr
+			}
+			return job.Permanent(errors.New(msg))
+		}
+		return ctx.Err()
+	}
+	if err != nil {
+		current, readErr := s.getRun(ctx, id)
+		if readErr != nil {
+			return readErr
+		}
+		if current.Status == Cancelled {
+			return job.Cancelled(nil)
+		}
+		msg := "工作流执行失败"
+		var failure *nodeFailure
+		if errors.As(err, &failure) {
+			msg = failure.Error()
+		} else if env.Attempt < jobAttempts {
+			return job.Retryable(fmt.Errorf("工作流检查点或存储暂不可用：%w", err))
+		}
+		if finishErr := s.transition(ctx, id, Failed, msg, nil, env.Attempt); finishErr != nil {
+			return finishErr
+		}
+		return job.Permanent(errors.New(msg))
+	}
+	raw, err := json.Marshal(outputs)
+	if err != nil {
+		return err
+	}
+	return s.transition(ctx, id, Succeeded, "", raw, env.Attempt)
+}
+
+func (s *Service) actor(ctx context.Context, r WorkflowRun) (*auth.Context, error) {
+	if s.app.Authorization == nil {
+		return nil, auth.ErrAuthorizationInvalid
+	}
+	principal := auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: r.TriggeredBy}
+	req := auth.AuthorizationRequest{TenantID: r.TenantID, Principal: principal, PrincipalID: r.TriggeredBy, Realm: auth.RealmTenant, SessionID: r.SessionID, AuthVersion: r.AuthVersion, ClientSurface: r.ClientSurface, Audience: r.Audience}
+	snap, err := s.app.Authorization.LoadAuthorization(ctx, req)
+	if err != nil || snap == nil || snap.TenantID != r.TenantID || snap.PrincipalID != r.TriggeredBy || snap.AuthVersion != r.AuthVersion {
+		return nil, auth.ErrAuthorizationInvalid
+	}
+	return &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: r.TenantID, Principal: principal, PrincipalID: r.TriggeredBy, Permissions: snap.Permissions, Roles: snap.Roles, OrgID: snap.OrgID, DeptID: snap.DeptID, SessionID: r.SessionID, AuthVersion: r.AuthVersion, ClientSurface: r.ClientSurface, Audience: r.Audience, Client: "workflow", TraceID: r.ID, RequestID: auth.MustFromContext(ctx).RequestID, WorkflowRunID: r.ID, WorkflowDepth: r.Depth, AgentRunID: r.AgentRunID, ToolInvocationID: r.ToolInvocationID}, nil
+}

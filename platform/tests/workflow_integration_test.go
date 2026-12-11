@@ -3,7 +3,6 @@ package tests
 import (
 	"context"
 	"encoding/json"
-
 	"os"
 	"strings"
 	"testing"
@@ -17,6 +16,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
+	"github.com/yzxingtu2026/ainp/platform/modules/demo"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
@@ -66,6 +66,9 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	}
 	a := app.New(nil, db, recorder, nil)
 	if err := workflow.Register(a); err != nil {
+		t.Fatal(err)
+	}
+	if err := demo.Register(a); err != nil {
 		t.Fatal(err)
 	}
 	owner, other := workflowActor("tenant-a", "*"), workflowActor("tenant-b", "*")
@@ -165,8 +168,8 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	if got := invoke(owner, "get", code).(studio.Detail); got.Revision != 4 {
 		t.Fatal("failed delete advanced revision")
 	}
-	invoke(other, "publish", `{"code":"orders","revision":1}`)
-	invoke(other, "delete", `{"code":"orders","revision":2}`)
+	rejected(other, "publish", `{"code":"orders","revision":1}`, errs.CodeValidation)
+	invoke(other, "delete", `{"code":"orders","revision":1}`)
 	rejected(other, "get", code, errs.CodeNotFound)
 	var count int64
 	if err := db.Model(&audit.Record{}).Where("tenant_id = ? AND actor_id = ? AND action_id = ? AND result = ?", "tenant-a", "tester", "workflow.publish", "success").Count(&count).Error; err != nil || count != 1 {

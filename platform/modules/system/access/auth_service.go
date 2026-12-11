@@ -122,3 +122,20 @@ func (s *AuthService) BuildProfile(ctx context.Context, u *model.TenantAccount) 
 	}
 	return profile, nil
 }
+
+// CurrentAccountPermissions resolves an active owner's current rights for a
+// server-side publication check. The tenant comes from the authenticated caller.
+func (s *AuthService) CurrentAccountPermissions(ctx context.Context, accountID string) ([]string, error) {
+	ac := auth.MustFromContext(ctx)
+	if !ac.Authenticated || ac.Realm != auth.RealmTenant || ac.TenantID == "" || accountID == "" {
+		return nil, auth.ErrAuthorizationInvalid
+	}
+	u, _, permissions, err := s.preAuth.loadAuthorization(ctx, ac.TenantID, accountID, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
+		return nil, auth.ErrAuthorizationInvalid
+	}
+	return permissions, nil
+}

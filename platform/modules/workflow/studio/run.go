@@ -1,0 +1,189 @@
+package studio
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	"gorm.io/gorm"
+)
+
+const (
+	MaxTriggerDepth = 3
+	Queued          = "queued"
+	Running         = "running"
+	Succeeded       = "succeeded"
+	Failed          = "failed"
+	Cancelled       = "cancelled"
+	runRequested    = "workflow.run_requested.v1"
+	runChanged      = "workflow.run_changed.v1"
+)
+
+type StartRequest struct {
+	CodeRequest
+	Input map[string]json.RawMessage `json:"input,omitempty" validate:"omitempty" title:"运行输入"`
+}
+type RunRequest struct {
+	RunID string `json:"run_id" validate:"required" title:"运行标识"`
+}
+
+func runAction(s *Service) action.Action {
+	a := management[WorkflowRun]("run", "运行工作流", "write", s.Start)
+	ai := a.Meta.AI
+	ai.ExclusionReason = ""
+	ai.ExposeTool = true
+	ai.Operation = action.AIOperationCreate
+	ai.Batch = &action.AIBatchMeta{Mode: action.AIBatchAsyncJob}
+	ai.ToolTitle = "运行工作流"
+	ai.Summary = "按编码启动已发布的工作流"
+	ai.HumanDescription = "使用当前账号执行已启用的工作流，可能修改业务数据"
+	ai.ResultSummary = "返回运行标识及排队状态"
+	return a
+}
+
+func (s *Service) Start(ctx context.Context, req StartRequest) (any, error) {
+	if s.app.Jobs == nil || !s.app.Jobs.Enabled || s.app.Outbox == nil || !s.app.Outbox.Enabled {
+		return nil, errs.New(errs.CodeConflict, "工作流调度未启用")
+	}
+	ac := action.NormalizeActor(auth.MustFromContext(ctx))
+	depth := ac.WorkflowDepth + 1
+	if depth > MaxTriggerDepth {
+		return nil, errs.ValidationKey("workflow.depth_exceeded", "工作流触发深度超过上限")
+	}
+	if req.Input == nil {
+		req.Input = map[string]json.RawMessage{}
+	}
+	input, err := json.Marshal(req.Input)
+	if err != nil {
+		return nil, err
+	}
+	source := "manual"
+	if ac.WorkflowRunID != "" {
+		source = "workflow"
+	} else if ac.AgentRunID != "" || ac.Client == "agent" {
+		source = "assistant"
+	}
+	r := WorkflowRun{ID: uuid.NewString(), TriggeredBy: ac.PrincipalID, TriggerSource: source, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Audience: ac.Audience, ClientSurface: ac.ClientSurface, AgentRunID: ac.AgentRunID, ToolInvocationID: ac.ToolInvocationID, Depth: depth, RunSnapshot: RunSnapshot{Status: Queued, StartedAt: time.Now().UTC(), InputJSON: input}}
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var w Workflow
+		if err := tx.Where("code = ?", req.Code).First(&w).Error; err != nil {
+			return err
+		}
+		if !w.Enabled || w.PublishedVersionID == nil {
+			return errs.New(errs.CodeConflict, "工作流未启用或尚未发布")
+		}
+		r.WorkflowID = w.ID
+		r.VersionID = *w.PublishedVersionID
+		if err := tx.Create(&r).Error; err != nil {
+			return err
+		}
+		return s.event(ctx, tx, runRequested, r.ID, Queued)
+	})
+	if err != nil {
+		return nil, translateDB(err)
+	}
+	return r, nil
+}
+
+func (s *Service) event(ctx context.Context, tx *gorm.DB, kind, id, status string) error {
+	_, err := s.app.Outbox.Writer.Append(ctx, tx, outbox.AppendInput{EventType: kind, AggregateType: "workflow_run", AggregateID: id, Payload: struct {
+		Status string `json:"status"`
+	}{status}})
+	return err
+}
+
+func (s *Service) getRun(ctx context.Context, id string) (WorkflowRun, error) {
+	var r WorkflowRun
+	err := s.db.WithContext(ctx).First(&r, "id = ?", id).Error
+	return r, translateDB(err)
+}
+func (s *Service) RunGet(ctx context.Context, req RunRequest) (any, error) {
+	return s.getRun(ctx, req.RunID)
+}
+
+func (s *Service) RunCancel(ctx context.Context, req RunRequest) (any, error) {
+	err := s.transition(ctx, req.RunID, Cancelled, "工作流已取消", nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	return s.getRun(ctx, req.RunID)
+}
+
+func (s *Service) transition(ctx context.Context, id, to, message string, output json.RawMessage, attempt int) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var r WorkflowRun
+		if err := tx.First(&r, "id = ?", id).Error; err != nil {
+			return translateDB(err)
+		}
+		if attempt != 0 && r.WorkerAttempt != attempt {
+			return fmt.Errorf("运行已由新任务接手")
+		}
+		if r.Status == to {
+			return nil
+		}
+		verb := "workflow.run"
+		if to == Cancelled {
+			verb = "workflow.run_cancel"
+		}
+		if !s.app.StateMachines.Can("workflow.run_status", r.Status, to, verb) {
+			return errs.New(errs.CodeConflict, "运行状态已变化")
+		}
+		fields := map[string]any{"status": to, "error": message}
+		if to != Running {
+			fields["finished_at"] = time.Now().UTC()
+			fields["checkpoint"] = nil
+			fields["output_json"] = output
+		}
+		res := tx.Model(&WorkflowRun{}).Where("id = ? AND status = ?", id, r.Status)
+		if attempt != 0 {
+			res = res.Where("worker_attempt = ?", attempt)
+		}
+		res = res.Updates(fields)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return errs.New(errs.CodeConflict, "运行状态已变化")
+		}
+		if to == Cancelled || to == Failed {
+			if err := tx.Model(&WorkflowNodeRun{}).Where("run_id = ? AND status = ?", id, Running).Updates(map[string]any{"status": to, "finished_at": time.Now().UTC(), "error": message}).Error; err != nil {
+				return err
+			}
+		}
+		return s.event(ctx, tx, runChanged, id, to)
+	})
+}
+
+type checkpoints struct {
+	service *Service
+	runID   string
+	attempt int
+}
+
+func (c checkpoints) Get(ctx context.Context, id string) ([]byte, bool, error) {
+	if id != c.runID {
+		return nil, false, fmt.Errorf("检查点不属于当前运行")
+	}
+	var row struct{ Checkpoint []byte }
+	err := c.service.db.WithContext(ctx).Model(&WorkflowRun{}).Select("checkpoint").Where("id = ? AND status = ? AND worker_attempt = ?", id, Running, c.attempt).Take(&row).Error
+	return row.Checkpoint, len(row.Checkpoint) > 0, err
+}
+func (c checkpoints) Set(ctx context.Context, id string, data []byte) error {
+	if id != c.runID {
+		return fmt.Errorf("检查点不属于当前运行")
+	}
+	res := c.service.db.WithContext(ctx).Model(&WorkflowRun{}).Where("id = ? AND status = ? AND worker_attempt = ?", id, Running, c.attempt).Update("checkpoint", data)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected != 1 {
+		return fmt.Errorf("保存检查点时工作流已结束")
+	}
+	return nil
+}

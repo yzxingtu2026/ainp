@@ -139,7 +139,7 @@ func TestHostToolSlotProviderBootAndSafety(t *testing.T) {
 			}
 			if !tc.wantSlot {
 				contract, ok := platform.App.AgentContracts.Get("system.operations", "1.0.0")
-				if !ok || len(contract.AllowedToolCapabilities) != 3 || !slices.Contains(contract.AllowedToolCapabilities, "system") || !slices.Contains(contract.AllowedToolCapabilities, "operations") || !slices.Contains(contract.AllowedToolCapabilities, "ai") || contract.BaseInstructions == "" {
+				if !ok || len(contract.AllowedToolCapabilities) != 4 || !slices.Contains(contract.AllowedToolCapabilities, "system") || !slices.Contains(contract.AllowedToolCapabilities, "operations") || !slices.Contains(contract.AllowedToolCapabilities, "ai") || !slices.Contains(contract.AllowedToolCapabilities, "workflow") || contract.BaseInstructions == "" {
 					t.Fatalf("builtin Contract changed without a Slot provider: %#v", contract)
 				}
 				if _, ok := platform.App.ToolRegistry.Get("builtin:page.capture"); !ok {
