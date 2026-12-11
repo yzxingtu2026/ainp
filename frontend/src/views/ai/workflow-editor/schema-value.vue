@@ -34,7 +34,8 @@ const emit = defineEmits<{ change: [value: unknown] }>();
 const complex = computed(() => isComplex(props.spec));
 const forcedJson = computed(() => unsupported(props.spec));
 const kind = computed(() => complexKind(props.spec));
-const mode = ref<'structured' | 'json'>(forcedJson.value ? 'json' : 'structured');
+const initialMode = () => (forcedJson.value || !shapeMatches(props.spec, props.value) ? 'json' : 'structured');
+const mode = ref<'structured' | 'json'>(initialMode());
 const expanded = ref(props.depth < 1);
 const jsonText = ref(props.value === undefined ? '' : writeJson(props.value, true));
 const json = computed(() => jsonState(jsonText.value));
@@ -73,8 +74,13 @@ watch(
       jsonText.value = incoming === undefined ? '' : writeJson(incoming, true);
     }
     if (freeObject.value) syncRows(incoming);
+    if (mode.value === 'structured' && !shapeMatches(props.spec, incoming)) mode.value = 'json';
   }
 );
+
+watch(forcedJson, forced => {
+  if (forced) mode.value = 'json';
+});
 
 function scalarInput(text: string) {
   if (!text.trim()) return commit(undefined);
@@ -194,7 +200,7 @@ function empty() {
   </div>
   <div v-else class="schema-value complex">
     <header class="head">
-      <NButton size="tiny" quaternary class="toggle" :disabled="false" @click="expanded = !expanded">
+      <NButton size="tiny" quaternary class="toggle" @click="expanded = !expanded">
         <Icon :icon="expanded ? 'mdi:chevron-down' : 'mdi:chevron-right'" />
       </NButton>
       <small class="kind">{{ kind }}</small>
@@ -218,7 +224,6 @@ function empty() {
         secondary
         class="mode-json"
         :type="mode === 'json' ? 'primary' : 'default'"
-        :disabled="false"
         @click="setMode('json')"
       >
         {{ $t('workflow.jsonMode') }}
@@ -415,21 +420,22 @@ function empty() {
 }
 .row {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   gap: 6px;
   margin-bottom: 6px;
 }
 .key {
   flex-shrink: 0;
-  width: 130px;
+  width: 100px;
 }
 .kind-select {
   flex-shrink: 0;
-  width: 110px;
+  width: 80px;
 }
 .grow {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 120px;
+  min-width: 100px;
 }
 .index {
   width: 18px;
@@ -444,7 +450,7 @@ function empty() {
 }
 .error {
   display: block;
-  color: #d03050;
+  color: rgb(var(--error-color));
 }
 .help {
   display: block;

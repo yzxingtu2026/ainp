@@ -4,12 +4,14 @@ import type { Schema, Values } from './graph';
 export type ValueKind = 'string' | 'number' | 'boolean' | 'object' | 'array';
 export const valueKinds: ValueKind[] = ['string', 'number', 'boolean', 'object', 'array'];
 
-export function isComplex(spec: Schema): boolean {
-  return spec.type === 'object' || spec.type === 'array' || Boolean(spec.properties) || Boolean(spec.items);
-}
-
 export function unsupported(spec: Schema): boolean {
   return ['oneOf', 'anyOf', 'allOf', 'not'].some(key => key in spec);
+}
+
+export function isComplex(spec: Schema): boolean {
+  return (
+    unsupported(spec) || spec.type === 'object' || spec.type === 'array' || Boolean(spec.properties) || Boolean(spec.items)
+  );
 }
 
 export function complexKind(spec: Schema): 'object' | 'array' {

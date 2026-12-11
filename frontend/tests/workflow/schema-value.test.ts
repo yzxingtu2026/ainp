@@ -181,4 +181,16 @@ describe('JSON source mode', () => {
     expect(wrapper.text()).toContain('workflow.schemaUnsupported');
     expect(wrapper.find('.mode-structured').attributes('disabled')).toBeDefined();
   });
+  it('falls back to JSON mode when the combinator has no explicit type', () => {
+    const wrapper = editor({ oneOf: [{ type: 'string' }, { type: 'number' }] } as Schema, 'x');
+    expect(wrapper.find('textarea').exists()).toBe(true);
+    expect(wrapper.text()).toContain('workflow.schemaUnsupported');
+    expect(wrapper.find('.mode-structured').attributes('disabled')).toBeDefined();
+  });
+  it('shows mismatched stored values in JSON mode instead of hiding them behind an empty form', () => {
+    const wrapper = editor({ type: 'object' }, 'legacy raw text');
+    expect(wrapper.find('textarea').exists()).toBe(true);
+    expect(wrapper.text()).toContain('workflow.typeMismatch');
+    expect(wrapper.find('.mode-structured').attributes('disabled')).toBeDefined();
+  });
 });

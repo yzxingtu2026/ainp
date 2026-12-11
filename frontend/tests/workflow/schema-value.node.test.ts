@@ -101,6 +101,8 @@ test('complex detection, combinators and shape checks', () => {
   assert.equal(isComplex({ properties: {} }), true);
   assert.equal(isComplex({ items: { type: 'string' } }), true);
   assert.equal(isComplex({ type: 'string' }), false);
+  assert.equal(isComplex({ oneOf: [{ type: 'string' }] } as never), true);
+  assert.equal(isComplex({ not: { type: 'string' } } as never), true);
   assert.equal(complexKind({ items: { type: 'string' } }), 'array');
   assert.equal(complexKind({ properties: {} }), 'object');
   assert.equal(unsupported({ type: 'object' }), false);
