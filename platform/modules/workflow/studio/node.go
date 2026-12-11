@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -83,10 +85,11 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 		return nil, &nodeFailure{n.ID, row.Error}
 	}
 
+	extension, custom := x.service.nodes.Extension(n.Type)
 	out := args
 	failure := mapErr
-	if failure == nil && n.Type == "action" {
-		out, failure = x.invoke(ctx, n, row)
+	if failure == nil && (custom || n.Type == "action") {
+		out, failure = x.invoke(ctx, n, row, extension)
 	}
 	if failure == nil && n.Type == "http" {
 		out, failure = x.http(ctx, n, parents)
@@ -119,14 +122,21 @@ func configInt(n workflow.Node, key string, fallback int) int {
 	if !ok {
 		return fallback
 	}
-	num, _ := strconv.Atoi(fmt.Sprint(v))
+	num, err := strconv.Atoi(fmt.Sprint(v))
+	if err != nil {
+		return -1
+	}
 	return num
 }
 
-func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNodeRun) (json.RawMessage, error) {
-	a, err := x.service.checkAction(n)
-	if err != nil {
-		return nil, err
+func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNodeRun, extension workflow.Extension) (json.RawMessage, error) {
+	var target action.Action
+	if n.Type == "action" || extension.ActionID != "" {
+		var err error
+		target, err = x.service.checkAction(n)
+		if err != nil {
+			return nil, err
+		}
 	}
 	timeout := configInt(n, "timeout_seconds", 60)
 	retries := configInt(n, "retries", 0)
@@ -143,8 +153,8 @@ func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNo
 			return nil, fmt.Errorf("触发者身份或授权已失效")
 		}
 		ac.IdempotencyKey = row.ID + "-" + strconv.Itoa(attempt)
-		nodeCtx, cancel := context.WithTimeout(auth.WithContext(ctx, ac), time.Duration(timeout)*time.Second)
-		result, err := x.service.app.Actions.Invoke(nodeCtx, a.ID, row.InputJSON)
+		nodeCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
+		raw, err := x.attempt(nodeCtx, ac, n, row.InputJSON, target, extension)
 		timedOut := errors.Is(nodeCtx.Err(), context.DeadlineExceeded)
 		cancel()
 		if timedOut {
@@ -152,10 +162,6 @@ func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNo
 			continue
 		}
 		if err == nil {
-			raw, err := json.Marshal(result)
-			if err != nil {
-				return nil, fmt.Errorf("动作结果无法保存")
-			}
 			return raw, nil
 		}
 		if appErr, ok := errs.AsAppError(err); ok && (appErr.Code == errs.CodeForbidden || appErr.Code == errs.CodeUnauthorized) {
@@ -167,4 +173,42 @@ func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNo
 		failure = fmt.Errorf("动作执行失败")
 	}
 	return nil, failure
+}
+
+func (x *nodeRunner) attempt(ctx context.Context, ac *auth.Context, n workflow.Node, input json.RawMessage, target action.Action, extension workflow.Extension) (json.RawMessage, error) {
+	invoke := func(args json.RawMessage) (json.RawMessage, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if target.ID == "" {
+			return nil, fmt.Errorf("节点未绑定业务动作")
+		}
+		result, err := x.service.app.Actions.Invoke(auth.WithContext(ctx, ac), target.ID, args)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := json.Marshal(result)
+		if err != nil {
+			return nil, errs.Validation("动作结果无法保存")
+		}
+		return raw, nil
+	}
+	if extension.Execute == nil {
+		return invoke(input)
+	}
+	if target.ID != "" && !action.AllowsActor(ac, target.Meta, target.ID) {
+		return nil, errs.New(errs.CodeForbidden, "触发者无权执行该动作")
+	}
+	// The callback owns the authoritative actor; the executor sees a separate view.
+	actorView := *ac
+	actorView.Permissions = slices.Clone(ac.Permissions)
+	actorView.Roles = slices.Clone(ac.Roles)
+	raw, err := extension.Execute(auth.WithContext(ctx, &actorView), n, input, invoke)
+	if err != nil {
+		return nil, err
+	}
+	if err := x.service.nodes.ValidateOutput(n.Type, raw); err != nil {
+		return nil, errs.Validation(err.Error())
+	}
+	return raw, nil
 }

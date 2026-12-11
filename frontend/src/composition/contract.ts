@@ -1,4 +1,4 @@
-import type { App as VueApp } from 'vue';
+import type { App as VueApp, Component } from 'vue';
 import type { RouteComponent } from 'vue-router';
 
 export const ADMIN_MODULES = ['core', 'system', 'operations', 'ai', 'workflow', 'demo'] as const;
@@ -60,6 +60,11 @@ export interface ShellExtensionRegistration extends OwnedRegistration {
   component: ShellExtensionComponent;
 }
 
+export interface WorkflowNodeRegistration extends OwnedRegistration {
+  card?: () => Promise<{ default: Component }>;
+  panel?: () => Promise<{ default: Component }>;
+}
+
 export interface AdminInitializerContext {
   app: VueApp;
   services: ReadonlyMap<string, unknown>;
@@ -78,13 +83,22 @@ export interface AdminAppDefinition {
   initializers?: readonly InitializerRegistration[];
   services?: readonly ServiceRegistration[];
   profileExtensions?: readonly ProfileExtensionRegistration[];
+  workflowNodes?: readonly WorkflowNodeRegistration[];
   shellExtensions?: readonly ShellExtensionRegistration[];
   homePageKey?: string;
 }
 
 export interface ResolvedAdminApp extends Omit<
   AdminAppDefinition,
-  'modules' | 'pages' | 'routes' | 'i18n' | 'initializers' | 'services' | 'profileExtensions' | 'shellExtensions'
+  | 'modules'
+  | 'pages'
+  | 'routes'
+  | 'i18n'
+  | 'initializers'
+  | 'services'
+  | 'profileExtensions'
+  | 'shellExtensions'
+  | 'workflowNodes'
 > {
   modules: readonly AdminModule[];
   pages: readonly PageRegistration[];
@@ -93,6 +107,7 @@ export interface ResolvedAdminApp extends Omit<
   initializers: readonly InitializerRegistration[];
   services: readonly ServiceRegistration[];
   profileExtensions: readonly Readonly<ProfileExtensionRegistration>[];
+  workflowNodes: readonly Readonly<WorkflowNodeRegistration>[];
   shellExtensions: readonly Readonly<ShellExtensionRegistration>[];
   pageMap: Readonly<Record<string, PageRegistration['component']>>;
   servicesMap: ReadonlyMap<string, unknown>;

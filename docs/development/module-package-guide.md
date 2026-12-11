@@ -86,3 +86,9 @@ go run github.com/yzxingtu2026/ainp/platform/cmd/ainp-archcheck \
 ```
 
 官方正例位于 `platform/examples/downstream`；检查器实现位于公开 `framework/modulecheck`，AINP 集中测试与 CLI 都只调用这一实现。
+
+## 注册工作流节点
+
+在模块的 `Register` 阶段注册 Capability 和业务 Action。工作流节点目录会按当前用户权限投影 Action；输入 DTO 用 `action.InputSchemaFor[T]()`，输出 DTO 用 `action.SchemaFor[T]()`。为输入和输出字段写中文 `title`，在 `description` 保留面向模型的英文语义。画布用字段名和描述显示没有标题的字段。
+
+需要专用配置或变换时，在同一入口调用 `a.WorkflowNodes.RegisterExtension(m.ID(), nodeType, extension)`。API 与 Worker 使用同一组模块，前端用 `defineAdminApp` 的 `workflowNodes` 装配卡片与面板。注册步骤、发布权限和独立 Worker 示例见[工作流节点扩展](./workflow-node-extension.md)。

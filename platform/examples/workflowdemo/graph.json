@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {"id":"start","type":"trigger.manual","config":{},"position":{"x":0,"y":0}},
+    {"id":"echo","type":"action","config":{"action_id":"demo.echo_text","mapping":{"text":"$input/text"}},"position":{"x":240,"y":0}},
+    {"id":"transform","type":"demo.echo_transform","config":{"prefix":"收到：","mapping":{"text":"$nodes/echo/message"}},"position":{"x":480,"y":0}}
+  ],
+  "edges": [{"source":"start","target":"echo"},{"source":"echo","target":"transform"}]
+}
