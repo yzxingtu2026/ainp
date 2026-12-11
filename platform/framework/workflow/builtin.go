@@ -28,6 +28,15 @@ type ActionEventConfig struct {
 	AllowWorkflow bool                       `json:"allow_workflow,omitempty" validate:"omitempty" title:"允许工作流内动作触发"`
 	ActionID      string                     `json:"action_id" validate:"required" title:"来源动作标识"`
 }
+type scriptConfig struct {
+	Language       string            `json:"language" validate:"required,oneof=node python" title:"脚本语言"`
+	Source         string            `json:"source" validate:"required,max=65536" title:"脚本源码"`
+	RunnerName     string            `json:"runner_name,omitempty" title:"运行器名称"`
+	Arguments      map[string]any    `json:"arguments,omitempty" title:"脚本入参"`
+	Mapping        map[string]string `json:"mapping,omitempty" title:"字段映射"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty" validate:"omitempty,min=1,max=3600" title:"执行超时秒数"`
+}
+
 type branchConfig struct {
 	Condition string `json:"condition" validate:"required" title:"分支条件"`
 }
@@ -35,6 +44,7 @@ type branchConfig struct {
 func RegisterBuiltins(r *Registry) error {
 	for _, n := range []NodeType{
 		{ID: "connector.call", Title: "调用连接器", Category: "connector", ConfigSchema: action.SchemaFor[connectorConfig]()},
+		{ID: "script", Title: "沙箱脚本", Category: "action", ConfigSchema: action.SchemaFor[scriptConfig]()},
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[struct{}]()},
 		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[ActionEventConfig]()},

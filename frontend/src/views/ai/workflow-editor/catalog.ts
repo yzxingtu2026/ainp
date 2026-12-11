@@ -39,7 +39,7 @@ export function validDraft(graph: Graph, catalog: Catalog) {
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (
-      (node.type === 'action' || node.type === 'connector.call') &&
+      (node.type === 'action' || node.type === 'connector.call' || node.type === 'script') &&
       mapped !== undefined &&
       (!isObject(mapped) ||
         !Object.values(mapped).every(path => {

@@ -3,7 +3,6 @@ package tests
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,56 +10,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
-	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/framework/state"
-	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/host"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/access/model"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
-
-// A test extension exercises the public worker dispatch contract ahead of the
-// script editor/executor. The jail calls the real API using only the injected env.
-func registerRunProbe(a *app.App) error {
-	const probe = `python3 - <<'PY'
-import json, os, urllib.request
-url = os.environ["AINP_API_BASE_URL"] + "actions/system.role_list"
-request = urllib.request.Request(url, b"{}", {"Authorization": "Bearer " + os.environ["AINP_TOKEN"], "Content-Type": "application/json"})
-with urllib.request.urlopen(request, timeout=8) as response:
-    assert json.load(response)["code"] == 0
-print("run-api-ok")
-PY`
-	return a.WorkflowNodes.RegisterExtension("probe", workflow.NodeType{ID: "probe.sandbox", Title: "沙箱测试", ConfigSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}, workflow.Extension{Execute: func(ctx context.Context, _ workflow.Node, _ json.RawMessage, _ workflow.InvokeAction) (json.RawMessage, error) {
-		ac := auth.MustFromContext(ctx)
-		nodes, err := a.RunnerDirectory.OnlineRunners(ctx, ac.TenantID)
-		if err != nil {
-			return nil, err
-		}
-		for _, node := range nodes {
-			if node.Name != "workflow-jail" {
-				continue
-			}
-			row, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: node.ID, WorkflowRunID: ac.WorkflowRunID, NodeRunID: ac.WorkflowNodeRunID, Command: probe, Timeout: 40 * time.Second})
-			if err != nil {
-				return nil, err
-			}
-			done, err := a.SandboxJobs.Wait(ctx, row.ID)
-			if err != nil {
-				return nil, err
-			}
-			if done.Status != protocol.Completed || done.Stdout != "run-api-ok\n" {
-				return nil, fmt.Errorf("jail job status %s, category %s", done.Status, done.FailureCategory)
-			}
-			return json.Marshal(map[string]string{"job_id": row.ID})
-		}
-		return nil, fmt.Errorf("jail runner unavailable")
-	}})
-}
 
 func TestWorkflowSandboxJailAcrossProcesses(t *testing.T) {
 	bin, redis := os.Getenv("AINP_TEST_SANDBOX_RUNNER_BIN_DIR"), os.Getenv("AINP_TEST_REDIS_ADDR")
@@ -83,10 +41,27 @@ func TestWorkflowSandboxJailAcrossProcesses(t *testing.T) {
 		}
 	}
 	seedRunOwner(t, f)
-	if err := registerRunProbe(f.platform.App); err != nil {
-		t.Fatal(err)
+	const pySource = `import json, os, urllib.request
+url = os.environ["AINP_API_BASE_URL"] + "actions/system.role_list"
+request = urllib.request.Request(url, b"{}", {"Authorization": "Bearer " + os.environ["AINP_TOKEN"], "Content-Type": "application/json"})
+with urllib.request.urlopen(request, timeout=8) as response:
+    assert json.load(response)["code"] == 0
+print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "credential": os.environ["AINP_TOKEN"]}))`
+	const jsSource = `const data = JSON.parse(process.env.AINP_INPUT_JSON); console.log(JSON.stringify({result:data.fromPython}))`
+	node := func(id, kind string, config map[string]any) map[string]any {
+		return map[string]any{"id": id, "type": kind, "config": config, "position": map[string]int{"x": 0, "y": 0}}
 	}
-	w := publishSandboxWorkflow(t, f, "script", "probe.sandbox")
+	script := func(id, lang, source, key, path string) map[string]any {
+		return node(id, "script", map[string]any{"runner_name": "workflow-jail", "language": lang, "source": source, "mapping": map[string]string{key: path}, "timeout_seconds": 40})
+	}
+	graph := map[string]any{"schema_version": 1, "nodes": []any{node("start", "trigger.manual", map[string]any{}), script("py", "python", pySource, "value", "$input/value"), script("js", "node", jsSource, "fromPython", "$nodes/py/value")}, "edges": []map[string]string{{"source": "start", "target": "py"}, {"source": "py", "target": "js"}}, "sandbox": map[string]any{"nodes": []string{"py", "js"}, "actions": []string{"system.role_list"}}}
+	const admin = "dev:tenant-a:user-a:*"
+	r := f.post("/api/v1/workflows/create", admin, map[string]any{"code": "run-script", "name": "run-script", "enabled": true, "graph_json": graph})
+	var w studio.Detail
+	if r.Code != 0 || json.Unmarshal(r.Data, &w) != nil {
+		t.Fatalf("create: %s", r.Key)
+	}
+	f.expect(f.post("/api/v1/workflows/publish", admin, map[string]any{"code": w.Code, "revision": w.Revision}), "")
 	runner := exec.Command(filepath.Join(bin, "ainp-sandbox-runner"), "-backend", "jail", "-name", "workflow-jail")
 	runner.Env = []string{"PATH=" + os.Getenv("PATH"), "AINP_SANDBOX_API_BASE=" + f.server.URL, "AINP_SANDBOX_RUNNER_TOKEN=" + f.secret, "AINP_SANDBOX_ROOTFS_DIR=" + rootfs, "AINP_SANDBOX_STATE_DIR=" + filepath.Join(t.TempDir(), "runner")}
 	if err := runner.Start(); err != nil {
@@ -139,7 +114,7 @@ func TestWorkflowSandboxJailAcrossProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := f.post("/api/v1/workflows/run", token, map[string]string{"code": w.Code})
+	r = f.post("/api/v1/workflows/run", token, map[string]any{"code": w.Code, "input": map[string]any{"value": "run-api-ok"}})
 	var started studio.WorkflowRun
 	if r.Code != 0 || json.Unmarshal(r.Data, &started) != nil {
 		t.Fatalf("start: %s", r.Key)
@@ -154,12 +129,16 @@ func TestWorkflowSandboxJailAcrossProcesses(t *testing.T) {
 			t.Fatalf("workflow failed: %s", run.Error)
 		}
 		if run.Status == studio.Succeeded {
+			var output map[string]map[string]string
+			if json.Unmarshal(run.OutputJSON, &output) != nil || output["js"]["result"] != "run-api-ok" {
+				t.Fatalf("unexpected script output")
+			}
 			var count int64
-			err := f.fresh().Raw("SELECT count(*) FROM sandbox_jobs j JOIN workflow_node_runs n ON n.tenant_id=j.tenant_id AND n.id=j.node_run_id AND n.run_id=j.workflow_run_id WHERE j.workflow_run_id=? AND n.node_id='script' AND j.status='completed' AND j.stdout=? AND j.run_id IS NULL AND j.forwarded_sequence=j.event_sequence", run.ID, "run-api-ok\n").Scan(&count).Error
+			err := f.fresh().Raw("SELECT count(*) FROM sandbox_jobs j JOIN workflow_node_runs n ON n.tenant_id=j.tenant_id AND n.id=j.node_run_id AND n.run_id=j.workflow_run_id WHERE j.workflow_run_id=? AND n.node_id IN ('py','js') AND j.status='completed' AND j.exit_code=0 AND (n.node_id='js' OR n.output_json->>'credential'='[REDACTED]') AND j.run_id IS NULL AND j.forwarded_sequence=j.event_sequence", run.ID).Scan(&count).Error
 			if err != nil {
 				t.Fatal(err)
 			}
-			if count == 1 {
+			if count == 2 {
 				return
 			}
 		}
@@ -188,9 +167,6 @@ func TestWorkflowSandboxWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Close()
-	if err := registerRunProbe(w.Platform.App); err != nil {
-		t.Fatal(err)
-	}
 	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
 	if err := w.Run(ctx); err != nil {
 		t.Fatal(err)

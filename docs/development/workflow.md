@@ -40,13 +40,14 @@
 
 | 内置 ID | 配置 |
 | --- | --- |
+| script | 必填 language（node/python）和 source，可映射脚本入参 |
 | http | 必填 method 和 url，可引用租户凭据并映射上游数据 |
 | action | 必填 action_id，可选 arguments 对象 |
 | trigger.manual | 空对象 |
 | trigger.action_event | 必填 action_id，可配置 filters、mapping、allow_workflow |
 | branch | 必填 condition 条件字符串 |
 
-执行内核支持 trigger.manual、trigger.action_event、action、branch 和 http。两种触发器节点都将本次 Run 的输入交给下游节点。
+执行内核支持 trigger.manual、trigger.action_event、action、branch、script 和 http。两种触发器节点都将本次 Run 的输入交给下游节点。
 
 ## 管理 Action 与目录
 
@@ -89,6 +90,14 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 脚本使用 `AINP_TOKEN` 作为 Bearer 凭据，向 `AINP_API_BASE_URL` 下的 `actions/<action_id>` POST JSON。路径 `/api/run/v1/` 由最长前缀匹配到专用 surface `ainp.run-api` 和 audience `ainp:run-api`。Action 必须显式接受 `ainp.run` 和此 surface。平台已接入 `system.role_list` 和 `workflow.list`。当前 owner 权限、触发者权限与发布清单共同决定可调用项，清单外调用返回 403。权限版本变化、Run 或节点结束、租约或令牌过期后返回 401。
 
 运行 API 的审计以 Run ID 为 actor_id，actor_type 为 workflow 或 agent，on_behalf_of 记录 owner。原生动作节点保留触发账号与 workflow_run_id。助手触发的节点保留 AgentRunID 和 ToolInvocationID。动作事件携带可信 workflow_run_id 与 workflow_depth，最外层深度为 1，嵌套启动上限为 3。
+
+### 沙箱脚本节点
+
+在画布添加脚本节点后，选择 Node.js 或 Python，在 Monaco 编辑器填写源码。画布将新增的节点 ID 写入图的 `sandbox.nodes`。已有 `sandbox.actions` 对该授权清单中的所有节点生效。使用 API 创建图时须显式列出可派发的节点。
+
+`arguments` 提供默认入参，`mapping` 将工作流输入或直接前驱的字段覆盖到同名入参。Node.js 用 `JSON.parse(process.env.AINP_INPUT_JSON)` 读取对象，Python 用 `json.loads(os.environ["AINP_INPUT_JSON"])`。密钥通过租户设置显式授予该工作流，再由 runner 注入环境。填写逻辑名称 `runner_name` 可指定当前租户的在线运行器，省略时选择按 ID 排序的第一个在线运行器。
+
+作业从节点开始计时，`timeout_seconds` 默认取沙箱配置上限。非零退出码、超时或取消会使节点失败。节点使用沙箱回执中的已脱敏标准输出（回执摘要上限 8192 字节）。有效 JSON 保留原类型，其余作为文本传给下游。脚本应将结果控制在回执上限内。
 
 ## 字段映射与分支
 

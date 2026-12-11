@@ -59,7 +59,7 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 			}
 			start = n.ID
 		default:
-			if _, ok := types.Extension(n.Type); !ok && n.Type != "branch" && n.Type != "action" && n.Type != "http" && n.Type != "connector.call" {
+			if _, ok := types.Extension(n.Type); !ok && n.Type != "branch" && n.Type != "action" && n.Type != "http" && n.Type != "connector.call" && n.Type != "script" {
 				return nil, fmt.Errorf("节点 %s 的执行器尚未注册", n.ID)
 			}
 			if incoming[n.ID] == 0 {
