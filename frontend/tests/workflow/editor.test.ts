@@ -328,3 +328,58 @@ it('renders localized collapsible groups in order, highlights search hits and re
     returned.unmount();
   }
 });
+
+it('keeps loaded edges, accepts store revalidation and rejects prospective duplicate connections', async () => {
+  const stored: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      { id: 'hello', type: 'action', config: { action_id: 'demo.hello' }, position: { x: 200, y: 0 } },
+      { id: 'next', type: 'action', config: { action_id: 'demo.hello' }, position: { x: 400, y: 0 } }
+    ],
+    edges: [{ source: 'start', target: 'hello', source_handle: 'default' }]
+  };
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 1,
+      version: { id: 'v', status: 'draft', graph_json: stored }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: ['trigger.manual', 'action'].map(id => ({
+        id,
+        title: id,
+        category: 'test',
+        config_schema: { type: 'object' }
+      }))
+    }
+  });
+  const canvasStub = defineComponent({
+    props: ['nodes', 'edges', 'isValidConnection'],
+    emits: ['update:nodes', 'update:edges', 'connect'],
+    setup: () => () => h('div')
+  });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, VueFlow: canvasStub } } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(canvasStub);
+    expect(canvas.props('edges')).toMatchObject([{ id: 'edge-0', source: 'start', target: 'hello' }]);
+    const isValid = canvas.props('isValidConnection') as (edge: unknown) => boolean;
+    expect(
+      isValid({ id: 'edge-0', source: 'start', target: 'hello', sourceHandle: 'default', targetHandle: null })
+    ).toBe(true);
+    expect(isValid({ source: 'start', target: 'hello', sourceHandle: 'default', targetHandle: null })).toBe(false);
+    canvas.vm.$emit('connect', { source: 'hello', target: 'next', sourceHandle: 'default', targetHandle: null });
+    await nextTick();
+    expect(canvas.props('edges')).toHaveLength(2);
+    canvas.vm.$emit('connect', { source: 'hello', target: 'next', sourceHandle: 'default', targetHandle: null });
+    await nextTick();
+    expect(canvas.props('edges')).toHaveLength(2);
+  } finally {
+    wrapper.unmount();
+  }
+});

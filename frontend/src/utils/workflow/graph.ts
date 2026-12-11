@@ -121,19 +121,33 @@ export function portable(value: unknown): boolean {
     return portable(child);
   });
 }
-export function validConnection(nodes: GraphNode[], edges: GraphEdge[], edge: GraphEdge, targetHandle?: string | null) {
+export function validConnection(
+  nodes: GraphNode[],
+  edges: GraphEdge[],
+  edge: GraphEdge,
+  targetHandle?: string | null,
+  existing = false
+) {
   const from = nodes.find(n => n.id === edge.source);
   const to = nodes.find(n => n.id === edge.target);
   if (!from || !to || from === to || to.type.startsWith('trigger.') || (targetHandle && targetHandle !== 'input'))
     return false;
+  let rest = edges;
+  if (existing) {
+    const self = edges.findIndex(
+      e =>
+        e.source === edge.source && e.target === edge.target && (e.source_handle ?? '') === (edge.source_handle ?? '')
+    );
+    if (self >= 0) rest = edges.filter((_, index) => index !== self);
+  }
   if (from.type === 'branch') {
     if (
       !['true', 'false'].includes(edge.source_handle ?? '') ||
-      edges.some(e => e.source === from.id && (e.source_handle === edge.source_handle || e.target === to.id))
+      rest.some(e => e.source === from.id && (e.source_handle === edge.source_handle || e.target === to.id))
     )
       return false;
   } else if (edge.source_handle && edge.source_handle !== 'default') return false;
-  return !edges.some(e => e.source === from.id && e.target === to.id);
+  return !rest.some(e => e.source === from.id && e.target === to.id);
 }
 export function toCanvas(graph: Graph) {
   if (graph.schema_version !== 1) throw new Error('schema_version');

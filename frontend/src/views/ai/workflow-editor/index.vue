@@ -235,7 +235,8 @@ function validEdge(edge: Connection | Edge) {
     graph.value.nodes,
     graph.value.edges,
     { source: edge.source, target: edge.target, source_handle: edge.sourceHandle ?? undefined },
-    edge.targetHandle
+    edge.targetHandle,
+    'id' in edge
   );
 }
 function invalidEdge() {

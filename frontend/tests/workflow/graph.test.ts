@@ -13,7 +13,7 @@ import {
   validConnection,
   writeJson
 } from '@/utils/workflow/graph';
-import type { Graph, Schema } from '@/utils/workflow/graph';
+import type { Graph, GraphEdge, Schema } from '@/utils/workflow/graph';
 import { upstream, validDraft } from '@/views/ai/workflow-editor/catalog';
 import type { Catalog } from '@/service/api/workflows';
 const fixture = readFileSync(resolve('../platform/tests/testdata/workflow/v1.json'), 'utf8');
@@ -53,7 +53,13 @@ describe('workflow editor', () => {
     const sandbox = { nodes: ['hello'], actions: ['system.role_list'] };
     const model = toCanvas({ ...graph, sandbox });
     expect(fromCanvas(model.nodes, model.edges, model.sandbox).sandbox).toEqual(sandbox);
-    expect(fromCanvas(model.nodes.filter(n => n.id !== 'hello'), [], model.sandbox).sandbox).toBeUndefined();
+    expect(
+      fromCanvas(
+        model.nodes.filter(n => n.id !== 'hello'),
+        [],
+        model.sandbox
+      ).sandbox
+    ).toBeUndefined();
   });
   it('rejects credentials, physical keys and URLs recursively before saving', () => {
     for (const config of [
@@ -82,6 +88,37 @@ describe('workflow editor', () => {
       expect(validConnection(nodes, [], edge)).toBe(false);
     expect(validConnection(nodes, graph.edges, graph.edges[0])).toBe(false);
     expect(validConnection(nodes, [], graph.edges[0], 'unknown')).toBe(false);
+  });
+  it('keeps stored edges on revalidation while prospective duplicates stay rejected', () => {
+    const nodes = [...graph.nodes, { ...graph.nodes[1], id: 'b', type: 'branch' }, { ...graph.nodes[1], id: 'x' }];
+    const edges: GraphEdge[] = [
+      ...graph.edges,
+      { source: 'b', target: 'hello', source_handle: 'true' },
+      { source: 'b', target: 'x', source_handle: 'false' }
+    ];
+    for (const edge of edges) expect(validConnection(nodes, edges, edge, null, true)).toBe(true);
+    expect(validConnection(nodes, edges, graph.edges[0])).toBe(false);
+    expect(validConnection(nodes, edges, { source: 'b', target: 'hello', source_handle: 'true' })).toBe(false);
+    expect(validConnection(nodes, [...edges, graph.edges[0]], graph.edges[0], null, true)).toBe(false);
+    expect(validConnection(nodes, edges, { source: 'b', target: 'x', source_handle: 'true' }, null, true)).toBe(false);
+    expect(validConnection(nodes, edges, { source: 'b', target: 'hello', source_handle: 'false' }, null, true)).toBe(
+      false
+    );
+  });
+  it('keeps every persisted edge when revalidating a loaded canvas graph', () => {
+    const model = toCanvas(graph);
+    const persisted = fromCanvas(model.nodes, model.edges);
+    for (const edge of model.edges) {
+      expect(
+        validConnection(
+          persisted.nodes,
+          persisted.edges,
+          { source: edge.source, target: edge.target, source_handle: edge.sourceHandle ?? undefined },
+          edge.targetHandle,
+          true
+        )
+      ).toBe(true);
+    }
   });
   it('projects form titles, descriptions and required typed values', () => {
     const [name, count] = fields(schema);
