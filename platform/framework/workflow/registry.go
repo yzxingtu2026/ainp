@@ -204,5 +204,8 @@ func (r *Registry) ValidateConfig(id string, config map[string]any) error {
 	if id == "http" {
 		return portableHTTP(config)
 	}
+	if id == "trigger.action_event" {
+		return portableActionEvent(config)
+	}
 	return portable(config)
 }

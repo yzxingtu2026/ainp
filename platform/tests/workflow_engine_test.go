@@ -150,3 +150,40 @@ func TestWorkflowActionEventFilterAndMapping(t *testing.T) {
 		t.Fatal("missing mapped field did not fail")
 	}
 }
+
+func TestWorkflowActionEventPortableConfig(t *testing.T) {
+	r := new(wf.Registry)
+	if err := wf.RegisterBuiltins(r); err != nil {
+		t.Fatal(err)
+	}
+	valid := []map[string]any{
+		{"action_id": "demo.doc_create", "filters": map[string]any{"$input/resource_id": "record-1"}},
+		{"action_id": "demo.doc_create", "filters": map[string]any{"$input/output/title": "https://example.org/doc"}},
+		{"action_id": "demo.doc_create", "filters": map[string]any{"$input/output/id": "dd81ca63-e48a-4127-b0d1-802286214e36"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"record": "$input/output/id", "ref": "$input/resource_id"}},
+	}
+	for _, config := range valid {
+		if err := r.ValidateConfig("trigger.action_event", config); err != nil {
+			t.Fatalf("valid event config rejected: %v: %v", config, err)
+		}
+	}
+	invalid := []map[string]any{
+		{"action_id": "demo.doc_create", "filters": map[string]any{"$nodes/start/id": "x"}},
+		{"action_id": "demo.doc_create", "filters": map[string]any{"$input//title": "x"}},
+		{"action_id": "demo.doc_create", "filters": map[string]any{"$input/output/title": strings.Repeat("x", 1025)}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"id": "$input/output/id"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"access_token": "$input/output/id"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"record": "$nodes/start/id"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"record": "$input/output/id", "credential_name": "plain"}},
+		{"action_id": "dd81ca63-e48a-4127-b0d1-802286214e36"},
+	}
+	for _, config := range invalid {
+		if err := r.ValidateConfig("trigger.action_event", config); err == nil {
+			t.Fatalf("invalid event config accepted: %v", config)
+		}
+	}
+	graph := `{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create","filters":{"$input/resource_id":"record-1"},"mapping":{"record":"$input/output/id"}},"position":{"x":0,"y":0}}],"edges":[]}`
+	if _, err := wf.LoadGraph([]byte(graph), r); err != nil {
+		t.Fatalf("event trigger draft rejected: %v", err)
+	}
+}
