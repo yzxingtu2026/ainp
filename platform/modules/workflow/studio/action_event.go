@@ -46,6 +46,15 @@ func (s *Service) matchEvent(ctx context.Context, e outbox.Envelope) error {
 	}
 	depth := 1
 	if e.Metadata["workflow_run_id"] != "" {
+		// Resolve trusted workflow provenance within this tenant. Draft runs
+		// never fan out, even when a binding permits nested workflows.
+		run, err := s.getRun(ctx, e.Metadata["workflow_run_id"])
+		if err != nil {
+			return err
+		}
+		if run.TriggerSource == DraftDebug {
+			return nil
+		}
 		parent, err := strconv.Atoi(e.Metadata["workflow_depth"])
 		if err != nil || parent < 1 || parent > MaxTriggerDepth {
 			return fmt.Errorf("动作事件的工作流深度无效")

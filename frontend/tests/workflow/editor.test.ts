@@ -12,8 +12,10 @@ const api = vi.hoisted(() => ({
   preview: vi.fn(),
   get: vi.fn(),
   catalog: vi.fn(),
-  update: vi.fn(),
-  publish: vi.fn()
+  update: vi.fn(() => Promise.resolve({ data: { revision: 1 } })),
+  publish: vi.fn(),
+  draftRun: vi.fn(),
+  denied: [] as string[]
 }));
 vi.mock('@iconify/vue', async original => ({
   ...(await original<typeof import('@iconify/vue')>()),
@@ -24,7 +26,7 @@ vi.mock('@/composition/runtime', async () => {
   return { getAdminApplication: () => ({ workflowNodes }) };
 });
 vi.mock('@/service/api/workflows', () => ({ workflows: api }));
-vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: () => true }) }));
+vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: (key: string) => !api.denied.includes(key) }) }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ userInfo: { userId: 'u', tenantId: 't' } }) }));
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { code: 'orders' }, query: {} }),
@@ -103,6 +105,7 @@ it('counts and searches candidates only, and keeps excluded nodes editable with 
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  api.denied = [];
   expandedGroups.value = new Set();
 });
 it('serializes overlapping draft edits, advances revision and publishes only the saved graph', async () => {
@@ -123,7 +126,7 @@ it('serializes overlapping draft edits, advances revision and publishes only the
       node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
     }
   });
-  let finish!: (v: unknown) => void;
+  let finish!: (v: { data: { revision: number } }) => void;
   api.update
     .mockImplementationOnce(
       () =>
@@ -424,5 +427,84 @@ it('keeps loaded edges, accepts store revalidation and rejects prospective dupli
     expect(canvas.props('edges')).toHaveLength(2);
   } finally {
     wrapper.unmount();
+  }
+});
+
+it('starts a disabled unpublished draft only after showing the real-execution warning', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 7,
+      enabled: false,
+      published_version_id: null,
+      version: { id: 'v', status: 'draft', graph_json: graph }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  api.draftRun.mockResolvedValue({
+    data: { id: 'run', version_id: 'v', trigger_source: 'draft_debug', status: 'queued', graph_snapshot: graph }
+  });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: flow,
+        NButton: { template: '<button><slot /></button>' },
+        NModal: { props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>' },
+        RunInput: { template: '<div />' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    const button = wrapper.get('[data-testid="draft-run"]');
+    expect(button.attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('[data-testid="confirm-draft-run"]').exists()).toBe(false);
+    await button.trigger('click');
+    expect(wrapper.text()).toContain('workflow.draftRunWarning');
+    expect(api.draftRun).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="confirm-draft-run"]').trigger('click');
+    await flushPromises();
+    expect(api.draftRun).toHaveBeenCalledWith('orders', 7, {}, expect.any(String));
+    expect(api.publish).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('workflow.draftRunBadge');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('disables invalid draft execution and hides the editor-only entry without update permission', async () => {
+  api.get.mockResolvedValue({
+    data: { code: 'orders', name: 'Orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
+  });
+  api.catalog.mockResolvedValue({ data: { actions: [], node_types: [{ id: 'trigger.manual', config_schema: {} }] } });
+  const options = {
+    global: { stubs: { ...stubs, VueFlow: flow, NButton: { template: '<button><slot /></button>' }, NModal: true } }
+  };
+  const invalid = mount(Editor, options);
+  try {
+    await flushPromises();
+    expect(invalid.get('[data-testid="draft-run"]').attributes('disabled')).toBeDefined();
+  } finally {
+    invalid.unmount();
+  }
+  api.denied = ['workflow.update'];
+  const readonly = mount(Editor, options);
+  try {
+    await flushPromises();
+    expect(readonly.find('[data-testid="draft-run"]').exists()).toBe(false);
+  } finally {
+    readonly.unmount();
   }
 });

@@ -935,3 +935,7 @@ workflow.connector_stale: "Connector capability changed or is unavailable. Previ
 
 action.workflow.script_execute.name: "Execute workflow scripts"
 action.workflow.script_execute.description: "Allow published workflow nodes to dispatch sandbox jobs"
+
+action.workflow.draft_run.name: "Test workflow draft"
+action.workflow.draft_run.description: "Execute the current draft without triggering other workflows"
+workflow.no_debug_draft: "No draft available for testing"

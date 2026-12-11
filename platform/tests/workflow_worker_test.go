@@ -379,7 +379,7 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 	db, err := database.Open(dsn + " search_path=" + schema)
 	check(err)
 	t.Cleanup(func() { pool, _ := db.DB(); pool.Close() })
-	for _, n := range []int{90, 91, 92, 93, 94} {
+	for _, n := range []int{90, 91, 92, 93, 94, 96} {
 		m, e := migrations.Find(n)
 		check(e)
 		check(db.Exec(m.SQL).Error)
@@ -464,6 +464,9 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 	}
 
 	source := workflowActor("tenant-a", "demo.doc_create")
+	parentGraph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{},"position":{"x":0,"y":0}},{"id":"hello","type":"action","config":{"action_id":"demo.step"},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"hello"}]}`)
+	call("workflow.create", map[string]any{"code": "parent", "name": "父运行", "enabled": true, "graph_json": parentGraph})
+	call("workflow.publish", map[string]any{"code": "parent", "revision": 1})
 	for _, val := range []string{"match", "external", "ignored"} {
 		raw, _ := json.Marshal(map[string]string{"title": val})
 		if _, err := a.Actions.Invoke(source, "demo.doc_create", raw); err != nil {
@@ -474,8 +477,9 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for depth := 1; depth <= studio.MaxTriggerDepth; depth++ {
+		parentRun := call("workflow.run", map[string]any{"code": "parent", "input": map[string]any{}}).(studio.WorkflowRun)
 		parent := *auth.MustFromContext(source)
-		parent.WorkflowRunID, parent.WorkflowDepth = uuid.NewString(), depth
+		parent.WorkflowRunID, parent.WorkflowDepth = parentRun.ID, depth
 		for _, value := range []string{"match", "external"} {
 			raw, _ := json.Marshal(map[string]string{"title": value})
 			if _, err := a.Actions.Invoke(auth.WithContext(source, &parent), "demo.doc_create", raw); err != nil {

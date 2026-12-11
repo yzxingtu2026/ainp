@@ -341,7 +341,7 @@ func (s *Service) Versions(ctx context.Context, req VersionListRequest) (any, er
 	}
 	return page(vs.Where("workflow_id = ?", w.ID), req.Request, workflowVersionSort, "number DESC", "id")
 }
-func (s *Service) Runs(ctx context.Context, req VersionListRequest) (any, error) {
+func (s *Service) Runs(ctx context.Context, req RunListRequest) (any, error) {
 	db, err := s.db.Tenant(ctx)
 	if err != nil {
 		return nil, err
@@ -353,6 +353,9 @@ func (s *Service) Runs(ctx context.Context, req VersionListRequest) (any, error)
 	runs, err := tenant.NewTenantRepository[WorkflowRun](db)
 	if err != nil {
 		return nil, err
+	}
+	if req.TriggerSource != "" {
+		runs = runs.Where("trigger_source = ?", req.TriggerSource)
 	}
 	return page(runs.Where("workflow_id = ?", w.ID), req.Request, workflowRunSort, "started_at DESC, id ASC", "id")
 }

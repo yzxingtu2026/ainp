@@ -7,6 +7,18 @@ const local: App.I18n.Schema = {
     updateCancel: 'Later'
   },
   workflow: {
+    draftRun: 'Test draft',
+    draftRunBadge: 'Draft',
+    draftRunWarning:
+      'This test executes real actions and may modify business data. Tenant execution settings govern writes and deletions; individual actions do not prompt for confirmation.',
+    draftRunConfirm: 'Confirm and run',
+    draftRunUnavailable: 'Edit and save a draft first',
+    sourceFilter: 'Source',
+    source_manual: 'Manual',
+    source_workflow: 'Workflow',
+    source_assistant: 'Assistant',
+    source_action_event: 'Action event',
+
     canvas: 'Canvas',
     runs: 'Run history',
     previewConnector: 'Preview connector capabilities',

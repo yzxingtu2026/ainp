@@ -7,7 +7,7 @@ import type { Connection, Edge, VueFlowInstance } from '@xyflow/vue';
 import type { TreeOption } from 'naive-ui';
 import '@xyflow/vue/style.css';
 import { workflows } from '@/service/api/workflows';
-import type { Catalog, Connector, Detail, NodeRun } from '@/service/api/workflows';
+import type { Catalog, Connector, Detail, NodeRun, Run } from '@/service/api/workflows';
 import { fromCanvas, history, toCanvas, readJson, writeJson, isObject, validConnection } from '@/utils/workflow/graph';
 import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
@@ -27,6 +27,8 @@ import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
 import { expandedGroups, toggleGroup } from './palette-state';
 import SchemaForm from './schema-form.vue';
 import RunPanel from './run-panel.vue';
+import RunInput from './run-input.vue';
+import { draftTopologyValid, sameRunGraph } from '@/utils/workflow/draft-run';
 import NodeSnapshot from './node-snapshot.vue';
 
 const route = useRoute(),
@@ -78,6 +80,48 @@ const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value)
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
 const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
+const debugOpen = ref(false),
+  debugBusy = ref(false),
+  debugInput = ref<Values>({ input: {} }),
+  debugInputValid = ref(true);
+const debugRun = ref<Run | null>(null);
+let debugKey = crypto.randomUUID();
+const debugInvalid = computed(() => !valid.value || !draftTopologyValid(graph.value));
+const debugUnavailable = computed(
+  () => debugInvalid.value || (!dirty.value && detail.value?.version.status !== 'draft')
+);
+async function startDraft() {
+  if (
+    !editable.value ||
+    debugBusy.value ||
+    debugUnavailable.value ||
+    !debugInputValid.value ||
+    !isObject(debugInput.value.input)
+  )
+    return;
+  const current = generation;
+  debugBusy.value = true;
+  try {
+    if (!(await persist()) || current !== generation || dirty.value || !detail.value) return;
+    const { data } = await workflows.draftRun(code.value, detail.value.revision, debugInput.value.input, debugKey);
+    if (data && current === generation) {
+      debugKey = crypto.randomUUID();
+      debugRun.value = data;
+      // update returns only a revision when the first post-publish edit creates a draft.
+      detail.value.version.id = data.version_id;
+      debugOpen.value = false;
+    }
+  } finally {
+    if (current === generation) debugBusy.value = false;
+  }
+}
+watch(
+  () => writeJson(debugInput.value),
+  () => {
+    debugKey = crypto.randomUUID();
+  }
+);
+
 const selected = computed(() => graph.value.nodes.find(n => n.id === selectedId.value));
 const spec = computed(() => selected.value && describe(selected.value, catalog.value));
 const configSchema = computed(() => {
@@ -432,6 +476,9 @@ async function load() {
   saving.value = false;
   publishing.value = false;
   loading.value = true;
+  debugOpen.value = false;
+  debugBusy.value = false;
+  debugRun.value = null;
   saveFailed.value = false;
   selectedId.value = '';
   records.value = {};
@@ -510,6 +557,8 @@ function schedule() {
   if (dirty.value && editable.value && valid.value && !dragging) timer = setTimeout(() => void persist(), 650);
 }
 watch(raw, () => {
+  debugKey = crypto.randomUUID();
+  records.value = {};
   saveFailed.value = false;
   schedule();
 });
@@ -537,8 +586,10 @@ function unload(event: BeforeUnloadEvent) {
     event.returnValue = '';
   }
 }
-function applyRunSnapshot(version: string, rows: Record<string, NodeRun>) {
-  records.value = version === detail.value?.version.id ? rows : {};
+function applyRunSnapshot(version: string, rows: Record<string, NodeRun>, snapshot?: Graph) {
+  const canvas = snapshot && toCanvas(snapshot);
+  const sameGraph = !canvas || sameRunGraph(fromCanvas(canvas.nodes, canvas.edges, snapshot?.sandbox), graph.value);
+  records.value = version === detail.value?.version.id && !dirty.value && sameGraph ? rows : {};
 }
 onMounted(() => window.addEventListener('beforeunload', unload));
 onScopeDispose(() => {
@@ -570,6 +621,29 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           }}
         </NTag>
         <NSpace class="ml-auto">
+          <NTooltip v-if="editable" trigger="hover">
+            <template #trigger>
+              <span>
+                <NButton
+                  data-testid="draft-run"
+                  :disabled="debugUnavailable"
+                  :loading="debugBusy"
+                  @click="debugOpen = true"
+                >
+                  {{ $t('workflow.draftRun') }}
+                </NButton>
+              </span>
+            </template>
+            {{
+              $t(
+                debugInvalid
+                  ? (endIssue ?? 'workflow.invalid')
+                  : debugUnavailable
+                    ? 'workflow.draftRunUnavailable'
+                    : 'workflow.draftRunWarning'
+              )
+            }}
+          </NTooltip>
           <NButton v-if="editable" :disabled="!dirty || !valid" :loading="saving" @click="persist">
             {{ $t('workflow.save') }}
           </NButton>
@@ -593,6 +667,33 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         <NButton @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
       </NAlert>
       <NAlert v-else-if="endIssue || (dirty && !valid)" type="warning">{{ $t(endIssue ?? 'workflow.invalid') }}</NAlert>
+      <NSpace v-if="debugRun && tab === 'canvas'" align="center">
+        <NTag type="warning">{{ $t('workflow.draftRunBadge') }}</NTag>
+        <NButton @click="tab = 'runs'">{{ $t('workflow.runs') }}</NButton>
+      </NSpace>
+      <NModal v-model:show="debugOpen" preset="card" :title="$t('workflow.draftRun')" style="width: min(640px, 90vw)">
+        <NAlert type="warning">{{ $t('workflow.draftRunWarning') }}</NAlert>
+        <RunInput
+          :catalog="catalog"
+          :value="debugInput"
+          @change="debugInput = $event"
+          @valid="debugInputValid = $event"
+        />
+        <template #footer>
+          <NSpace justify="end">
+            <NButton :disabled="debugBusy" @click="debugOpen = false">{{ $t('common.cancel') }}</NButton>
+            <NButton
+              data-testid="confirm-draft-run"
+              type="warning"
+              :disabled="debugUnavailable || !debugInputValid"
+              :loading="debugBusy"
+              @click="startDraft"
+            >
+              {{ $t('workflow.draftRunConfirm') }}
+            </NButton>
+          </NSpace>
+        </template>
+      </NModal>
       <NTabs v-model:value="tab" type="line">
         <NTabPane name="canvas" :tab="$t('workflow.canvas')" display-directive="show">
           <div class="workspace">
@@ -748,8 +849,14 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             </main>
           </div>
         </NTabPane>
-        <NTabPane name="runs" :tab="$t('workflow.runs')" display-directive="show:lazy">
-          <RunPanel :detail="detail" :catalog="catalog" :active="tab === 'runs'" @snapshot="applyRunSnapshot" />
+        <NTabPane name="runs" :tab="$t('workflow.runs')" display-directive="show">
+          <RunPanel
+            :detail="detail"
+            :catalog="catalog"
+            :started="debugRun"
+            :active="tab === 'runs'"
+            @snapshot="applyRunSnapshot"
+          />
         </NTabPane>
       </NTabs>
       <NDrawer

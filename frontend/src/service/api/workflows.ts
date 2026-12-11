@@ -71,6 +71,8 @@ interface Snapshot {
 }
 export interface Run extends Snapshot {
   version_id: string;
+  trigger_source: string;
+  graph_snapshot?: Graph;
 }
 export interface NodeRun extends Snapshot {
   node_id: string;
@@ -102,8 +104,11 @@ export const workflows = {
     post<Connector>('connector_save', { ...config }),
   refreshConnector: (code: string, revision: number) => post<Connector>('connector_refresh', { code, revision }),
   catalog: () => post<Catalog>('node_catalog'),
-  runs: (code: string, number = 1, size = 20) => page<Run>('run_list', { code }, number, size),
+  runs: (code: string, number = 1, size = 20, trigger_source?: string) =>
+    page<Run>('run_list', { code, ...(trigger_source ? { trigger_source } : {}) }, number, size),
   run: (code: string, input: Values, key: string) => post<Run>('run', { code, input }, key),
+  draftRun: (code: string, revision: number, input: Values, key: string) =>
+    post<Run>('draft_run', { code, revision, input }, key),
   status: (run_id: string) => post<Run>('run_get', { run_id }),
   cancel: (run_id: string) => post<Run>('run_cancel', { run_id }),
   nodes: (run_id: string, number = 1) => page<NodeRun>('node_run_list', { run_id }, number, 100),

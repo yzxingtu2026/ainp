@@ -312,6 +312,17 @@ declare namespace App {
 
     type Schema = {
       workflow: {
+        draftRun: string;
+        draftRunBadge: string;
+        draftRunWarning: string;
+        draftRunConfirm: string;
+        draftRunUnavailable: string;
+        sourceFilter: string;
+        source_manual: string;
+        source_workflow: string;
+        source_assistant: string;
+        source_action_event: string;
+
         canvas: string;
         runs: string;
         previewConnector: string;

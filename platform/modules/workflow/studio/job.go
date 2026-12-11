@@ -97,6 +97,16 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 	if err := s.db.WithContext(ctx).First(&v, "id = ? AND workflow_id = ?", r.VersionID, r.WorkflowID).Error; err != nil {
 		return err
 	}
+	if r.TriggerSource == DraftDebug {
+		if r.GraphSnapshot == nil {
+			message := "草稿运行缺少图快照"
+			if err := s.transition(ctx, id, Failed, message, nil, env.Attempt); err != nil {
+				return err
+			}
+			return job.Permanent(fmt.Errorf("%s", message))
+		}
+		v.GraphJSON = *r.GraphSnapshot
+	}
 	scoped, err := s.db.Tenant(ctx)
 	if err != nil {
 		return err

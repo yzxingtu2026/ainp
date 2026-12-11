@@ -66,8 +66,16 @@ func (s *Service) ValidateJob(ctx context.Context, runID, nodeID string) (protoc
 	if err = db.First(&w, "id = ?", r.WorkflowID).Error; err != nil {
 		return result, err
 	}
-	if err = db.First(&version, "id = ? AND workflow_id = ? AND status = ?", r.VersionID, w.ID, Published).Error; err != nil {
+	if err = db.First(&version, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 		return result, err
+	}
+	if r.TriggerSource == DraftDebug {
+		if r.GraphSnapshot == nil {
+			return result, auth.ErrAuthorizationInvalid
+		}
+		version.GraphJSON = *r.GraphSnapshot
+	} else if version.Status != Published {
+		return result, auth.ErrAuthorizationInvalid
 	}
 	grant := version.GraphJSON.Sandbox
 	if grant == nil {
