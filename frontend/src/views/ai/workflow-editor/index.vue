@@ -489,17 +489,18 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .editor {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  padding: 0 16px;
 }
 header {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 12px 16px;
+  padding: 12px 0;
 }
 h2 {
   margin: 0;
@@ -512,10 +513,16 @@ h2 {
   min-height: 360px;
 }
 .palette {
+  flex-shrink: 0;
   width: 240px;
   overflow-y: auto;
-  padding: 12px;
+  padding: 12px 12px 12px 0;
   border-right: 1px solid #8993a540;
+  @include scrollbar();
+
+  .dark &::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.5);
+  }
 }
 .palette h4 {
   margin: 14px 0 4px;
