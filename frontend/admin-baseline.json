@@ -15,8 +15,8 @@
   ],
   "files": {
     "src/composition/application.ts": "6252bb32b7d3b3916f27a7ec5d636a3d61ded937238daccfb9b25957c065c4d3",
-    "src/composition/contract.ts": "3e897ce733847442f9ab664e00d69cbed527703080b94013786ddc584437682b",
-    "src/composition/define-app.ts": "a914fdb706b78b39d6f0f5474e0211388af08904c464de64756d5c7070814058",
+    "src/composition/contract.ts": "92582ad4f5362b36e493293d825107daf5078d0548fdd6591bde3be5653398d7",
+    "src/composition/define-app.ts": "2629009bb16fdc508041c622d5c77899b61842fd3a6ac140d3ed0166f9951d5a",
     "src/composition/index.ts": "cfd44f6fc1a64db6c16da30ed98d324985a01975b63accfff0448cc5738b45c3",
     "src/composition/page.ts": "98cd700e6e19cda19d91da9087eebb3f92fc25f92b1f63b04864fd3121061132",
     "src/composition/profile-extension.ts": "90c448c63fdbda5bd88d3cc0a9b96c291495ae8649b57f547e01d5c533d621f9",

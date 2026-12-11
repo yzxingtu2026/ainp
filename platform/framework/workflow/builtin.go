@@ -43,9 +43,9 @@ func RegisterBuiltins(r *Registry) error {
 		n.TitleKey = "workflow.node." + n.ID + ".title"
 		n.ExecutorRef = n.ID
 		n.OutputSchema = action.SchemaFor[map[string]any]()
-		if err := r.Register(n); err != nil {
+		if err := r.register(n, Extension{}); err != nil {
 			return err
 		}
 	}
-	return r.Register(httpType())
+	return r.register(httpType(), Extension{})
 }

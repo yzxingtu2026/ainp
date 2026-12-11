@@ -16,12 +16,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
+	"github.com/yzxingtu2026/ainp/platform/examples/workflowdemo"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/asynqadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
-	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
@@ -29,6 +29,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/demo/showcase"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
@@ -54,7 +55,7 @@ func (workflowAuthorization) CurrentAccountPermissions(_ context.Context, owner 
 func (workflowAuthorization) LoadAuthorization(_ context.Context, r auth.AuthorizationRequest) (*auth.AuthorizationSnapshot, error) {
 	perms := []string{"workflow.run"}
 	if r.PrincipalID != "restricted" {
-		perms = append(perms, "demo.step", "demo.doc_create")
+		perms = append(perms, "demo.step", "demo.doc_create", "demo.echo_text")
 	}
 	return &auth.AuthorizationSnapshot{TenantID: r.TenantID, PrincipalID: r.PrincipalID, Principal: r.Principal, AuthVersion: r.AuthVersion, Permissions: perms}, nil
 }
@@ -90,7 +91,10 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 	check(err)
 	t.Cleanup(func() { a.Jobs.Close() })
 	check(module.Register(a))
-	check(a.RegisterCapability(capability.Capability{ID: "demo", Name: "测试"}))
+	check((workflowdemo.Module{}).Register(a))
+	check(a.WorkflowNodes.RegisterExtension("fixture", workflow.NodeType{ID: "fixture.step", Title: "测试扩展", ConfigSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}, workflow.Extension{ActionID: "demo.step", Execute: func(_ context.Context, _ workflow.Node, input json.RawMessage, invoke workflow.InvokeAction) (json.RawMessage, error) {
+		return invoke(input)
+	}}))
 	meta := action.ExcludeFromAI(action.AIExcludePendingSafetyReview)
 	meta.Risk = "low"
 	meta.SideEffect = "read"

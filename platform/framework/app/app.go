@@ -150,7 +150,7 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 		credentialCipher, _ = credential.NewAESGCMCipher(cfg.EffectiveCredentialEncryptionKey())
 	}
 	return &App{
-		WorkflowNodes:        &workflow.Registry{},
+		WorkflowNodes:        workflow.NewRuntimeRegistry(),
 		Config:               cfg,
 		DB:                   db,
 		Tokens:               tokens,

@@ -26,12 +26,15 @@ type NodeType struct {
 }
 
 type definition struct {
-	node   NodeType
-	config *jsonschema.Schema
+	node      NodeType
+	config    *jsonschema.Schema
+	output    *jsonschema.Schema
+	extension Extension
 }
 type Registry struct {
-	mu    sync.RWMutex
-	types map[string]definition
+	runtime bool
+	mu      sync.RWMutex
+	types   map[string]definition
 }
 
 var logicalID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.-]{0,127}$`)
@@ -97,7 +100,56 @@ func checkTitles(schema any) error {
 	return nil
 }
 
+// NewRuntimeRegistry creates the catalog shared by the API and the worker.
+// The zero-value Registry also supports standalone validation of draft schemas.
+func NewRuntimeRegistry() *Registry { return &Registry{runtime: true} }
+
+// Register adds a schema for offline graph validation.
 func (r *Registry) Register(n NodeType) error {
+	if r.runtime {
+		return fmt.Errorf("运行时节点类型必须成对注册执行器")
+	}
+	return r.register(n, Extension{})
+}
+
+var namespaceID = regexp.MustCompile(`^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*$`)
+
+// RegisterExtension atomically binds an owner-scoped type to its executable contract.
+func (r *Registry) RegisterExtension(owner string, n NodeType, e Extension) error {
+	if !namespaceID.MatchString(owner) || !namespaceID.MatchString(n.ID) || !strings.HasPrefix(n.ID, owner+".") || strings.HasPrefix(n.ID, "trigger.") {
+		return fmt.Errorf("节点 %q 必须使用模块命名空间 %q", n.ID, owner)
+	}
+	if e.Execute == nil || (e.ActionID != "" && !logicalID.MatchString(e.ActionID)) {
+		return fmt.Errorf("节点 %s 的执行器或绑定动作无效", n.ID)
+	}
+	n.ExecutorRef = n.ID
+	if n.Category == "" {
+		n.Category = owner
+	}
+	return r.register(n, e)
+}
+
+func (r *Registry) Extension(id string) (Extension, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	e := r.types[id].extension
+	return e, e.Execute != nil
+}
+
+func (r *Registry) ValidateOutput(id string, raw json.RawMessage) error {
+	r.mu.RLock()
+	d, ok := r.types[id]
+	r.mu.RUnlock()
+	var value any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if !ok || !json.Valid(raw) || dec.Decode(&value) != nil || d.output.Validate(value) != nil {
+		return fmt.Errorf("节点 %s 输出不符合 Schema", id)
+	}
+	return nil
+}
+
+func (r *Registry) register(n NodeType, e Extension) error {
 	if !logicalID.MatchString(n.ID) || strings.TrimSpace(n.Title) == "" || strings.TrimSpace(n.Category) == "" || strings.TrimSpace(n.ExecutorRef) == "" {
 		return fmt.Errorf("节点类型缺少标识、标题、分类或执行器引用")
 	}
@@ -105,7 +157,8 @@ func (r *Registry) Register(n NodeType) error {
 	if err != nil {
 		return fmt.Errorf("%s 配置 Schema 无效: %w", n.ID, err)
 	}
-	if _, err := compile(n.OutputSchema, false); err != nil {
+	out, err := compile(n.OutputSchema, false)
+	if err != nil {
 		return fmt.Errorf("%s 输出 Schema 无效: %w", n.ID, err)
 	}
 	r.mu.Lock()
@@ -116,7 +169,7 @@ func (r *Registry) Register(n NodeType) error {
 	if r.types == nil {
 		r.types = make(map[string]definition)
 	}
-	r.types[n.ID] = definition{cloneNode(n), cfg}
+	r.types[n.ID] = definition{node: cloneNode(n), config: cfg, output: out, extension: e}
 	return nil
 }
 

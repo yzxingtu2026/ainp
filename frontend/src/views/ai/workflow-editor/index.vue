@@ -12,7 +12,9 @@ import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
 import { describe, projectCapability, upstream, validDraft } from './catalog';
-import { rendererFor } from './node-renderers';
+import { getAdminApplication } from '@/composition/runtime';
+import { workflowRenderers } from './node-renderers';
+import WorkflowNode from './workflow-node.vue';
 import SchemaForm from './schema-form.vue';
 import RunPanel from './run-panel.vue';
 import NodeSnapshot from './node-snapshot.vue';
@@ -21,6 +23,7 @@ const route = useRoute(),
   router = useRouter(),
   auth = useAuthStore(),
   { hasAuth } = useAuth();
+const renderers = workflowRenderers(getAdminApplication().workflowNodes);
 const code = computed(() => String(route.params.code || ''));
 const detail = ref<Detail | null>(null),
   catalog = ref<Catalog>({ node_types: [], actions: [] }),
@@ -38,10 +41,12 @@ async function listConnectors(page: number) {
   connectorTotal.value = data.total;
   connectorRows.value = data.items.filter(c => c.enabled);
 }
-async function preview(code: string) {
+async function preview(connectorCode: string) {
   const current = generation;
-  const { data } = await workflows.preview(code);
-  if (current === generation && data) catalog.value.previews = { ...catalog.value.previews, [code]: data.capabilities };
+  const { data } = await workflows.preview(connectorCode);
+  if (current === generation && data) {
+    catalog.value.previews = { ...catalog.value.previews, [connectorCode]: data.capabilities };
+  }
 }
 const nodes = shallowRef<CanvasNode[]>([]),
   edges = shallowRef<Edge[]>([]),
@@ -85,13 +90,13 @@ const palette = computed(() => {
     ...catalog.value.node_types
       .filter(n => n.id !== 'action' && n.id !== 'connector.call')
       .map(n => ({ id: n.id, title: n.title, group: n.category, kind: n.id })),
-    ...Object.entries(catalog.value.previews ?? {}).flatMap(([code, caps]) =>
+    ...Object.entries(catalog.value.previews ?? {}).flatMap(([connectorCode, caps]) =>
       caps.map(cap => ({
-        id: JSON.stringify([code, cap.name]),
+        id: JSON.stringify([connectorCode, cap.name]),
         kind: 'connector.call',
-        title: code + ' · ' + cap.name,
+        title: connectorCode + ' · ' + cap.name,
         group: $t('workflow.connectors'),
-        config: projectCapability(code, cap),
+        config: projectCapability(connectorCode, cap),
         hint: [cap.description, cap.risk, ...Object.values(cap.input_schema.properties ?? {}).map(field => field.title)]
           .filter(Boolean)
           .join(' · ')
@@ -411,15 +416,22 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 @node-drag-stop="stopDrag"
               >
                 <template #node-workflow="{ id, data, selected: active }">
-                  <component
-                    :is="rendererFor(data.kind)"
+                  <WorkflowNode
                     :kind="data.kind"
                     :selected="active"
                     :title="labels.get(id) ?? data.kind"
                     :editable="editable"
                     :summary="String(data.config.action_id ?? data.config.condition ?? id)"
                     :status="records[id]?.status"
-                  />
+                  >
+                    <template v-if="renderers.card(data.kind)" #default>
+                      <component
+                        :is="renderers.card(data.kind)"
+                        :config="data.config"
+                        :title="labels.get(id) ?? data.kind"
+                      />
+                    </template>
+                  </WorkflowNode>
                 </template>
                 <Background />
                 <Controls :show-interactive="false" />
@@ -451,7 +463,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
       >
         <NDrawerContent v-if="selected" closable :title="spec?.title ?? selected.type">
           <small>{{ selected.id }}</small>
-          <SchemaForm
+          <component
+            :is="renderers.panel(selected.type)"
             :key="selected.id"
             :schema="configSchema"
             :condition-sources="selected.type === 'branch' ? refs : undefined"

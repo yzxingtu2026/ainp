@@ -16,6 +16,9 @@ defineProps<{ record: NodeRun; output?: Schema | null }>();
     <template v-for="(v, key) in record.output_json" :key="key">
       <dt>{{ output?.properties?.[key]?.title || key }}</dt>
       <dd>
+        <small v-if="!output?.properties?.[key]?.title && output?.properties?.[key]?.description">
+          {{ output?.properties?.[key]?.description }}
+        </small>
         <pre>{{ writeJson(v, true) }}</pre>
       </dd>
     </template>

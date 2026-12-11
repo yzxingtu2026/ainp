@@ -1,13 +1,19 @@
-import type { Component } from 'vue';
-import WorkflowNode from './workflow-node.vue';
+import { defineAsyncComponent } from 'vue';
+import type { WorkflowNodeRegistration } from '@/composition/contract';
+import SchemaForm from './schema-form.vue';
 
-// Compile-time renderer entries use the node type ID returned by node_catalog.
-export const nodeRenderers = new Map<string, Component>([
-  ['action', WorkflowNode],
-  ['branch', WorkflowNode],
-  ['trigger.manual', WorkflowNode],
-  ['trigger.action_event', WorkflowNode]
-]);
-export function rendererFor(kind: string) {
-  return nodeRenderers.get(kind) ?? WorkflowNode;
+export function workflowRenderers(nodes: readonly WorkflowNodeRegistration[]) {
+  const entries = new Map(
+    nodes.map(node => [
+      node.id,
+      {
+        card: node.card && defineAsyncComponent(node.card),
+        panel: node.panel && defineAsyncComponent(node.panel)
+      }
+    ])
+  );
+  return {
+    card: (id: string) => entries.get(id)?.card,
+    panel: (id: string) => entries.get(id)?.panel ?? SchemaForm
+  };
 }
