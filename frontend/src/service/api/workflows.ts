@@ -54,22 +54,31 @@ export interface Catalog {
     action_id: string;
     name: string;
     capability: string;
+    workflow_candidate: boolean;
     input_schema: Schema | null;
     output_schema: Schema | null;
     event_trigger_candidate?: boolean;
     event_fields?: { input?: string[]; output?: string[] };
   }[];
 }
-interface Snapshot {
+export interface Snapshot {
   id: string;
   status: string;
   started_at: string;
   input_json: unknown;
   output_json: unknown;
   error?: string;
+  finished_at?: string;
 }
 export interface Run extends Snapshot {
   version_id: string;
+  trigger_source: string;
+  graph_snapshot?: Graph;
+}
+export interface NodeRunLatest extends NodeRun {
+  trigger_source: string;
+  run_id: string;
+  run_input: unknown;
 }
 export interface NodeRun extends Snapshot {
   node_id: string;
@@ -101,8 +110,14 @@ export const workflows = {
     post<Connector>('connector_save', { ...config }),
   refreshConnector: (code: string, revision: number) => post<Connector>('connector_refresh', { code, revision }),
   catalog: () => post<Catalog>('node_catalog'),
-  runs: (code: string, number = 1, size = 20) => page<Run>('run_list', { code }, number, size),
+  runs: (code: string, number = 1, size = 20, trigger_source?: string) =>
+    page<Run>('run_list', { code, ...(trigger_source ? { trigger_source } : {}) }, number, size),
   run: (code: string, input: Values, key: string) => post<Run>('run', { code, input }, key),
+  draftRun: (code: string, revision: number, input: Values, key: string) =>
+    post<Run>('draft_run', { code, revision, input }, key),
+  nodeDebug: (code: string, node_id: string, revision: number, input: Values, upstream: Values, key: string) =>
+    post<Run>('node_debug', { code, node_id, revision, input, upstream }, key),
+  nodeLatest: (code: string, node_id: string) => post<NodeRunLatest | null>('node_run_latest', { code, node_id }),
   status: (run_id: string) => post<Run>('run_get', { run_id }),
   cancel: (run_id: string) => post<Run>('run_cancel', { run_id }),
   nodes: (run_id: string, number = 1) => page<NodeRun>('node_run_list', { run_id }, number, 100),

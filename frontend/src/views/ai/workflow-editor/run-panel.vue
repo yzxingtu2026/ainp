@@ -5,14 +5,20 @@ import type { Catalog, Detail, NodeRun, Run, Version } from '@/service/api/workf
 import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
-import { byNode, isObject, matches, writeJson } from '@/utils/workflow/graph';
-import type { Values, Schema } from '@/utils/workflow/graph';
+import { byNode, isObject, writeJson } from '@/utils/workflow/graph';
+import type { Graph, Values } from '@/utils/workflow/graph';
+import { debugDuration } from '@/utils/workflow/node-debug';
+import { runTimeline } from '@/utils/workflow/run-timeline';
 import { describe } from './catalog';
-import SchemaForm from './schema-form.vue';
+import { nodeTitle } from './node-title';
+import RunInput from './run-input.vue';
 import NodeSnapshot from './node-snapshot.vue';
+import AppSelect from '@/components/common/app-select.vue';
 import CodeTag from '@/components/common/code-tag.vue';
-const props = defineProps<{ detail: Detail; catalog: Catalog; active: boolean }>();
-const emit = defineEmits<{ snapshot: [version: string, records: Record<string, NodeRun>] }>();
+const props = defineProps<{ detail: Detail; catalog: Catalog; active: boolean; started?: Run | null }>();
+const emit = defineEmits<{
+  snapshot: [version: string, records: Record<string, NodeRun>, graph?: Graph, run?: Run];
+}>();
 const { hasAuth } = useAuth();
 const list = ref<Run[]>([]),
   total = ref(0),
@@ -20,19 +26,24 @@ const list = ref<Run[]>([]),
 const selected = ref<Run | null>(null),
   records = ref<NodeRun[]>([]),
   version = ref<Version | null>(null);
+const expandedNodes = ref(new Set<string>());
 const form = ref<Values>({ input: {} }),
   busy = ref(false);
-const inputSchema = computed<Schema>(
-  () =>
-    props.catalog.actions.find(a => a.action_id === 'workflow.run')?.input_schema?.properties?.input ?? {
-      type: 'object',
-      title: $t('workflow.input')
-    }
-);
-const schema = computed<Schema>(() => ({ type: 'object', properties: { input: inputSchema.value } }));
 const runInput = computed(() => form.value.input ?? {});
-const validInput = computed(() => isObject(runInput.value) && matches(inputSchema.value, runInput.value));
+const validInput = ref(true);
+const source = ref<string | null>(null);
+const sourceOptions = computed(() => [
+  { label: $t('workflow.nodeDebug'), value: 'node_debug' },
+  { label: $t('workflow.draftRunBadge'), value: 'draft_debug' },
+  { label: $t('workflow.source_manual'), value: 'manual' },
+  { label: $t('workflow.source_workflow'), value: 'workflow' },
+  { label: $t('workflow.source_assistant'), value: 'assistant' },
+  { label: $t('workflow.source_action_event'), value: 'action_event' }
+]);
 const running = computed(() => selected.value && ['queued', 'running'].includes(selected.value.status));
+const ordered = computed(() => runTimeline(records.value));
+const failed = computed(() => records.value.filter(record => record.status === 'failed'));
+const totalDuration = computed(() => debugDuration(selected.value?.started_at, selected.value?.finished_at));
 let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0,
   listGeneration = 0,
@@ -47,7 +58,7 @@ watch(
 async function loadList() {
   if (!hasAuth('workflow.run_list')) return;
   const current = ++listGeneration;
-  const { data } = await workflows.runs(props.detail.code, page.value);
+  const { data } = await workflows.runs(props.detail.code, page.value, 20, source.value ?? undefined);
   if (current === listGeneration && data) {
     list.value = data.items;
     total.value = data.total;
@@ -86,7 +97,7 @@ async function refresh(id: string, current: number) {
       next.push(...data.items);
       if (next.length >= data.total || !data.items.length) {
         records.value = next;
-        emit('snapshot', selected.value.version_id, byNode(next));
+        emit('snapshot', selected.value.version_id, byNode(next), selected.value.graph_snapshot, selected.value);
         break;
       }
     }
@@ -100,9 +111,12 @@ function select(run: Run) {
   selected.value = run;
   version.value = null;
   records.value = [];
-  emit('snapshot', run.version_id, {});
+  expandedNodes.value = new Set();
+  emit('snapshot', run.version_id, {}, undefined, run);
   const current = ++generation;
-  void resolveVersion(run.version_id, current);
+  if (run.graph_snapshot)
+    version.value = { id: run.version_id, number: 0, status: 'draft', graph_json: run.graph_snapshot };
+  else void resolveVersion(run.version_id, current);
   void refresh(run.id, current);
 }
 async function start() {
@@ -135,6 +149,44 @@ function outputSchema(id: string) {
   const node = version.value?.graph_json.nodes.find(n => n.id === id);
   return node ? describe(node, props.catalog).output : undefined;
 }
+function inputSchema(id: string) {
+  const node = version.value?.graph_json.nodes.find(n => n.id === id);
+  return node ? describe(node, props.catalog).input : undefined;
+}
+function titleOf(id: string) {
+  const node = version.value?.graph_json.nodes.find(n => n.id === id);
+  return node ? nodeTitle(node, props.catalog) : id;
+}
+function nodeDuration(record: NodeRun) {
+  return debugDuration(record.started_at, record.finished_at);
+}
+function timelineType(status: string) {
+  if (status === 'failed') return 'error';
+  if (status === 'succeeded') return 'success';
+  if (status === 'running' || status === 'queued') return 'info';
+  return 'default';
+}
+function toggleNode(id: string) {
+  const next = new Set(expandedNodes.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  expandedNodes.value = next;
+}
+watch(source, () => {
+  page.value = 1;
+  if (props.active) void loadList();
+});
+watch(
+  () => props.started,
+  run => {
+    if (run) {
+      select(run);
+      page.value = 1;
+      void loadList();
+    }
+  },
+  { immediate: true }
+);
 watch(
   [() => props.active, page],
   () => {
@@ -153,13 +205,7 @@ onScopeDispose(() => {
 <template>
   <section class="run-panel">
     <NCard v-if="hasAuth('workflow.run')" :title="$t('workflow.run')" size="small">
-      <SchemaForm
-        v-if="Object.keys(inputSchema.properties ?? {}).length"
-        :schema="inputSchema"
-        :value="isObject(runInput) ? runInput : {}"
-        @change="form = { input: $event }"
-      />
-      <SchemaForm v-else :schema="schema" :value="form" @change="form = $event" />
+      <RunInput :catalog="catalog" :value="form" @change="form = $event" @valid="validInput = $event" />
       <NButton
         type="primary"
         :loading="busy"
@@ -174,28 +220,67 @@ onScopeDispose(() => {
       <template #header-extra>
         <NButton size="small" @click="loadList">{{ $t('workflow.refresh') }}</NButton>
       </template>
+      <AppSelect v-model:value="source" clearable :options="sourceOptions" :placeholder="$t('workflow.sourceFilter')" />
       <NEmpty v-if="!list.length" :description="$t('workflow.noRun')" />
       <NSpace v-for="item in list" :key="item.id" align="center">
         <NButton text @click="select(item)">{{ formatDateTime(item.started_at) }} · {{ item.id }}</NButton>
         <CodeTag code-set="workflow.run_status" :value="item.status" />
+        <NTag v-if="item.trigger_source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>
+        <NTag v-if="item.trigger_source === 'draft_debug'" size="small" type="warning">
+          {{ $t('workflow.draftRunBadge') }}
+        </NTag>
       </NSpace>
       <NPagination v-if="total > 20" v-model:page="page" :page-size="20" :item-count="total" />
     </NCard>
     <NCard v-if="selected" :title="selected.id" size="small">
-      <NSpace>
+      <NSpace align="center">
         <CodeTag code-set="workflow.run_status" :value="selected.status" />
+        <NTag v-if="selected.trigger_source === 'node_debug'" size="small" type="info">
+          {{ $t('workflow.nodeDebug') }}
+        </NTag>
+        <NTag v-else-if="selected.trigger_source === 'draft_debug'" size="small" type="warning">
+          {{ $t('workflow.draftRunBadge') }}
+        </NTag>
+        <NTag v-else size="small">{{ $t('workflow.published') }}</NTag>
+        <small>{{ formatDateTime(selected.started_at) }}</small>
+        <small v-if="totalDuration !== null">{{ $t('workflow.nodeDebugDuration') }}: {{ totalDuration }} ms</small>
         <NButton v-if="running && hasAuth('workflow.run_cancel')" :loading="busy" @click="cancel">
           {{ $t('workflow.cancel') }}
         </NButton>
       </NSpace>
-      <NAlert v-if="selected.error" type="error" :title="$t('workflow.error')">{{ selected.error }}</NAlert>
+      <NodeSnapshot :record="selected" level="run" :meta="false" />
       <h3>{{ $t('workflow.nodes') }}</h3>
-      <NCollapse>
-        <NCollapseItem v-for="record in records" :key="record.id" :name="record.node_id" :title="record.node_id">
-          <template #header-extra><CodeTag code-set="workflow.run_status" :value="record.status" /></template>
-          <NodeSnapshot :record="record" :output="outputSchema(record.node_id)" />
-        </NCollapseItem>
-      </NCollapse>
+      <NAlert v-if="failed.length" type="error" :title="$t('workflow.timelineFailed')">
+        <p v-for="record in failed" :key="record.id" class="failed-summary">
+          {{ titleOf(record.node_id) }} · {{ record.error || record.node_id }}
+        </p>
+      </NAlert>
+      <NEmpty v-if="!ordered.length" :description="$t('workflow.noNodes')" />
+      <NTimeline v-else>
+        <NTimelineItem v-for="record in ordered" :key="record.id" :type="timelineType(record.status)">
+          <template #header>
+            <NSpace align="center" size="small">
+              <span class="timeline-title" :class="{ failed: record.status === 'failed' }">
+                {{ titleOf(record.node_id) }}
+              </span>
+              <CodeTag code-set="workflow.run_status" :value="record.status" />
+              <small v-if="nodeDuration(record) !== null">{{ nodeDuration(record) }} ms</small>
+            </NSpace>
+          </template>
+          <template #default>
+            <p v-if="record.error" class="error-summary">{{ record.error }}</p>
+            <NButton size="tiny" quaternary class="io-toggle" @click="toggleNode(record.id)">
+              {{ $t(expandedNodes.has(record.id) ? 'workflow.collapse' : 'workflow.expand') }}
+            </NButton>
+            <NodeSnapshot
+              v-if="expandedNodes.has(record.id)"
+              :record="record"
+              :input="inputSchema(record.node_id)"
+              :output="outputSchema(record.node_id)"
+            />
+          </template>
+        </NTimelineItem>
+      </NTimeline>
     </NCard>
   </section>
 </template>
@@ -208,8 +293,24 @@ onScopeDispose(() => {
   margin: 0 auto;
   padding: 16px;
 }
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 h3 {
   margin: 16px 0 8px;
   font-weight: 600;
+}
+.timeline-title.failed {
+  color: #d03050;
+  font-weight: 600;
+}
+.failed-summary,
+.error-summary {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
+.error-summary {
+  color: #d03050;
 }
 </style>

@@ -183,7 +183,7 @@ greeting := i18n.T(lang, "demo.hello_greeting")
 - 顶层错误固定为 `CodeValidation`（`10001`）与 `common.validation_failed`。
 - `fields` 一次返回全部结构错误；`field` 使用 JSON 路径，不暴露 Go 字段名。
 - 未知字段使用 `validation.unknown_field`；非法 JSON、类型错误和多个 JSON 值使用 `validation.invalid_json`。
-- 字段 `message` 由 `response.Fail` 按 `message_key` 和请求语言本地化。
+- 字段 `message` 由 `response.Fail` 按 `message_key` 和请求语言本地化。`validation.invalid` 是通用兜底键：字段有明确、安全的规则说明时保留原文；没有说明时使用通用译文。业务规则需要多语言展示时应使用专属 `message_key` 并提供翻译。
 
 ## Action 与 `AppError`
 

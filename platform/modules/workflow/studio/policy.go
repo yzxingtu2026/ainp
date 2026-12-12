@@ -7,6 +7,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
@@ -14,6 +15,10 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 	if _, err := workflowgraph.Compile(ctx, g, s.nodes, nil, nil); err != nil {
 		return err
 	}
+	return s.validateExecution(ctx, w, g)
+}
+
+func (s *Service) validateExecution(ctx context.Context, w Workflow, g workflow.Graph) error {
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	if w.OwnerID != ac.PrincipalID {
 		provider, _ := s.app.Principals.Get(auth.PrincipalKindAccount)
@@ -29,6 +34,17 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 		}
 		ac = &auth.Context{Realm: auth.RealmTenant, TenantID: ac.TenantID, Authenticated: true, PrincipalID: w.OwnerID, Permissions: perms, ClientSurface: auth.TenantConsoleSurface}
 	}
+	return s.validateExecutionActor(ctx, ac, g)
+}
+
+// validateCallerExecution verifies that the account performing an isolated
+// execution can run the selected nodes itself. Publishing still uses the
+// workflow owner's permissions through validateExecution.
+func (s *Service) validateCallerExecution(ctx context.Context, g workflow.Graph) error {
+	return s.validateExecutionActor(ctx, action.NormalizeActor(auth.MustFromContext(ctx)), g)
+}
+
+func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, g workflow.Graph) error {
 	if err := s.validateSandbox(ac, g.Sandbox); err != nil {
 		return err
 	}
@@ -37,18 +53,18 @@ func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Gr
 		if n.Type != "action" && e.ActionID == "" {
 			continue
 		}
-		a, err := s.checkAction(n)
+		a, err := s.checkAction(ctx, n)
 		if err != nil {
 			return err
 		}
 		if !action.AllowsActor(ac, a.Meta, a.ID) {
-			return fmt.Errorf("创建者无权执行节点 %s 的动作", n.ID)
+			return errs.ValidationKey("workflow.node_permission_denied", "当前账号无权执行所选节点的动作")
 		}
 	}
 	return nil
 }
 
-func (s *Service) checkAction(n workflow.Node) (action.Action, error) {
+func (s *Service) checkAction(ctx context.Context, n workflow.Node) (action.Action, error) {
 	id, _ := n.Config["action_id"].(string)
 	if e, ok := s.nodes.Extension(n.Type); ok {
 		id = e.ActionID
@@ -57,12 +73,20 @@ func (s *Service) checkAction(n workflow.Node) (action.Action, error) {
 	if !ok {
 		return a, fmt.Errorf("节点 %s 引用的动作不存在", n.ID)
 	}
-	ai := a.Meta.AI
-	if ai == nil || (ai.Risk != "low" && ai.Risk != "medium") {
-		return a, fmt.Errorf("节点 %s 的动作风险过高或未分级", n.ID)
-	}
-	if !action.RunSafe(a.Meta) {
-		return a, fmt.Errorf("节点 %s 引用了需确认或不可委托的动作", n.ID)
+	if err := s.allowNodeAction(ctx, a.Meta); err != nil {
+		return a, fmt.Errorf("节点 %s：%w", n.ID, err)
 	}
 	return a, nil
+}
+
+func (s *Service) allowNodeAction(ctx context.Context, meta action.Metadata) error {
+	var policy workflow.ExecutionPolicy
+	if meta.AI != nil && (meta.AI.SideEffect == "write" || meta.AI.SideEffect == "destructive") {
+		var err error
+		policy, err = workflow.ReadExecutionPolicy(ctx, s.app.SettingValues)
+		if err != nil {
+			return err
+		}
+	}
+	return workflow.NodeAllowed(meta, policy)
 }

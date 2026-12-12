@@ -50,6 +50,7 @@ const catalog: Catalog = {
       action_id: 'workflow.create',
       name: '创建工作流',
       capability: 'workflow',
+      workflow_candidate: true,
       input_schema: { properties: { code: { type: 'string', title: '编码' } } },
       output_schema: {
         properties: { id: { type: 'string' }, revision: { type: 'integer' }, nested: { type: 'object' } }
@@ -61,6 +62,7 @@ const catalog: Catalog = {
       action_id: 'workflow.get',
       name: '读取工作流',
       capability: 'workflow',
+      workflow_candidate: true,
       input_schema: null,
       output_schema: null
     }

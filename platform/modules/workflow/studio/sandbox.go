@@ -66,10 +66,18 @@ func (s *Service) ValidateJob(ctx context.Context, runID, nodeID string) (protoc
 	if err = db.First(&w, "id = ?", r.WorkflowID).Error; err != nil {
 		return result, err
 	}
-	if err = db.First(&version, "id = ? AND workflow_id = ? AND status = ?", r.VersionID, w.ID, Published).Error; err != nil {
+	if err = db.First(&version, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 		return result, err
 	}
-	grant := version.GraphJSON.Sandbox
+	if isDebugSource(r.TriggerSource) {
+		if r.GraphSnapshot == nil {
+			return result, auth.ErrAuthorizationInvalid
+		}
+		version.GraphJSON = *r.GraphSnapshot
+	} else if version.Status != Published {
+		return result, auth.ErrAuthorizationInvalid
+	}
+	grant := nodeDebugGraph(version.GraphJSON, r.NodeDebugSnapshot).Sandbox
 	if grant == nil {
 		return result, auth.ErrAuthorizationInvalid
 	}
@@ -129,7 +137,7 @@ func (s *Service) actor(ctx context.Context, r WorkflowRun, target action.Action
 	scope := []string{}
 	perms := []string{}
 	ownerActor := &auth.Context{Authenticated: true, Realm: auth.RealmTenant, Principal: owner.Principal, PrincipalID: owner.PrincipalID, ClientSurface: auth.TenantConsoleSurface, Permissions: owner.Permissions}
-	if target.ID != "" && action.RunSafe(target.Meta) && action.AllowsActor(ownerActor, target.Meta, target.ID) && action.AllowsActor(trigger, target.Meta, target.ID) {
+	if target.ID != "" && action.AllowsActor(ownerActor, target.Meta, target.ID) && action.AllowsActor(trigger, target.Meta, target.ID) {
 		scope = append(scope, target.ID)
 		if target.Meta.AccessMode() == action.AccessPermission {
 			perms = append(perms, target.Meta.PermissionCode(target.ID))

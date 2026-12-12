@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, ref, watch, watchEffect } from 'vue';
 import { Icon } from '@iconify/vue';
 import { fields, isObject, matches, readJson, writeJson } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
@@ -29,7 +29,7 @@ const props = withDefaults(defineProps<{ spec: Schema; value: unknown; disabled?
   disabled: false,
   depth: 0
 });
-const emit = defineEmits<{ change: [value: unknown] }>();
+const emit = defineEmits<{ change: [value: unknown]; valid: [valid: boolean] }>();
 
 const complex = computed(() => isComplex(props.spec));
 const forcedJson = computed(() => unsupported(props.spec));
@@ -48,6 +48,21 @@ const kindOptions = valueKinds.map(item => ({ label: item, value: item }));
 const rows = ref<{ id: number; key: string; value: unknown }[]>([]);
 const rowsValid = computed(() => entriesValid(rows.value));
 const canStructured = computed(() => json.value.status !== 'invalid' && shapeMatches(props.spec, json.value.value));
+const childValidity = ref<Record<string, boolean>>({});
+watchEffect(() => {
+  const children = freeObject.value
+    ? rows.value.map(row => String(row.id))
+    : kind.value === 'array'
+      ? items.value.map((_, index) => String(index))
+      : subFields.value.map(field => field.key);
+  const valid =
+    mode.value === 'json'
+      ? json.value.status !== 'invalid' && (json.value.value === undefined || matches(props.spec, json.value.value))
+      : (props.value === undefined || matches(props.spec, props.value)) &&
+        children.every(key => childValidity.value[key] !== false) &&
+        (!freeObject.value || rowsValid.value);
+  emit('valid', valid);
+});
 let sequence = 0;
 let emitted: string | undefined;
 
@@ -259,6 +274,11 @@ function empty() {
               :depth="depth + 1"
               :disabled="disabled"
               @change="item => updateKey(field.key, item)"
+              @valid="
+                valid => {
+                  childValidity[field.key] = valid;
+                }
+              "
             />
             <small v-if="field.help">{{ field.help }}</small>
           </div>
@@ -296,6 +316,11 @@ function empty() {
               :value="row.value"
               :depth="depth + 1"
               :disabled="disabled"
+              @valid="
+                valid => {
+                  childValidity[String(row.id)] = valid;
+                }
+              "
               @change="
                 item => {
                   row.value = item;
@@ -344,6 +369,11 @@ function empty() {
               :depth="depth + 1"
               :disabled="disabled"
               @change="next => setItem(index, next)"
+              @valid="
+                valid => {
+                  childValidity[String(index)] = valid;
+                }
+              "
             />
           </div>
           <NButton

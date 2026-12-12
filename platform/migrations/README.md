@@ -57,3 +57,4 @@
 - `0027_ai_knowledge_retrieval.sql` 为 Chunk 载荷增加生成式 FTS 列与 GIN 索引，混合排序仍只读取当前原子发布版本。
 - `0031_memory_candidate_extraction.sql` 创建每 Run 唯一的记忆评估水位，并为 candidate 增加冻结 Policy、Invocation、版本和参数哈希追溯字段。
 - `0032_memory_governance_projections.sql` 创建确定性治理决策、追加式关系与串行整理批次，并扩展可重建的按日归档和当前画像 provenance。
+- `0096_workflow_draft_run.sql` 为草稿试运行增加独立图快照；发布版本及运行身份语义保持原契约。

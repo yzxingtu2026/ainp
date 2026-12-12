@@ -34,6 +34,10 @@
 
 `schema_version` 单调递增。缺失或未知版本会被拒绝。扩展格式时必须保留已发布版本的读取与校验路径，或提供显式迁移函数；用版本 1 的样例验证历史文件可加载。执行策略、环境凭据、数据库 ID 和运行记录均位于导出图之外。
 
+### 工作流返回值
+
+`workflow.run` 异步返回运行标识和排队状态。调用方用该标识查询 `workflow.run_get`，在状态为 `succeeded` 时读取 `output_json`。图中有 `end` 时，返回值为该节点的映射对象。例如 `{"mapping":{"order":"$input/order","total":"$nodes/quote/total"}}` 返回 `{"order":"A123","total":42}`。结束节点至少需要一条入边，只能引用直接前驱或运行输入，并允许其他叶子独立结束。映射为空或所选分支未经过结束节点时，结果为 `{}`。图中没有 `end` 时，继续使用引擎原有的按节点标识组织的输出。逐节点运行记录可通过 `workflow.node_run_list` 查询。
+
 ## 节点类型注册
 
 下游模块在 `Register` 阶段调用 `application.WorkflowNodes.RegisterExtension(owner, workflow.NodeType{…}, workflow.Extension{…})`（包路径为 `framework/workflow`），成对提交节点类型与执行器；ID 必须使用 `owner.` 命名空间，两个 Schema 均以对象为根，注册时会编译校验并拒绝外部 Schema 引用。重复 ID、越界命名、缺少执行器或错误 Schema 会中止装配。`List` 提供按 ID 排序的快照，`ValidateConfig` 校验节点输入；`LoadGraph` 校验完整的图文件。零值 `Registry` 的 `Register` 仅用于离线草稿图校验；运行时共享注册表只接受 `RegisterExtension`。完整步骤见[工作流节点扩展](./workflow-node-extension.md)。
@@ -43,6 +47,7 @@
 | script | 必填 language（node/python）和 source，可映射脚本入参 |
 | http | 必填 method 和 url，可引用租户凭据并映射上游数据 |
 | action | 必填 action_id，可选 arguments 对象 |
+| end | 可选的唯一结束输出节点，通过 mapping 将字段名映射到运行输入或直接前驱 |
 | trigger.manual | 空对象 |
 | trigger.action_event | 必填 action_id，可配置 filters、mapping、allow_workflow |
 | branch | 必填 condition 条件字符串 |
@@ -73,7 +78,16 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 迁移 `0091_workflow_execution.sql` 增加必填 owner_id，清理首次发布前无创建者的开发样例。创建时从认证上下文写入 owner，创建审计的资源标识指向工作流。owner 固定为创建者。发布者需要 workflow.publish 权限，服务还逐个校验创建者当前对动作的访问面与执行权限。草稿可暂存不完整的拓扑，发布要求唯一的无入边触发器、可达的无环图、已注册的可执行类型和有效连线。
 
-工作流 Action 节点接受 `low` 或 `medium` 风险的已鉴权只读或无副作用操作。发布与执行均检查当前 Action 元数据，需确认、付费、写入、外部和危险操作无法通过发布校验。历史节点的 `waive_confirmation` 声明也受此规则约束。事件源仍可订阅由有权用户完成的写入操作。
+原生 Action 节点和绑定 Action 的扩展节点只接受已鉴权、AI 风险已分为 `low` 或 `medium` 的动作。商户管理员在「系统设置 → 工作流 → 节点执行策略」管理本租户的执行范围。
+
+| 动作副作用 | 发布与执行条件 |
+| --- | --- |
+| `read`、`none` | 允许，独立于写入和删除开关 |
+| `write` | 「允许工作流执行写入/更新动作」开启，默认开启 |
+| `destructive` | 写入与「允许工作流执行删除类动作」同时开启，删除默认关闭 |
+| 付费、外部或未识别的副作用 | 拒绝 |
+
+发布、节点的每次执行尝试和实际调用均校验策略。写入或删除读取本租户已提交的设置。管理员关闭开关后，后续对应节点失败并在快照中记录设置项，已经完成的动作保留结果。节点无人值守执行，历史 `waive_confirmation` 可继续载入。连接器的外部调用声明见[连接器契约](./workflow-connectors.md)。
 
 手动触发时，worker 从持久化 Run 恢复触发账号、会话、授权版本和客户端，再加载 owner 当前权限。每个 Action 节点只获得发布版本中该节点声明的 Action ID 与对应权限。事件触发使用 owner 的身份和授权版本。助手调用 `action:workflow.run` 的确认仍由 Tool Runtime 执行。
 
@@ -127,9 +141,17 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
 
+动作面板只展示 `workflow_candidate=true` 的动作，搜索与计数共用此候选集合，空能力组不显示。候选计算为 AI 工具暴露底线加 `Metadata.WorkflowExcluded` opt-out，详见[动作元数据](./action-metadata.md#工作流面板候选)。完整 catalog 不裁剪非候选动作；存量草稿、发布版本与节点快照继续据其 Schema 解析，选中非候选动作时抽屉提示「该动作不在推荐目录」，仍可编辑。发布与执行继续遵循各自原有的权限、风险和执行策略，不受候选标记改变。
+
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
 
 节点参数表单中，array/object 复杂类型由 `schema-value.vue` 提供结构化编辑：有 properties 的对象按子字段递归渲染控件并透传 title/required/help；自由对象用键值行编辑（键名空或重复时标红且不写入）；数组逐项增删与上下移动，空数组与缺省显式区分，可选字段清除后不写入 config。每个复杂字段可在「结构化 / JSON」间切换，JSON 解析失败显式标红、不再把非法文本当字符串保存，合法 JSON 切回结构化时同步进编辑器；schema 含 oneOf/anyOf/allOf/not 组合器时强制 JSON 态并提示。嵌套层级默认展开一层、可折叠。已绑定（mapping 存在）字段仍整体跳过值编辑；自定义 panel 注册节点不受影响。纯逻辑（三态解析、键值行、排序）沉淀在 `src/utils/workflow/schema-value.ts`，由 vitest 组件测试与 tsx node 测试双 runner 覆盖。
+
+### 点选与拖拽参数绑定
+
+画布支持字段级参数绑定，学 Langflow 交互、不学其图语义：所有点选操作编译为现有 edges + `config.mapping`，`schema_version=1`、compile 与 `validConnection` 语义零改动。从上游卡片输出字段行的端口点拖拽到下游卡片输入字段行或抽屉字段行，松手即绑定：两节点间无控制流边且 `validConnection` 允许时自动创建 default handle 边并与 mapping 同步骤写入；已有边仅写 mapping；非法目标（自连、触发器目标、branch 出口歧义、end 作为来源、不支持绑定的节点）拒绝并给出中文原因，不产生脏边或脏 mapping。拖拽过程有贝塞尔连线预览，合法目标行高亮、非法目标显示禁止态。输入字段行与抽屉字段旁的「绑定」入口弹出上游输出树选择器（复用 `upstream()`，含 `$input` 与字段级路径），点选与拖拽等价；抽屉来源下拉保留为兜底入口并与 chip 展示联动。
+
+绑定 chip 支持解绑（清除该字段 mapping、恢复手动输入）；上游节点删除、边删除或上游字段不存在时 chip 进入错误态并显示原因，提供「修复」（重选来源）与解绑入口，`validDraft` 阻止失效绑定的保存与发布。删除边时若下游存在依赖该边的 mapping，给出中文提示但不阻止删除。绑定、解绑与自动建边作为一步复合操作进入撤销/重做时间线；只读态（无 `workflow.update`）全部绑定操作禁用。纯逻辑沉淀在 `src/views/ai/workflow-editor/binding.ts`（bindPlan / unbindPlan / edgeDependents / pickerTree）与 `catalog.ts` 的 bindingIssue，由 vitest 与 tsx node 双 runner 覆盖（`tests/workflow/binding.test.ts`、`binding.node.test.ts`），组件交互见 `card-components.test.ts` 与 `form.test.ts`。
 
 ### 动作事件节点面板
 
@@ -220,3 +242,31 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 节点输入快照只记录凭据名称。响应中过滤敏感头、敏感 JSON 字段和回显的注入值；错误摘要不包含请求 URL 或上游原文。业务密钥通过凭据管理录入，图中使用逻辑引用。
 
 配置抽屉通过 `POST /api/v1/workflows/http_test` 传入 `config`，可附示例 `input` 及以节点 ID 为键的 `parents`。服务使用当前编辑态配置发送一次真实请求，复用正式运行的凭据、连接检查、超时、响应上限和脱敏规则。权限为 `workflow.update`，平台审计记录操作者与成败。该接口可独立用于尚未发布的图。
+
+## 草稿试运行
+
+编辑器的「试运行」仅向有 workflow.update 权限的编辑账号开放。输入表单与发布运行共用 RunInput / SchemaForm；必须先确认「真实执行动作，可能修改业务数据」警告，再串行保存编辑内容并以当前 revision 调用 workflow.draft_run。此动作不暴露给 AI 工具，不要求已发布或启用；无草稿、revision 冲突、非法拓扑、节点准入或租户策略不满足时拒绝创建 Run。
+
+服务端锁定工作流父记录，读取当前草稿并执行 Validate + Eino Compile 和发布准入预检；运行固定 version_id（草稿行）及独立 graph_snapshot。后续保存或发布不得改变既有试运行的执行图；Worker、检查点恢复、沙箱授权和历史节点 Schema 读取均使用该快照。发布运行继续读取已发布版本，不读取草稿快照。升级前执行迁移 0096；不增加环境变量。
+
+草稿运行 trigger_source 固定为 draft_debug；写入/删除仍受租户节点执行双开关约束，沿用身份重鉴权、审计、超时、取消和任务重试，无逐节点确认。action.completed 仍保留业务完成事实，但匹配触发器前按可信 metadata.workflow_run_id 在当前租户回查运行，草稿来源一律跳过，allow_workflow=true 也不例外，生产运行的深度规则不变。
+
+workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。历史和详情标记「草稿」，与生产运行共用轮询、节点快照和取消入口。画布仅回显与当前已保存图一致的运行，后续编辑立即清除旧状态，避免草稿行 ID 不变导致旧快照误标。
+
+## 单节点调试
+
+配置抽屉的「节点调试」入口要求 `workflow.update`，只读态禁用。弹窗默认调用 `workflow.node_run_latest` 预填，也可手动重新预填；无历史时手填。`$input` 复用 RunInput，每个直接上游的模拟输出按其 output_schema 编辑，支持结构化与 JSON 切换。提交前串行保存草稿，携带 revision 防止执行旧配置；调试真实执行，仅提示副作用说明，不弹逐次确认。
+
+`workflow.node_debug` 接受 `{code, node_id, input, upstream, revision?}`，upstream 只允许目标节点的直接前驱 ID。服务锁定工作流记录，读取当前草稿，保存完整 graph_snapshot 和独立 node_debug_snapshot（迁移 0097），再经现有 Outbox → Job 入队。不要求图可编译为完整流程；目标节点仍按现有配置、租户双开关、创建者与触发者权限准入。Worker 只调用目标节点的 nodeRunner，使用保存的模拟上游，不执行其他节点；复用身份重鉴权、审计、幂等、重试、超时与取消。运行来源为 `node_debug`，完成事件与草稿试运行一样永不扇出。
+
+`workflow.node_run_latest` 接受 `{code, node_id}`，权限为同名 Action 权限；在当前租户、当前工作流内按节点开始时间倒序取最近快照，无记录返回 null。结果在节点快照上增加 `run_id`、`trigger_source` 与来源运行的 `run_input`。弹窗轮询 run_get/node_run_list 展示输出、错误和节点起止时间差，历史支持节点调试来源过滤与徽标；这些查询分别使用原有权限。HTTP 预览继续保持原行为。无新增环境变量。
+
+离线验证：`go test ./tests -run 'TestWorkflow(NodeDebug|DraftRun)'`；有 PostgreSQL/Redis 测试夹具时覆盖独立 Worker 的单节点、mock 映射、历史来源和租户隔离，缺失时按约定跳过。前端 `pnpm test:workflow` 包含 Vitest 组件与 tsx 纯逻辑双 runner。
+
+## 节点检查器与运行时间线
+
+画布卡片左下角的放大镜打开独立的检查器抽屉（与配置抽屉互斥，自定义 card 节点同样提供入口）。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（与配置抽屉同一弹窗，只读或草稿不可用时禁用），调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
+
+`NodeSnapshot` 升级为单一结构化组件，在检查器、配置抽屉快照区、节点调试结果与运行详情四处复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
+
+运行详情以时间线替代原折叠面板：顶部为运行输入/运行输出（含 end 结果，无 end 时为全量 map，输出为空时隐藏）/状态/总耗时/触发来源；节点按开始时间排序为垂直时间线，失败节点红色高亮并在顶部汇总摘要，展开查看与检查器一致的结构化 I/O。草稿/节点调试运行同视图并带徽标。只读账号可查看检查器与快照，调试入口禁用。不新增后端日志基础设施与实时推送，沿用现有轮询；无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts` 与 `run-panel.test.ts`。

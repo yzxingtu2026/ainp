@@ -143,14 +143,6 @@ func configInt(n workflow.Node, key string, fallback int) int {
 }
 
 func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNodeRun, extension workflow.Extension) (json.RawMessage, error) {
-	var target action.Action
-	if n.Type == "action" || extension.ActionID != "" {
-		var err error
-		target, err = x.service.checkAction(n)
-		if err != nil {
-			return nil, err
-		}
-	}
 	timeout := configInt(n, "timeout_seconds", 60)
 	retries := configInt(n, "retries", 0)
 	if timeout < 1 || timeout > 600 || retries < 0 || retries > 5 {
@@ -160,6 +152,14 @@ func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNo
 	for attempt := 0; attempt <= retries; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		var target action.Action
+		if n.Type == "action" || extension.ActionID != "" {
+			var err error
+			target, err = x.service.checkAction(ctx, n)
+			if err != nil {
+				return nil, err
+			}
 		}
 		ac, err := x.service.actor(ctx, x.run, target)
 		if err != nil {
@@ -197,7 +197,7 @@ func (x *nodeRunner) attempt(ctx context.Context, ac *auth.Context, n workflow.N
 		if target.ID == "" {
 			return nil, fmt.Errorf("节点未绑定业务动作")
 		}
-		result, err := x.service.app.Actions.Invoke(auth.WithContext(ctx, ac), target.ID, args)
+		result, err := x.service.app.Actions.InvokeWorkflowNode(auth.WithContext(ctx, ac), target.ID, args)
 		if err != nil {
 			return nil, err
 		}
@@ -210,7 +210,7 @@ func (x *nodeRunner) attempt(ctx context.Context, ac *auth.Context, n workflow.N
 	if extension.Execute == nil {
 		return invoke(input)
 	}
-	if target.ID != "" && !action.AllowsActor(ac, target.Meta, target.ID) {
+	if target.ID != "" && !slices.Contains(ac.ActionScope, target.ID) {
 		err := errs.New(errs.CodeForbidden, "触发者无权执行该动作")
 		x.service.app.Actions.AuditRejected(auth.WithContext(ctx, ac), target.ID, err)
 		return nil, err

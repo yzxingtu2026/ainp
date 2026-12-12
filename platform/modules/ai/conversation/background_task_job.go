@@ -87,5 +87,5 @@ func backgroundTaskActionMeta(id, name, path string, mutate bool) action.Metadat
 	} else {
 		ai = &action.AIMeta{ExposeTool: true, ToolTitle: name, Summary: "Get one of the current user's background tasks by ID", HumanDescription: name, ResultSummary: "Background task returned", Risk: "low", SideEffect: "read", InputSchema: action.InputSchemaFor[BackgroundTaskIDRequest](), OutputSchema: action.SchemaFor[BackgroundTask](), Tags: []string{"task", "detail"}}
 	}
-	return action.Metadata{Capability: "ai", Access: action.AccessAuthenticated, Name: name, Description: name, PermissionGroup: "ai.agent_runtime", PermissionGroupName: "Agent Runtime", Audit: &audit, AI: ai, HTTP: &action.HTTPMeta{Method: "POST", Path: path}}
+	return action.Metadata{Capability: "ai", Access: action.AccessAuthenticated, Name: name, Description: name, PermissionGroup: "ai.agent_runtime", PermissionGroupName: "Agent Runtime", Audit: &audit, AI: ai, WorkflowExcluded: mutate, HTTP: &action.HTTPMeta{Method: "POST", Path: path}}
 }

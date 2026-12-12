@@ -5,14 +5,17 @@ import Editor from '@/views/ai/workflow-editor/index.vue';
 import { expandedGroups } from '@/views/ai/workflow-editor/palette-state';
 import type { CanvasNode, Graph } from '@/utils/workflow/graph';
 import type { Detail } from '@/service/api/workflows';
+import { candidateFixture } from './candidate-fixture';
 
 const api = vi.hoisted(() => ({
   connectors: vi.fn(),
   preview: vi.fn(),
   get: vi.fn(),
   catalog: vi.fn(),
-  update: vi.fn(),
-  publish: vi.fn()
+  update: vi.fn(() => Promise.resolve({ data: { revision: 1 } })),
+  publish: vi.fn(),
+  draftRun: vi.fn(),
+  denied: [] as string[]
 }));
 vi.mock('@iconify/vue', async original => ({
   ...(await original<typeof import('@iconify/vue')>()),
@@ -23,7 +26,7 @@ vi.mock('@/composition/runtime', async () => {
   return { getAdminApplication: () => ({ workflowNodes }) };
 });
 vi.mock('@/service/api/workflows', () => ({ workflows: api }));
-vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: () => true }) }));
+vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: (key: string) => !api.denied.includes(key) }) }));
 vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ userInfo: { userId: 'u', tenantId: 't' } }) }));
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { code: 'orders' }, query: {} }),
@@ -58,9 +61,51 @@ const node: CanvasNode = {
   data: { kind: 'trigger.manual', config: {} }
 };
 const initial: Graph = { schema_version: 1, nodes: [], edges: [] };
+
+it('counts and searches candidates only, and keeps excluded nodes editable with a recommendation notice', async () => {
+  const { catalog, graph } = candidateFixture();
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({ data: catalog });
+  const canvas = defineComponent({
+    name: 'CandidateCanvas',
+    props: ['nodes'],
+    emits: ['node-click'],
+    setup: (_, ctx) => () =>
+      h('button', { class: 'select-legacy', onClick: () => ctx.emit('node-click', { node: { id: 'n2' } }) })
+  });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, NInput: searchInput, VueFlow: canvas } } });
+  try {
+    await flushPromises();
+    expect(wrapper.findAll('.group-count').map(el => el.text())).toEqual(['1']);
+    expect(wrapper.find('[data-entry-id="ai.agent_get"]').exists()).toBe(true);
+    expect(wrapper.find('[data-entry-id="ai.agent_update"]').exists()).toBe(false);
+    expect(wrapper.find('[data-entry-id="ai.agent_run_cancel"]').exists()).toBe(false);
+    await wrapper.get('.palette-search input').setValue('取消');
+    expect(wrapper.find('.palette-empty').exists()).toBe(true);
+    await wrapper.get('.palette-search input').setValue('智能体详情');
+    expect(wrapper.findAll('.group-count').map(el => el.text())).toEqual(['1']);
+    await wrapper.get('.select-legacy').trigger('click');
+    expect(wrapper.text()).toContain('workflow.actionNotRecommended');
+    const form = wrapper.findAllComponents({ name: 'SchemaForm' }).at(-1);
+    expect(form?.props('disabled')).toBe(false);
+    expect(form?.props('value')).toEqual({ name: '原值' });
+    form?.vm.$emit('change', { name: '已修改' });
+    await nextTick();
+    const legacy = wrapper
+      .getComponent(canvas)
+      .props('nodes')
+      .find((n: CanvasNode) => n.id === 'n2');
+    expect(legacy.data.config.arguments).toEqual({ name: '已修改' });
+  } finally {
+    wrapper.unmount();
+  }
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.clearAllMocks();
+  api.denied = [];
   expandedGroups.value = new Set();
 });
 it('serializes overlapping draft edits, advances revision and publishes only the saved graph', async () => {
@@ -81,7 +126,7 @@ it('serializes overlapping draft edits, advances revision and publishes only the
       node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
     }
   });
-  let finish!: (v: unknown) => void;
+  let finish!: (v: { data: { revision: number } }) => void;
   api.update
     .mockImplementationOnce(
       () =>
@@ -190,6 +235,7 @@ it('drops a catalog Action, renders an example extension and edits nodes without
           action_id: 'demo.echo_text',
           name: '回显文本',
           capability: 'demo',
+          workflow_candidate: true,
           input_schema: { type: 'object', properties: { text: { type: 'string', title: '输入文本' } } }
         }
       ],
@@ -271,8 +317,8 @@ it('renders localized collapsible groups in order, highlights search hits and re
         { id: 'http', title: 'HTTP 请求', category: 'action', config_schema: { type: 'object' } }
       ],
       actions: [
-        { action_id: 'workflow.list', name: '工作流列表', capability: 'workflow' },
-        { action_id: 'ai.chat', name: '模型对话', capability: 'ai' }
+        { action_id: 'workflow.list', name: '工作流列表', capability: 'workflow', workflow_candidate: true },
+        { action_id: 'ai.chat', name: '模型对话', capability: 'ai', workflow_candidate: true }
       ]
     }
   });
@@ -379,6 +425,140 @@ it('keeps loaded edges, accepts store revalidation and rejects prospective dupli
     canvas.vm.$emit('connect', { source: 'hello', target: 'next', sourceHandle: 'default', targetHandle: null });
     await nextTick();
     expect(canvas.props('edges')).toHaveLength(2);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('starts a disabled unpublished draft only after showing the real-execution warning', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 7,
+      enabled: false,
+      published_version_id: null,
+      version: { id: 'v', status: 'draft', graph_json: graph }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  api.draftRun.mockResolvedValue({
+    data: { id: 'run', version_id: 'v', trigger_source: 'draft_debug', status: 'queued', graph_snapshot: graph }
+  });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: flow,
+        NButton: { template: '<button><slot /></button>' },
+        NModal: { props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>' },
+        RunInput: { template: '<div />' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    const button = wrapper.get('[data-testid="draft-run"]');
+    expect(button.attributes('disabled')).toBeUndefined();
+    expect(wrapper.find('[data-testid="confirm-draft-run"]').exists()).toBe(false);
+    await button.trigger('click');
+    expect(wrapper.text()).toContain('workflow.draftRunWarning');
+    expect(api.draftRun).not.toHaveBeenCalled();
+    await wrapper.get('[data-testid="confirm-draft-run"]').trigger('click');
+    await flushPromises();
+    expect(api.draftRun).toHaveBeenCalledWith('orders', 7, {}, expect.any(String));
+    expect(api.publish).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('workflow.draftRunBadge');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('disables invalid draft execution and hides the editor-only entry without update permission', async () => {
+  api.get.mockResolvedValue({
+    data: { code: 'orders', name: 'Orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
+  });
+  api.catalog.mockResolvedValue({ data: { actions: [], node_types: [{ id: 'trigger.manual', config_schema: {} }] } });
+  const options = {
+    global: { stubs: { ...stubs, VueFlow: flow, NButton: { template: '<button><slot /></button>' }, NModal: true } }
+  };
+  const invalid = mount(Editor, options);
+  try {
+    await flushPromises();
+    expect(invalid.get('[data-testid="draft-run"]').attributes('disabled')).toBeDefined();
+  } finally {
+    invalid.unmount();
+  }
+  api.denied = ['workflow.update'];
+  const readonly = mount(Editor, options);
+  try {
+    await flushPromises();
+    expect(readonly.find('[data-testid="draft-run"]').exists()).toBe(false);
+  } finally {
+    readonly.unmount();
+  }
+});
+
+it('opens the inspector from the card magnifier and forwards its debug entry to the node debug modal', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', name: 'Orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  const canvas = defineComponent({
+    name: 'InspectorCanvas',
+    props: ['nodes'],
+    setup: (props, ctx) => () =>
+      h(
+        'div',
+        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.({ ...n, selected: false }))
+      )
+  });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: canvas,
+        Handle: true,
+        CodeTag: true,
+        NodeInspector: {
+          props: ['nodeId', 'debugDisabled'],
+          emits: ['debug'],
+          template:
+            '<div class="inspector-stub"><button class="inspector-debug" @click="$emit(\'debug\')">debug</button></div>'
+        },
+        NodeDebug: { props: ['nodeId'], template: '<div class="node-debug-stub">{{ nodeId }}</div>' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.find('.inspector-stub').exists()).toBe(false);
+    await wrapper.get('.inspect').trigger('click');
+    expect(wrapper.find('.inspector-stub').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="node-debug"]').exists()).toBe(false);
+    expect(wrapper.find('.node-debug-stub').exists()).toBe(false);
+    await wrapper.get('.inspector-debug').trigger('click');
+    expect(wrapper.get('.node-debug-stub').text()).toBe('start');
   } finally {
     wrapper.unmount();
   }

@@ -38,7 +38,16 @@ const catalog: Catalog = {
     config_schema: { type: 'object' },
     output_schema: { type: 'object', properties: { 'a/b': { title: '结果' } } }
   })),
-  actions: [{ action_id: 'demo.hello', name: 'Hello', capability: 'demo', input_schema: schema, output_schema: null }]
+  actions: [
+    {
+      action_id: 'demo.hello',
+      name: 'Hello',
+      capability: 'demo',
+      workflow_candidate: true,
+      input_schema: schema,
+      output_schema: null
+    }
+  ]
 };
 describe('workflow editor', () => {
   it('preserves the backend fixture including exact integers and strips canvas-only state', () => {
@@ -141,6 +150,40 @@ describe('workflow editor', () => {
     const mapped = { ...graph.nodes[1], config: { action_id: 'demo.hello', mapping: { name: '$nodes/start/a~1b' } } };
     expect(validDraft({ ...graph, nodes: [graph.nodes[0], mapped] }, catalog)).toBe(true);
     expect(upstream(graph, 'hello', catalog).map(x => x.value)).toContain('$nodes/start/a~1b');
+  });
+  it('validates explicit output connections and paths without requiring all leaves to join', () => {
+    const start = graph.nodes[0];
+    const end = {
+      ...start,
+      id: 'result',
+      type: 'end',
+      config: { mapping: { order: '$input/order', total: '$nodes/start/a~1b' } }
+    };
+    const other = { ...graph.nodes[1], config: { action_id: 'demo.hello', arguments: { name: 'Alice' } } };
+    const model = {
+      ...graph,
+      nodes: [start, end, other],
+      edges: [...graph.edges, { source: start.id, target: end.id }]
+    };
+    const types = { ...catalog, node_types: [...catalog.node_types, { ...catalog.node_types[0], id: 'end' }] };
+    expect(validDraft(model, types)).toBe(true);
+    expect(
+      validDraft(
+        { ...model, nodes: [start, { ...end, config: { mapping: { user_id: '$input/order' } } }, other] },
+        types
+      )
+    ).toBe(true);
+    expect(validConnection(model.nodes, [], model.edges[1])).toBe(true);
+    const outgoing = { source: end.id, target: other.id };
+    expect(validConnection(model.nodes, [], outgoing)).toBe(false);
+    expect(validDraft({ ...model, edges: [...model.edges, outgoing] }, types)).toBe(false);
+    expect(validDraft({ ...model, nodes: [...model.nodes, { ...end, id: 'another' }] }, types)).toBe(false);
+    expect(validDraft({ ...model, edges: graph.edges }, types)).toBe(false);
+    for (const path of ['$nodes/hello', '$nodes/deleted/value', '']) {
+      expect(
+        validDraft({ ...model, nodes: [start, { ...end, config: { mapping: { total: path } } }, other] }, types)
+      ).toBe(false);
+    }
   });
   it('truncates redo after new edits and ignores identical snapshots', () => {
     const h = history('a');

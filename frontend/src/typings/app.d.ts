@@ -312,6 +312,30 @@ declare namespace App {
 
     type Schema = {
       workflow: {
+        nodeDebug: string;
+        nodeDebugWarning: string;
+        nodeDebugPrefill: string;
+        nodeDebugNoHistory: string;
+        nodeDebugDuration: string;
+        inspector: string;
+        inspectorEmpty: string;
+        startedAt: string;
+        finishedAt: string;
+        expand: string;
+        collapse: string;
+        timelineFailed: string;
+        noNodes: string;
+        draftRun: string;
+        draftRunBadge: string;
+        draftRunWarning: string;
+        draftRunConfirm: string;
+        draftRunUnavailable: string;
+        sourceFilter: string;
+        source_manual: string;
+        source_workflow: string;
+        source_assistant: string;
+        source_action_event: string;
+
         canvas: string;
         runs: string;
         previewConnector: string;
@@ -332,6 +356,7 @@ declare namespace App {
         create: string;
         search: string;
         searchEmpty: string;
+        actionNotRecommended: string;
         undo: string;
         redo: string;
         publish: string;
@@ -340,6 +365,14 @@ declare namespace App {
         unsaved: string;
         published: string;
         invalid: string;
+        endTitle: string;
+        endDuplicate: string;
+        endOutgoing: string;
+        endIncoming: string;
+        endMappingInvalid: string;
+        endFields: string;
+        endFieldName: string;
+        runOutput: string;
         invalidEdge: string;
         leave: string;
         source: string;
@@ -399,6 +432,28 @@ declare namespace App {
         unset: string;
         noItems: string;
         typeMismatch: string;
+        cardMore: string;
+        cardOutput: string;
+        outputSchema: string;
+        pathCopied: string;
+        copyFailed: string;
+        bind: string;
+        bindSuccess: string;
+        unbind: string;
+        unbindSuccess: string;
+        bindFix: string;
+        bindPickerTitle: string;
+        bindDragHint: string;
+        bindSelf: string;
+        bindTriggerTarget: string;
+        bindEndSource: string;
+        bindBranchAmbiguous: string;
+        bindTargetUnsupported: string;
+        bindingPathInvalid: string;
+        bindingNodeMissing: string;
+        bindingEdgeMissing: string;
+        bindingFieldMissing: string;
+        bindingEdgeRemoved: string;
       };
       system: {
         title: string;

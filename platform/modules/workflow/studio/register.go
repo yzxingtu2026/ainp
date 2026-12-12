@@ -88,9 +88,17 @@ func Register(a *app.App) error {
 	}
 	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
 	a.WorkflowSandboxEvents = &s
+	a.Actions.SetWorkflowNodePolicy(s.allowNodeAction)
 	script := management[bool]("script_execute", "执行工作流脚本", "write", func(context.Context, struct{}) (any, error) { return true, nil })
 	script.Meta.HTTP = nil // Registers the assignable permission. Dispatch is worker-only.
-	defs := []action.Action{script,
+	draft := management[WorkflowRun]("draft_run", "试运行草稿", "write", s.DraftRun)
+	draft.Meta.Permission = "workflow.update"
+	draft.Meta.AI = action.ExcludeFromAI(action.AIExcludeInternalRuntime)
+	draft.Meta.AI.InputSchema = action.InputSchemaFor[DraftRunRequest]()
+	draft.Meta.AI.OutputSchema = action.SchemaFor[WorkflowRun]()
+	defs := []action.Action{script, draft,
+		nodeDebugAction(&s),
+		management[*NodeRunLatest]("node_run_latest", "最近节点运行", "read", s.NodeRunLatest),
 		management[TriggerResult]("trigger_create", "创建触发器", "write", s.TriggerCreate),
 		management[TriggerResult]("trigger_update", "更新触发器", "write", s.TriggerUpdate),
 		management[TriggerResult]("trigger_set_enabled", "启停触发器", "write", s.TriggerEnable),

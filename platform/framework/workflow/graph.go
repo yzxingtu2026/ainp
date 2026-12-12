@@ -101,6 +101,20 @@ func (g Graph) Validate(r *Registry) error {
 	return nil
 }
 
+// RunOutput projects the successful run result using its immutable graph version.
+func (g Graph) RunOutput(outputs map[string]json.RawMessage) (json.RawMessage, error) {
+	for _, n := range g.Nodes {
+		if n.Type == "end" {
+			if value, ran := outputs[n.ID]; ran {
+				return value, nil
+			}
+			// A conditional route can finish at another leaf without executing end.
+			return json.RawMessage("{}"), nil
+		}
+	}
+	return json.Marshal(outputs)
+}
+
 var uuidValue = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 var urlValue = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://`)
 var camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)

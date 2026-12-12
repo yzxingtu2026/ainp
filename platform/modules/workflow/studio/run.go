@@ -10,6 +10,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -17,6 +18,8 @@ import (
 )
 
 const (
+	DraftDebug      = "draft_debug"
+	NodeDebug       = "node_debug"
 	MaxTriggerDepth = 3
 	Queued          = "queued"
 	Running         = "running"
@@ -31,6 +34,14 @@ type StartRequest struct {
 	CodeRequest
 	Input map[string]json.RawMessage `json:"input,omitempty" validate:"omitempty" title:"运行输入"`
 }
+type DraftRunRequest struct {
+	RevisionRequest
+	Input map[string]json.RawMessage `json:"input,omitempty" validate:"omitempty" title:"运行输入"`
+}
+type RunListRequest struct {
+	VersionListRequest
+	TriggerSource string `json:"trigger_source,omitempty" validate:"omitempty,oneof=manual workflow assistant action_event draft_debug node_debug" title:"触发来源"`
+}
 type RunRequest struct {
 	RunID string `json:"run_id" validate:"required" title:"运行标识"`
 }
@@ -38,6 +49,14 @@ type RunRequest struct {
 func runAction(s *Service) action.Action {
 	a := management[WorkflowRun]("run", "运行工作流", "write", s.Start)
 	ai := a.Meta.AI
+	// A queued run has no output yet. A successful version always returns an object.
+	var schema map[string]any
+	_ = json.Unmarshal(ai.OutputSchema, &schema)
+	schema["properties"].(map[string]any)["output_json"] = map[string]any{
+		"title": "工作流输出", "type": []string{"object", "null"},
+		"description": "成功时为结束节点的映射对象，分支跳过结束节点时为空对象；无结束节点时按节点标识返回原有输出。",
+	}
+	ai.OutputSchema, _ = json.Marshal(schema)
 	ai.ExclusionReason = ""
 	ai.ExposeTool = true
 	ai.Operation = action.AIOperationCreate
@@ -45,11 +64,17 @@ func runAction(s *Service) action.Action {
 	ai.ToolTitle = "运行工作流"
 	ai.Summary = "按编码启动已发布的工作流"
 	ai.HumanDescription = "使用当前账号执行已启用的工作流，可能修改业务数据"
-	ai.ResultSummary = "返回运行标识及排队状态"
+	ai.ResultSummary = "返回运行标识及排队状态。按运行标识查询成功记录的 output_json：有结束节点时读取映射字段（分支跳过时为空对象），否则按节点标识读取输出"
 	return a
 }
 
 func (s *Service) Start(ctx context.Context, req StartRequest) (any, error) {
+	return s.start(ctx, req, 0, nil)
+}
+func (s *Service) DraftRun(ctx context.Context, req DraftRunRequest) (any, error) {
+	return s.start(ctx, StartRequest{CodeRequest: req.CodeRequest, Input: req.Input}, req.Revision, nil)
+}
+func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int64, debug *NodeDebugSnapshot) (any, error) {
 	if s.app.Jobs == nil || !s.app.Jobs.Enabled || s.app.Outbox == nil || !s.app.Outbox.Enabled {
 		return nil, errs.New(errs.CodeConflict, "工作流调度未启用")
 	}
@@ -71,29 +96,78 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (any, error) {
 	} else if ac.AgentRunID != "" || ac.Client == "agent" {
 		source = "assistant"
 	}
-	r := WorkflowRun{ID: uuid.NewString(), TriggeredBy: ac.PrincipalID, TriggerSource: source, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Audience: ac.Audience, ClientSurface: ac.ClientSurface, AgentRunID: ac.AgentRunID, ToolInvocationID: ac.ToolInvocationID, Depth: depth, RunSnapshot: RunSnapshot{Status: Queued, StartedAt: time.Now().UTC(), InputJSON: input}}
+	isDraft := draftRevision != 0 || debug != nil
+	if isDraft {
+		source = DraftDebug
+	}
+	if debug != nil {
+		source = NodeDebug
+	}
+	r := WorkflowRun{ID: uuid.NewString(), TriggeredBy: ac.PrincipalID, TriggerSource: source, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Audience: ac.Audience, ClientSurface: ac.ClientSurface, AgentRunID: ac.AgentRunID, ToolInvocationID: ac.ToolInvocationID, Depth: depth, NodeDebugSnapshot: debug, RunSnapshot: RunSnapshot{Status: Queued, StartedAt: time.Now().UTC(), InputJSON: input}}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var w Workflow
 		if err := tx.Where("code = ?", req.Code).First(&w).Error; err != nil {
 			return err
 		}
-		if !w.Enabled || w.PublishedVersionID == nil {
+		if !isDraft && (!w.Enabled || w.PublishedVersionID == nil) {
 			return errs.New(errs.CodeConflict, "工作流未启用或尚未发布")
 		}
 		r.WorkflowID = w.ID
-		r.VersionID = *w.PublishedVersionID
-		var v WorkflowVersion
-		if err := tx.Select("graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
-			return err
-		}
 		scoped, err := tenant.TenantDB(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if err := checkConnectors(scoped, v.GraphJSON); err != nil {
+		var v WorkflowVersion
+		if isDraft {
+			// Serialize against save/publish; the Run retains an immutable copy.
+			if err := dblock.LockRowsForUpdate(tx, "workflows", ac.TenantID, []string{w.ID}); err != nil {
+				return err
+			}
+			if err := tx.First(&w, "id = ?", w.ID).Error; err != nil {
+				return err
+			}
+			if draftRevision != 0 && w.Revision != draftRevision {
+				return errs.NewKey(errs.CodeRevisionConflict, "common.revision_conflict", "工作流已被其他请求修改")
+			}
+			v, err = latest(scoped, w.ID)
+			if err != nil {
+				return err
+			}
+			if v.Status != Draft {
+				return errs.NewKey(errs.CodeConflict, "workflow.no_debug_draft", "没有可试运行的草稿")
+			}
+			validate := func() error { return s.validatePublish(ctx, w, v.GraphJSON) }
+			if debug != nil {
+				validate = func() error {
+					if _, err := debugNode(v.GraphJSON, *debug); err != nil {
+						return err
+					}
+					if err := v.GraphJSON.Validate(s.nodes); err != nil {
+						return err
+					}
+					return s.validateCallerExecution(ctx, nodeDebugGraph(v.GraphJSON, debug))
+				}
+			}
+			if err := validate(); err != nil {
+				key := "workflow.invalid_graph"
+				if validation, ok := errs.AsAppError(err); ok && validation.Code == errs.CodeValidation {
+					key = validation.Key()
+				}
+				return errs.ValidationKey(key, err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
+			}
+			r.GraphSnapshot = &v.GraphJSON
+			r.VersionID = v.ID
+		} else {
+			r.VersionID = *w.PublishedVersionID
+			if err := tx.Select("graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
+				return err
+			}
+		}
+		executionGraph := nodeDebugGraph(v.GraphJSON, debug)
+		if err := checkConnectors(scoped, executionGraph); err != nil {
 			return err
 		}
-		if grant := v.GraphJSON.Sandbox; grant != nil {
+		if grant := executionGraph.Sandbox; grant != nil {
 			if err := s.validateSandbox(ac, grant); err != nil {
 				return err
 			}

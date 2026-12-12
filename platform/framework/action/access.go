@@ -1,9 +1,11 @@
 package action
 
 import (
+	"context"
 	"slices"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 )
 
 // NormalizeActor fills historical Account defaults on a copy of the trusted
@@ -77,8 +79,7 @@ func AllowsActor(ac *auth.Context, meta Metadata, actionID string) bool {
 	return true
 }
 
-// RunSafe is checked at publication, dispatch and invocation, including when
-// the Action metadata changed after a workflow version was published.
+// RunSafe restricts sandbox and Run API calls to delegable read-only Actions.
 func RunSafe(meta Metadata) bool {
 	ai := meta.AI
 	return ai != nil && !ai.RequiresConfirmation && (ai.Risk == "low" || ai.Risk == "medium") && (ai.SideEffect == "read" || ai.SideEffect == "none") && meta.AccessMode() != AccessPublic
@@ -89,4 +90,20 @@ func allowsScope(ac *auth.Context, meta Metadata, id string) bool {
 		return true
 	}
 	return RunSafe(meta) && slices.Contains(ac.ActionScope, id)
+}
+
+func checkInvocationScope(ctx context.Context, ac *auth.Context, a Action, nodePolicy func(context.Context, Metadata) error) error {
+	if nodePolicy == nil {
+		if allowsScope(ac, a.Meta, a.ID) {
+			return nil
+		}
+	} else if ac.Authenticated && ac.Principal.Kind == auth.PrincipalKindAccount && ac.TenantID != "" && auth.NormalizeRealm(ac.Realm) == auth.RealmTenant &&
+		ac.WorkflowRunID != "" && ac.WorkflowNodeRunID != "" &&
+		len(ac.ActionScope) == 1 && ac.ActionScope[0] == a.ID && a.Meta.AccessMode() != AccessPublic {
+		if err := nodePolicy(ctx, a.Meta); err != nil {
+			return errs.Validation(err.Error())
+		}
+		return nil
+	}
+	return errs.New(errs.CodeForbidden, "action is outside the run grant")
 }

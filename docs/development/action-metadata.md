@@ -231,9 +231,17 @@ Idempotency: &action.IdempotencyMeta{Mode: "required", TTL: 24 * time.Hour},
 
 Resolver 是候选与版本摘要的领域事实源；Discovery Action、HTTP 写入和 Action Tool 最终校验必须复用它。候选值不得写入 Input Schema `enum`、Catalog 搜索文档、日志、审计或长期运行事实。Tool Runtime 只消费通用元数据，禁止维护 Action ID 映射。
 
+### 工作流面板候选
+
+`Metadata.WorkflowExcluded` 是可选的编排适用性 opt-out，默认 `false`，注册时无需额外声明或校验。`Metadata.WorkflowCandidate()` 仅在 `AI != nil && AI.ExposeTool && !WorkflowExcluded` 时为真；不按风险、副作用或动作名称猜测适用性。下游已经暴露的业务动作无需新增元数据即可成为候选。
+
+`workflow.node_catalog` 先按 `AllowsActor` 过滤权限，再为每个动作返回显式布尔值 `workflow_candidate`；候选为 false 的动作仍保留完整目录信息和 Schema。该字段仅治理编辑器面板、搜索和计数，不参与图校验、发布、执行、授权、确认或审计。需要编排适用性排除时，在原动作注册处设置 `WorkflowExcluded: true`，保留原 AI 暴露契约。
+
+AI 模块首批排除智能体创建/更新/复制/状态、版本创建/发布、工具绑定/解绑，业务功能和个人默认智能体配置/恢复，会话更新/归档/恢复及后台任务取消；对应读查询仍为候选。内部 Agent Run、诊断、同步、预览物化等动作沿用 AI 暴露底线排除。
+
 ### 预留（Phase 1 不强制）
 
-`workflow`、`ui`、更细的 MCP 开关等：结构可先占位，业务可不填。
+`ui`、更细的 MCP 开关等：结构可先占位，业务可不填。
 
 ## Menu（独立注册）
 
