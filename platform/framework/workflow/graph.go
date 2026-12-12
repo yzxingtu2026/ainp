@@ -64,6 +64,12 @@ func LoadGraph(raw []byte, r *Registry) (Graph, error) {
 }
 
 func (g Graph) Validate(r *Registry) error {
+	return g.validate(r, nil, "")
+}
+
+func (g Graph) ValidateLanguage(r *Registry, lang string) error { return g.validate(r, nil, lang) }
+
+func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 	if g.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("缺少或不支持的图格式版本")
 	}
@@ -85,8 +91,24 @@ func (g Graph) Validate(r *Registry) error {
 		if n.Position == nil || n.Position.X == nil || n.Position.Y == nil {
 			return fmt.Errorf("节点缺少画布坐标")
 		}
-		if err := r.ValidateConfig(n.Type, n.Config); err != nil {
+		if err := validateIterationPlacement(n, scope, lang); err != nil {
 			return err
+		}
+		if err := r.validateConfig(n.Type, n.Config, scope, lang); err != nil {
+			if n.Type == "iteration" || scope != nil {
+				return IterationError(lang, "config", n.ID, err)
+			}
+			return err
+		}
+		if n.Type == "iteration" {
+			cfg, err := ReadIteration(n)
+			if err != nil {
+				return IterationError(lang, "config", n.ID, err)
+			}
+			body := cfg.Body(g.Sandbox, n.ID)
+			if err = body.validate(r, &ItemScope{}, lang); err != nil {
+				return IterationError(lang, "config", n.ID, err)
+			}
 		}
 	}
 	if g.Sandbox != nil {
@@ -130,7 +152,7 @@ func referencePath(value any) bool {
 	if !ok {
 		return false
 	}
-	return text == "$input" || strings.HasPrefix(text, "$input/") || strings.HasPrefix(text, "$nodes/")
+	return text == "$item" || text == "$index" || strings.HasPrefix(text, "$item/") || text == "$input" || strings.HasPrefix(text, "$input/") || strings.HasPrefix(text, "$nodes/")
 }
 
 func portableEntry(parent map[string]any, key string, item any) error {

@@ -191,6 +191,9 @@ func (r *Registry) List() []NodeType {
 	return out
 }
 func (r *Registry) ValidateConfig(id string, config map[string]any) error {
+	return r.validateConfig(id, config, nil, "")
+}
+func (r *Registry) validateConfig(id string, config map[string]any, scope *ItemScope, lang string) error {
 	r.mu.RLock()
 	d, ok := r.types[id]
 	r.mu.RUnlock()
@@ -201,14 +204,17 @@ func (r *Registry) ValidateConfig(id string, config map[string]any) error {
 		return fmt.Errorf("节点配置必须是对象")
 	}
 	if err := d.config.Validate(config); err != nil {
+		if id == "iteration" {
+			return IterationError(lang, "fields")
+		}
 		return fmt.Errorf("节点 %s 配置不符合 Schema", id)
 	}
 	if id == "branch" {
 		// Condition operands are business values and paths, including literal URLs and UUIDs.
-		return ValidateBranchPaths(Node{ID: id, Config: config}, nil, "")
+		return ValidateBranchPaths(Node{ID: id, Config: config}, nil, lang, scope)
 	}
-	if id == "end" {
-		// End mapping keys are output field names, not physical references.
+	if id == "end" || id == "iteration" {
+		// Output names are user-defined. Graph validation visits each body config separately.
 		return nil
 	}
 	if id == "http" {

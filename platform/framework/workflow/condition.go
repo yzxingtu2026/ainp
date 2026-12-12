@@ -45,7 +45,7 @@ func branchRules(n Node) (branchConfig, error) {
 
 // ValidateBranchPaths checks both operands against the actual incoming control edges.
 // Graph.Validate has already checked the rule shape against the registered schema.
-func ValidateBranchPaths(n Node, parents map[string]bool, lang string) error {
+func ValidateBranchPaths(n Node, parents map[string]bool, lang string, scope ...*ItemScope) error {
 	config, err := branchRules(n)
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func ValidateBranchPaths(n Node, parents map[string]bool, lang string) error {
 		}
 		for _, path := range paths {
 			source, mapped := PathSource(path)
-			if !ValidPath(path) || (mapped && parents != nil && !parents[source]) {
+			if !ValidPath(path, scope...) || (mapped && parents != nil && !parents[source]) {
 				return ruleError(lang, "path", n.ID, i)
 			}
 		}
@@ -90,21 +90,21 @@ func ruleError(lang, reason, node string, index int) error {
 
 // EvaluateBranch evaluates every condition so type errors and the inspector trace
 // are independent of the order of the rules. The graph routes on Result alone.
-func EvaluateBranch(n Node, input json.RawMessage, parents Outputs, lang string) (BranchEvaluation, error) {
+func EvaluateBranch(n Node, input json.RawMessage, parents Outputs, lang string, scope ...*ItemScope) (BranchEvaluation, error) {
 	config, err := branchRules(n)
 	if err != nil {
 		return BranchEvaluation{}, err
 	}
 	trace := BranchEvaluation{Match: config.Match, Result: config.Match == "all"}
 	for i, r := range config.Rules {
-		left, err := resolvePath(r.Left, input, parents, true)
+		left, err := resolvePath(r.Left, input, parents, true, scope...)
 		if err != nil {
 			return trace, err
 		}
 		right := r.Right
 		if ref, ok := right.(map[string]any); ok {
 			path, _ := ref["path"].(string)
-			right, err = resolvePath(path, input, parents, true)
+			right, err = resolvePath(path, input, parents, true, scope...)
 			if err != nil {
 				return trace, err
 			}

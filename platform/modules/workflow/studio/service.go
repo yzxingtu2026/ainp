@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
@@ -77,8 +78,8 @@ func translateDB(err error) error {
 	}
 	return err
 }
-func (s *Service) graphJSON(g *workflow.Graph) (json.RawMessage, error) {
-	if err := g.Validate(s.nodes); err != nil {
+func (s *Service) graphJSON(ctx context.Context, g *workflow.Graph) (json.RawMessage, error) {
+	if err := g.ValidateLanguage(s.nodes, i18n.FromCtx(ctx)); err != nil {
 		return nil, errs.ValidationKey("workflow.invalid_graph", err.Error())
 	}
 	return json.Marshal(g)
@@ -89,7 +90,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (any, error) {
 	if g == nil {
 		g = &workflow.Graph{SchemaVersion: workflow.SchemaVersion, Nodes: []workflow.Node{}, Edges: []workflow.Edge{}}
 	}
-	if err := g.Validate(s.nodes); err != nil {
+	if err := g.ValidateLanguage(s.nodes, i18n.FromCtx(ctx)); err != nil {
 		return nil, errs.ValidationKey("workflow.invalid_graph", err.Error())
 	}
 	db, err := s.db.Tenant(ctx)
@@ -195,7 +196,7 @@ func (s *Service) Update(ctx context.Context, req UpdateRequest) (any, error) {
 	var raw json.RawMessage
 	if req.Graph != nil {
 		var err error
-		raw, err = s.graphJSON(req.Graph)
+		raw, err = s.graphJSON(ctx, req.Graph)
 		if err != nil {
 			return nil, err
 		}

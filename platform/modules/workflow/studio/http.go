@@ -75,7 +75,7 @@ func (x *nodeRunner) http(ctx context.Context, n workflow.Node, parents workflow
 	ac.Permissions = nil
 	ac.Roles = nil
 	ac.ActionScope = []string{}
-	c, err := workflow.HTTPConfig(n.Config, x.run.InputJSON, parents)
+	c, err := workflow.HTTPConfig(n.Config, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
 	if err != nil {
 		return nil, err
 	}

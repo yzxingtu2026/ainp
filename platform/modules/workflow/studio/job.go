@@ -107,6 +107,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 		}
 		v.GraphJSON = *r.GraphSnapshot
 	}
+	fullGraph := v.GraphJSON
 	v.GraphJSON = nodeDebugGraph(v.GraphJSON, r.NodeDebugSnapshot)
 	scoped, err := s.db.Tenant(ctx)
 	if err != nil {
@@ -150,11 +151,21 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 		}
 		execute = func(ctx context.Context) (map[string]json.RawMessage, error) {
 			n := v.GraphJSON.Nodes[0]
-			out, err := engine.ExecuteNode(ctx, n, r.NodeDebugSnapshot.Upstream)
+			var out json.RawMessage
+			var err error
+			if n.Type == "iteration" {
+				loop, e := workflowgraph.CompileIteration(ctx, fullGraph, n, s.nodes, &engine, s.actionOutputSchema)
+				if e != nil {
+					return nil, e
+				}
+				out, err = engine.ExecuteIteration(ctx, n, r.NodeDebugSnapshot.Upstream, loop)
+			} else {
+				out, err = engine.ExecuteNode(ctx, n, r.NodeDebugSnapshot.Upstream)
+			}
 			return map[string]json.RawMessage{n.ID: out}, err
 		}
 	} else {
-		program, compileErr := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt})
+		program, compileErr := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt}, s.actionOutputSchema)
 		err = compileErr
 		if err == nil {
 			execute = func(ctx context.Context) (map[string]json.RawMessage, error) { return program.Run(ctx, id) }

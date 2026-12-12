@@ -83,7 +83,17 @@ func (s *Service) ValidateJob(ctx context.Context, runID, nodeID string) (protoc
 	}
 	if nodeID != "" {
 		var node WorkflowNodeRun
-		if err = db.First(&node, "id = ? AND run_id = ? AND status = ?", nodeID, runID, Running).Error; err != nil || !slices.Contains(grant.Nodes, node.NodeID) {
+		if err = db.First(&node, "id = ? AND run_id = ? AND status = ?", nodeID, runID, Running).Error; err != nil {
+			return result, auth.ErrAuthorizationInvalid
+		}
+		if node.ParentRunID != nil {
+			var parent WorkflowNodeRun
+			if err = db.First(&parent, "id = ? AND run_id = ? AND status = ?", *node.ParentRunID, runID, Running).Error; err != nil {
+				return result, auth.ErrAuthorizationInvalid
+			}
+			node = parent
+		}
+		if !slices.Contains(grant.Nodes, node.NodeID) {
 			return result, auth.ErrAuthorizationInvalid
 		}
 	}

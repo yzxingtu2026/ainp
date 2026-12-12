@@ -63,13 +63,13 @@ func portableHTTP(cfg map[string]any) error {
 
 // HTTPConfig resolves expressions only in request data. The credential name,
 // method and execution policy remain fixed in the published graph.
-func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs) (httpnode.Config, error) {
+func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (httpnode.Config, error) {
 	resolved := make(map[string]any, len(config))
 	for k, v := range config {
 		switch k {
 		case "url", "body", "query", "headers":
 			var err error
-			v, err = resolveHTTPValue(v, input, parents)
+			v, err = resolveHTTPValue(v, input, parents, scope...)
 			if err != nil {
 				return httpnode.Config{}, err
 			}
@@ -90,12 +90,12 @@ func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs) (
 	return c, nil
 }
 
-func resolveHTTPValue(value any, input json.RawMessage, parents Outputs) (any, error) {
+func resolveHTTPValue(value any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (any, error) {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, item := range v {
-			x, err := resolveHTTPValue(item, input, parents)
+			x, err := resolveHTTPValue(item, input, parents, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -105,7 +105,7 @@ func resolveHTTPValue(value any, input json.RawMessage, parents Outputs) (any, e
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			x, err := resolveHTTPValue(item, input, parents)
+			x, err := resolveHTTPValue(item, input, parents, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -117,7 +117,7 @@ func resolveHTTPValue(value any, input json.RawMessage, parents Outputs) (any, e
 		var b strings.Builder
 		last := 0
 		for _, m := range matches {
-			x, err := Resolve(v[m[2]:m[3]], input, parents)
+			x, err := Resolve(v[m[2]:m[3]], input, parents, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -137,4 +137,42 @@ func resolveHTTPValue(value any, input json.RawMessage, parents Outputs) (any, e
 		return b.String(), nil
 	}
 	return value, nil
+}
+
+func ValidateHTTPPaths(n Node, parents map[string]bool, scope *ItemScope, scopedBindings bool, lang string) error {
+	var visit func(any) error
+	visit = func(value any) error {
+		switch v := value.(type) {
+		case string:
+			for _, m := range expression.FindAllStringSubmatch(v, -1) {
+				path := m[1]
+				source, mapped := PathSource(path)
+				if !scopedBindings && !(path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/")) {
+					continue
+				}
+				if !ValidPath(path, scope) || mapped && !parents[source] {
+					return IterationError(lang, "path", n.ID, path)
+				}
+			}
+		case map[string]any:
+			for _, item := range v {
+				if err := visit(item); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, item := range v {
+				if err := visit(item); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for _, key := range []string{"url", "body", "headers", "query"} {
+		if err := visit(n.Config[key]); err != nil {
+			return err
+		}
+	}
+	return nil
 }

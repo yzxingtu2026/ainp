@@ -281,7 +281,7 @@ func (c *Composition) applyAgentContractContributionsTo(contracts *aiagent.Regis
 
 func (c *Composition) autoMigrate(db *gorm.DB) error {
 	// Fresh installations baseline the SQL ledger after schema installation.
-	for _, version := range []int{86, 88, 90, 91, 92, 93, 94, 95, 96, 97} {
+	for _, version := range []int{86, 88, 90, 91, 92, 93, 94, 95, 96, 97, 99} {
 		schema, err := migrations.Find(version)
 		if err != nil {
 			return err

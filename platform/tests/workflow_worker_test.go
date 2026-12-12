@@ -22,6 +22,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/asynqadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
@@ -33,6 +34,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/demo/showcase"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/access"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/model"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
@@ -58,7 +60,7 @@ func (workflowAuthorization) CurrentAccountPermissions(_ context.Context, owner 
 func (workflowAuthorization) LoadAuthorization(_ context.Context, r auth.AuthorizationRequest) (*auth.AuthorizationSnapshot, error) {
 	perms := []string{"workflow.run"}
 	if r.PrincipalID != "restricted" {
-		perms = append(perms, "demo.step", "demo.doc_create", "demo.discard", "demo.echo_text")
+		perms = append(perms, "demo.step", "demo.doc_create", "demo.discard", "demo.echo_text", access.ActionAccountList, access.ActionAccountGet)
 	}
 	return &auth.AuthorizationSnapshot{TenantID: r.TenantID, PrincipalID: r.PrincipalID, Principal: r.Principal, AuthVersion: r.AuthVersion, Permissions: perms}, nil
 }
@@ -96,6 +98,8 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 	check(settings.RegisterExampleSettings(a))
 	a.SettingValues = settings.NewSettingService(db, a.Settings).Provider()
 	check(module.Register(a))
+	check(a.RegisterCapability(capability.Capability{ID: "system", Module: "system"}))
+	check(access.RegisterAccountActions(a, access.NewAccountService(db, nil)))
 	check((workflowdemo.Module{}).Register(a))
 	check(a.WorkflowNodes.RegisterExtension("fixture", workflow.NodeType{ID: "fixture.step", Title: "测试扩展", ConfigSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}, workflow.Extension{ActionID: "demo.step", Execute: func(_ context.Context, _ workflow.Node, input json.RawMessage, invoke workflow.InvokeAction) (json.RawMessage, error) {
 		return invoke(input)
@@ -385,6 +389,11 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 		check(db.Exec(m.SQL).Error)
 	}
 	check(db.Exec("ALTER TABLE workflow_runs ADD COLUMN owner_auth_version bigint NOT NULL DEFAULT 0").Error)
+	// Other sandbox tables from 0095 are outside the worker fixture.
+	check(db.Exec("CREATE UNIQUE INDEX ux_workflow_node_run_binding ON workflow_node_runs (tenant_id, run_id, id)").Error)
+	iterationMigration, e := migrations.Find(99)
+	check(e)
+	check(db.Exec(iterationMigration.SQL).Error)
 	check(db.AutoMigrate(&model.TenantSettingValue{}))
 	check(outbox.AutoMigrate(db))
 	check(job.AutoMigrate(db))

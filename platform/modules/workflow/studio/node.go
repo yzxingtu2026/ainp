@@ -27,7 +27,7 @@ type nodeFailure struct{ node, reason string }
 
 func (e *nodeFailure) Error() string { return fmt.Sprintf("节点 %s：%s", e.node, e.reason) }
 
-func (x *nodeRunner) inputs(n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
+func (x *nodeRunner) inputs(ctx context.Context, n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
 	switch n.Type {
 	case "trigger.manual", "trigger.action_event":
 		return x.run.InputJSON, nil
@@ -36,25 +36,45 @@ func (x *nodeRunner) inputs(n workflow.Node, parents workflow.Outputs) (json.Raw
 	case "http":
 		return json.Marshal(map[string]any{"credential_name": n.Config["credential_name"]})
 	default:
-		return workflow.Arguments(n, x.run.InputJSON, parents)
+		return workflow.Arguments(n, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
 	}
 }
 
 func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
+	out, err := x.execute(ctx, n, parents, nil)
+	if err != nil && workflow.CurrentItem(ctx) != nil {
+		var failure *nodeFailure
+		if !errors.As(err, &failure) {
+			return nil, &workflow.IterationInterruption{Cause: err}
+		}
+	}
+	return out, err
+}
+
+func (x *nodeRunner) ExecuteIteration(ctx context.Context, n workflow.Node, parents workflow.Outputs, loop workflow.IterationFunc) (json.RawMessage, error) {
+	return x.execute(ctx, n, parents, loop)
+}
+
+func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workflow.Outputs, loop workflow.IterationFunc) (json.RawMessage, error) {
 	var args, out json.RawMessage
 	var mapErr error
 	if n.Type == "branch" {
 		var evaluation workflow.BranchEvaluation
-		evaluation, mapErr = workflow.EvaluateBranch(n, x.run.InputJSON, parents, i18n.FromCtx(ctx))
+		evaluation, mapErr = workflow.EvaluateBranch(n, x.run.InputJSON, parents, i18n.FromCtx(ctx), workflow.CurrentItem(ctx))
 		if mapErr == nil {
 			args, mapErr = json.Marshal(evaluation)
 			out = json.RawMessage(strconv.FormatBool(evaluation.Result))
 		}
 	} else {
-		args, mapErr = x.inputs(n, parents)
+		args, mapErr = x.inputs(ctx, n, parents)
 		out = args
 	}
 	row := WorkflowNodeRun{ID: uuid.NewString(), RunID: x.run.ID, NodeID: n.ID, RunSnapshot: RunSnapshot{Status: Running, InputJSON: args, StartedAt: time.Now().UTC()}}
+	scope := workflow.CurrentItem(ctx)
+	if scope != nil {
+		row.ParentRunID = &scope.ParentRunID
+		row.ItemIndex = &scope.Index
+	}
 	db := x.service.db.WithContext(ctx)
 	// Serialize node admission with cancellation. After admission only status=running
 	// can be finished, so a late result cannot resurrect a cancelled node.
@@ -71,7 +91,13 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 			return fmt.Errorf("工作流已结束")
 		}
 		var previous WorkflowNodeRun
-		err := tx.Take(&previous, "run_id = ? AND node_id = ?", x.run.ID, n.ID).Error
+		query := tx.Where("run_id = ? AND node_id = ?", x.run.ID, n.ID)
+		if scope == nil {
+			query = query.Where("parent_run_id IS NULL")
+		} else {
+			query = query.Where("parent_run_id = ? AND item_index = ?", scope.ParentRunID, scope.Index)
+		}
+		err := query.Take(&previous).Error
 		if err == nil {
 			resumed = true
 			row = previous
@@ -94,6 +120,14 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 
 	extension, custom := x.service.nodes.Extension(n.Type)
 	failure := mapErr
+	var summary workflow.IterationSummary
+	if loop != nil && failure == nil {
+		summary, out, failure = loop(ctx, x.run.InputJSON, parents, row.ID)
+		var interruption *workflow.IterationInterruption
+		if errors.As(failure, &interruption) {
+			return nil, interruption.Cause
+		}
+	}
 	if failure == nil && (custom || n.Type == "action") {
 		out, failure = x.invoke(ctx, n, row, extension)
 	}
@@ -119,6 +153,13 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 		return nil, err
 	}
 	fields := map[string]any{"status": Succeeded, "output_json": out, "finished_at": time.Now().UTC()}
+	if loop != nil {
+		raw, err := json.Marshal(summary)
+		if err != nil {
+			return nil, err
+		}
+		fields["input_json"] = json.RawMessage(raw)
+	}
 	if failure != nil {
 		fields["status"] = Failed
 		fields["output_json"] = nil

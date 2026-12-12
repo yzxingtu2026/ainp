@@ -38,6 +38,17 @@ func connectorBinding(db tenant.TenantDatabase, n workflow.Node) (connectorRecor
 }
 func checkConnectors(db tenant.TenantDatabase, g workflow.Graph) error {
 	for _, n := range g.Nodes {
+		if n.Type == "iteration" {
+			cfg, err := workflow.ReadIteration(n)
+			if err != nil {
+				return err
+			}
+			body := cfg.Body(g.Sandbox, n.ID)
+			if err := checkConnectors(db, body); err != nil {
+				return err
+			}
+			continue
+		}
 		if n.Type == "connector.call" {
 			if _, _, err := connectorBinding(db, n); err != nil {
 				return err
@@ -67,7 +78,7 @@ func (x *nodeRunner) connector(ctx context.Context, n workflow.Node, parents wor
 	if err != nil {
 		return nil, err
 	}
-	raw, err := workflow.Arguments(n, x.run.InputJSON, parents)
+	raw, err := workflow.Arguments(n, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
 	if err != nil {
 		return nil, err
 	}
