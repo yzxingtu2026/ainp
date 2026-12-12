@@ -180,7 +180,7 @@ const local: App.I18n.Schema = {
     runInput: '运行输入',
     pickSource: '引用上游',
     literalPlaceholder: "输入值，或键入 {'@'} 引用上游",
-    pathGuidance: '无法识别该引用路径，请用链接图标或 @ 选择上游字段',
+    pathGuidance: "无法识别该引用路径，请用链接图标或 {'@'} 选择上游字段",
     arrayItem: '第 {index} 项',
     arrayIndex: '数组下标（从 0 开始）',
     sourceSearch: '搜索节点或字段',

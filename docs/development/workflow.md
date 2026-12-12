@@ -38,7 +38,7 @@
 
 节点配置使用逻辑引用：Action 使用 `action_id`，Agent 使用 agent_code 与 agent_version，凭据使用 `credential_name`。执行时由运行环境解析引用并重新鉴权。图内禁止保存租户或资源的物理主键、明文密钥和环境 URL。内置 HTTP 节点的 url 字段可保存外部服务地址，规则见下文「HTTP 请求节点」。校验会递归检查对象、数组中的引用字段、凭据字段、UUID 和地址；扩展类型仍须用 ConfigSchema 明确限制各字段的用途。节点参数中的大整数按 JSON 数字保留。
 
-可移植性扫描（`utils/workflow/graph.ts` 的 `portable`）的键名拒绝规则（`id`/`*_id`/`ids`/`token` 与凭据类键名）只作用于字面值：`config.mapping` 内取值为 `$nodes/…`/`$input/…` 路径引用的条目属逻辑引用，豁免键名拒绝（路径本身不含租户数据）；字面值拒绝保持不变——`arguments.id` 字面量、嵌套凭据键、UUID/URL 字面量仍拒，`arguments` 内的路径样字符串也不豁免（运行时不会解析，见「智能输入与来源级联」的自适应转绑定）。动作事件映射键名规则（eventKeyForbidden）语义独立、不受影响。
+可移植性扫描（前端 `utils/workflow/graph.ts` 与后端 `framework/workflow/graph.go` 的 `portable`）的键名拒绝规则（`id`/`*_id`/`ids`/`token` 与凭据类键名）只作用于字面值：`config.mapping` 内取值为 `$nodes/…`/`$input/…` 路径引用的条目属逻辑引用，豁免键名拒绝（路径本身不含租户数据）；字面值拒绝保持不变——`arguments.id` 字面量、嵌套凭据键、UUID/URL 字面量仍拒，`arguments` 内的路径样字符串也不豁免（运行时不会解析，见「智能输入与来源级联」的自适应转绑定）。动作事件映射键名规则（eventKeyForbidden）语义独立、不受影响。
 
 `schema_version` 单调递增。缺失或未知版本会被拒绝。扩展格式时必须保留已发布版本的读取与校验路径，或提供显式迁移函数；用版本 1 的样例验证历史文件可加载。执行策略、环境凭据、数据库 ID 和运行记录均位于导出图之外。
 

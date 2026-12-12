@@ -182,7 +182,7 @@ const local: App.I18n.Schema = {
     runInput: 'Run input',
     pickSource: 'Reference upstream',
     literalPlaceholder: "Type a value, or press {'@'} to reference upstream",
-    pathGuidance: 'This reference path cannot be resolved; use the link icon or @ to pick an upstream field',
+    pathGuidance: "This reference path cannot be resolved; use the link icon or {'@'} to pick an upstream field",
     arrayItem: 'Item {index}',
     arrayIndex: 'Array index (0-based)',
     sourceSearch: 'Search nodes or fields',

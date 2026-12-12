@@ -34,8 +34,8 @@ function pathLike(value: unknown): value is string {
 }
 function onChange(value: unknown) {
   if (bindable.value && !props.disabled && pathLike(value)) {
+    if (draft.value !== value) hint.value = false;
     draft.value = value;
-    hint.value = false;
     return;
   }
   draft.value = null;
