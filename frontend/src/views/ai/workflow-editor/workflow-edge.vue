@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref } from 'vue';
 import { BaseEdge, EdgeLabelRenderer, getBezierPath } from '@xyflow/vue';
 import type { Position } from '@xyflow/vue';
 import { $t } from '@/locales';
+import { arrowTarget } from '@/utils/workflow/edge-geometry';
 
 defineOptions({ inheritAttrs: false });
 
@@ -35,7 +36,18 @@ function hide() {
 }
 onScopeDispose(() => clearTimeout(hideTimer));
 
-const geometry = computed(() =>
+const geometry = computed(() => {
+  const target = arrowTarget(props.targetX, props.targetY, props.targetPosition);
+  return getBezierPath({
+    sourceX: props.sourceX,
+    sourceY: props.sourceY,
+    targetX: target.x,
+    targetY: target.y,
+    sourcePosition: props.sourcePosition,
+    targetPosition: props.targetPosition
+  });
+});
+const label = computed(() =>
   getBezierPath({
     sourceX: props.sourceX,
     sourceY: props.sourceY,
@@ -48,11 +60,19 @@ const geometry = computed(() =>
 const active = computed(() => hovered.value || Boolean(props.selected));
 const removable = computed(() => Boolean(props.editable) && !props.connecting && active.value);
 const gradientId = computed(() => 'wf-edge-grad-' + props.id);
+const marker = computed(() => (active.value ? 'url(#wf-arrow-active)' : 'url(#wf-arrow)'));
 </script>
 
 <template>
   <g @pointerenter="show" @pointerleave="hide">
-    <BaseEdge :id="id" :path="geometry[0]" class="workflow-edge" :class="{ active }" :interaction-width="24" />
+    <BaseEdge
+      :id="id"
+      :path="geometry[0]"
+      class="workflow-edge"
+      :class="{ active }"
+      :marker-end="marker"
+      :interaction-width="24"
+    />
   </g>
   <template v-if="activeFlow">
     <defs>
@@ -68,14 +88,14 @@ const gradientId = computed(() => 'wf-edge-grad-' + props.id);
         <stop offset="100%" :style="{ stopColor: 'rgb(var(--primary-color))' }" />
       </linearGradient>
     </defs>
-    <path class="wf-edge-flow" :d="geometry[0]" :stroke="`url(#${gradientId})`" />
+    <path class="wf-edge-flow" :d="geometry[0]" :stroke="`url(#${gradientId})`" marker-end="url(#wf-arrow-flow)" />
   </template>
   <EdgeLabelRenderer>
     <button
       v-if="removable"
       type="button"
       class="edge-remove nodrag nopan"
-      :style="{ transform: `translate(-50%, -50%) translate(${geometry[1]}px, ${geometry[2]}px)` }"
+      :style="{ transform: `translate(-50%, -50%) translate(${label[1]}px, ${label[2]}px)` }"
       :title="$t('workflow.edgeRemove')"
       :aria-label="$t('workflow.edgeRemove')"
       @pointerenter="show"

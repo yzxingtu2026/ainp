@@ -7,8 +7,8 @@ import WorkflowEdge from '@/views/ai/workflow-editor/workflow-edge.vue';
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@xyflow/vue', () => ({
   BaseEdge: {
-    props: ['id', 'path', 'interactionWidth'],
-    template: '<path :id="id" :d="path" class="vue-flow__edge-path" />'
+    props: ['id', 'path', 'interactionWidth', 'markerEnd'],
+    template: '<path :id="id" :d="path" :marker-end="markerEnd" class="vue-flow__edge-path" />'
   },
   EdgeLabelRenderer: { template: '<div class="edge-labels"><slot /></div>' },
   getBezierPath: ({
@@ -56,6 +56,32 @@ describe('workflow edge', () => {
     expect(button.attributes('aria-label')).toBe('workflow.edgeRemove');
     expect(button.attributes('style')).toContain('translate(50px, 20px)');
     expect(button.text()).toBe('×');
+  });
+
+  it('points a state-colored arrow at the target and retracts the path so the handle dot stays visible', async () => {
+    const wrapper = mount(WorkflowEdge, { props: base });
+    const path = wrapper.get('path');
+    expect(path.attributes('marker-end')).toBe('url(#wf-arrow)');
+    expect(path.attributes('d')).toContain('90,40');
+    await wrapper.get('g').trigger('pointerenter');
+    expect(wrapper.get('path').attributes('marker-end')).toBe('url(#wf-arrow-active)');
+    const readonly = mount(WorkflowEdge, { props: { ...base, editable: false } });
+    expect(readonly.get('path').attributes('marker-end')).toBe('url(#wf-arrow)');
+  });
+
+  it('keeps the midpoint remove button on the full-geometry midpoint despite the retracted path', async () => {
+    const wrapper = mount(WorkflowEdge, { props: { ...base, selected: true } });
+    expect(wrapper.get('path').attributes('d')).toContain('90,40');
+    expect(wrapper.get('.edge-remove').attributes('style')).toContain('translate(50px, 20px)');
+    expect(wrapper.get('path').attributes('marker-end')).toBe('url(#wf-arrow-active)');
+  });
+
+  it('gives the running gradient flow path its own arrow marker', () => {
+    const wrapper = mount(WorkflowEdge, { props: { ...base, activeFlow: true } });
+    const flow = wrapper.get('.wf-edge-flow');
+    expect(flow.attributes('marker-end')).toBe('url(#wf-arrow-flow)');
+    expect(flow.attributes('d')).toContain('90,40');
+    expect(flow.attributes('stroke')).toBe('url(#wf-edge-grad-edge-0)');
   });
 
   it('marks a selected edge active with the remove button', () => {

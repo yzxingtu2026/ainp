@@ -59,6 +59,8 @@ const local: App.I18n.Schema = {
     paletteTitle: '节点面板',
     paletteExpand: '展开节点面板',
     paletteCollapse: '收起节点面板',
+    quickAddTitle: '添加节点',
+    handleQuickAdd: '点击添加并连接节点',
     previewConnector: '预览连接器能力',
     connectorCode: '连接器编码',
     connectorKind: '连接器类型',

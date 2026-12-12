@@ -16,6 +16,7 @@ const props = defineProps<{
   motion?: NodeMotion;
   duration?: number | null;
   editable: boolean;
+  connecting?: boolean;
   wide?: boolean;
 }>();
 const emit = defineEmits<{
@@ -27,6 +28,7 @@ const emit = defineEmits<{
   copyId: [];
   select: [];
   rename: [value: string];
+  quickAdd: [payload: { handle: string; type: 'source' | 'target'; x: number; y: number }];
 }>();
 const statusKeys = {
   running: 'workflow.statusRunning',
@@ -129,13 +131,37 @@ watch(
     if (!selected) menu.value = undefined;
   }
 );
+let handlePointer: { x: number; y: number } | undefined;
+function handlePointerDown(event: PointerEvent) {
+  handlePointer = { x: event.clientX, y: event.clientY };
+}
+function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'target') {
+  if (!props.editable || props.connecting) return;
+  const origin = handlePointer;
+  handlePointer = undefined;
+  if (origin && Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 4) return;
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+  emit('quickAdd', {
+    handle,
+    type,
+    x: type === 'source' ? rect.right : rect.left,
+    y: rect.top + rect.height / 2
+  });
+}
 </script>
 
 <template>
   <article
     class="workflow-node"
     :class="[
-      { selected, wide, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' },
+      {
+        selected,
+        wide,
+        trigger: kind.startsWith('trigger.'),
+        branch: kind === 'branch',
+        end: kind === 'end',
+        connectable: editable && !connecting
+      },
       motion ? `wf-${motion}` : ''
     ]"
     @contextmenu.stop.prevent="openMenu($event, true)"
@@ -146,7 +172,13 @@ watch(
       type="target"
       :position="Position.Left"
       :is-connectable="editable"
-    />
+      class="wf-handle"
+      :aria-label="$t('workflow.handleQuickAdd')"
+      @pointerdown="handlePointerDown"
+      @click.stop="handleQuickAdd($event, 'input', 'target')"
+    >
+      <Icon v-if="editable" icon="mdi:plus" class="handle-plus" />
+    </Handle>
     <NodeToolbar v-if="selected" :is-visible="true">
       <div
         class="node-tools nodrag nopan"
@@ -238,9 +270,33 @@ watch(
     </button>
     <template v-if="kind === 'branch'">
       <span class="port yes">{{ $t('workflow.branchMatch') }}</span>
-      <Handle id="true" type="source" :position="Position.Right" :style="{ top: '32%' }" :is-connectable="editable" />
+      <Handle
+        id="true"
+        type="source"
+        :position="Position.Right"
+        :style="{ top: '32%' }"
+        :is-connectable="editable"
+        class="wf-handle"
+        :aria-label="$t('workflow.handleQuickAdd')"
+        @pointerdown="handlePointerDown"
+        @click.stop="handleQuickAdd($event, 'true', 'source')"
+      >
+        <Icon v-if="editable" icon="mdi:plus" class="handle-plus" />
+      </Handle>
       <span class="port no">{{ $t('workflow.branchNoMatch') }}</span>
-      <Handle id="false" type="source" :position="Position.Right" :style="{ top: '72%' }" :is-connectable="editable" />
+      <Handle
+        id="false"
+        type="source"
+        :position="Position.Right"
+        :style="{ top: '72%' }"
+        :is-connectable="editable"
+        class="wf-handle"
+        :aria-label="$t('workflow.handleQuickAdd')"
+        @pointerdown="handlePointerDown"
+        @click.stop="handleQuickAdd($event, 'false', 'source')"
+      >
+        <Icon v-if="editable" icon="mdi:plus" class="handle-plus" />
+      </Handle>
     </template>
     <Handle
       v-else-if="kind !== 'end'"
@@ -248,7 +304,13 @@ watch(
       type="source"
       :position="Position.Right"
       :is-connectable="editable"
-    />
+      class="wf-handle"
+      :aria-label="$t('workflow.handleQuickAdd')"
+      @pointerdown="handlePointerDown"
+      @click.stop="handleQuickAdd($event, 'default', 'source')"
+    >
+      <Icon v-if="editable" icon="mdi:plus" class="handle-plus" />
+    </Handle>
   </article>
 </template>
 
@@ -374,5 +436,47 @@ header {
 }
 .no {
   top: 55%;
+}
+.workflow-node :deep(.vue-flow__handle) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--wf-handle, #8993a5);
+  border-radius: 50%;
+  background: var(--xy-node-background-color, #fff);
+  transition:
+    width 0.15s ease,
+    height 0.15s ease,
+    border-color 0.15s ease;
+}
+.workflow-node.connectable :deep(.vue-flow__handle) {
+  cursor: pointer;
+}
+.workflow-node.connectable :deep(.vue-flow__handle:hover) {
+  width: 18px;
+  height: 18px;
+  border-color: rgb(var(--primary-color));
+}
+.workflow-node :deep(.handle-plus) {
+  font-size: 12px;
+  color: rgb(var(--primary-color));
+  opacity: 0;
+  transform: scale(0.5);
+  transition:
+    opacity 0.15s ease,
+    transform 0.15s ease;
+  pointer-events: none;
+}
+.workflow-node.connectable :deep(.vue-flow__handle:hover .handle-plus) {
+  opacity: 1;
+  transform: scale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workflow-node :deep(.vue-flow__handle),
+  .workflow-node :deep(.handle-plus) {
+    transition: none;
+  }
 }
 </style>

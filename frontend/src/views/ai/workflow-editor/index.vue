@@ -43,8 +43,13 @@ import WorkflowNode from './workflow-node.vue';
 import WorkflowEdge from './workflow-edge.vue';
 import NodeCardFields from './node-card-fields.vue';
 import OutputSchemaTree from './output-schema-tree.vue';
-import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
-import { expandedGroups, toggleGroup, paletteOpen } from './palette-state';
+import { categoryIcon, fallbackGroupIcon } from './node-icons';
+import { paletteOpen } from './palette-state';
+import type { PaletteEntry, PaletteGroup } from './palette-state';
+import PaletteGroups from './palette-groups.vue';
+import WorkflowEdgeMarkers from './workflow-edge-markers.vue';
+import { offscreenCenter, quickConnectEdge, quickConnectPoint } from '@/utils/workflow/quick-connect';
+import type { QuickHandle } from '@/utils/workflow/quick-connect';
 import SchemaForm from './schema-form.vue';
 import SourceCascade from './source-cascade.vue';
 import RunPanel from './run-panel.vue';
@@ -313,28 +318,13 @@ async function copyPath(path: string) {
   if (await copyPlainText(path)) window.$message?.success($t('workflow.pathCopied'));
   else window.$message?.warning($t('workflow.copyFailed'));
 }
-interface PaletteEntry {
-  id: string;
-  kind: string;
-  title: string;
-  hint?: string;
-  config?: Values;
-}
-interface PaletteGroup {
-  key: string;
-  title: string;
-  icon: string;
-  rank: number;
-  entries: PaletteEntry[];
-}
 function categoryRank(category: string) {
   if (category === 'trigger') return 0;
   if (category === 'control') return 1;
   if (category === 'action') return 2;
   return 3;
 }
-const palette = computed<PaletteGroup[]>(() => {
-  const needle = search.value.trim().toLowerCase();
+function collectPalette(needle: string): PaletteGroup[] {
   const meta = new Map((catalog.value.groups ?? []).map(group => [group.kind + ':' + group.id, group]));
   const groups = new Map<string, PaletteGroup>();
   const collect = (kind: 'category' | 'capability' | 'connector', id: string, entry: PaletteEntry) => {
@@ -376,29 +366,9 @@ const palette = computed<PaletteGroup[]>(() => {
   return [...groups.values()].sort(
     (a, b) => a.rank - b.rank || a.title.localeCompare(b.title) || a.key.localeCompare(b.key)
   );
-});
+}
+const palette = computed(() => collectPalette(search.value.trim().toLowerCase()));
 const searching = computed(() => Boolean(search.value.trim()));
-function expanded(key: string) {
-  return searching.value || expandedGroups.value.has(key);
-}
-function entryIcon(group: PaletteGroup, item: PaletteEntry) {
-  return item.kind === 'action' ? group.icon : nodeIcon(item.kind);
-}
-function segments(title: string) {
-  const needle = search.value.trim().toLowerCase();
-  if (!needle) return [{ text: title, hit: false }];
-  const parts: { text: string; hit: boolean }[] = [];
-  let rest = title;
-  let index = rest.toLowerCase().indexOf(needle);
-  while (index >= 0) {
-    if (index > 0) parts.push({ text: rest.slice(0, index), hit: false });
-    parts.push({ text: rest.slice(index, index + needle.length), hit: true });
-    rest = rest.slice(index + needle.length);
-    index = rest.toLowerCase().indexOf(needle);
-  }
-  if (rest) parts.push({ text: rest, hit: false });
-  return parts;
-}
 let timer: ReturnType<typeof setTimeout> | undefined,
   dragging = false,
   restoring = false;
@@ -584,15 +554,15 @@ function startBindingDrag(path: string, event: PointerEvent) {
   window.addEventListener('pointermove', bindingDragMove);
   window.addEventListener('pointerup', bindingDragEnd);
 }
-function add(kind: string, id: string, point?: { x: number; y: number }) {
-  if (!editable.value) return;
+function createNode(kind: string, id: string, point?: { x: number; y: number }) {
+  if (!editable.value) return undefined;
   if (kind === 'end' && nodes.value.some(n => n.data.kind === 'end')) {
     window.$message?.warning($t('workflow.endDuplicate'));
-    return;
+    return undefined;
   }
-  const options = palette.value.flatMap(group => group.entries);
+  const options = collectPalette('').flatMap(group => group.entries);
   const entry = options.find(item => item.kind === kind && item.id === id);
-  if (!entry) return;
+  if (!entry) return undefined;
   const node: CanvasNode = {
     id: 'n-' + crypto.randomUUID(),
     type: 'workflow',
@@ -604,7 +574,65 @@ function add(kind: string, id: string, point?: { x: number; y: number }) {
     sandbox.value = { nodes: [...(sandbox.value?.nodes ?? []), node.id], actions: sandbox.value?.actions ?? [] };
   }
   nodes.value = [...nodes.value, node];
-  inspect(node.id);
+  return node;
+}
+function add(kind: string, id: string, point?: { x: number; y: number }) {
+  const node = createNode(kind, id, point);
+  if (node) inspect(node.id);
+}
+const quickAdd = shallowRef<(QuickHandle & { x: number; y: number }) | null>(null);
+const quickSearch = ref('');
+const quickPalette = computed(() => {
+  const state = quickAdd.value;
+  if (!state) return [];
+  return collectPalette(quickSearch.value.trim().toLowerCase()).map(group => ({
+    ...group,
+    entries: group.entries.map(entry => ({
+      ...entry,
+      disabled: !quickConnectEdge(graph.value, state, entry.kind, 'quick-preview')
+    }))
+  }));
+});
+function openQuickAdd(nodeId: string, payload: { handle: string; type: 'source' | 'target'; x: number; y: number }) {
+  if (!editable.value) return;
+  quickSearch.value = '';
+  quickAdd.value = { nodeId, ...payload };
+}
+async function ensureNodeVisible(id: string) {
+  await nextTick();
+  const instance = flow.value;
+  const canvas = canvasEl.value;
+  const node = nodes.value.find(item => item.id === id);
+  if (!instance || !canvas || !node) return;
+  const center = offscreenCenter(
+    {
+      x: node.position.x,
+      y: node.position.y,
+      width: node.measured?.width ?? 200,
+      height: node.measured?.height ?? 80
+    },
+    instance.viewport.value,
+    { width: canvas.clientWidth, height: canvas.clientHeight }
+  );
+  if (center) void instance.setCenter(center.x, center.y, { duration: 300, zoom: instance.viewport.value.zoom });
+}
+function pickQuickNode(entry: PaletteEntry) {
+  const state = quickAdd.value;
+  quickAdd.value = null;
+  if (!state || !editable.value || entry.disabled) return;
+  const anchor = nodes.value.find(n => n.id === state.nodeId);
+  if (!anchor) return;
+  const node = createNode(entry.kind, entry.id, quickConnectPoint(anchor.position, state.type));
+  if (!node) return;
+  const edge = quickConnectEdge(graph.value, state, entry.kind, node.id);
+  if (!edge) return;
+  edges.value = addEdge(
+    { source: edge.source, target: edge.target, sourceHandle: edge.source_handle ?? null, targetHandle: 'input' },
+    edges.value
+  );
+  selectedId.value = '';
+  selectNode(node.id);
+  void ensureNodeVisible(node.id);
 }
 function drag(event: DragEvent, id: string, kind: string) {
   event.dataTransfer?.setData('application/workflow-node', JSON.stringify([kind, id]));
@@ -979,6 +1007,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           @dragover.prevent
           @drop.prevent="drop"
         >
+          <WorkflowEdgeMarkers />
           <VueFlow
             v-model:nodes="nodes"
             v-model:edges="edges"
@@ -989,6 +1018,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :pan-on-drag="[1, 2]"
             :nodes-draggable="editable"
             :nodes-connectable="editable"
+            :connect-on-click="false"
             :delete-key-code="editable ? ['Delete', 'Backspace'] : null"
             :edges-reconnectable="false"
             :is-valid-connection="validEdge"
@@ -1012,6 +1042,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 :selected="active"
                 :title="labels.get(id) ?? data.kind"
                 :editable="editable"
+                :connecting="connecting"
                 :description="descriptions.get(id)"
                 :debug-disabled="nodeDebugDisabled"
                 :motion="nodeMotion(records[id], skipped.has(id))"
@@ -1027,6 +1058,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 @rename="value => updateText(id, 'name', value)"
                 @edit-description="inspect(id, true)"
                 @copy-id="copyId(id)"
+                @quick-add="payload => openQuickAdd(id, payload)"
               >
                 <template v-if="renderers.card(data.kind)" #default>
                   <component
@@ -1168,54 +1200,12 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     class="palette-empty"
                     :description="$t('workflow.searchEmpty')"
                   />
-                  <section
-                    v-for="group in palette"
-                    :key="group.key"
-                    class="palette-group"
-                    :class="{ open: expanded(group.key) }"
-                  >
-                    <button
-                      type="button"
-                      class="group-header"
-                      :aria-expanded="expanded(group.key)"
-                      @click="!searching && toggleGroup(group.key)"
-                    >
-                      <Icon :icon="group.icon" class="group-icon" />
-                      <span class="group-title">{{ group.title }}</span>
-                      <span class="group-count">{{ group.entries.length }}</span>
-                      <Icon icon="mdi:chevron-down" class="group-arrow" />
-                    </button>
-                    <div class="group-body">
-                      <div class="group-body-inner">
-                        <NTooltip v-for="item in group.entries" :key="item.kind + item.id" trigger="hover">
-                          <template #trigger>
-                            <NButton
-                              block
-                              quaternary
-                              size="small"
-                              draggable="true"
-                              class="palette-entry"
-                              :data-entry-id="item.id"
-                              @dragstart="drag($event, item.id, item.kind)"
-                              @click="add(item.kind, item.id)"
-                            >
-                              <span class="entry-label">
-                                <Icon :icon="entryIcon(group, item)" class="entry-icon" />
-                                <span class="entry-title">
-                                  <template v-for="(part, index) in segments(item.title)" :key="index">
-                                    <mark v-if="part.hit">{{ part.text }}</mark>
-                                    <template v-else>{{ part.text }}</template>
-                                  </template>
-                                </span>
-                                <Icon icon="mdi:drag-vertical" class="entry-grip" />
-                              </span>
-                            </NButton>
-                          </template>
-                          {{ item.hint ?? item.id }}
-                        </NTooltip>
-                      </div>
-                    </div>
-                  </section>
+                  <PaletteGroups
+                    :groups="palette"
+                    :needle="search"
+                    @pick="entry => add(entry.kind, entry.id)"
+                    @drag="(event, entry) => drag(event, entry.id, entry.kind)"
+                  />
                 </div>
               </aside>
             </Transition>
@@ -1278,10 +1268,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             v-bind="
               selected.type === 'branch'
                 ? {
-                    graph,
-                    nodeId: selected.id,
-                    dropTarget: bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null
-                  }
+                  graph,
+                  nodeId: selected.id,
+                  dropTarget: bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null
+                }
                 : {}
             "
             :catalog="['trigger.action_event', 'branch'].includes(selected.type) ? catalog : undefined"
@@ -1350,6 +1340,46 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @select="pickBinding"
             @close="bindPicker = null"
           />
+        </div>
+      </NPopover>
+      <NPopover
+        v-if="quickAdd"
+        :show="Boolean(quickAdd)"
+        :x="quickAdd.x"
+        :y="quickAdd.y"
+        trigger="manual"
+        :placement="quickAdd.type === 'source' ? 'right-start' : 'left-start'"
+        :width="280"
+        :to="workspaceEl"
+        :aria-label="$t('workflow.quickAddTitle')"
+        @clickoutside="quickAdd = null"
+      >
+        <div
+          class="quick-palette"
+          role="dialog"
+          :aria-label="$t('workflow.quickAddTitle')"
+          data-testid="quick-palette"
+          @keydown.esc.stop="quickAdd = null"
+        >
+          <div class="palette-search">
+            <NInput
+              v-model:value="quickSearch"
+              size="small"
+              clearable
+              autofocus
+              :placeholder="$t('workflow.search')"
+              :aria-label="$t('workflow.search')"
+            />
+          </div>
+          <div class="quick-scroll">
+            <NEmpty
+              v-if="quickSearch.trim() && !quickPalette.length"
+              size="small"
+              class="palette-empty"
+              :description="$t('workflow.searchEmpty')"
+            />
+            <PaletteGroups :groups="quickPalette" :needle="quickSearch" :draggable="false" @pick="pickQuickNode" />
+          </div>
         </div>
       </NPopover>
     </template>
@@ -1626,107 +1656,22 @@ h2 {
 .palette-empty {
   margin: 24px 0;
 }
-.palette-group {
-  margin-top: 4px;
-}
-.group-header {
+.quick-palette {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 8px 6px;
-  border: none;
-  border-radius: 6px;
+  flex-direction: column;
+  max-height: 320px;
+}
+.quick-palette .palette-search {
+  position: static;
+  padding: 0 0 6px;
   background: transparent;
-  font-size: 13px;
-  font-weight: 600;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
+  backdrop-filter: none;
 }
-.group-header:hover {
-  background-color: rgba(137, 147, 165, 0.14);
-}
-.group-icon {
-  flex-shrink: 0;
-  font-size: 16px;
-}
-.group-title {
+.quick-scroll {
   flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.group-count {
-  flex-shrink: 0;
-  padding: 0 7px;
-  border-radius: 999px;
-  background-color: rgba(137, 147, 165, 0.2);
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 18px;
-}
-.group-arrow {
-  flex-shrink: 0;
-  font-size: 16px;
-  transition: transform 0.25s ease;
-}
-.palette-group.open .group-arrow {
-  transform: rotate(180deg);
-}
-.group-body {
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.25s ease;
-}
-.palette-group.open .group-body {
-  grid-template-rows: 1fr;
-}
-.group-body-inner {
   min-height: 0;
-  overflow: hidden;
-  visibility: hidden;
-  transition: visibility 0.25s;
-}
-.palette-group.open .group-body-inner {
-  visibility: visible;
-}
-.palette-entry {
-  cursor: grab;
-}
-.entry-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-}
-.entry-icon {
-  flex-shrink: 0;
-  font-size: 14px;
-}
-.entry-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-.entry-title mark {
-  padding: 0;
-  border-radius: 2px;
-  background-color: rgba(255, 193, 7, 0.45);
-  color: inherit;
-}
-.entry-grip {
-  flex-shrink: 0;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-.palette-entry:hover .entry-grip {
-  opacity: 0.55;
+  overflow-y: auto;
+  @include scrollbar();
 }
 .canvas {
   position: relative;

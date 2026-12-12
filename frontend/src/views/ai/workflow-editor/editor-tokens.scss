@@ -12,6 +12,8 @@
   --wf-cat-control: #bd791c;
   --wf-cat-action: #477cbd;
   --wf-cat-end: #248866;
+  --wf-handle: #8993a5;
+  --xy-edge-stroke: var(--wf-handle);
   --xy-node-background-color: rgb(var(--container-bg-color));
   --xy-node-color: rgb(var(--base-text-color));
   --xy-background-pattern-color: rgba(137, 147, 165, 0.32);
@@ -32,6 +34,7 @@
     --wf-cat-control: #d99a3d;
     --wf-cat-action: #6ea3e0;
     --wf-cat-end: #3aa886;
+    --wf-handle: #94a3b8;
     --xy-background-pattern-color: rgba(148, 163, 184, 0.22);
     --xy-minimap-mask-background-color: rgba(15, 23, 42, 0.4);
   }

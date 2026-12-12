@@ -34,9 +34,17 @@ const contracts = [
       'RunPanel',
       'workflows.update',
       'catalog.value.groups',
-      'toggleGroup'
+      'PaletteGroups',
+      'quickConnectEdge',
+      'connect-on-click'
     ]
   ],
+  [
+    'src/views/ai/workflow-editor/palette-groups.vue',
+    ['toggleGroup', 'expandedGroups', 'palette-group', 'data-entry-id']
+  ],
+  ['src/views/ai/workflow-editor/workflow-edge.vue', ['marker-end', 'arrowTarget', 'wf-arrow-flow']],
+  ['src/views/ai/workflow-editor/workflow-node.vue', ['handle-plus', 'quickAdd', 'handleQuickAdd']],
   [
     'src/views/ai/workflow-editor/run-panel.vue',
     ['workflow.run', 'workflows.status', 'workflows.cancel', 'workflows.nodes', 'NodeSnapshot']
