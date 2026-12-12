@@ -84,6 +84,7 @@ onScopeDispose(() => {
     </details>
     <NSpace align="center" size="small" class="inspector-actions">
       <NButton
+        v-if="!debugDisabled"
         size="small"
         class="debug-entry"
         data-testid="inspector-debug"

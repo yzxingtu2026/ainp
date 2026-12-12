@@ -54,6 +54,7 @@ interface NodeCommand {
   run: () => void;
   icon?: string;
   disabled?: boolean;
+  hidden?: boolean;
   shortcut?: string;
 }
 const actions = computed<NodeCommand[]>(() => [
@@ -63,7 +64,8 @@ const actions = computed<NodeCommand[]>(() => [
     run: () => emit('debug'),
     label: $t('workflow.nodeDebug'),
     icon: 'mdi:bug-outline',
-    disabled: props.debugDisabled
+    disabled: props.debugDisabled,
+    hidden: !props.editable
   },
   {
     key: 'duplicate',
@@ -90,9 +92,10 @@ const actions = computed<NodeCommand[]>(() => [
     shortcut: 'Delete'
   }
 ]);
-const toolbar = computed(() => actions.value.filter(item => item.icon));
+const visibleActions = computed(() => actions.value.filter(item => !item.hidden));
+const toolbar = computed(() => visibleActions.value.filter(item => item.icon));
 const options = computed(() =>
-  actions.value
+  visibleActions.value
     .filter(item => menu.value?.full || !item.icon)
     .map(item => ({
       key: item.key,

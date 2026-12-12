@@ -71,13 +71,13 @@ it('loads the latest record, shows times and forwards the debug entry', async ()
   }
 });
 
-it('shows the empty state with a disabled debug entry for read-only viewers', async () => {
+it('shows the empty state without a debug entry for read-only viewers', async () => {
   api.nodeLatest.mockResolvedValue({ data: null });
   const wrapper = make({ debugDisabled: true });
   try {
     await flushPromises();
     expect(wrapper.get('.empty').text()).toBe('workflow.inspectorEmpty');
-    expect(wrapper.get('.debug-entry').attributes('disabled')).toBeDefined();
+    expect(wrapper.find('.debug-entry').exists()).toBe(false);
   } finally {
     wrapper.unmount();
   }

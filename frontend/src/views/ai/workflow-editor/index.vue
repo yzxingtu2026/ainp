@@ -233,6 +233,11 @@ function togglePanel(id: string) {
   panelInput.value = false;
   panelNodeId.value = accordion(panelNodeId.value, id);
 }
+function autoExpandPanel(id: string) {
+  if (panelNodeId.value) return;
+  panelInput.value = false;
+  panelNodeId.value = id;
+}
 function nodeDebugFinished(id: string, record: NodeRun | null, status: string) {
   panelInput.value = false;
   panelNodeId.value = defaultExpanded(record?.status ?? status) ? id : '';
@@ -1152,6 +1157,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :skipped="skipped.has(id)"
                     :prepare="prepareNodeDebug"
                     @toggle="togglePanel(id)"
+                    @auto-expand="autoExpandPanel(id)"
                     @inspect="inspectHistory(id)"
                     @started="nodeDebugStarted"
                     @finished="(record, status) => nodeDebugFinished(id, record, status)"

@@ -110,6 +110,20 @@ it('loads the latest run on mount, prefers the newer live record and exposes the
   }
 });
 
+it('requests expansion when the latest recorded run failed', async () => {
+  api.nodeLatest.mockResolvedValue({
+    data: { ...latest, status: 'failed', error: 'boom' }
+  });
+  const wrapper = make();
+  try {
+    await flushPromises();
+    expect(wrapper.emitted('autoExpand')).toHaveLength(1);
+    expect(wrapper.get('[data-testid="node-result-panel"]').classes()).toContain('failed');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('shows a collapsed skipped bar without records and the skip hint when expanded', async () => {
   api.nodeLatest.mockResolvedValue({ data: null });
   const wrapper = make({ skipped: true });

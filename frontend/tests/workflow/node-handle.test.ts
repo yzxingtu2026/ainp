@@ -68,6 +68,12 @@ describe('workflow node handles', () => {
     expect(wrapper.emitted('quickAdd')).toBeUndefined();
   });
 
+  it('hides debug controls from the selected read-only node toolbar', () => {
+    const wrapper = mount(WorkflowNode, { props: { ...base, selected: true, editable: false } });
+    expect(wrapper.find('.node-tools .inspect').exists()).toBe(true);
+    expect(wrapper.find('.node-tools .debug').exists()).toBe(false);
+  });
+
   it('ignores clicks that end a connection drag instead of a plain click', async () => {
     const wrapper = mount(WorkflowNode, { props: base });
     const handle = wrapper.get('[data-handleid="false"]');

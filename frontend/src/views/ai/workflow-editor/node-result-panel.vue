@@ -29,6 +29,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   toggle: [];
+  autoExpand: [];
   inspect: [];
   started: [run: Run];
   finished: [record: NodeRun | null, status: string];
@@ -42,6 +43,7 @@ const debugRun = ref<Run | null>(null);
 const debugRecord = ref<NodeRun | null>(null);
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let autoExpandEmitted = false;
 const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
 const info = computed(() => (target.value ? describe(target.value, props.catalog) : undefined));
 /** Only the most recent run feeds the panel; history stays in the inspector. */
@@ -96,7 +98,13 @@ async function refresh() {
   loading.value = true;
   try {
     const { data } = await workflows.nodeLatest(props.code, props.nodeId);
-    if (current === generation) latest.value = data ?? null;
+    if (current === generation) {
+      latest.value = data ?? null;
+      if (!autoExpandEmitted && !props.expanded && latest.value?.status === 'failed') {
+        autoExpandEmitted = true;
+        emit('autoExpand');
+      }
+    }
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -135,6 +143,7 @@ watch(
     latest.value = null;
     debugRun.value = null;
     debugRecord.value = null;
+    autoExpandEmitted = false;
     void refresh();
   },
   { immediate: true }
