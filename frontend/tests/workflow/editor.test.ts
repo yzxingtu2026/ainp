@@ -2,7 +2,7 @@ import { defineComponent, h, nextTick } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import Editor from '@/views/ai/workflow-editor/index.vue';
-import { expandedGroups } from '@/views/ai/workflow-editor/palette-state';
+import { expandedGroups, paletteOpen } from '@/views/ai/workflow-editor/palette-state';
 import type { CanvasNode, Graph } from '@/utils/workflow/graph';
 import type { Detail } from '@/service/api/workflows';
 import { candidateFixture } from './candidate-fixture';
@@ -63,6 +63,7 @@ const node: CanvasNode = {
 const initial: Graph = { schema_version: 1, nodes: [], edges: [] };
 
 it('counts and searches candidates only, and keeps excluded nodes editable with a recommendation notice', async () => {
+  paletteOpen.value = true;
   const { catalog, graph } = candidateFixture();
   api.get.mockResolvedValue({
     data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
@@ -107,6 +108,7 @@ afterEach(() => {
   vi.clearAllMocks();
   api.denied = [];
   expandedGroups.value = new Set();
+  paletteOpen.value = false;
 });
 it('serializes overlapping draft edits, advances revision and publishes only the saved graph', async () => {
   vi.useFakeTimers();
@@ -171,6 +173,7 @@ it('serializes overlapping draft edits, advances revision and publishes only the
 });
 
 it('previews an enabled connector and projects only the selected portable capability onto the canvas', async () => {
+  paletteOpen.value = true;
   const cap = {
     name: 'lookup',
     description: '查询订单',
@@ -224,6 +227,7 @@ it('previews an enabled connector and projects only the selected portable capabi
 });
 
 it('drops a catalog Action, renders an example extension and edits nodes without a custom panel', async () => {
+  paletteOpen.value = true;
   api.get.mockResolvedValue({
     data: { code: 'orders', name: 'Orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
   });
@@ -299,6 +303,7 @@ it('drops a catalog Action, renders an example extension and edits nodes without
 });
 
 it('renders localized collapsible groups in order, highlights search hits and remembers manual expansion', async () => {
+  paletteOpen.value = true;
   api.get.mockResolvedValue({
     data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
   });
@@ -478,7 +483,7 @@ it('starts a disabled unpublished draft only after showing the real-execution wa
     await flushPromises();
     expect(api.draftRun).toHaveBeenCalledWith('orders', 7, {}, expect.any(String));
     expect(api.publish).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('workflow.draftRunBadge');
+    expect(wrapper.text()).toContain('workflow.draftRunPill');
   } finally {
     wrapper.unmount();
   }
@@ -559,6 +564,127 @@ it('opens the inspector from the card magnifier and forwards its debug entry to 
     expect(wrapper.find('.node-debug-stub').exists()).toBe(false);
     await wrapper.get('.inspector-debug').trigger('click');
     expect(wrapper.get('.node-debug-stub').text()).toBe('start');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps the palette collapsed by default, expands it as an overlay inside the canvas and remembers the session state', async () => {
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  const mountEditor = () => mount(Editor, { global: { stubs: { ...stubs, VueFlow: flow } } });
+  const wrapper = mountEditor();
+  try {
+    await flushPromises();
+    expect(wrapper.find('.palette').exists()).toBe(false);
+    wrapper.get('.canvas [data-testid="palette-expand"]');
+    await wrapper.get('[data-testid="palette-expand"]').trigger('click');
+    const canvas = wrapper.get('.canvas');
+    expect(canvas.find('[data-testid="palette-panel"]').exists()).toBe(true);
+    expect(canvas.find('.palette-search').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="palette-expand"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="palette-collapse"]').trigger('click');
+    expect(wrapper.find('.palette').exists()).toBe(false);
+    await wrapper.get('[data-testid="palette-expand"]').trigger('click');
+    wrapper.get('.canvas [data-testid="palette-panel"]');
+  } finally {
+    wrapper.unmount();
+  }
+  const returned = mountEditor();
+  try {
+    await flushPromises();
+    returned.get('.canvas [data-testid="palette-panel"]');
+  } finally {
+    returned.unmount();
+  }
+});
+
+it('switches panes from the header segment and jumps to run history from the draft run pill', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 7,
+      enabled: false,
+      published_version_id: null,
+      version: { id: 'v', status: 'draft', graph_json: graph }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  api.draftRun.mockResolvedValue({
+    data: { id: 'run', version_id: 'v', trigger_source: 'draft_debug', status: 'queued', graph_snapshot: graph }
+  });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: flow,
+        NButton: { template: '<button><slot /></button>' },
+        NModal: { props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>' },
+        RunInput: { template: '<div />' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.get('[data-testid="tab-canvas"]').attributes('aria-selected')).toBe('true');
+    const hidden = (selector: string) => wrapper.get(selector).attributes('style')?.includes('display: none') ?? false;
+    expect(hidden('.canvas')).toBe(false);
+    expect(hidden('.runs-pane')).toBe(true);
+    await wrapper.get('[data-testid="tab-runs"]').trigger('click');
+    expect(hidden('.canvas')).toBe(true);
+    expect(hidden('.runs-pane')).toBe(false);
+    await wrapper.get('[data-testid="tab-canvas"]').trigger('click');
+    expect(hidden('.canvas')).toBe(false);
+    await wrapper.get('[data-testid="draft-run"]').trigger('click');
+    await wrapper.get('[data-testid="confirm-draft-run"]').trigger('click');
+    await flushPromises();
+    const pill = wrapper.get('[data-testid="draft-run-pill"]');
+    expect(pill.text()).toContain('workflow.draftRunPill');
+    await pill.trigger('click');
+    expect(hidden('.runs-pane')).toBe(false);
+    expect(wrapper.find('[data-testid="draft-run-pill"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('shows validation issues as a dismissible canvas overlay instead of a stacked alert row', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'done', type: 'end', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({
+    data: { actions: [], node_types: [{ id: 'end', title: 'End', category: 'control', config_schema: {} }] }
+  });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, VueFlow: flow } } });
+  try {
+    await flushPromises();
+    const alert = wrapper.get('.canvas [data-testid="canvas-alert"]');
+    expect(alert.text()).toContain('workflow.endIncoming');
+    await wrapper.get('.alert-close').trigger('click');
+    expect(wrapper.find('[data-testid="canvas-alert"]').exists()).toBe(false);
   } finally {
     wrapper.unmount();
   }

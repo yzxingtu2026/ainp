@@ -327,6 +327,7 @@ declare namespace App {
         noNodes: string;
         draftRun: string;
         draftRunBadge: string;
+        draftRunPill: string;
         draftRunWarning: string;
         draftRunConfirm: string;
         draftRunUnavailable: string;
@@ -338,6 +339,9 @@ declare namespace App {
 
         canvas: string;
         runs: string;
+        paletteTitle: string;
+        paletteExpand: string;
+        paletteCollapse: string;
         previewConnector: string;
         connectorCode: string;
         connectorKind: string;

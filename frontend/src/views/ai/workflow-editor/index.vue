@@ -34,7 +34,7 @@ import WorkflowEdge from './workflow-edge.vue';
 import NodeCardFields from './node-card-fields.vue';
 import OutputSchemaTree from './output-schema-tree.vue';
 import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
-import { expandedGroups, toggleGroup } from './palette-state';
+import { expandedGroups, toggleGroup, paletteOpen } from './palette-state';
 import SchemaForm from './schema-form.vue';
 import RunPanel from './run-panel.vue';
 import RunInput from './run-input.vue';
@@ -93,6 +93,26 @@ const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value)
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
 const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
+const statusText = computed(() =>
+  saving.value
+    ? $t('workflow.saving')
+    : dirty.value
+      ? $t('workflow.unsaved')
+      : detail.value?.version.status === 'draft'
+        ? $t('workflow.draft')
+        : $t('workflow.published')
+);
+const statusTone = computed(() =>
+  saving.value ? 'info' : dirty.value ? 'warning' : detail.value?.version.status === 'draft' ? 'neutral' : 'success'
+);
+const alertKind = computed(() =>
+  saveFailed.value ? 'error' : endIssue.value || (dirty.value && !valid.value) ? 'warning' : ''
+);
+const alertDismissed = ref(false);
+watch(alertKind, () => {
+  alertDismissed.value = false;
+});
+const workspaceEl = ref<HTMLElement>();
 const nodeDebugOpen = ref(false);
 const debugNodeId = ref('');
 const inspectedId = ref('');
@@ -535,6 +555,7 @@ async function load() {
   nodes.value = [];
   edges.value = [];
   catalog.value = { node_types: [], actions: [] };
+  alertDismissed.value = false;
   tab.value = route.query.tab === 'runs' ? 'runs' : 'canvas';
   const [result, types] = await Promise.all([
     workflows.get(code.value),
@@ -659,31 +680,62 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
 <template>
   <div class="editor">
     <header>
-      <NButton text @click="router.push('/ai/workflows')">← {{ $t('common.back') }}</NButton>
+      <NButton text size="small" @click="router.push('/ai/workflows')">
+        <template #icon><Icon icon="mdi:arrow-left" /></template>
+        {{ $t('common.back') }}
+      </NButton>
       <h2>{{ detail?.name }}</h2>
       <small>{{ code }}</small>
       <template v-if="detail">
-        <NTag size="small">
-          {{
-            saving
-              ? $t('workflow.saving')
-              : dirty
-                ? $t('workflow.unsaved')
-                : detail.version.status === 'draft'
-                  ? $t('workflow.draft')
-                  : $t('workflow.published')
-          }}
-        </NTag>
-        <NSpace class="ml-auto">
+        <span class="status-pill" :class="statusTone">
+          <i class="status-dot" />
+          {{ statusText }}
+        </span>
+        <button
+          v-if="debugRun && tab === 'canvas'"
+          type="button"
+          class="draft-pill"
+          data-testid="draft-run-pill"
+          @click="tab = 'runs'"
+        >
+          <i class="status-dot" />
+          {{ $t(debugRun.trigger_source === 'node_debug' ? 'workflow.nodeDebug' : 'workflow.draftRunPill') }}
+        </button>
+        <div class="tab-segment" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            data-testid="tab-canvas"
+            :aria-selected="tab === 'canvas'"
+            :class="{ active: tab === 'canvas' }"
+            @click="tab = 'canvas'"
+          >
+            {{ $t('workflow.canvas') }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="tab-runs"
+            :aria-selected="tab === 'runs'"
+            :class="{ active: tab === 'runs' }"
+            @click="tab = 'runs'"
+          >
+            {{ $t('workflow.runs') }}
+          </button>
+        </div>
+        <NSpace class="ml-auto" align="center" :size="8" :wrap="false">
           <NTooltip v-if="editable" trigger="hover">
             <template #trigger>
               <span>
                 <NButton
                   data-testid="draft-run"
+                  quaternary
+                  size="small"
                   :disabled="debugUnavailable"
                   :loading="debugBusy"
                   @click="debugOpen = true"
                 >
+                  <template #icon><Icon icon="mdi:play-outline" /></template>
                   {{ $t('workflow.draftRun') }}
                 </NButton>
               </span>
@@ -698,12 +750,21 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
               )
             }}
           </NTooltip>
-          <NButton v-if="editable" :disabled="!dirty || !valid" :loading="saving" @click="persist">
+          <NButton
+            v-if="editable"
+            quaternary
+            size="small"
+            :disabled="!dirty || !valid"
+            :loading="saving"
+            @click="persist"
+          >
+            <template #icon><Icon icon="mdi:content-save-outline" /></template>
             {{ $t('workflow.save') }}
           </NButton>
           <NButton
             v-if="hasAuth('workflow.publish')"
             type="primary"
+            size="small"
             :loading="publishing"
             :disabled="saving || Boolean(endIssue) || (dirty && !valid) || !unpublished"
             @click="publish"
@@ -716,17 +777,6 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
     <NSpin v-if="loading" />
     <NEmpty v-else-if="!detail" :description="$t('workflow.unknownGraph')" />
     <template v-else>
-      <NAlert v-if="saveFailed" type="error">
-        {{ $t('workflow.saveFailed') }}
-        <NButton @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
-      </NAlert>
-      <NAlert v-else-if="endIssue || (dirty && !valid)" type="warning">{{ $t(endIssue ?? 'workflow.invalid') }}</NAlert>
-      <NSpace v-if="debugRun && tab === 'canvas'" align="center">
-        <NTag type="warning">
-          {{ $t(debugRun.trigger_source === 'node_debug' ? 'workflow.nodeDebug' : 'workflow.draftRunBadge') }}
-        </NTag>
-        <NButton @click="tab = 'runs'">{{ $t('workflow.runs') }}</NButton>
-      </NSpace>
       <NModal v-model:show="debugOpen" preset="card" :title="$t('workflow.draftRun')" style="width: min(640px, 90vw)">
         <NAlert type="warning">{{ $t('workflow.draftRunWarning') }}</NAlert>
         <RunInput
@@ -750,173 +800,227 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           </NSpace>
         </template>
       </NModal>
-      <NTabs v-model:value="tab" type="line">
-        <NTabPane name="canvas" :tab="$t('workflow.canvas')" display-directive="show">
-          <div class="workspace">
-            <aside v-if="editable" class="palette">
-              <div class="palette-search">
-                <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
-              </div>
-              <section v-if="connectorRows.length || connectorTotal" class="palette-connectors">
-                <h4>{{ $t('workflow.previewConnector') }}</h4>
-                <NButton v-for="item in connectorRows" :key="item.code" size="small" @click="preview(item.code)">
-                  {{ item.name }}
-                </NButton>
-                <NPagination
-                  v-if="connectorTotal > 20"
-                  simple
-                  :page="connectorPage"
-                  :page-size="20"
-                  :item-count="connectorTotal"
-                  @update:page="listConnectors"
-                />
-              </section>
-              <NEmpty
-                v-if="searching && !palette.length"
-                size="small"
-                class="palette-empty"
-                :description="$t('workflow.searchEmpty')"
-              />
-              <section
-                v-for="group in palette"
-                :key="group.key"
-                class="palette-group"
-                :class="{ open: expanded(group.key) }"
+      <div ref="workspaceEl" class="workspace">
+        <main v-show="tab === 'canvas'" ref="canvasEl" class="canvas" @dragover.prevent @drop.prevent="drop">
+          <VueFlow
+            v-model:nodes="nodes"
+            v-model:edges="edges"
+            fit-view
+            snap-to-grid
+            :snap-grid="[16, 16]"
+            selection-on-drag
+            :pan-on-drag="[1, 2]"
+            :nodes-draggable="editable"
+            :nodes-connectable="editable"
+            :delete-key-code="editable ? ['Delete', 'Backspace'] : null"
+            :edges-reconnectable="false"
+            :is-valid-connection="validEdge"
+            @init="flow = $event"
+            @connect="connect"
+            @connect-start="connecting = true"
+            @connect-end="
+              e => {
+                connecting = false;
+                if (e.connectionState.isValid === false) invalidEdge();
+              }
+            "
+            @node-click="
+              e => {
+                selectedId = e.node.id;
+                inspectedId = '';
+              }
+            "
+            @node-drag-start="startDrag"
+            @node-drag-stop="stopDrag"
+          >
+            <template #node-workflow="{ id, data, selected: active }">
+              <WorkflowNode
+                :kind="data.kind"
+                :selected="active"
+                :title="labels.get(id) ?? data.kind"
+                :editable="editable"
+                :summary="String(data.config.action_id ?? data.config.condition ?? id)"
+                :status="records[id]?.status"
+                :wide="wideCard(id, data.kind)"
+                :data-bind-node="id"
+                :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
+                @inspect="inspect(id)"
               >
-                <button
-                  type="button"
-                  class="group-header"
-                  :aria-expanded="expanded(group.key)"
-                  @click="!searching && toggleGroup(group.key)"
-                >
-                  <Icon :icon="group.icon" class="group-icon" />
-                  <span class="group-title">{{ group.title }}</span>
-                  <span class="group-count">{{ group.entries.length }}</span>
-                  <Icon icon="mdi:chevron-down" class="group-arrow" />
-                </button>
-                <div class="group-body">
-                  <div class="group-body-inner">
-                    <NTooltip v-for="item in group.entries" :key="item.kind + item.id" trigger="hover">
-                      <template #trigger>
-                        <NButton
-                          block
-                          quaternary
-                          size="small"
-                          draggable="true"
-                          class="palette-entry"
-                          :data-entry-id="item.id"
-                          @dragstart="drag($event, item.id, item.kind)"
-                          @click="add(item.kind, item.id)"
-                        >
-                          <span class="entry-label">
-                            <Icon :icon="entryIcon(group, item)" class="entry-icon" />
-                            <span class="entry-title">
-                              <template v-for="(part, index) in segments(item.title)" :key="index">
-                                <mark v-if="part.hit">{{ part.text }}</mark>
-                                <template v-else>{{ part.text }}</template>
-                              </template>
-                            </span>
-                            <Icon icon="mdi:drag-vertical" class="entry-grip" />
-                          </span>
-                        </NButton>
-                      </template>
-                      {{ item.hint ?? item.id }}
-                    </NTooltip>
-                  </div>
-                </div>
-              </section>
-            </aside>
-            <main ref="canvasEl" class="canvas" @dragover.prevent @drop.prevent="drop">
-              <VueFlow
-                v-model:nodes="nodes"
-                v-model:edges="edges"
-                fit-view
-                snap-to-grid
-                :snap-grid="[16, 16]"
-                selection-on-drag
-                :pan-on-drag="[1, 2]"
-                :nodes-draggable="editable"
-                :nodes-connectable="editable"
-                :delete-key-code="editable ? ['Delete', 'Backspace'] : null"
-                :edges-reconnectable="false"
-                :is-valid-connection="validEdge"
-                @init="flow = $event"
-                @connect="connect"
-                @connect-start="connecting = true"
-                @connect-end="
-                  e => {
-                    connecting = false;
-                    if (e.connectionState.isValid === false) invalidEdge();
-                  }
-                "
-                @node-click="
-                  e => {
-                    selectedId = e.node.id;
-                    inspectedId = '';
-                  }
-                "
-                @node-drag-start="startDrag"
-                @node-drag-stop="stopDrag"
-              >
-                <template #node-workflow="{ id, data, selected: active }">
-                  <WorkflowNode
-                    :kind="data.kind"
-                    :selected="active"
+                <template v-if="renderers.card(data.kind)" #default>
+                  <component
+                    :is="renderers.card(data.kind)"
+                    :config="data.config"
                     :title="labels.get(id) ?? data.kind"
+                  />
+                </template>
+                <template v-else #fields>
+                  <NodeCardFields
+                    :node-id="id"
+                    :inputs="cards.get(id)?.inputs ?? []"
+                    :outputs="cards.get(id)?.outputs ?? []"
                     :editable="editable"
-                    :summary="String(data.config.action_id ?? data.config.condition ?? id)"
-                    :status="records[id]?.status"
-                    :wide="wideCard(id, data.kind)"
-                    :data-bind-node="id"
-                    :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
-                    @inspect="inspect(id)"
+                    :drag-active="Boolean(bindDrag)"
+                    :drop-target="bindDrag?.target?.nodeId === id ? bindDrag.target : null"
+                    @locate="key => locateField(id, key)"
+                    @copy="copyPath"
+                    @bind="(key, event) => openBindingPicker(id, key, event)"
+                    @unbind="key => unbind(id, key)"
+                    @bind-start="(path, event) => startBindingDrag(path, event)"
+                  />
+                </template>
+              </WorkflowNode>
+            </template>
+            <template #edge-default="edgeProps">
+              <WorkflowEdge v-bind="edgeProps" :editable="editable" :connecting="connecting" @remove="removeEdge" />
+            </template>
+            <Background :gap="18" :size="0.8" />
+            <Controls :show-interactive="false" />
+            <MiniMap pannable zoomable />
+          </VueFlow>
+          <svg v-if="bindDrag" class="bind-preview">
+            <path :d="bindPreviewPath" :class="{ invalid: bindDrag.target && !bindDrag.target.valid }" />
+          </svg>
+          <Transition name="wf-fade">
+            <div
+              v-if="alertKind && !alertDismissed"
+              class="canvas-alert"
+              :class="alertKind"
+              role="alert"
+              data-testid="canvas-alert"
+            >
+              <Icon
+                :icon="alertKind === 'error' ? 'mdi:alert-circle-outline' : 'mdi:alert-outline'"
+                class="alert-icon"
+              />
+              <span>{{ $t(saveFailed ? 'workflow.saveFailed' : (endIssue ?? 'workflow.invalid')) }}</span>
+              <NButton v-if="saveFailed" size="tiny" @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
+              <button
+                type="button"
+                class="alert-close"
+                :aria-label="$t('common.close')"
+                :title="$t('common.close')"
+                @click="alertDismissed = true"
+              >
+                <Icon icon="mdi:close" />
+              </button>
+            </div>
+          </Transition>
+          <NSpace v-if="editable" class="tools" :size="4">
+            <NButton size="small" quaternary :disabled="!timeline.canUndo" @click="travel('undo')">
+              <template #icon><Icon icon="mdi:undo-variant" /></template>
+              {{ $t('workflow.undo') }}
+            </NButton>
+            <NButton size="small" quaternary :disabled="!timeline.canRedo" @click="travel('redo')">
+              <template #icon><Icon icon="mdi:redo-variant" /></template>
+              {{ $t('workflow.redo') }}
+            </NButton>
+          </NSpace>
+          <template v-if="editable">
+            <Transition name="wf-panel">
+              <button
+                v-if="!paletteOpen"
+                key="rail"
+                type="button"
+                class="palette-rail"
+                data-testid="palette-expand"
+                :title="$t('workflow.paletteExpand')"
+                :aria-label="$t('workflow.paletteExpand')"
+                @click="paletteOpen = true"
+              >
+                <Icon icon="mdi:chevron-double-right" />
+              </button>
+              <aside v-else key="panel" class="palette" data-testid="palette-panel" @dragover.stop @drop.stop>
+                <div class="palette-head">
+                  <span>{{ $t('workflow.paletteTitle') }}</span>
+                  <button
+                    type="button"
+                    class="palette-collapse"
+                    data-testid="palette-collapse"
+                    :title="$t('workflow.paletteCollapse')"
+                    :aria-label="$t('workflow.paletteCollapse')"
+                    @click="paletteOpen = false"
                   >
-                    <template v-if="renderers.card(data.kind)" #default>
-                      <component
-                        :is="renderers.card(data.kind)"
-                        :config="data.config"
-                        :title="labels.get(id) ?? data.kind"
-                      />
-                    </template>
-                    <template v-else #fields>
-                      <NodeCardFields
-                        :node-id="id"
-                        :inputs="cards.get(id)?.inputs ?? []"
-                        :outputs="cards.get(id)?.outputs ?? []"
-                        :editable="editable"
-                        :drag-active="Boolean(bindDrag)"
-                        :drop-target="bindDrag?.target?.nodeId === id ? bindDrag.target : null"
-                        @locate="key => locateField(id, key)"
-                        @copy="copyPath"
-                        @bind="(key, event) => openBindingPicker(id, key, event)"
-                        @unbind="key => unbind(id, key)"
-                        @bind-start="(path, event) => startBindingDrag(path, event)"
-                      />
-                    </template>
-                  </WorkflowNode>
-                </template>
-                <template #edge-default="edgeProps">
-                  <WorkflowEdge v-bind="edgeProps" :editable="editable" :connecting="connecting" @remove="removeEdge" />
-                </template>
-                <Background />
-                <Controls :show-interactive="false" />
-                <MiniMap pannable zoomable />
-              </VueFlow>
-              <svg v-if="bindDrag" class="bind-preview">
-                <path :d="bindPreviewPath" :class="{ invalid: bindDrag.target && !bindDrag.target.valid }" />
-              </svg>
-              <NSpace v-if="editable" class="tools">
-                <NButton size="small" :disabled="!timeline.canUndo" @click="travel('undo')">
-                  {{ $t('workflow.undo') }}
-                </NButton>
-                <NButton size="small" :disabled="!timeline.canRedo" @click="travel('redo')">
-                  {{ $t('workflow.redo') }}
-                </NButton>
-              </NSpace>
-            </main>
-          </div>
-        </NTabPane>
-        <NTabPane name="runs" :tab="$t('workflow.runs')" display-directive="show">
+                    <Icon icon="mdi:chevron-double-left" />
+                  </button>
+                </div>
+                <div class="palette-scroll">
+                  <div class="palette-search">
+                    <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
+                  </div>
+                  <section v-if="connectorRows.length || connectorTotal" class="palette-connectors">
+                    <h4>{{ $t('workflow.previewConnector') }}</h4>
+                    <NButton v-for="item in connectorRows" :key="item.code" size="small" @click="preview(item.code)">
+                      {{ item.name }}
+                    </NButton>
+                    <NPagination
+                      v-if="connectorTotal > 20"
+                      simple
+                      :page="connectorPage"
+                      :page-size="20"
+                      :item-count="connectorTotal"
+                      @update:page="listConnectors"
+                    />
+                  </section>
+                  <NEmpty
+                    v-if="searching && !palette.length"
+                    size="small"
+                    class="palette-empty"
+                    :description="$t('workflow.searchEmpty')"
+                  />
+                  <section
+                    v-for="group in palette"
+                    :key="group.key"
+                    class="palette-group"
+                    :class="{ open: expanded(group.key) }"
+                  >
+                    <button
+                      type="button"
+                      class="group-header"
+                      :aria-expanded="expanded(group.key)"
+                      @click="!searching && toggleGroup(group.key)"
+                    >
+                      <Icon :icon="group.icon" class="group-icon" />
+                      <span class="group-title">{{ group.title }}</span>
+                      <span class="group-count">{{ group.entries.length }}</span>
+                      <Icon icon="mdi:chevron-down" class="group-arrow" />
+                    </button>
+                    <div class="group-body">
+                      <div class="group-body-inner">
+                        <NTooltip v-for="item in group.entries" :key="item.kind + item.id" trigger="hover">
+                          <template #trigger>
+                            <NButton
+                              block
+                              quaternary
+                              size="small"
+                              draggable="true"
+                              class="palette-entry"
+                              :data-entry-id="item.id"
+                              @dragstart="drag($event, item.id, item.kind)"
+                              @click="add(item.kind, item.id)"
+                            >
+                              <span class="entry-label">
+                                <Icon :icon="entryIcon(group, item)" class="entry-icon" />
+                                <span class="entry-title">
+                                  <template v-for="(part, index) in segments(item.title)" :key="index">
+                                    <mark v-if="part.hit">{{ part.text }}</mark>
+                                    <template v-else>{{ part.text }}</template>
+                                  </template>
+                                </span>
+                                <Icon icon="mdi:drag-vertical" class="entry-grip" />
+                              </span>
+                            </NButton>
+                          </template>
+                          {{ item.hint ?? item.id }}
+                        </NTooltip>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </aside>
+            </Transition>
+          </template>
+        </main>
+        <div v-show="tab === 'runs'" class="runs-pane">
           <RunPanel
             :detail="detail"
             :catalog="catalog"
@@ -924,11 +1028,15 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :active="tab === 'runs'"
             @snapshot="applyRunSnapshot"
           />
-        </NTabPane>
-      </NTabs>
+        </div>
+      </div>
       <NDrawer
         :show="Boolean(selected)"
         :width="410"
+        :to="workspaceEl"
+        :show-mask="false"
+        :block-scroll="false"
+        :auto-focus="false"
         @update:show="
           v => {
             if (!v) selectedId = '';
@@ -987,6 +1095,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
       <NDrawer
         :show="Boolean(inspected)"
         :width="410"
+        :to="workspaceEl"
+        :show-mask="false"
+        :block-scroll="false"
+        :auto-focus="false"
         @update:show="
           v => {
             if (!v) inspectedId = '';
@@ -1046,34 +1158,201 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
 </template>
 
 <style scoped lang="scss">
+@use './editor-tokens.scss' as tokens;
+
 .editor {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
   padding: 0 16px;
+
+  @include tokens.workflow-editor-tokens;
 }
 header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 14px;
-  padding: 12px 0;
+  gap: 12px;
+  padding: 6px 0;
 }
 h2 {
   margin: 0;
-  font-size: 20px;
+  overflow: hidden;
+  font-size: 16px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  background: rgba(137, 147, 165, 0.14);
+}
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(137, 147, 165, 0.9);
+}
+.status-pill.info {
+  color: rgb(var(--info-color));
+  background: rgb(var(--info-color) / 12%);
+
+  .status-dot {
+    background: currentColor;
+  }
+}
+.status-pill.warning {
+  color: rgb(var(--warning-color));
+  background: rgb(var(--warning-color) / 14%);
+
+  .status-dot {
+    background: currentColor;
+  }
+}
+.status-pill.success {
+  color: rgb(var(--success-color));
+  background: rgb(var(--success-color) / 12%);
+
+  .status-dot {
+    background: currentColor;
+  }
+}
+.draft-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  color: rgb(var(--warning-color));
+  background: rgb(var(--warning-color) / 14%);
+  cursor: pointer;
+  transition: background-color var(--wf-duration) ease;
+
+  .status-dot {
+    background: currentColor;
+  }
+}
+.draft-pill:hover {
+  background: rgb(var(--warning-color) / 24%);
+}
+.tab-segment {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(137, 147, 165, 0.14);
+}
+.tab-segment button {
+  padding: 3px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--wf-duration) ease,
+    color var(--wf-duration) ease,
+    box-shadow var(--wf-duration) ease;
+}
+.tab-segment button.active {
+  background: rgb(var(--container-bg-color));
+  color: rgb(var(--primary-color));
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
 }
 .workspace {
+  position: relative;
   display: flex;
-  height: calc(100dvh - 155px);
+  flex: 1;
   min-height: 360px;
 }
-.palette {
-  flex-shrink: 0;
-  width: 240px;
+.workspace :deep(.n-drawer) {
+  top: var(--wf-edge-gap);
+  right: var(--wf-edge-gap);
+  bottom: var(--wf-edge-gap);
+  height: auto;
+  overflow: hidden;
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius);
+  background: var(--wf-surface);
+  backdrop-filter: blur(var(--wf-blur));
+  box-shadow: var(--wf-shadow-lift);
+}
+.runs-pane {
+  flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: 12px 12px 12px 0;
-  border-right: 1px solid #8993a540;
+  padding: 12px 0;
+  @include scrollbar();
+}
+.palette-rail {
+  position: absolute;
+  top: var(--wf-edge-gap);
+  bottom: var(--wf-edge-gap);
+  left: var(--wf-edge-gap);
+  z-index: 6;
+  display: flex;
+  justify-content: center;
+  width: 36px;
+  padding: 10px 0;
+  color: inherit;
+  cursor: pointer;
+  transition: box-shadow var(--wf-duration) ease;
+
+  @include tokens.workflow-floating-card;
+}
+.palette-rail:hover {
+  box-shadow: var(--wf-shadow-lift);
+}
+.palette {
+  position: absolute;
+  top: var(--wf-edge-gap);
+  bottom: var(--wf-edge-gap);
+  left: var(--wf-edge-gap);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+
+  @include tokens.workflow-floating-card;
+}
+.palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.palette-collapse {
+  display: flex;
+  padding: 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--wf-duration) ease;
+}
+.palette-collapse:hover {
+  background: rgba(137, 147, 165, 0.16);
+}
+.palette-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 12px;
   @include scrollbar();
 
   .dark &::-webkit-scrollbar-thumb {
@@ -1087,10 +1366,11 @@ h2 {
 }
 .palette-search {
   position: sticky;
-  top: -12px;
+  top: 0;
   z-index: 2;
-  padding: 12px 0 8px;
-  background-color: rgb(var(--container-bg-color));
+  padding: 6px 0 8px;
+  background: var(--wf-surface);
+  backdrop-filter: blur(var(--wf-blur));
 }
 .palette-empty {
   margin: 24px 0;
@@ -1203,6 +1483,71 @@ h2 {
   min-width: 0;
   --workflow-edge-active-color: #4785cf;
 }
+.canvas :deep(.vue-flow__controls) {
+  left: 46px;
+  margin: var(--wf-edge-gap);
+  overflow: hidden;
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius-small);
+  backdrop-filter: blur(var(--wf-blur));
+}
+.canvas :deep(.vue-flow__controls-button) {
+  transition: background-color var(--wf-duration) ease;
+}
+.canvas :deep(.vue-flow__controls-button:last-child) {
+  border-bottom: none;
+}
+.canvas :deep(.vue-flow__minimap) {
+  margin: var(--wf-edge-gap);
+  overflow: hidden;
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius-small);
+  box-shadow: var(--wf-shadow);
+  backdrop-filter: blur(var(--wf-blur));
+}
+.canvas-alert {
+  position: absolute;
+  top: var(--wf-edge-gap);
+  left: 50%;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100% - 140px));
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  font-size: 13px;
+
+  @include tokens.workflow-floating-card;
+}
+.canvas-alert.error .alert-icon {
+  color: rgb(var(--error-color));
+}
+.canvas-alert.warning .alert-icon {
+  color: rgb(var(--warning-color));
+}
+.alert-icon {
+  flex-shrink: 0;
+  font-size: 16px;
+}
+.alert-close {
+  display: flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.65;
+  transition:
+    opacity var(--wf-duration) ease,
+    background-color var(--wf-duration) ease;
+}
+.alert-close:hover {
+  background: rgba(137, 147, 165, 0.16);
+  opacity: 1;
+}
 .bind-preview {
   position: absolute;
   inset: 0;
@@ -1231,8 +1576,30 @@ h2 {
 }
 .tools {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: var(--wf-edge-gap);
+  right: var(--wf-edge-gap);
   z-index: 5;
+  padding: 4px;
+
+  @include tokens.workflow-floating-card;
+}
+.wf-fade-enter-active,
+.wf-fade-leave-active {
+  transition: opacity var(--wf-duration) ease;
+}
+.wf-fade-enter-from,
+.wf-fade-leave-to {
+  opacity: 0;
+}
+.wf-panel-enter-active,
+.wf-panel-leave-active {
+  transition:
+    opacity var(--wf-duration) ease,
+    transform var(--wf-duration) ease;
+}
+.wf-panel-enter-from,
+.wf-panel-leave-to {
+  opacity: 0;
+  transform: translateX(-8px);
 }
 </style>
