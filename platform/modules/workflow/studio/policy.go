@@ -2,6 +2,7 @@ package studio
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -11,8 +12,16 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
+func (s *Service) actionOutputSchema(id string) json.RawMessage {
+	a, ok := s.app.Actions.Get(id)
+	if !ok || a.Meta.AI == nil {
+		return nil
+	}
+	return a.Meta.AI.OutputSchema
+}
+
 func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Graph) error {
-	if _, err := workflowgraph.Compile(ctx, g, s.nodes, nil, nil); err != nil {
+	if _, err := workflowgraph.Compile(ctx, g, s.nodes, nil, nil, s.actionOutputSchema); err != nil {
 		return err
 	}
 	return s.validateExecution(ctx, w, g)
@@ -49,6 +58,17 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 		return err
 	}
 	for _, n := range g.Nodes {
+		if n.Type == "iteration" {
+			cfg, err := workflow.ReadIteration(n)
+			if err != nil {
+				return err
+			}
+			body := cfg.Body(g.Sandbox, n.ID)
+			if err := s.validateExecutionActor(ctx, ac, body); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := s.validateAINode(auth.WithContext(ctx, ac), n); err != nil {
 			return err
 		}

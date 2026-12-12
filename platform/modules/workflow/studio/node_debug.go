@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -90,7 +91,7 @@ func nodeDebugGraph(g workflow.Graph, debug *NodeDebugSnapshot) workflow.Graph {
 	for _, n := range g.Nodes {
 		if n.ID == debug.NodeID {
 			selected.Nodes = append(selected.Nodes, n)
-			if n.Type == "script" && g.Sandbox != nil {
+			if (n.Type == "script" || n.Type == "iteration") && g.Sandbox != nil && slices.Contains(g.Sandbox.Nodes, n.ID) {
 				selected.Sandbox = &workflow.SandboxGrant{Nodes: []string{n.ID}, Actions: g.Sandbox.Actions}
 			}
 		}
@@ -116,7 +117,7 @@ func (s *Service) NodeRunLatest(ctx context.Context, req NodeLatestRequest) (any
 	}
 	// Scoped subquery keeps both sides within the current tenant without raw joins.
 	runIDs := s.db.WithContext(ctx).Model(&WorkflowRun{}).Select("id").Where("workflow_id = ?", w.ID)
-	row, err := nodes.Where("node_id = ? AND run_id IN (?)", req.NodeID, runIDs).Order("started_at DESC, id DESC").First(nil)
+	row, err := nodes.Where("node_id = ? AND parent_run_id IS NULL AND run_id IN (?)", req.NodeID, runIDs).Order("started_at DESC, id DESC").First(nil)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return (*NodeRunLatest)(nil), nil
 	}

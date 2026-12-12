@@ -1,0 +1,169 @@
+package workflowgraph
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+// A body can map an intermediate node even when a later node is its terminal.
+// Each Invoke owns its capture, shared only by that round's parallel branches.
+type captureKey struct{}
+type itemCapture struct {
+	wanted  map[string]bool
+	mu      sync.Mutex
+	outputs workflow.Outputs
+}
+
+func recordItemOutput(ctx context.Context, id string, out json.RawMessage) {
+	c := ctx.Value(captureKey{}).(*itemCapture)
+	if c.wanted[id] {
+		c.mu.Lock()
+		c.outputs[id] = string(out)
+		c.mu.Unlock()
+	}
+}
+
+type itemResult struct {
+	control string
+	output  map[string]any
+}
+
+// CompileIteration is also used by isolated node debug with mock predecessor outputs.
+func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node, types *workflow.Registry, executor workflow.NodeExecutor, actions workflow.ActionSchema) (workflow.IterationFunc, error) {
+	lang := i18n.FromCtx(ctx)
+	cfg, err := workflow.ReadIteration(n)
+	if err != nil {
+		return nil, workflow.IterationError(lang, "config", n.ID, err)
+	}
+	parents := map[string]bool{}
+	incoming, outgoing := 0, 0
+	for _, edge := range outer.Edges {
+		if edge.Target == n.ID {
+			incoming++
+			parents[edge.Source] = true
+		}
+		if edge.Source == n.ID {
+			outgoing++
+			if edge.SourceHandle != "" && edge.SourceHandle != "default" {
+				return nil, workflow.IterationError(lang, "ports", n.ID)
+			}
+		}
+	}
+	if incoming > 1 || outgoing > 1 {
+		return nil, workflow.IterationError(lang, "ports", n.ID)
+	}
+	if err := cfg.ValidatePaths(n, outer, parents, types, actions, lang); err != nil {
+		return nil, err
+	}
+	body := cfg.Body(outer.Sandbox, n.ID)
+	program, err := compileGraph(ctx, body, types, executor, nil, &workflow.ItemScope{}, actions)
+	if err != nil {
+		return nil, workflow.IterationError(lang, "config", n.ID, err)
+	}
+	wanted := map[string]bool{}
+	for _, path := range cfg.Output {
+		id, _ := workflow.PathSource(path)
+		wanted[id] = true
+	}
+	invoke := func(ctx context.Context, scope *workflow.ItemScope) (itemResult, error) {
+		capture := &itemCapture{wanted: wanted, outputs: workflow.Outputs{}}
+		ctx = context.WithValue(workflow.WithItemScope(ctx, scope), captureKey{}, capture)
+		leaves, err := program.graph.Invoke(ctx, workflow.Outputs{})
+		if err != nil {
+			return itemResult{}, err
+		}
+		result := itemResult{control: "next"}
+		for _, node := range body.Nodes {
+			if _, ran := leaves[node.ID]; !ran {
+				continue
+			}
+			switch node.Type {
+			case "iteration.break":
+				return itemResult{control: "break"}, nil
+			case "iteration.continue":
+				result.control = "continue"
+			}
+		}
+		if result.control == "next" {
+			result.output = make(map[string]any, len(cfg.Output))
+			for field, path := range cfg.Output {
+				v, err := workflow.Resolve(path, nil, capture.outputs, scope)
+				if err != nil {
+					return itemResult{}, workflow.IterationError(lang, "output", n.ID, path)
+				}
+				result.output[field] = v
+			}
+		}
+		return result, nil
+	}
+	return func(ctx context.Context, input json.RawMessage, parents workflow.Outputs, parentID string) (workflow.IterationSummary, json.RawMessage, error) {
+		summary := workflow.IterationSummary{SkipErrors: []workflow.ItemError{}}
+		source, err := workflow.Resolve(cfg.Input, input, parents)
+		items, ok := source.([]any)
+		if err != nil || !ok {
+			return summary, nil, workflow.IterationError(lang, "input", n.ID, cfg.Input)
+		}
+		summary.InputLength = len(items)
+		if len(items) > cfg.MaxIterations {
+			return summary, nil, workflow.IterationError(lang, "limit", n.ID, len(items), cfg.MaxIterations)
+		}
+		output := make(map[string][]any, len(cfg.Output))
+		for key := range cfg.Output {
+			output[key] = make([]any, 0, len(items))
+		}
+		for index, item := range items {
+			if err := ctx.Err(); err != nil {
+				return summary, nil, err
+			}
+			raw, err := json.Marshal(item)
+			if err != nil {
+				return summary, nil, err
+			}
+			summary.Executed++
+			result, err := invoke(ctx, &workflow.ItemScope{Item: raw, Index: index, ParentRunID: parentID})
+			if err != nil {
+				if ctx.Err() != nil {
+					return summary, nil, ctx.Err()
+				}
+				var interruption *workflow.IterationInterruption
+				if errors.As(err, &interruption) {
+					return summary, nil, interruption
+				}
+				// Eino wraps executor errors with graph details. Persist the underlying reason.
+				for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(err) {
+					err = cause
+				}
+				reason := []rune(err.Error())
+				if len(reason) > 256 {
+					reason = reason[:256]
+				}
+				if cfg.OnItemError != "skip" {
+					return summary, nil, workflow.IterationError(lang, "item", n.ID, index, string(reason))
+				}
+				summary.SkipErrors = append(summary.SkipErrors, workflow.ItemError{Index: index, Reason: string(reason)})
+			} else {
+				switch result.control {
+				case "break":
+					summary.Broken++
+				case "continue":
+					summary.Continued++
+				default:
+					summary.Completed++
+				}
+			}
+			for field := range output {
+				output[field] = append(output[field], result.output[field])
+			}
+			if result.control == "break" {
+				break
+			}
+		}
+		encoded, err := json.Marshal(output)
+		return summary, encoded, err
+	}, nil
+}

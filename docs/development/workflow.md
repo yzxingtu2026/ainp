@@ -316,3 +316,30 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 `image.generate` 和 `video.generate` 是独立工作流组件。发布时需在节点显式设置 `waive_confirmation: true` 授权付费生成，`arguments.prompt` 或 `mapping.prompt` 提供提示词。组件复用租户默认图片或视频模型、受控附件存储及原有生成执行器。成功输出为 `{"attachment_id":"…"}`，后续节点可通过 `$nodes/<节点>/attachment_id` 引用。
 
 图片组件等待图片落库。视频组件在当前工作流 worker 内提交任务、按间隔轮询至终态并获取附件；工作流在附件可用后进入下游节点，轮询不另派 worker job。视频使用租户视频任务超时设置（60–3600 秒），取消和失败会终止等待。节点运行标识作为生成附件的稳定任务标识，worker 恢复时不会重新提交结果未知的付费任务。
+
+### 串行迭代（图版本 1）
+
+主图的 `iteration` 节点通过默认端口接入 DAG。每次编译为循环体创建一个独立的 Eino 子图，按输入数组顺序调用。下面的配置可将账号列表映射为详情 ID 数组。可导入的完整图见 [iteration.json](../../platform/tests/testdata/workflow/iteration.json)。
+
+```json
+{
+  "input": "$nodes/accounts/items",
+  "output": {"details": "$nodes/detail/id"},
+  "max_iterations": 100,
+  "on_item_error": "fail",
+  "graph": {
+    "nodes": [{
+      "id": "detail", "type": "action", "position": {"x": 0, "y": 0},
+      "config": {"action_id": "system.account_get", "mapping": {"id": "$item/id"}}
+    }],
+    "edges": []
+  }
+}
+```
+
+- 体内 ID 在容器内唯一，唯一无入边节点为入口。绑定可读取当前值 `$item`、从零开始的 `$index` 和体内直接前驱 `$nodes/<id>`。主图通过 `$nodes/<容器ID>/<输出字段>/<下标>` 读取聚合值。体内禁用触发器、`end` 与嵌套迭代。体内脚本沿用主图沙箱动作授权，在主图 `sandbox.nodes` 中显式绑定容器 ID。
+- `max_iterations` 默认为 100，可设为 1 至 1000。输入过长在运行第一项前失败。每个输出字段对应一个数组，元素类型由体内来源推导，来源未知时接受任意 JSON。空输入产生空数组。
+- `iteration.continue` 和 `iteration.break` 都是体内无出边的终端。本轮各字段保留一个 null；break 还停止剩余轮次。同轮多个终端的控制优先级为 break、continue、正常完成。单轮错误默认令父节点失败，错误包含下标。选择 `on_item_error: "skip"` 时，当前位写 null 并继续。
+- 父节点的终态输入快照包含 `input_length`、`executed`、`completed`、`continued`、`broken` 和 `skip_errors`（下标、原因）。运行历史中的体内节点带 `parent_run_id` 和 `item_index`。节点调试以容器为目标，在现有 `upstream` 中传入模拟的直接前驱输出。
+- 检查点和重试的粒度是整个迭代节点。恢复时从第 0 项重新计算聚合，沿用父运行、轮次和节点 ID 定位既有执行记录，已提交的成功动作复用原结果。生产、草稿和节点调试各自保留原有事件策略。
+- 升级开发库时手动执行内置迁移 up 至 0099。回退脚本位于 `platform/migrations/down/0099_workflow_iteration.sql`。数据库已有迭代子记录时，回退会拒绝移除轮次信息；可从升级前的备份恢复。

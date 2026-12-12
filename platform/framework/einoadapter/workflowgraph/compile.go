@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/cloudwego/eino/compose"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
@@ -39,10 +40,19 @@ func (p *Program) Run(ctx context.Context, checkpointID string) (map[string]json
 // nodeKey separates user node IDs (including "start" and "end") from Eino sentinels.
 func nodeKey(id string) string { return "node:" + id }
 
-func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry, executor workflow.NodeExecutor, store compose.CheckPointStore) (*Program, error) {
-	if err := spec.Validate(types); err != nil {
+func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry, executor workflow.NodeExecutor, store compose.CheckPointStore, actionSchemas ...workflow.ActionSchema) (*Program, error) {
+	var actions workflow.ActionSchema
+	if len(actionSchemas) > 0 {
+		actions = actionSchemas[0]
+	}
+	if err := spec.ValidateLanguage(types, i18n.FromCtx(ctx)); err != nil {
 		return nil, err
 	}
+	return compileGraph(ctx, spec, types, executor, store, nil, actions)
+}
+
+func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Registry, executor workflow.NodeExecutor, store compose.CheckPointStore, scope *workflow.ItemScope, actions workflow.ActionSchema) (*Program, error) {
+	lang := i18n.FromCtx(ctx)
 	g := compose.NewGraph[workflow.Outputs, workflow.Outputs]()
 	outgoing := map[string][]workflow.Edge{}
 	parents := map[string]map[string]bool{}
@@ -53,10 +63,22 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 		}
 		parents[edge.Target][edge.Source] = true
 	}
+	scopedBindings := scope != nil || slices.ContainsFunc(spec.Nodes, func(n workflow.Node) bool { return n.Type == "iteration" })
 	start := ""
 	hasEnd := false
 	var boundaries []string
 	for _, n := range spec.Nodes {
+		// An empty set distinguishes a body entry from offline schema validation
+		// (nil parents), where incoming edges are unknown.
+		if parents[n.ID] == nil {
+			parents[n.ID] = map[string]bool{}
+		}
+		if scope != nil && len(parents[n.ID]) == 0 {
+			if start != "" {
+				return nil, workflow.IterationError(lang, "entry", n.ID)
+			}
+			start = n.ID
+		}
 		switch n.Type {
 		case "trigger.manual", "trigger.action_event":
 			if start != "" || len(parents[n.ID]) != 0 {
@@ -71,7 +93,11 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 				return nil, fmt.Errorf("结束输出节点不能有出边")
 			}
 			hasEnd = true
-		case "branch", "action", "http", "connector.call", "script", "agent", "image.generate", "video.generate":
+		case "iteration.break", "iteration.continue":
+			if len(outgoing[n.ID]) != 0 {
+				return nil, workflow.IterationError(lang, "terminal", n.ID)
+			}
+		case "iteration", "branch", "action", "http", "connector.call", "script", "agent", "image.generate", "video.generate":
 		default:
 			if _, ok := types.Extension(n.Type); !ok {
 				return nil, fmt.Errorf("节点 %s 的执行器尚未注册", n.ID)
@@ -83,18 +109,47 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 		if mapping, ok := n.Config["mapping"].(map[string]any); ok {
 			for field, value := range mapping {
 				path, ok := value.(string)
-				if field == "" || !ok || !workflow.ValidPath(path) {
-					return nil, fmt.Errorf("节点 %s 的字段映射无效", n.ID)
+				if field == "" || !ok || !workflow.ValidPath(path, scope) {
+					return nil, workflow.IterationError(lang, "path", n.ID, value)
+				}
+				if source, mapped := workflow.PathSource(path); mapped && scopedBindings && !parents[n.ID][source] && n.Type != "end" {
+					return nil, workflow.IterationError(lang, "path", n.ID, path)
 				}
 				if source, mapped := workflow.PathSource(path); n.Type == "end" && mapped && !parents[n.ID][source] {
 					return nil, fmt.Errorf("结束输出字段 %s 必须引用直接上游节点", field)
 				}
 			}
 		}
-		lambda := compose.InvokableLambda(func(ctx context.Context, in workflow.Outputs) (workflow.Outputs, error) {
-			value, err := executor.ExecuteNode(ctx, n, in)
+		if n.Type == "http" {
+			if err := workflow.ValidateHTTPPaths(n, parents[n.ID], scope, scopedBindings, lang); err != nil {
+				return nil, err
+			}
+		}
+		var loop workflow.IterationFunc
+		if n.Type == "iteration" {
+			var err error
+			loop, err = CompileIteration(ctx, spec, n, types, executor, actions)
 			if err != nil {
 				return nil, err
+			}
+		}
+		lambda := compose.InvokableLambda(func(ctx context.Context, in workflow.Outputs) (workflow.Outputs, error) {
+			var value json.RawMessage
+			var err error
+			if loop != nil {
+				runner, ok := executor.(workflow.IterationExecutor)
+				if !ok {
+					return nil, workflow.IterationError(lang, "executor", n.ID)
+				}
+				value, err = runner.ExecuteIteration(ctx, n, in, loop)
+			} else {
+				value, err = executor.ExecuteNode(ctx, n, in)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if scope != nil {
+				recordItemOutput(ctx, n.ID, value)
 			}
 			return workflow.Outputs{n.ID: string(value)}, nil
 		})
@@ -105,6 +160,9 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 			boundaries = append(boundaries, nodeKey(n.ID))
 		}
 	}
+	if start == "" && scope != nil {
+		return nil, workflow.IterationError(lang, "entry", "")
+	}
 	if start == "" {
 		return nil, fmt.Errorf("工作流缺少触发器")
 	}
@@ -114,7 +172,7 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 	for _, n := range spec.Nodes {
 		edges := outgoing[n.ID]
 		if n.Type == "branch" {
-			if err := workflow.ValidateBranchPaths(n, parents[n.ID], i18n.FromCtx(ctx)); err != nil {
+			if err := workflow.ValidateBranchPaths(n, parents[n.ID], lang, scope); err != nil {
 				return nil, err
 			}
 			targets := map[string]string{}

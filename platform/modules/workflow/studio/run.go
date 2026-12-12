@@ -11,7 +11,9 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
@@ -139,11 +141,17 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			validate := func() error { return s.validatePublish(ctx, w, v.GraphJSON) }
 			if debug != nil {
 				validate = func() error {
-					if _, err := debugNode(ctx, v.GraphJSON, *debug); err != nil {
+					n, err := debugNode(ctx, v.GraphJSON, *debug)
+					if err != nil {
 						return err
 					}
-					if err := v.GraphJSON.Validate(s.nodes); err != nil {
+					if err := v.GraphJSON.ValidateLanguage(s.nodes, i18n.FromCtx(ctx)); err != nil {
 						return err
+					}
+					if n.Type == "iteration" {
+						if _, err := workflowgraph.CompileIteration(ctx, v.GraphJSON, n, s.nodes, nil, s.actionOutputSchema); err != nil {
+							return err
+						}
 					}
 					return s.validateCallerExecution(ctx, nodeDebugGraph(v.GraphJSON, debug))
 				}

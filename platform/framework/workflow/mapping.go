@@ -9,8 +9,19 @@ import (
 	"strings"
 )
 
-func ValidPath(path string) bool {
-	if path == "$input" || strings.HasPrefix(path, "$input/") {
+// ItemScope is present only while invoking an iteration body.
+type ItemScope struct {
+	Item        json.RawMessage
+	Index       int
+	ParentRunID string
+}
+
+func ValidPath(path string, scope ...*ItemScope) bool {
+	if len(scope) > 0 && scope[0] != nil {
+		if path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/") {
+			return true
+		}
+	} else if path == "$input" || strings.HasPrefix(path, "$input/") {
 		return true
 	}
 	rest, ok := strings.CutPrefix(path, "$nodes/")
@@ -28,17 +39,23 @@ func PathSource(path string) (string, bool) {
 }
 
 // Resolve selects a JSON value from run input or one selected predecessor.
-func Resolve(path string, input json.RawMessage, parents Outputs) (any, error) {
-	return resolvePath(path, input, parents, false)
+func Resolve(path string, input json.RawMessage, parents Outputs, scope ...*ItemScope) (any, error) {
+	return resolvePath(path, input, parents, false, scope...)
 }
 
-func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsNull bool) (any, error) {
-	if !ValidPath(path) {
+func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsNull bool, scope ...*ItemScope) (any, error) {
+	if !ValidPath(path, scope...) {
 		return nil, fmt.Errorf("字段映射路径无效")
 	}
 	parts := strings.Split(path, "/")
 	raw := input
 	idx := 1
+	switch parts[0] {
+	case "$index":
+		return json.Number(strconv.Itoa(scope[0].Index)), nil
+	case "$item":
+		raw = scope[0].Item
+	}
 	if source, mapped := PathSource(path); mapped {
 		v, ok := parents[source]
 		if !ok {
@@ -92,7 +109,7 @@ func unescape(key string) string {
 }
 
 // Arguments overlays resolved top-level fields onto literal arguments.
-func Arguments(n Node, input json.RawMessage, parents Outputs) (json.RawMessage, error) {
+func Arguments(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) (json.RawMessage, error) {
 	args := map[string]any{}
 	literals, _ := n.Config["arguments"].(map[string]any)
 	for k, v := range literals {
@@ -104,7 +121,7 @@ func Arguments(n Node, input json.RawMessage, parents Outputs) (json.RawMessage,
 		if !ok {
 			return nil, fmt.Errorf("字段映射必须为路径")
 		}
-		value, err := Resolve(path, input, parents)
+		value, err := Resolve(path, input, parents, scope...)
 		if err != nil {
 			return nil, err
 		}

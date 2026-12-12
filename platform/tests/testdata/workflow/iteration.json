@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {"id":"start","type":"trigger.manual","position":{"x":0,"y":0},"config":{}},
+    {"id":"accounts","type":"action","position":{"x":1,"y":0},"config":{"action_id":"system.account_list","arguments":{"sort_by":"username","sort_dir":"asc"}}},
+    {"id":"loop","type":"iteration","position":{"x":2,"y":0},"config":{
+      "input":"$nodes/accounts/items",
+      "output":{"details":"$nodes/detail/id"},
+      "graph":{
+        "nodes":[{"id":"detail","type":"action","position":{"x":0,"y":0},"config":{"action_id":"system.account_get","mapping":{"id":"$item/id"}}}],
+        "edges":[]
+      }
+    }},
+    {"id":"end","type":"end","position":{"x":3,"y":0},"config":{"mapping":{"ids":"$nodes/loop/details"}}}
+  ],
+  "edges":[{"source":"start","target":"accounts"},{"source":"accounts","target":"loop"},{"source":"loop","target":"end"}]
+}
