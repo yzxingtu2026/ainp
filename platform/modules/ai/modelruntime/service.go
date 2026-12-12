@@ -639,7 +639,7 @@ func (s *Service) ListAliases(ctx context.Context, r AliasListRequest) (any, err
 		return nil, e
 	}
 	if r.ModelType != "" && !aimodel.ModelType(r.ModelType).Valid() {
-		return nil, errs.ValidationKey("common.validation_failed", "invalid model type", errs.FieldError{Field: "model_type", Message: "invalid model type", MessageKey: "validation.invalid"})
+		return nil, errs.ValidationKey("common.validation_failed", "invalid model type", errs.FieldError{Field: "model_type", MessageKey: "validation.invalid"})
 	}
 	var rows []Alias
 	query := s.db.WithContext(ctx).Model(&Alias{})
@@ -664,7 +664,7 @@ func (s *Service) UpsertAlias(ctx context.Context, r AliasUpsertRequest) (any, e
 		return nil, e
 	}
 	if !aliasCodePattern.MatchString(r.Code) {
-		return nil, errs.ValidationKey("common.validation_failed", "invalid alias code", errs.FieldError{Field: "code", Message: "must start with a lowercase letter and contain only lowercase letters, digits, dot, underscore or hyphen", MessageKey: "validation.invalid"})
+		return nil, errs.ValidationKey("common.validation_failed", "invalid alias code", errs.FieldError{Field: "code", Message: "must start with a lowercase letter and contain only lowercase letters, digits, dot, underscore or hyphen (1–64 characters)", MessageKey: "validation.alias_code_format"})
 	}
 	var deployment Deployment
 	if e = s.db.WithContext(ctx).Where("id=? AND status=?", r.DeploymentID, enabled).First(&deployment).Error; e != nil && e != gorm.ErrRecordNotFound {

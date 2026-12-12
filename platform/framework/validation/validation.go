@@ -87,10 +87,12 @@ func Fields(err error) []errs.FieldError {
 			path = path[index+1:]
 		}
 		key := ruleMessageKeys[fieldErr.Tag()]
+		message := fieldErr.Tag()
 		if key == "" {
 			key = "validation.invalid"
+			message = ""
 		}
-		fields = append(fields, errs.FieldError{Field: path, Message: fieldErr.Tag(), MessageKey: key})
+		fields = append(fields, errs.FieldError{Field: path, Message: message, MessageKey: key})
 	}
 	return fields
 }
