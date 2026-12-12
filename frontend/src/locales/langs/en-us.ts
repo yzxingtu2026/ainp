@@ -60,6 +60,8 @@ const local: App.I18n.Schema = {
     paletteTitle: 'Node palette',
     paletteExpand: 'Expand node palette',
     paletteCollapse: 'Collapse node palette',
+    quickAddTitle: 'Add node',
+    handleQuickAdd: 'Click to add and connect a node',
     previewConnector: 'Preview connector capabilities',
     connectorCode: 'Connector code',
     connectorKind: 'Kind',

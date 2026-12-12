@@ -362,6 +362,8 @@ declare namespace App {
         paletteTitle: string;
         paletteExpand: string;
         paletteCollapse: string;
+        quickAddTitle: string;
+        handleQuickAdd: string;
         previewConnector: string;
         connectorCode: string;
         connectorKind: string;
