@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import type { Schema } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
 import { outputTypeIcon } from './card-fields';
+import { resolveTypedPath } from './labels';
 import type { BindingDisplay, PickerOption } from './labels';
 import SchemaValue from './schema-value.vue';
 import SourceCascade from './source-cascade.vue';
@@ -16,13 +17,51 @@ const props = defineProps<{
   options?: PickerOption[];
   disabled?: boolean;
 }>();
-const emit = defineEmits<{ change: [value: unknown]; bind: [path: string]; unbind: [] }>();
+const emit = defineEmits<{ change: [value: unknown]; bind: [path: string]; convert: [path: string]; unbind: [] }>();
 
 const open = ref(false);
 const anchor = ref<{ x: number; y: number } | null>(null);
 const bound = computed(() => Boolean(props.path));
 const bindable = computed(() => Boolean(props.options));
+const draft = ref<string | null>(null);
+const hint = ref(false);
 let atEdit: { element: HTMLInputElement | HTMLTextAreaElement; index: number } | null = null;
+
+function pathLike(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const text = value.trim();
+  return text === '$input' || text.startsWith('$input/') || text.startsWith('$nodes/');
+}
+function onChange(value: unknown) {
+  if (bindable.value && !props.disabled && pathLike(value)) {
+    draft.value = value;
+    hint.value = false;
+    return;
+  }
+  draft.value = null;
+  hint.value = false;
+  emit('change', value);
+}
+function settle() {
+  if (draft.value === null) return;
+  const path = resolveTypedPath(props.options ?? [], draft.value);
+  if (!path) {
+    hint.value = true;
+    return;
+  }
+  draft.value = null;
+  hint.value = false;
+  emit('convert', path);
+}
+function onFocusOut(event: FocusEvent) {
+  const root = event.currentTarget as HTMLElement | null;
+  if (root && event.relatedTarget instanceof Node && root.contains(event.relatedTarget)) return;
+  settle();
+}
+watch(bound, () => {
+  draft.value = null;
+  hint.value = false;
+});
 
 function caretPoint(element: HTMLInputElement | HTMLTextAreaElement) {
   const rect = element.getBoundingClientRect();
@@ -55,6 +94,8 @@ function close() {
 }
 function select(path: string) {
   open.value = false;
+  draft.value = null;
+  hint.value = false;
   if (atEdit) {
     const { element, index } = atEdit;
     atEdit = null;
@@ -66,7 +107,7 @@ function select(path: string) {
 </script>
 
 <template>
-  <div class="smart-field" @input="onInput" @keydown.esc="close">
+  <div class="smart-field" @input="onInput" @keydown.esc="close" @keydown.enter="settle" @focusout="onFocusOut">
     <div v-if="bound" class="smart-bound" :class="{ issue: binding?.issue }">
       <NTooltip trigger="hover">
         <template #trigger>
@@ -96,11 +137,12 @@ function select(path: string) {
     <div v-else class="smart-editor">
       <SchemaValue
         :spec="spec"
-        :value="value"
+        :value="draft ?? value"
         :disabled="disabled"
         :placeholder="bindable ? $t('workflow.literalPlaceholder') : undefined"
-        @change="item => emit('change', item)"
+        @change="onChange"
       />
+      <small v-if="hint" class="smart-hint">{{ $t('workflow.pathGuidance') }}</small>
     </div>
     <NPopover
       v-if="bindable"
@@ -139,6 +181,12 @@ function select(path: string) {
 .smart-editor {
   flex: 1;
   min-width: 0;
+}
+.smart-hint {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #d03050;
 }
 .smart-bound {
   display: flex;

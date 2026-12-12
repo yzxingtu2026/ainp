@@ -1,10 +1,12 @@
 import { mount } from '@vue/test-utils';
-import { NInput } from 'naive-ui';
+import { NInput, NInputNumber } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
 import SourceCascade from '@/views/ai/workflow-editor/source-cascade.vue';
 import type { PickerOption } from '@/views/ai/workflow-editor/labels';
 
-vi.mock('@/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@/locales', () => ({
+  $t: (key: string, params?: Record<string, unknown>) => (key === 'workflow.arrayItem' ? `第 ${params?.index} 项` : key)
+}));
 vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
 
 const options: PickerOption[] = [
@@ -24,7 +26,31 @@ const options: PickerOption[] = [
     ]
   }
 ];
-const global = { components: { NInput } };
+const global = { components: { NInput, NInputNumber } };
+const arrayOptions: PickerOption[] = [
+  { key: '$input', label: '运行输入', type: 'object' },
+  {
+    key: '$nodes/n-list',
+    label: '账号列表',
+    type: 'object',
+    children: [
+      {
+        key: '$nodes/n-list/data_items',
+        label: '数据项',
+        type: 'array',
+        children: [
+          {
+            key: '$nodes/n-list/data_items/0',
+            label: '第 1 项',
+            type: 'object',
+            arrayBase: '$nodes/n-list/data_items',
+            children: [{ key: '$nodes/n-list/data_items/0/id', label: 'ID', type: 'string' }]
+          }
+        ]
+      }
+    ]
+  }
+];
 
 describe('source cascade', () => {
   it('shows display names per level and never leaks raw paths or ids into the DOM', async () => {
@@ -68,5 +94,33 @@ describe('source cascade', () => {
     expect(cascade.text()).toContain('workflow.sourceEmpty');
     await cascade.trigger('keydown.esc');
     expect(cascade.emitted('close')).toHaveLength(1);
+  });
+  it('expands array elements with an index input and rebases deeper paths when the index changes', async () => {
+    const cascade = mount(SourceCascade, { global, props: { options: arrayOptions } });
+    await cascade.findAll('.cascade-expand')[0].trigger('click');
+    await cascade.findAll('.cascade-expand')[1].trigger('click');
+    expect(cascade.findAll('.cascade-column')).toHaveLength(3);
+    expect(cascade.findAll('.cascade-column')[2].text()).toContain('第 1 项');
+    await cascade.findAll('.cascade-expand')[2].trigger('click');
+    expect(cascade.findAll('.cascade-column')[3].text()).toContain('ID');
+    await cascade.findAll('.cascade-column')[3].findAll('.cascade-label')[0].trigger('click');
+    expect(cascade.emitted('select')?.at(-1)).toEqual(['$nodes/n-list/data_items/0/id']);
+    await cascade.get('.cascade-index input').setValue('2');
+    expect(cascade.findAll('.cascade-column')[2].text()).toContain('第 3 项');
+    expect(cascade.findAll('.cascade-column')).toHaveLength(4);
+    await cascade.findAll('.cascade-column')[3].findAll('.cascade-label')[0].trigger('click');
+    expect(cascade.emitted('select')?.at(-1)).toEqual(['$nodes/n-list/data_items/2/id']);
+    expect(cascade.html()).not.toMatch(/\$nodes|\$input|n-list|data_items/);
+  });
+  it('searches array element chains with the chosen index in user language', async () => {
+    const cascade = mount(SourceCascade, { global, props: { options: arrayOptions } });
+    await cascade.findAll('.cascade-expand')[0].trigger('click');
+    await cascade.findAll('.cascade-expand')[1].trigger('click');
+    await cascade.get('.cascade-index input').setValue('4');
+    await cascade.get('.cascade-search input').setValue('ID');
+    const results = cascade.findAll('.cascade-results .cascade-label');
+    expect(results.map(el => el.text())).toEqual(['账号列表 · 数据项 · 第 5 项 · ID']);
+    await results[0].trigger('click');
+    expect(cascade.emitted('select')?.at(-1)).toEqual(['$nodes/n-list/data_items/4/id']);
   });
 });

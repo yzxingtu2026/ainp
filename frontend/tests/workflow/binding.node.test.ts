@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bindPlan, edgeDependents, unbindPlan } from '../../src/views/ai/workflow-editor/binding';
 import { bindingIssue, validDraft } from '../../src/views/ai/workflow-editor/catalog';
+import { portable } from '../../src/utils/workflow/graph';
 import type { Catalog } from '../../src/service/api/workflows';
 import type { Graph } from '../../src/utils/workflow/graph';
 
@@ -128,4 +129,74 @@ test('bindingIssue detects deleted nodes, edges and fields; unbind and edgeDepen
   assert.deepEqual(unbindPlan({ text: '$nodes/echo/ok', other: '$input' }, 'text'), { other: '$input' });
   const broken: Graph = { ...bound, edges: graph.edges };
   assert.equal(validDraft(broken, catalog), false);
+});
+
+test('portable exempts mapping references but keeps literal id and credential rejection', () => {
+  assert.equal(portable({ mapping: { id: '$nodes/n-list/data_items/0/id', token: '$input/token' } }), true);
+  assert.equal(portable({ mapping: { credential_name: '$nodes/n-list/name' } }), true);
+  assert.equal(portable({ mapping: { id: 'literal-id' } }), false);
+  assert.equal(portable({ mapping: { id: 5 } }), false);
+  assert.equal(portable({ arguments: { id: '$nodes/n-list/data_items/0/id' } }), false);
+  assert.equal(portable({ nested: { apiKey: 'x' } }), false);
+});
+
+test('bindingIssue validates array indexes and items fields for array element bindings', () => {
+  const arrayCatalog: Catalog = {
+    ...catalog,
+    actions: [
+      ...catalog.actions,
+      {
+        action_id: 'account.list',
+        name: '账号列表',
+        capability: 'account',
+        workflow_candidate: true,
+        input_schema: { type: 'object', properties: { keyword: { type: 'string' } } },
+        output_schema: {
+          type: 'object',
+          properties: {
+            data_items: {
+              type: 'array',
+              items: { type: 'object', properties: { id: { type: 'string' } } }
+            }
+          }
+        }
+      }
+    ]
+  };
+  const arrayGraph: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'list', type: 'action', config: { action_id: 'account.list' }, position: { x: 0, y: 0 } },
+      {
+        id: 'detail',
+        type: 'action',
+        config: { action_id: 'demo.sink', mapping: { text: '$nodes/list/data_items/0/id' } },
+        position: { x: 200, y: 0 }
+      }
+    ],
+    edges: [{ source: 'list', target: 'detail' }]
+  };
+  assert.equal(bindingIssue(arrayGraph, arrayCatalog, 'detail', '$nodes/list/data_items/0/id'), undefined);
+  assert.equal(bindingIssue(arrayGraph, arrayCatalog, 'detail', '$nodes/list/data_items/7/id'), undefined);
+  assert.equal(bindingIssue(arrayGraph, arrayCatalog, 'detail', '$nodes/list/data_items/0'), undefined);
+  assert.equal(
+    bindingIssue(arrayGraph, arrayCatalog, 'detail', '$nodes/list/data_items/-1/id'),
+    'workflow.bindingPathInvalid'
+  );
+  assert.equal(
+    bindingIssue(arrayGraph, arrayCatalog, 'detail', '$nodes/list/data_items/x/id'),
+    'workflow.bindingPathInvalid'
+  );
+  assert.equal(
+    bindingIssue(arrayGraph, arrayCatalog, 'detail', '$nodes/list/data_items/0/gone'),
+    'workflow.bindingFieldMissing'
+  );
+  assert.equal(validDraft(arrayGraph, arrayCatalog), true);
+  const broken: Graph = {
+    ...arrayGraph,
+    nodes: arrayGraph.nodes.map(n =>
+      n.id === 'detail' ? { ...n, config: { ...n.config, mapping: { text: '$nodes/list/data_items/x/id' } } } : n
+    )
+  };
+  assert.equal(validDraft(broken, arrayCatalog), false);
 });

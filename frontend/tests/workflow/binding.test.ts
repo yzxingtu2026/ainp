@@ -1,11 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { bindPlan, edgeDependents, unbindPlan } from '@/views/ai/workflow-editor/binding';
-import { bindingDisplay, pickerLabel, pickerTree, searchPicker } from '@/views/ai/workflow-editor/labels';
+import {
+  bindingDisplay,
+  pickerLabel,
+  pickerTree,
+  resolveTypedPath,
+  searchPicker
+} from '@/views/ai/workflow-editor/labels';
 import { bindingIssue, validDraft } from '@/views/ai/workflow-editor/catalog';
 import type { Catalog } from '@/service/api/workflows';
 import type { Graph } from '@/utils/workflow/graph';
 
-vi.mock('@/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@/locales', () => ({
+  $t: (key: string, params?: Record<string, unknown>) => (key === 'workflow.arrayItem' ? `第 ${params?.index} 项` : key)
+}));
 
 const catalog: Catalog = {
   node_types: [
@@ -258,5 +266,163 @@ describe('binding picker tree', () => {
     const missing = bindingDisplay(graph, catalog, 'sink', '$nodes/echo/ok', { type: 'string' });
     expect(missing.issue).toBe('workflow.bindingEdgeMissing');
     expect(missing.label).toBe('回声 · ok');
+  });
+});
+
+describe('array element bindings', () => {
+  const arrayCatalog: Catalog = {
+    node_types: [
+      {
+        id: 'trigger.manual',
+        title: '手动触发',
+        category: 'trigger',
+        config_schema: { type: 'object' },
+        output_schema: { type: 'object' }
+      },
+      {
+        id: 'action',
+        title: '执行动作',
+        category: 'action',
+        config_schema: { type: 'object' },
+        output_schema: { type: 'object' }
+      }
+    ],
+    actions: [
+      {
+        action_id: 'account.list',
+        name: '账号列表',
+        capability: 'account',
+        workflow_candidate: true,
+        input_schema: { type: 'object', properties: { keyword: { type: 'string' } } },
+        output_schema: {
+          type: 'object',
+          properties: {
+            data_items: {
+              type: 'array',
+              title: '数据项',
+              items: {
+                type: 'object',
+                properties: { id: { type: 'string', title: 'ID' }, name: { type: 'string', title: '名称' } }
+              }
+            },
+            total: { type: 'integer', title: '总数' }
+          }
+        }
+      },
+      {
+        action_id: 'account.detail',
+        name: '账号详情',
+        capability: 'account',
+        workflow_candidate: true,
+        input_schema: { type: 'object', required: ['id'], properties: { id: { type: 'string', title: 'ID' } } },
+        output_schema: null
+      }
+    ]
+  };
+  const arrayGraph: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      {
+        id: 'n-list',
+        type: 'action',
+        config: { action_id: 'account.list', arguments: { keyword: 'admin' } },
+        position: { x: 200, y: 0 }
+      },
+      { id: 'n-detail', type: 'action', config: { action_id: 'account.detail' }, position: { x: 400, y: 0 } }
+    ],
+    edges: [
+      { source: 'start', target: 'n-list' },
+      { source: 'n-list', target: 'n-detail' }
+    ]
+  };
+  const bound: Graph = {
+    ...arrayGraph,
+    nodes: arrayGraph.nodes.map(n =>
+      n.id === 'n-detail' ? { ...n, config: { ...n.config, mapping: { id: '$nodes/n-list/data_items/0/id' } } } : n
+    )
+  };
+  it('validates non-negative integer indexes and items fields in bindingIssue', () => {
+    expect(bindingIssue(bound, arrayCatalog, 'n-detail', '$nodes/n-list/data_items/0/id')).toBeUndefined();
+    expect(bindingIssue(bound, arrayCatalog, 'n-detail', '$nodes/n-list/data_items/12/name')).toBeUndefined();
+    expect(bindingIssue(bound, arrayCatalog, 'n-detail', '$nodes/n-list/data_items/0')).toBeUndefined();
+    for (const segment of ['-1', 'first', '0.5', ''])
+      expect(bindingIssue(bound, arrayCatalog, 'n-detail', `$nodes/n-list/data_items/${segment}/id`)).toBe(
+        'workflow.bindingPathInvalid'
+      );
+    expect(bindingIssue(bound, arrayCatalog, 'n-detail', '$nodes/n-list/data_items/0/gone')).toBe(
+      'workflow.bindingFieldMissing'
+    );
+    expect(validDraft(bound, arrayCatalog)).toBe(true);
+    const broken: Graph = {
+      ...bound,
+      nodes: bound.nodes.map(n =>
+        n.id === 'n-detail' ? { ...n, config: { ...n.config, mapping: { id: '$nodes/n-list/data_items/x/id' } } } : n
+      )
+    };
+    expect(validDraft(broken, arrayCatalog)).toBe(false);
+  });
+  it('expands array elements in the picker tree with user-language item labels', () => {
+    const tree = pickerTree(arrayGraph, arrayCatalog, 'n-detail');
+    const list = tree.find(option => option.key === '$nodes/n-list');
+    const items = list?.children?.find(option => option.key === '$nodes/n-list/data_items');
+    expect(items?.type).toBe('array');
+    const element = items?.children?.[0];
+    expect(element).toMatchObject({
+      key: '$nodes/n-list/data_items/0',
+      label: '第 1 项',
+      type: 'object',
+      arrayBase: '$nodes/n-list/data_items'
+    });
+    expect(element?.children?.map(child => child.key)).toEqual([
+      '$nodes/n-list/data_items/0/id',
+      '$nodes/n-list/data_items/0/name'
+    ]);
+    expect(searchPicker(tree, 'ID').map(option => option.label)).toContain('账号列表 · 数据项 · 第 1 项 · ID');
+    expect(pickerLabel(tree, '$nodes/n-list/data_items/0/id')).toBe('账号列表 · 数据项 · 第 1 项 · ID');
+  });
+  it('labels array element bindings in user language and keeps the raw path for tooltips', () => {
+    const display = bindingDisplay(bound, arrayCatalog, 'n-detail', '$nodes/n-list/data_items/0/id', {
+      type: 'string'
+    });
+    expect(display).toEqual({
+      label: '账号列表 · 数据项.第 1 项.ID',
+      path: '$nodes/n-list/data_items/0/id',
+      type: 'string',
+      issue: undefined
+    });
+    const second = bindingDisplay(bound, arrayCatalog, 'n-detail', '$nodes/n-list/data_items/2/id', {
+      type: 'string'
+    });
+    expect(second.label).toBe('账号列表 · 数据项.第 3 项.ID');
+    expect(second.issue).toBeUndefined();
+  });
+  it('resolves typed display-name and id paths, rejecting duplicates and unknown fields', () => {
+    const tree = pickerTree(arrayGraph, arrayCatalog, 'n-detail');
+    expect(resolveTypedPath(tree, '$nodes/账号列表/data_items/0/id')).toBe('$nodes/n-list/data_items/0/id');
+    expect(resolveTypedPath(tree, '$nodes/n-list/data_items/2/id')).toBe('$nodes/n-list/data_items/2/id');
+    expect(resolveTypedPath(tree, '$nodes/账号列表/data_items/2/名称')).toBe('$nodes/n-list/data_items/2/name');
+    expect(resolveTypedPath(tree, '$nodes/账号列表')).toBe('$nodes/n-list');
+    expect(resolveTypedPath(tree, '$input')).toBe('$input');
+    expect(resolveTypedPath(tree, '$input/keyword')).toBe('$input/keyword');
+    for (const text of [
+      '$nodes/不存在/data_items/0/id',
+      '$nodes/账号列表/data_items/0/gone',
+      '$nodes/账号列表/data_items/-1/id',
+      '$nodes/n-detail/data_items/0/id',
+      '普通字面值'
+    ])
+      expect(resolveTypedPath(tree, text)).toBeUndefined();
+    const duplicated: Graph = {
+      ...arrayGraph,
+      nodes: [
+        ...arrayGraph.nodes,
+        { id: 'n-other', type: 'action', config: { action_id: 'account.list' }, position: { x: 200, y: 200 } }
+      ],
+      edges: [...arrayGraph.edges, { source: 'n-other', target: 'n-detail' }]
+    };
+    const ambiguous = pickerTree(duplicated, arrayCatalog, 'n-detail');
+    expect(resolveTypedPath(ambiguous, '$nodes/账号列表/data_items/0/id')).toBeUndefined();
+    expect(resolveTypedPath(ambiguous, '$nodes/n-list/data_items/0/id')).toBe('$nodes/n-list/data_items/0/id');
   });
 });

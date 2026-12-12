@@ -463,6 +463,7 @@ declare namespace App {
         copyFailed: string;
         bind: string;
         bindSuccess: string;
+        autoBindSuccess: string;
         unbind: string;
         unbindSuccess: string;
         bindFix: string;
@@ -482,6 +483,9 @@ declare namespace App {
         runInput: string;
         pickSource: string;
         literalPlaceholder: string;
+        pathGuidance: string;
+        arrayItem: string;
+        arrayIndex: string;
         sourceSearch: string;
         sourceEmpty: string;
         sourceNoMatch: string;

@@ -97,30 +97,40 @@ const normalize = (key: string) =>
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase();
 
+function referencePath(value: unknown): value is string {
+  return (
+    typeof value === 'string' && (value === '$input' || value.startsWith('$input/') || value.startsWith('$nodes/'))
+  );
+}
+function portableEntry(parent: Values, raw: string, child: unknown): boolean {
+  const key = normalize(raw);
+  if (['action_id', 'agent_code', 'credential_name'].includes(key)) {
+    if (typeof child !== 'string' || !/^[a-z][a-z\d_.-]{0,127}$/i.test(child) || uuid.test(child)) return false;
+    if (
+      key === 'agent_code' &&
+      !Object.entries(parent).some(
+        ([k, v]) =>
+          ['agent_version', 'version'].includes(normalize(k)) &&
+          ((typeof v === 'number' && v > 0) || (typeof v === 'string' && Boolean(v.trim())))
+      )
+    )
+      return false;
+  } else if (
+    /(^|_)(ids?|token)$/.test(key) ||
+    /credential|password|passwd|secret|apikey|accesskey|privatekey|authorization/.test(key.replaceAll('_', ''))
+  )
+    return false;
+  return portable(child);
+}
 export function portable(value: unknown): boolean {
   if (typeof value === 'string')
     return !uuid.test(value) && !/[a-z][a-z\d+.-]*:\/\//i.test(value) && !value.startsWith('//');
   if (Array.isArray(value)) return value.every(portable);
   if (!isObject(value)) return true;
   return Object.entries(value).every(([raw, child]) => {
-    const key = normalize(raw);
-    if (['action_id', 'agent_code', 'credential_name'].includes(key)) {
-      if (typeof child !== 'string' || !/^[a-z][a-z\d_.-]{0,127}$/i.test(child) || uuid.test(child)) return false;
-      if (
-        key === 'agent_code' &&
-        !Object.entries(value).some(
-          ([k, v]) =>
-            ['agent_version', 'version'].includes(normalize(k)) &&
-            ((typeof v === 'number' && v > 0) || (typeof v === 'string' && Boolean(v.trim())))
-        )
-      )
-        return false;
-    } else if (
-      /(^|_)(ids?|token)$/.test(key) ||
-      /credential|password|passwd|secret|apikey|accesskey|privatekey|authorization/.test(key.replaceAll('_', ''))
-    )
-      return false;
-    return portable(child);
+    if (normalize(raw) === 'mapping' && isObject(child))
+      return Object.entries(child).every(([name, path]) => referencePath(path) || portableEntry(child, name, path));
+    return portableEntry(value, raw, child);
   });
 }
 export function validConnection(
