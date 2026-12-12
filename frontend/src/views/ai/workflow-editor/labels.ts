@@ -1,3 +1,5 @@
+import { editableRules, summarizeRule } from '@/utils/workflow/branch';
+import type { BranchRule } from '@/utils/workflow/branch';
 import type { Catalog } from '@/service/api/workflows';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { fields, isObject } from '@/utils/workflow/graph';
@@ -205,8 +207,22 @@ export function pickerLabel(options: PickerOption[], key: string): string | unde
   return undefined;
 }
 
+export function branchSummary(rule: BranchRule, graph: Graph, catalog: Catalog) {
+  return summarizeRule(
+    rule,
+    path => (path ? bindingLabel(graph, catalog, path) : $t('workflow.pickSource')),
+    op => $t(`workflow.branchOps.${op}`)
+  );
+}
+
 export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): CardInputRow[] {
   const info = describe(node, catalog);
+  if (node.type === 'branch')
+    return editableRules(node.config).map((rule, index) => ({
+      key: 'left:' + index,
+      label: branchSummary(rule, graph, catalog),
+      required: false
+    }));
   if (node.type === 'action' || node.type === 'connector.call') {
     if (!info.input) return [];
     const args = isObject(node.config.arguments) ? node.config.arguments : {};

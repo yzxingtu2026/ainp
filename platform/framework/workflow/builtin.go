@@ -43,9 +43,25 @@ const endConfigSchema = `{
 	"additionalProperties":false
 }`
 
-type branchConfig struct {
-	Condition string `json:"condition" validate:"required" title:"分支条件"`
-}
+// The catalog exposes both representations so published versions remain executable.
+const branchConfigSchema = `{
+  "type":"object","additionalProperties":false,
+  "oneOf":[{"required":["condition"],"not":{"anyOf":[{"required":["rules"]},{"required":["match"]}]}},{"required":["rules"],"not":{"required":["condition"]}}],
+  "properties":{
+    "condition":{"title":"布尔条件路径","type":"string"},
+    "match":{"title":"组合方式","type":"string","enum":["all","any"],"default":"all"},
+    "rules":{"title":"条件列表","type":"array","minItems":1,"maxItems":16,"items":{
+      "type":"object","additionalProperties":false,"required":["left","operator"],
+      "properties":{
+        "left":{"title":"变量路径","type":"string"},
+        "operator":{"title":"运算符","enum":["eq","ne","empty","not_empty","gt","gte","lt","lte","contains","not_contains","starts_with","ends_with","is_true","is_false"]},
+        "right":{"title":"比较值","oneOf":[{"type":["null","string","boolean","number"]},{"type":"object","properties":{"path":{"title":"引用路径","type":"string"}},"required":["path"],"additionalProperties":false}]}
+      },
+      "if":{"properties":{"operator":{"title":"运算符","enum":["empty","not_empty","is_true","is_false"]}}},
+      "then":{"not":{"required":["right"]}},"else":{"required":["right"]}
+    }}
+  }
+}`
 
 func RegisterBuiltins(r *Registry) error {
 	for _, n := range []NodeType{
@@ -58,7 +74,7 @@ func RegisterBuiltins(r *Registry) error {
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[struct{}]()},
 		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[ActionEventConfig]()},
 		{ID: "end", Title: "结束输出", Category: "control", ConfigSchema: json.RawMessage(endConfigSchema)},
-		{ID: "branch", Title: "条件分支", Category: "control", ConfigSchema: action.SchemaFor[branchConfig]()},
+		{ID: "branch", Title: "条件分支", Category: "control", ConfigSchema: json.RawMessage(branchConfigSchema)},
 	} {
 		n.TitleKey = "workflow.node." + n.ID + ".title"
 		n.DescriptionKey = "workflow.node." + n.ID + ".description"

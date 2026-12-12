@@ -23,7 +23,15 @@ import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import { describe, endDraftIssue, paletteActions, panelConfigSchema, projectCapability, validDraft } from './catalog';
+import {
+  branchDraftIssue,
+  describe,
+  endDraftIssue,
+  paletteActions,
+  panelConfigSchema,
+  projectCapability,
+  validDraft
+} from './catalog';
 import { bindingDisplay, cardFields, pickerTree } from './labels';
 import { nodeTitle } from './node-title';
 import { bindPlan, edgeDependents, unbindPlan } from './binding';
@@ -105,7 +113,11 @@ const graph = computed(() => fromCanvas(nodes.value, edges.value, sandbox.value)
   raw = computed(() => writeJson(graph.value));
 const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value);
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
-const endIssue = computed(() => endDraftIssue(graph.value));
+const draftIssue = computed(
+  () =>
+    endDraftIssue(graph.value) ??
+    (graph.value.nodes.some(node => branchDraftIssue(graph.value, node)) ? 'workflow.branchInvalid' : undefined)
+);
 const valid = computed(() => validDraft(graph.value, catalog.value));
 const focusDescription = ref(false);
 const canvasEl = ref<HTMLElement>();
@@ -196,7 +208,7 @@ const statusTone = computed(() =>
   saving.value ? 'info' : dirty.value ? 'warning' : detail.value?.version.status === 'draft' ? 'neutral' : 'success'
 );
 const alertKind = computed(() =>
-  saveFailed.value ? 'error' : endIssue.value || (dirty.value && !valid.value) ? 'warning' : ''
+  saveFailed.value ? 'error' : draftIssue.value || (dirty.value && !valid.value) ? 'warning' : ''
 );
 const alertDismissed = ref(false);
 watch(alertKind, () => {
@@ -507,7 +519,7 @@ function applyBinding(
   }
   const node = graph.value.nodes.find(n => n.id === target.nodeId);
   if (!node) return;
-  setNodeConfig(target.nodeId, { ...node.config, mapping: plan.mapping });
+  setNodeConfig(target.nodeId, 'config' in plan ? plan.config : { ...node.config, mapping: plan.mapping });
   if (plan.edge)
     edges.value = addEdge(
       {
@@ -748,7 +760,7 @@ watch(raw, () => {
   schedule();
 });
 async function publish() {
-  if (!detail.value || !hasAuth('workflow.publish') || endIssue.value || publishing.value) return;
+  if (!detail.value || !hasAuth('workflow.publish') || draftIssue.value || publishing.value) return;
   const current = generation;
   if (!(await persist()) || current !== generation || dirty.value || publishing.value) return;
   publishing.value = true;
@@ -900,7 +912,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             {{
               $t(
                 debugInvalid
-                  ? (endIssue ?? 'workflow.invalid')
+                  ? (draftIssue ?? 'workflow.invalid')
                   : debugUnavailable
                     ? 'workflow.draftRunUnavailable'
                     : 'workflow.draftRunWarning'
@@ -923,7 +935,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             type="primary"
             size="small"
             :loading="publishing"
-            :disabled="saving || Boolean(endIssue) || (dirty && !valid) || !unpublished"
+            :disabled="saving || Boolean(draftIssue) || (dirty && !valid) || !unpublished"
             @click="publish"
           >
             {{ $t('workflow.publish') }}
@@ -1026,6 +1038,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 <template v-else #fields>
                   <NodeCardFields
                     :node-id="id"
+                    :branch="data.kind === 'branch'"
                     :inputs="cards.get(id)?.inputs ?? []"
                     :outputs="cards.get(id)?.outputs ?? []"
                     :editable="editable"
@@ -1068,7 +1081,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 :icon="alertKind === 'error' ? 'mdi:alert-circle-outline' : 'mdi:alert-outline'"
                 class="alert-icon"
               />
-              <span>{{ $t(saveFailed ? 'workflow.saveFailed' : (endIssue ?? 'workflow.invalid')) }}</span>
+              <span>{{ $t(saveFailed ? 'workflow.saveFailed' : (draftIssue ?? 'workflow.invalid')) }}</span>
               <NButton v-if="saveFailed" size="tiny" @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
               <button
                 type="button"
@@ -1261,9 +1274,17 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :key="selected.id"
             :schema="configSchema"
             :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
-            :sources="selected.type === 'end' ? sourceTree : undefined"
-            :condition-sources="selected.type === 'branch' ? sourceTree : undefined"
-            :catalog="selected.type === 'trigger.action_event' ? catalog : undefined"
+            :sources="['end', 'branch'].includes(selected.type) ? sourceTree : undefined"
+            v-bind="
+              selected.type === 'branch'
+                ? {
+                    graph,
+                    nodeId: selected.id,
+                    dropTarget: bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null
+                  }
+                : {}
+            "
+            :catalog="['trigger.action_event', 'branch'].includes(selected.type) ? catalog : undefined"
             :value="selected.config"
             :disabled="!editable"
             @change="updateConfig"

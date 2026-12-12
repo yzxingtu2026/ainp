@@ -1,3 +1,4 @@
+import { validBranch } from '@/utils/workflow/branch';
 import type { Capability, Catalog } from '@/service/api/workflows';
 import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
 import { isObject, matches, portable } from '@/utils/workflow/graph';
@@ -127,6 +128,11 @@ export function endDraftIssue(graph: Graph) {
   }
 }
 
+export function branchDraftIssue(graph: Graph, node: GraphNode) {
+  if (node.type === 'branch' && !validBranch(node.config, path => validSource(graph, node.id, path)))
+    return 'workflow.branchInvalid';
+}
+
 export function validDraft(graph: Graph, catalog: Catalog) {
   if (endDraftIssue(graph)) return false;
   const ids = new Set(graph.nodes.map(n => n.id));
@@ -141,7 +147,13 @@ export function validDraft(graph: Graph, catalog: Catalog) {
   return graph.nodes.every(node => {
     const { type, input } = describe(node, catalog);
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
-    if (!type || (node.type !== 'end' && !portable(scanned)) || !matches(type.config_schema, node.config)) return false;
+    if (
+      !type ||
+      (node.type !== 'end' && node.type !== 'branch' && !portable(scanned)) ||
+      !matches(type.config_schema, node.config)
+    )
+      return false;
+    if (branchDraftIssue(graph, node)) return false;
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (

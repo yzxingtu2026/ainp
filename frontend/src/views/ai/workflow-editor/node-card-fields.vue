@@ -10,6 +10,7 @@ const props = defineProps<{
   outputs: CardOutputRow[];
   nodeId?: string;
   editable?: boolean;
+  branch?: boolean;
   dragActive?: boolean;
   dropTarget?: { key: string; valid: boolean } | null;
 }>();
@@ -20,7 +21,7 @@ const emit = defineEmits<{
   unbind: [key: string];
   bindStart: [path: string, event: PointerEvent];
 }>();
-const visible = computed(() => props.inputs.slice(0, cardFieldLimit));
+const visible = computed(() => props.inputs.slice(0, props.branch ? 1 : cardFieldLimit));
 const hidden = computed(() => props.inputs.length - visible.value.length);
 function dropClass(key: string) {
   if (!props.dragActive || props.dropTarget?.key !== key) return '';
@@ -38,12 +39,12 @@ function dropClass(key: string) {
       role="button"
       tabindex="0"
       :title="row.label"
-      :data-bind-node="row.bindable ? nodeId : undefined"
-      :data-bind-key="row.bindable ? row.key : undefined"
+      :data-bind-node="row.bindable || branch ? nodeId : undefined"
+      :data-bind-key="row.bindable || branch ? row.key : undefined"
       @click.stop="emit('locate', row.key)"
       @keydown.enter.stop="emit('locate', row.key)"
     >
-      <span class="field-name" :class="{ required: row.required }">{{ row.label }}</span>
+      <span class="field-name" :class="{ required: row.required, summary: branch }">{{ row.label }}</span>
       <span
         v-if="row.binding"
         class="binding-chip"
@@ -56,7 +57,7 @@ function dropClass(key: string) {
       </span>
       <span v-else-if="row.badge" class="type-badge">{{ row.badge }}</span>
       <span v-else-if="row.preview !== undefined" class="field-value">{{ row.preview }}</span>
-      <span v-else class="field-unset">{{ $t('workflow.unset') }}</span>
+      <span v-else-if="!branch" class="field-unset">{{ $t('workflow.unset') }}</span>
       <button
         v-if="editable && row.binding?.issue"
         type="button"
@@ -89,7 +90,7 @@ function dropClass(key: string) {
       v-if="hidden > 0"
       type="button"
       class="field-more nodrag"
-      @click.stop="emit('locate', inputs[cardFieldLimit].key)"
+      @click.stop="emit('locate', inputs[visible.length].key)"
     >
       {{ $t('workflow.cardMore', { count: hidden }) }}
     </button>
@@ -158,6 +159,9 @@ function dropClass(key: string) {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+}
+.field-name.summary {
+  max-width: 100%;
 }
 .field-name.required::after {
   content: ' *';

@@ -74,7 +74,7 @@ const graph: Graph = {
     { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
     { id: 'echo', type: 'action', config: { action_id: 'demo.echo' }, position: { x: 200, y: 0 } },
     { id: 'sink', type: 'action', config: { action_id: 'demo.sink' }, position: { x: 400, y: 0 } },
-    { id: 'gate', type: 'branch', config: { condition: 'true' }, position: { x: 200, y: 200 } },
+    { id: 'gate', type: 'branch', config: { condition: '$input/ok' }, position: { x: 200, y: 200 } },
     { id: 'fin', type: 'end', config: {}, position: { x: 600, y: 0 } }
   ],
   edges: [
@@ -82,7 +82,7 @@ const graph: Graph = {
     { source: 'sink', target: 'fin' }
   ]
 };
-function apply(plan: Extract<ReturnType<typeof bindPlan>, { ok: true }>, target: string): Graph {
+function apply(plan: Extract<ReturnType<typeof bindPlan>, { ok: true; mapping: unknown }>, target: string): Graph {
   return {
     ...graph,
     nodes: graph.nodes.map(n => (n.id === target ? { ...n, config: { ...n.config, mapping: plan.mapping } } : n)),
@@ -98,7 +98,7 @@ describe('binding plan', () => {
       mapping: { text: '$nodes/echo/ok' },
       edge: { source: 'echo', target: 'sink', source_handle: 'default' }
     });
-    if (!plan.ok) return;
+    if (!plan.ok || !('mapping' in plan)) return;
     const next = apply(plan, 'sink');
     expect(validDraft(next, catalog)).toBe(true);
     expect(bindingIssue(next, catalog, 'sink', '$nodes/echo/ok')).toBeUndefined();

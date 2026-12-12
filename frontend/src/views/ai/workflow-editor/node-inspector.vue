@@ -6,7 +6,7 @@ import type { Graph } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
-import { describe } from './catalog';
+import { branchDraftIssue, describe } from './catalog';
 import NodeSnapshot from './node-snapshot.vue';
 
 const props = defineProps<{
@@ -70,6 +70,7 @@ onScopeDispose(() => {
 
 <template>
   <div class="node-inspector">
+    <NAlert v-if="target && branchDraftIssue(graph, target)" type="warning">{{ $t('workflow.branchInvalid') }}</NAlert>
     <details class="debug-info">
       <summary>{{ $t('workflow.debugInfo') }}</summary>
       <code>{{ nodeId }}</code>

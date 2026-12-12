@@ -7,7 +7,6 @@ import SmartField from './smart-field.vue';
 const props = defineProps<{
   schema: Schema;
   value: Values;
-  conditionSources?: PickerOption[];
   sources?: PickerOption[];
   mapping?: Values;
   disabled?: boolean;
@@ -36,18 +35,6 @@ function dropClass(key: string) {
   if (!props.dragActive || props.dropTarget?.key !== key) return '';
   return props.dropTarget.valid ? 'drop-ok' : 'drop-bad';
 }
-function fieldOptions(field: ReturnType<typeof fields>[number]) {
-  if (field.key === 'condition' && !field.spec.enum && props.conditionSources) return props.conditionSources;
-  return props.sources;
-}
-function bindField(field: ReturnType<typeof fields>[number], path: string, converted = false) {
-  if (field.key === 'condition' && !field.spec.enum && props.conditionSources) {
-    update(field.key, path);
-    return;
-  }
-  if (converted) emit('convert', field.key, path);
-  else emit('bind', field.key, path);
-}
 </script>
 
 <template>
@@ -71,11 +58,11 @@ function bindField(field: ReturnType<typeof fields>[number], path: string, conve
           :value="value[field.key]"
           :path="mapping?.[field.key]"
           :binding="bindings?.[field.key]"
-          :options="fieldOptions(field)"
+          :options="sources"
           :disabled="disabled"
           @change="item => update(field.key, item)"
-          @bind="path => bindField(field, path)"
-          @convert="path => bindField(field, path, true)"
+          @bind="path => emit('bind', field.key, path)"
+          @convert="path => emit('convert', field.key, path)"
           @unbind="emit('unbind', field.key)"
         />
         <small v-if="field.help">{{ field.help }}</small>

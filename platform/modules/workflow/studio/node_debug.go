@@ -7,6 +7,7 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
@@ -50,7 +51,7 @@ func (s *Service) NodeDebug(ctx context.Context, req NodeDebugRequest) (any, err
 	}
 	return s.start(ctx, req.StartRequest, req.Revision, &NodeDebugSnapshot{NodeID: req.NodeID, Upstream: upstream})
 }
-func debugNode(g workflow.Graph, debug NodeDebugSnapshot) (workflow.Node, error) {
+func debugNode(ctx context.Context, g workflow.Graph, debug NodeDebugSnapshot) (workflow.Node, error) {
 	var target workflow.Node
 	parents := map[string]bool{}
 	for _, n := range g.Nodes {
@@ -70,6 +71,9 @@ func debugNode(g workflow.Graph, debug NodeDebugSnapshot) (workflow.Node, error)
 		if !parents[key] {
 			return target, errs.ValidationKey("workflow.debug_upstream_invalid", "模拟输出只能来自目标节点的直接上游")
 		}
+	}
+	if target.Type == "branch" {
+		return target, workflow.ValidateBranchPaths(target, parents, i18n.FromCtx(ctx))
 	}
 	return target, nil
 }

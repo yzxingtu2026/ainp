@@ -11,6 +11,7 @@ import SourceCascade from './source-cascade.vue';
 
 const props = defineProps<{
   spec: Schema;
+  referenceOnly?: boolean;
   value: unknown;
   path?: unknown;
   binding?: BindingDisplay;
@@ -33,7 +34,7 @@ function pathLike(value: unknown): value is string {
   return text === '$input' || text.startsWith('$input/') || text.startsWith('$nodes/');
 }
 function onChange(value: unknown) {
-  if (bindable.value && !props.disabled && pathLike(value)) {
+  if (bindable.value && !props.disabled && typeof value === 'string' && (props.referenceOnly || pathLike(value))) {
     if (draft.value !== value) hint.value = false;
     draft.value = value;
     return;
@@ -46,7 +47,7 @@ function settle() {
   if (draft.value === null) return;
   const path = resolveTypedPath(props.options ?? [], draft.value);
   if (!path) {
-    hint.value = true;
+    hint.value = Boolean(draft.value);
     return;
   }
   draft.value = null;
@@ -139,7 +140,9 @@ function select(path: string) {
         :spec="spec"
         :value="draft ?? value"
         :disabled="disabled"
-        :placeholder="bindable ? $t('workflow.literalPlaceholder') : undefined"
+        :placeholder="
+          referenceOnly ? $t('workflow.pickSource') : bindable ? $t('workflow.literalPlaceholder') : undefined
+        "
         @change="onChange"
       />
       <small v-if="hint" class="smart-hint">{{ $t('workflow.pathGuidance') }}</small>
