@@ -10,8 +10,10 @@ import {
   downloadAttachmentById,
   formatFileSize,
   triggerBrowserDownload,
-  useAttachmentPreview
+  useAttachmentPreview,
+  isAttachmentUrlSource
 } from '@/hooks/business/attachment';
+import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { $t } from '@/locales';
 import { getStandaloneErrorMessage } from '@/service/request';
 
@@ -21,7 +23,7 @@ const props = withDefaults(
   defineProps<{
     show: boolean;
     poster?: string;
-    attachment?: string | Api.Attachment.Item | null;
+    attachment?: string | Api.Attachment.Item | AttachmentUrlSource | null;
   }>(),
   {
     attachment: null
@@ -46,10 +48,15 @@ const attachmentKey = computed(() => {
   if (!props.attachment) return '';
   if (typeof props.attachment === 'string') return props.attachment;
   const item = props.attachment;
+  if (isAttachmentUrlSource(item)) return 'url:' + item.url;
   return [item.id, item.status, item.content_type, item.size, item.updated_at].join(':');
 });
 const attachmentId = computed(() =>
-  typeof props.attachment === 'string' ? props.attachment : props.attachment?.id || ''
+  typeof props.attachment === 'string'
+    ? props.attachment
+    : props.attachment && !isAttachmentUrlSource(props.attachment)
+      ? props.attachment.id
+      : ''
 );
 
 watch(
@@ -148,7 +155,7 @@ function openInNewWindow() {
 }
 
 async function download() {
-  if (!attachmentId.value || downloadLoading.value) return;
+  if ((!attachmentId.value && !preview.previewBlob.value) || downloadLoading.value) return;
   downloadLoading.value = true;
   try {
     if (preview.previewBlob.value) {
@@ -188,7 +195,7 @@ async function download() {
           :tooltip-content="$t('page.attachment.download')"
           :aria-label="$t('page.attachment.download')"
           :loading="downloadLoading"
-          :disabled="!attachmentId"
+          :disabled="!attachmentId && !preview.previewBlob.value"
           @click="download"
         />
       </div>

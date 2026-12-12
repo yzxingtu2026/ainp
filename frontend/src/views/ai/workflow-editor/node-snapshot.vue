@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import type { Snapshot } from '@/service/api/workflows';
 import type { Schema } from '@/utils/workflow/graph';
+import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { isObject, writeJson } from '@/utils/workflow/graph';
 import { debugDuration } from '@/utils/workflow/node-debug';
 import { $t } from '@/locales';
@@ -15,9 +16,11 @@ const props = withDefaults(
     output?: Schema | null;
     level?: 'node' | 'run';
     meta?: boolean;
+    nodeType?: string;
   }>(),
-  { input: null, output: null, level: 'node', meta: true }
+  { input: null, output: null, level: 'node', meta: true, nodeType: undefined }
 );
+const emit = defineEmits<{ copy: [path: string]; preview: [source: AttachmentUrlSource] }>();
 const json = ref(false);
 const duration = computed(() => debugDuration(props.record.started_at, props.record.finished_at));
 const source = computed(() => ('trigger_source' in props.record ? String(props.record.trigger_source) : ''));
@@ -45,11 +48,25 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
   </NSpace>
   <h4>{{ $t(level === 'run' ? 'workflow.input' : 'workflow.nodeInput') }}</h4>
   <pre v-if="json">{{ writeJson(record.input_json, true) }}</pre>
-  <SnapshotTree v-else :value="record.input_json" :schema="input" />
+  <SnapshotTree
+    v-else
+    :value="record.input_json"
+    :schema="input"
+    :node-type="nodeType"
+    @copy="emit('copy', $event)"
+    @preview="emit('preview', $event)"
+  />
   <template v-if="showOutput">
     <h4>{{ $t(level === 'run' ? 'workflow.runOutput' : 'workflow.output') }}</h4>
     <pre v-if="json">{{ writeJson(record.output_json, true) }}</pre>
-    <SnapshotTree v-else :value="record.output_json" :schema="output" />
+    <SnapshotTree
+      v-else
+      :value="record.output_json"
+      :schema="output"
+      :node-type="nodeType"
+      @copy="emit('copy', $event)"
+      @preview="emit('preview', $event)"
+    />
   </template>
 </template>
 

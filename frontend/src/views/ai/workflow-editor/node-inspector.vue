@@ -3,6 +3,7 @@ import { computed, onScopeDispose, ref, watch } from 'vue';
 import { workflows } from '@/service/api/workflows';
 import type { Catalog, NodeRun, NodeRunLatest, Run } from '@/service/api/workflows';
 import type { Graph } from '@/utils/workflow/graph';
+import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
@@ -18,7 +19,12 @@ const props = defineProps<{
   activeRun?: Run | null;
   debugDisabled: boolean;
 }>();
-const emit = defineEmits<{ debug: []; copyId: [] }>();
+const emit = defineEmits<{
+  debug: [];
+  copyId: [];
+  copy: [path: string];
+  preview: [source: AttachmentUrlSource];
+}>();
 const { hasAuth } = useAuth();
 const latest = ref<NodeRunLatest | null>(null);
 const snapshot = computed(() => latest.value ?? props.live);
@@ -78,6 +84,7 @@ onScopeDispose(() => {
     </details>
     <NSpace align="center" size="small" class="inspector-actions">
       <NButton
+        v-if="!debugDisabled"
         size="small"
         class="debug-entry"
         data-testid="inspector-debug"
@@ -97,7 +104,14 @@ onScopeDispose(() => {
         <dt>{{ $t('workflow.finishedAt') }}</dt>
         <dd>{{ formatDateTime(snapshot.finished_at) }}</dd>
       </dl>
-      <NodeSnapshot :record="snapshot" :input="info?.input" :output="info?.output" />
+      <NodeSnapshot
+        :record="snapshot"
+        :input="info?.input"
+        :output="info?.output"
+        :node-type="target?.type"
+        @copy="emit('copy', $event)"
+        @preview="emit('preview', $event)"
+      />
     </template>
   </div>
 </template>

@@ -54,8 +54,11 @@ import SchemaForm from './schema-form.vue';
 import SourceCascade from './source-cascade.vue';
 import RunPanel from './run-panel.vue';
 import RunInput from './run-input.vue';
-import NodeDebug from './node-debug.vue';
 import NodeInspector from './node-inspector.vue';
+import NodeResultPanel from './node-result-panel.vue';
+import AttachmentPreview from '@/components/common/attachment-preview.vue';
+import type { AttachmentUrlSource } from '@/hooks/business/attachment';
+import { accordion, defaultExpanded, expansionTransition } from '@/utils/workflow/result-panel';
 import { draftTopologyValid, sameRunGraph } from '@/utils/workflow/draft-run';
 import { debugDuration } from '@/utils/workflow/node-debug';
 import {
@@ -220,12 +223,53 @@ watch(alertKind, () => {
   alertDismissed.value = false;
 });
 const workspaceEl = ref<HTMLElement>();
-const nodeDebugOpen = ref(false);
-const debugNodeId = ref('');
+const panelNodeId = ref('');
+const panelInput = ref(false);
 function openNodeDebug(id: string) {
-  debugNodeId.value = id;
-  nodeDebugOpen.value = true;
+  panelNodeId.value = id;
+  panelInput.value = true;
 }
+function togglePanel(id: string) {
+  panelInput.value = false;
+  panelNodeId.value = accordion(panelNodeId.value, id);
+}
+function autoExpandPanel(id: string) {
+  if (panelNodeId.value) return;
+  panelInput.value = false;
+  panelNodeId.value = id;
+}
+function nodeDebugFinished(id: string, record: NodeRun | null, status: string) {
+  panelInput.value = false;
+  panelNodeId.value = defaultExpanded(record?.status ?? status) ? id : '';
+}
+const inspectorNodeId = ref('');
+const inspectorOpen = ref(false);
+function inspectHistory(id: string) {
+  inspectorNodeId.value = id;
+  inspectorOpen.value = true;
+}
+const mediaPreview = shallowRef<AttachmentUrlSource | null>(null);
+const mediaPreviewOpen = ref(false);
+function openMediaPreview(source: AttachmentUrlSource) {
+  mediaPreview.value = source;
+  mediaPreviewOpen.value = true;
+}
+watch(records, (next, previous) => {
+  for (const [id, row] of Object.entries(next)) {
+    const change = expansionTransition(previous?.[id], row);
+    if (change === 'expand') {
+      panelInput.value = false;
+      panelNodeId.value = id;
+    } else if (change === 'collapse' && panelNodeId.value === id && !panelInput.value) {
+      panelNodeId.value = '';
+    }
+  }
+});
+watch(panelNodeId, id => {
+  nodes.value = nodes.value.map(node =>
+    (node.zIndex ?? 0) === (node.id === id ? 1001 : 0) ? node : { ...node, zIndex: node.id === id ? 1001 : 0 }
+  );
+});
 function inspect(id: string, description = false) {
   focusDescription.value = description;
   selectedId.value = id;
@@ -243,6 +287,7 @@ const debugRun = ref<Run | null>(null);
 function nodeDebugStarted(run: Run) {
   historyRun.value = null;
   debugRun.value = run;
+  panelInput.value = false;
   if (detail.value && run.graph_snapshot && sameRunGraph(run.graph_snapshot, graph.value))
     detail.value.version.id = run.version_id;
 }
@@ -709,8 +754,12 @@ async function load() {
   debugOpen.value = false;
   debugBusy.value = false;
   debugRun.value = null;
-  nodeDebugOpen.value = false;
-  debugNodeId.value = '';
+  panelNodeId.value = '';
+  panelInput.value = false;
+  inspectorOpen.value = false;
+  inspectorNodeId.value = '';
+  mediaPreviewOpen.value = false;
+  mediaPreview.value = null;
   activeRun.value = null;
   historyRun.value = null;
   saveFailed.value = false;
@@ -1094,6 +1143,28 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     @bind-start="(path, event) => startBindingDrag(path, event)"
                   />
                 </template>
+                <template #panel>
+                  <NodeResultPanel
+                    :code="code"
+                    :node-id="id"
+                    :graph="graph"
+                    :catalog="catalog"
+                    :debug-disabled="nodeDebugDisabled"
+                    :expanded="panelNodeId === id"
+                    :input="panelNodeId === id && panelInput"
+                    :live="records[id] ?? null"
+                    :active-run="activeRun"
+                    :skipped="skipped.has(id)"
+                    :prepare="prepareNodeDebug"
+                    @toggle="togglePanel(id)"
+                    @auto-expand="autoExpandPanel(id)"
+                    @inspect="inspectHistory(id)"
+                    @started="nodeDebugStarted"
+                    @finished="(record, status) => nodeDebugFinished(id, record, status)"
+                    @copy="copyPath"
+                    @preview="openMediaPreview"
+                  />
+                </template>
               </WorkflowNode>
             </template>
             <template #edge-default="edgeProps">
@@ -1307,32 +1378,34 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @unbind="key => unbind(selected!.id, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
-          <NodeInspector
-            :key="code + selected.id"
-            :code="code"
-            :node-id="selected.id"
-            :graph="graph"
-            :catalog="catalog"
-            :live="records[selected.id] ?? null"
-            :active-run="activeRun"
-            :debug-disabled="nodeDebugDisabled"
-            @copy-id="copyId(selected!.id)"
-            @debug="openNodeDebug(selected!.id)"
-          />
         </NDrawerContent>
       </NDrawer>
-      <NodeDebug
-        v-if="nodeDebugOpen && detail && debugNodeId"
-        :key="code + debugNodeId"
-        :code="code"
-        :node-id="debugNodeId"
-        :graph="graph"
-        :catalog="catalog"
-        :disabled="!editable"
-        :prepare="prepareNodeDebug"
-        @close="nodeDebugOpen = false"
-        @started="nodeDebugStarted"
-      />
+      <NModal
+        v-model:show="inspectorOpen"
+        preset="card"
+        :title="$t('workflow.inspector')"
+        style="width: min(760px, 90vw)"
+      >
+        <NodeInspector
+          v-if="inspectorOpen && inspectorNodeId"
+          :key="code + inspectorNodeId"
+          :code="code"
+          :node-id="inspectorNodeId"
+          :graph="graph"
+          :catalog="catalog"
+          :live="records[inspectorNodeId] ?? null"
+          :active-run="activeRun"
+          :debug-disabled="nodeDebugDisabled"
+          @copy-id="copyId(inspectorNodeId)"
+          @debug="
+            inspectorOpen = false;
+            openNodeDebug(inspectorNodeId);
+          "
+          @copy="copyPath"
+          @preview="openMediaPreview"
+        />
+      </NModal>
+      <AttachmentPreview v-model:show="mediaPreviewOpen" :attachment="mediaPreview" />
       <NPopover
         v-if="bindPicker"
         :show="Boolean(bindPicker)"

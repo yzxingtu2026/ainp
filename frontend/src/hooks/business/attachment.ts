@@ -8,6 +8,19 @@ export type AttachmentDownloadVariant = Api.Attachment.DownloadVariant;
 export type AttachmentPreviewKind = 'image' | 'pdf' | 'video' | 'unsupported';
 export type AttachmentPreviewState = 'idle' | 'loading' | 'ready' | 'error' | 'not-ready' | 'too-large' | 'unsupported';
 
+/** 纯 URL 预览描述符：工作流媒体字段等没有附件实体的来源，经适配后复用同一查看器。 */
+export interface AttachmentUrlSource {
+  url: string;
+  name: string;
+  contentType: string;
+}
+
+export function isAttachmentUrlSource(
+  input: string | Api.Attachment.Item | AttachmentUrlSource
+): input is AttachmentUrlSource {
+  return typeof input === 'object' && 'url' in input;
+}
+
 /** Blob 预览会完整占用浏览器内存；更大的附件只允许显式下载。 */
 export const ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES = 50 * 1024 * 1024;
 
@@ -103,7 +116,7 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
     previewBlob.value = null;
   }
 
-  async function open(input: string | Api.Attachment.Item) {
+  async function open(input: string | Api.Attachment.Item | AttachmentUrlSource) {
     close();
     const version = requestVersion;
     loading.value = true;
@@ -112,6 +125,32 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
     const controller = new AbortController();
     abort = controller;
     try {
+      if (isAttachmentUrlSource(input)) {
+        previewName.value = input.name;
+        previewType.value = input.contentType;
+        previewKind.value = attachmentPreviewKind(input.contentType);
+        if (previewKind.value !== 'image' && previewKind.value !== 'video') {
+          state.value = 'unsupported';
+          return;
+        }
+        const response = await fetch(input.url, { signal: controller.signal });
+        if (!response.ok) throw new Error($t('page.attachment.previewFailed'));
+        const blob = await response.blob();
+        if (version !== requestVersion || controller.signal.aborted) return;
+        previewSize.value = blob.size;
+        if (blob.size > (options?.maxBlobSizeBytes ?? ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES)) {
+          state.value = 'too-large';
+          return;
+        }
+        const responseType = response.headers.get('content-type') || '';
+        const responseKind = attachmentPreviewKind(responseType);
+        previewType.value = responseKind === 'image' || responseKind === 'video' ? responseType : input.contentType;
+        previewKind.value = attachmentPreviewKind(previewType.value);
+        previewBlob.value = blob;
+        objectUrl.value = URL.createObjectURL(blob);
+        state.value = previewKind.value === 'unsupported' ? 'unsupported' : 'ready';
+        return;
+      }
       let item: Api.Attachment.Item;
       if (typeof input === 'string') {
         const { data, error: requestError } = await fetchAttachment(input, {

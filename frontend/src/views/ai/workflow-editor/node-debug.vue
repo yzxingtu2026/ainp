@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import { workflows } from '@/service/api/workflows';
-import type { Catalog, NodeRun, Run } from '@/service/api/workflows';
+import type { Catalog, Run } from '@/service/api/workflows';
 import type { Graph, Values } from '@/utils/workflow/graph';
 import { isObject, readJson, writeJson } from '@/utils/workflow/graph';
 import { debugParents, debugPrefill } from '@/utils/workflow/node-debug';
@@ -10,7 +10,6 @@ import { $t } from '@/locales';
 import { describe } from './catalog';
 import RunInput from './run-input.vue';
 import SchemaValue from './schema-value.vue';
-import NodeSnapshot from './node-snapshot.vue';
 
 const props = defineProps<{
   code: string;
@@ -20,7 +19,7 @@ const props = defineProps<{
   disabled: boolean;
   prepare: () => Promise<number | false>;
 }>();
-const emit = defineEmits<{ close: []; started: [run: Run] }>();
+const emit = defineEmits<{ started: [run: Run] }>();
 const { hasAuth } = useAuth();
 const parents = computed(() => debugParents(props.graph, props.nodeId));
 const form = ref<Values>({ input: {} }),
@@ -28,16 +27,10 @@ const form = ref<Values>({ input: {} }),
   inputValid = ref(true);
 const busy = ref(false),
   filling = ref(false),
-  noHistory = ref(false),
-  run = ref<Run | null>(null),
-  record = ref<NodeRun | null>(null);
+  noHistory = ref(false);
 const upstreamValid = ref<Record<string, boolean>>({});
 const mocksValid = computed(() => parents.value.every(node => upstreamValid.value[node.id] !== false));
-const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
-const output = computed(() => (target.value ? describe(target.value, props.catalog).output : undefined));
-const input = computed(() => (target.value ? describe(target.value, props.catalog).input : undefined));
-let disposed = false,
-  timer: ReturnType<typeof setTimeout> | undefined;
+let disposed = false;
 let key = crypto.randomUUID(),
   payload = '';
 async function prefill() {
@@ -59,16 +52,6 @@ async function prefill() {
   } finally {
     filling.value = false;
   }
-}
-async function poll(id: string) {
-  const status = await workflows.status(id);
-  if (disposed) return;
-  const nodes = await workflows.nodes(id);
-  if (disposed) return;
-  if (status.data) run.value = status.data;
-  if (nodes.data) record.value = nodes.data.items.find(row => row.node_id === props.nodeId) ?? null;
-  if (status.data && ['queued', 'running'].includes(status.data.status)) timer = setTimeout(() => void poll(id), 1000);
-  else busy.value = false;
 }
 async function start() {
   if (
@@ -106,10 +89,8 @@ async function start() {
       return;
     }
     key = crypto.randomUUID();
-    run.value = data;
-    record.value = null;
+    busy.value = false;
     emit('started', data);
-    await poll(data.id);
   } catch (error) {
     busy.value = false;
     throw error;
@@ -118,25 +99,15 @@ async function start() {
 onMounted(() => void prefill());
 onScopeDispose(() => {
   disposed = true;
-  clearTimeout(timer);
 });
 </script>
 
 <template>
-  <NModal
-    :show="true"
-    preset="card"
-    :title="$t('workflow.nodeDebug')"
-    style="width: min(760px, 90vw)"
-    @update:show="
-      value => {
-        if (!value) emit('close');
-      }
-    "
-  >
+  <div class="node-debug-form" data-testid="node-debug-form">
     <NAlert type="warning">{{ $t('workflow.nodeDebugWarning') }}</NAlert>
     <NButton
       class="prefill"
+      size="small"
       :loading="filling"
       :disabled="busy || !hasAuth('workflow.node_run_latest')"
       @click="prefill"
@@ -167,23 +138,25 @@ onScopeDispose(() => {
     <NButton
       class="execute"
       type="primary"
+      size="small"
+      data-testid="node-debug-run"
       :loading="busy"
       :disabled="disabled || filling || !inputValid || !mocksValid || !hasAuth('workflow.update')"
       @click="start"
     >
-      {{ $t('workflow.nodeDebug') }}
+      {{ $t('workflow.resultPanel.run') }}
     </NButton>
-    <NAlert v-if="run?.error && !record?.error" type="error">{{ run.error }}</NAlert>
-    <template v-if="record">
-      <NodeSnapshot :record="record" :input="input" :output="output" />
-    </template>
-  </NModal>
+  </div>
 </template>
 
 <style scoped>
 section,
 .prefill,
 .execute {
-  margin: 12px 0;
+  margin: 8px 0;
+}
+h4 {
+  font-size: 12px;
+  font-weight: 600;
 }
 </style>

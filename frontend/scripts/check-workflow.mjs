@@ -36,7 +36,10 @@ const contracts = [
       'catalog.value.groups',
       'PaletteGroups',
       'quickConnectEdge',
-      'connect-on-click'
+      'connect-on-click',
+      'NodeResultPanel',
+      'AttachmentPreview',
+      'expansionTransition'
     ]
   ],
   [
@@ -44,7 +47,15 @@ const contracts = [
     ['toggleGroup', 'expandedGroups', 'palette-group', 'data-entry-id']
   ],
   ['src/views/ai/workflow-editor/workflow-edge.vue', ['marker-end', 'arrowTarget', 'wf-arrow-flow']],
-  ['src/views/ai/workflow-editor/workflow-node.vue', ['handle-plus', 'quickAdd', 'handleQuickAdd']],
+  ['src/views/ai/workflow-editor/workflow-node.vue', ['handle-plus', 'quickAdd', 'handleQuickAdd', 'node-panel-slot']],
+  [
+    'src/views/ai/workflow-editor/node-result-panel.vue',
+    ['panelState', 'workflows.nodeLatest', 'NodeSnapshot', 'NodeDebug', 'result-panel-history', 'max-height: 320px']
+  ],
+  [
+    'src/views/ai/workflow-editor/snapshot-tree.vue',
+    ['tree-thumb', 'mediaPreviewSource', 'tree-copy', 'loading="lazy"']
+  ],
   [
     'src/views/ai/workflow-editor/run-panel.vue',
     ['workflow.run', 'workflows.status', 'workflows.cancel', 'workflows.nodes', 'NodeSnapshot']

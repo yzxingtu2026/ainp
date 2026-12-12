@@ -1,0 +1,186 @@
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import SnapshotTree from '@/views/ai/workflow-editor/snapshot-tree.vue';
+import AttachmentPreview from '@/components/common/attachment-preview.vue';
+import type { Schema } from '@/utils/workflow/graph';
+
+vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
+vi.mock('@/locales', () => ({ $t: (key: string) => key }));
+vi.mock('@/service/api', () => ({ fetchAttachment: vi.fn(), prepareAttachmentDownload: vi.fn() }));
+vi.mock('@/service/request', () => ({
+  getRequestErrorMessage: (_error: unknown, fallback: string) => fallback,
+  getStandaloneErrorMessage: (error: unknown, fallback: string) =>
+    error instanceof Error && error.message ? error.message : fallback
+}));
+const treeGlobal = { stubs: {} };
+const schema: Schema = {
+  type: 'object',
+  properties: { cover: { type: 'string', title: '封面' }, clip: { type: 'string', title: '演示视频' } }
+};
+
+describe('snapshot media thumbnails', () => {
+  it('renders a lazy image thumbnail and opens the viewer descriptor with the field title', async () => {
+    const wrapper = mount(SnapshotTree, {
+      props: { value: { cover: 'https://cdn.example.com/a.png?sig=1' }, schema },
+      global: treeGlobal
+    });
+    const thumb = wrapper.get('.tree-thumb.image img');
+    expect(thumb.attributes('loading')).toBe('lazy');
+    expect(thumb.attributes('src')).toBe('https://cdn.example.com/a.png?sig=1');
+    await wrapper.get('.tree-thumb').trigger('click');
+    expect(wrapper.emitted('preview')?.[0]).toEqual([
+      { url: 'https://cdn.example.com/a.png?sig=1', name: '封面', contentType: 'image/png' }
+    ]);
+    await wrapper.get('.tree-copy').trigger('click');
+    expect(wrapper.emitted('copy')?.[0]).toEqual(['/cover']);
+  });
+
+  it('falls back to a plain link when the thumbnail fails to load', async () => {
+    const wrapper = mount(SnapshotTree, {
+      props: { value: { cover: 'https://cdn.example.com/expired.png' }, schema },
+      global: treeGlobal
+    });
+    await wrapper.get('.tree-thumb img').trigger('error');
+    expect(wrapper.find('.tree-thumb').exists()).toBe(false);
+    const link = wrapper.get('a.tree-media-link');
+    expect(link.attributes('href')).toBe('https://cdn.example.com/expired.png');
+    expect(link.attributes('title')).toBe('workflow.resultPanel.mediaFallback');
+    expect(link.attributes('rel')).toContain('noopener');
+  });
+
+  it('renders a video placeholder thumbnail and opens the video descriptor', async () => {
+    const wrapper = mount(SnapshotTree, {
+      props: { value: { clip: 'https://cdn.example.com/a.mp4' }, schema },
+      global: treeGlobal
+    });
+    const thumb = wrapper.get('.tree-thumb.video');
+    expect(thumb.text()).toContain('workflow.resultPanel.videoThumb');
+    await thumb.trigger('click');
+    expect(wrapper.emitted('preview')?.[0]).toEqual([
+      { url: 'https://cdn.example.com/a.mp4', name: '演示视频', contentType: 'video/mp4' }
+    ]);
+  });
+
+  it('renders schema-marked media urls without a whitelisted extension', () => {
+    const wrapper = mount(SnapshotTree, {
+      props: {
+        value: { url: 'https://oss.example.com/object?Expires=1' },
+        nodeType: 'image.generate'
+      },
+      global: treeGlobal
+    });
+    expect(wrapper.find('.tree-thumb.image').exists()).toBe(true);
+  });
+});
+
+describe('attachment viewer url adapter', () => {
+  const viewerStubs = {
+    NModal: {
+      props: ['show'],
+      template: '<section v-if="show"><slot name="header-extra" /><slot /></section>'
+    },
+    NSpin: { template: '<div class="spin" />' },
+    NEmpty: { props: ['description'], template: '<div class="empty">{{ description }}</div>' },
+    NAlert: { template: '<div class="alert"><slot /></div>' },
+    ButtonIcon: {
+      props: ['icon', 'disabled', 'loading'],
+      template: '<button :disabled="disabled" :data-icon="icon" @click="$emit(\'click\')" />'
+    }
+  };
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  });
+  function stubFetch(contentType: string, ok = true) {
+    URL.createObjectURL = vi.fn(() => 'blob:mock-preview');
+    URL.revokeObjectURL = vi.fn();
+    const fetchMock = vi.fn(async () => ({
+      ok,
+      blob: async () => new Blob(['media'], { type: contentType }),
+      headers: { get: () => contentType }
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('opens a plain image url in the shared viewer with zoom-ready img and blob download', async () => {
+    const fetchMock = stubFetch('image/png');
+    const wrapper = mount(AttachmentPreview, {
+      props: {
+        show: true,
+        attachment: { url: 'https://cdn.example.com/a.png', name: '封面', contentType: 'image/png' }
+      },
+      global: { stubs: viewerStubs }
+    });
+    try {
+      await flushPromises();
+      expect(fetchMock).toHaveBeenCalledWith('https://cdn.example.com/a.png', expect.anything());
+      const image = wrapper.get('img');
+      expect(image.attributes('src')).toBe('blob:mock-preview');
+      expect(image.attributes('alt')).toBe('封面');
+      const download = wrapper.get('[data-icon="mdi:download-outline"]');
+      expect(download.attributes('disabled')).toBeUndefined();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('plays a plain video url in the shared viewer', async () => {
+    stubFetch('video/mp4');
+    const wrapper = mount(AttachmentPreview, {
+      props: {
+        show: true,
+        attachment: { url: 'https://cdn.example.com/a.mp4', name: '演示视频', contentType: 'video/mp4' }
+      },
+      global: { stubs: viewerStubs }
+    });
+    try {
+      await flushPromises();
+      const video = wrapper.get('video');
+      expect(video.attributes('src')).toBe('blob:mock-preview');
+      expect(video.attributes('controls')).toBeDefined();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('shows the error state when an expired presigned url rejects the fetch', async () => {
+    stubFetch('image/png', false);
+    const wrapper = mount(AttachmentPreview, {
+      props: {
+        show: true,
+        attachment: { url: 'https://cdn.example.com/expired.png', name: '封面', contentType: 'image/png' }
+      },
+      global: { stubs: viewerStubs }
+    });
+    try {
+      await flushPromises();
+      expect(wrapper.find('img').exists()).toBe(false);
+      expect(wrapper.get('.empty').text()).toBe('page.attachment.previewFailed');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('rejects non image/video url sources without fetching', async () => {
+    const fetchMock = stubFetch('application/pdf');
+    const wrapper = mount(AttachmentPreview, {
+      props: {
+        show: true,
+        attachment: { url: 'https://cdn.example.com/a.pdf', name: '文档', contentType: 'application/pdf' }
+      },
+      global: { stubs: viewerStubs }
+    });
+    try {
+      await flushPromises();
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(wrapper.find('iframe').exists()).toBe(false);
+      expect(wrapper.get('.empty').text()).toBe('page.attachment.previewUnsupported');
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});

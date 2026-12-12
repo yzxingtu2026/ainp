@@ -345,6 +345,21 @@ declare namespace App {
         statusSkipped: string;
         statusCancelled: string;
         runFailedToast: string;
+        resultPanel: {
+          expand: string;
+          collapse: string;
+          history: string;
+          debugTitle: string;
+          run: string;
+          sourceDebug: string;
+          sourceDraft: string;
+          sourcePublished: string;
+          skipped: string;
+          mediaFallback: string;
+          openViewer: string;
+          copyPath: string;
+          videoThumb: string;
+        };
         draftRun: string;
         draftRunBadge: string;
         draftRunPill: string;

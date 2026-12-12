@@ -2,21 +2,14 @@ import { defineComponent, h } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import NodeDebug from '@/views/ai/workflow-editor/node-debug.vue';
-import { debugDuration, debugParents, debugPrefill } from '@/utils/workflow/node-debug';
 import { readyDraft } from './draft-run.fixture';
-const api = vi.hoisted(() => ({
-  nodeLatest: vi.fn(),
-  nodeDebug: vi.fn(),
-  status: vi.fn(),
-  nodes: vi.fn(),
-  allowed: true
-}));
+
+const api = vi.hoisted(() => ({ nodeLatest: vi.fn(), nodeDebug: vi.fn(), allowed: true }));
 vi.mock('@/service/api/workflows', () => ({ workflows: api }));
 vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: () => api.allowed }) }));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 const box = defineComponent({ setup: (_, ctx) => () => h('div', ctx.slots.default?.()) });
 const button = { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' };
-const snapshotStub = { props: ['record', 'input', 'output'], template: '<div class="snapshot" />' };
 const make = () =>
   mount(NodeDebug, {
     props: {
@@ -29,13 +22,11 @@ const make = () =>
     },
     global: {
       stubs: {
-        NModal: box,
         NForm: box,
         NAlert: box,
         NButton: button,
         RunInput: true,
-        SchemaValue: true,
-        NodeSnapshot: snapshotStub
+        SchemaValue: true
       }
     }
   });
@@ -43,29 +34,15 @@ afterEach(() => {
   vi.clearAllMocks();
   api.allowed = true;
 });
-it('prefills, submits manual overrides and renders terminal output and duration', async () => {
+
+it('prefills from history, submits manual overrides and emits the started run', async () => {
   api.nodeLatest.mockImplementation((_code: string, id: string) =>
     Promise.resolve({
       data: { status: 'succeeded', run_input: { count: 1 }, output_json: id === 'start' ? { title: 'history' } : {} }
     })
   );
-  const run = { id: 'r', status: 'succeeded', trigger_source: 'node_debug' };
+  const run = { id: 'r', status: 'queued', trigger_source: 'node_debug' };
   api.nodeDebug.mockResolvedValue({ data: run });
-  api.status.mockResolvedValue({ data: run });
-  api.nodes.mockResolvedValue({
-    data: {
-      items: [
-        {
-          id: 'nr',
-          node_id: 'step',
-          status: 'succeeded',
-          output_json: { title: 'manual' },
-          started_at: '2026-12-11T00:00:00Z',
-          finished_at: '2026-12-11T00:00:00.025Z'
-        }
-      ]
-    }
-  });
   const wrapper = make();
   try {
     await flushPromises();
@@ -90,38 +67,29 @@ it('prefills, submits manual overrides and renders terminal output and duration'
       { start: { title: 'manual' } },
       expect.any(String)
     );
-    const snapshot = wrapper.findComponent(snapshotStub);
-    expect(snapshot.props('record')).toMatchObject({
-      node_id: 'step',
-      output_json: { title: 'manual' },
-      started_at: '2026-12-11T00:00:00Z',
-      finished_at: '2026-12-11T00:00:00.025Z'
-    });
     expect(wrapper.emitted('started')?.[0]).toEqual([run]);
+    expect(wrapper.find('.snapshot').exists()).toBe(false);
   } finally {
     wrapper.unmount();
   }
 });
-it('supports no history, manual input, error rendering and read-only denial', async () => {
+
+it('supports no history, manual input and read-only denial without a modal wrapper', async () => {
   api.nodeLatest.mockResolvedValue({ data: null });
-  api.nodeDebug.mockResolvedValue({ data: { id: 'r', status: 'failed' } });
-  api.status.mockResolvedValue({ data: { id: 'r', status: 'failed', error: '无权执行' } });
-  api.nodes.mockResolvedValue({ data: { items: [] } });
+  api.nodeDebug.mockResolvedValue({ data: { id: 'r', status: 'queued' } });
   const wrapper = make();
   try {
     await flushPromises();
     expect(wrapper.text()).toContain('workflow.nodeDebugNoHistory');
+    expect(wrapper.find('.n-modal').exists()).toBe(false);
     wrapper.findComponent({ name: 'RunInput' }).vm.$emit('change', { input: {} });
     wrapper.findComponent({ name: 'SchemaValue' }).vm.$emit('change', { title: 'manual' });
     await wrapper.get('.execute').trigger('click');
     await flushPromises();
-    expect(wrapper.text()).toContain('无权执行');
+    expect(wrapper.emitted('started')).toHaveLength(1);
     await wrapper.setProps({ disabled: true });
     expect(wrapper.get('.execute').attributes('disabled')).toBeDefined();
   } finally {
     wrapper.unmount();
   }
-  expect(debugParents(readyDraft, 'step')).toHaveLength(1);
-  expect(debugPrefill(null, [null], ['start']).found).toBe(false);
-  expect(debugDuration('bad', 'bad')).toBeNull();
 });

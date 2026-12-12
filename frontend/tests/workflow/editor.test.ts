@@ -646,7 +646,7 @@ it('saves inspector text on a legacy graph and reloads it on the node card', asy
   }
 });
 
-it('opens the inspector from the card magnifier and forwards its debug entry to the node debug modal', async () => {
+it('keeps the drawer pure config, opens the history inspector from the panel and routes debug to the panel input', async () => {
   const graph: Graph = {
     schema_version: 1,
     nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } }],
@@ -677,13 +677,20 @@ it('opens the inspector from the card magnifier and forwards its debug entry to 
         VueFlow: canvas,
         Handle: true,
         CodeTag: true,
+        NModal: { props: ['show'], template: '<section v-if="show" class="modal"><slot /></section>' },
         NodeInspector: {
           props: ['nodeId', 'debugDisabled'],
           emits: ['debug'],
           template:
             '<div class="inspector-stub"><button class="inspector-debug" @click="$emit(\'debug\')">debug</button></div>'
         },
-        NodeDebug: { props: ['nodeId'], template: '<div class="node-debug-stub">{{ nodeId }}</div>' }
+        NodeResultPanel: {
+          props: ['nodeId', 'expanded', 'input'],
+          emits: ['toggle', 'inspect'],
+          template:
+            '<div class="result-stub" :data-input="input" :data-expanded="expanded"><button class="panel-history" @click="$emit(\'inspect\')">history</button><button class="panel-toggle" @click="$emit(\'toggle\')">toggle</button></div>'
+        },
+        AttachmentPreview: true
       }
     }
   });
@@ -691,11 +698,120 @@ it('opens the inspector from the card magnifier and forwards its debug entry to 
     await flushPromises();
     expect(wrapper.find('.inspector-stub').exists()).toBe(false);
     await wrapper.get('.inspect').trigger('click');
+    expect(wrapper.find('.inspector-stub').exists()).toBe(false);
+    expect(wrapper.find('.node-debug-form').exists()).toBe(false);
+    await wrapper.get('.panel-history').trigger('click');
     expect(wrapper.find('.inspector-stub').exists()).toBe(true);
-    expect(wrapper.find('[data-testid="node-debug"]').exists()).toBe(false);
-    expect(wrapper.find('.node-debug-stub').exists()).toBe(false);
     await wrapper.get('.inspector-debug').trigger('click');
-    expect(wrapper.get('.node-debug-stub').text()).toBe('start');
+    expect(wrapper.find('.inspector-stub').exists()).toBe(false);
+    expect(wrapper.get('.result-stub').attributes('data-input')).toBe('true');
+    expect(wrapper.get('.result-stub').attributes('data-expanded')).toBe('true');
+    await wrapper.get('.panel-toggle').trigger('click');
+    expect(wrapper.get('.result-stub').attributes('data-input')).toBe('false');
+    expect(wrapper.get('.result-stub').attributes('data-expanded')).toBe('false');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('expands failed node panels by default, collapses on success and keeps a single expanded panel', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'n1', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      { id: 'n2', type: 'action', config: {}, position: { x: 300, y: 0 } }
+    ],
+    edges: [{ source: 'n1', target: 'n2' }]
+  };
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 1,
+      version: { id: 'v', number: 1, status: 'draft', graph_json: graph }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [
+        { id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: {}, output_schema: {} },
+        { id: 'action', title: 'Action', category: 'action', config_schema: {}, output_schema: {} }
+      ]
+    }
+  });
+  const canvas = defineComponent({
+    name: 'PanelCanvas',
+    props: ['nodes'],
+    setup: (props, ctx) => () =>
+      h(
+        'div',
+        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.({ ...n, selected: false }))
+      )
+  });
+  const runPanel = defineComponent({
+    name: 'RunPanel',
+    props: ['detail', 'catalog', 'started', 'active'],
+    emits: ['snapshot'],
+    setup: () => () => h('div')
+  });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: canvas,
+        Handle: true,
+        RunPanel: runPanel,
+        NodeResultPanel: {
+          props: ['nodeId', 'expanded', 'input'],
+          emits: ['toggle'],
+          template:
+            '<div class="result-stub" :data-node="nodeId" :data-expanded="expanded"><button class="panel-toggle" @click="$emit(\'toggle\')">toggle</button></div>'
+        }
+      }
+    }
+  });
+  const run = {
+    id: 'r1',
+    version_id: 'v',
+    trigger_source: 'draft_debug',
+    status: 'running',
+    started_at: '2026-12-12T00:00:00Z',
+    input_json: {},
+    output_json: null
+  };
+  const row = (id: string, status: string) => ({
+    id: 'nr-' + id,
+    node_id: id,
+    status,
+    started_at: '2026-12-12T00:00:00Z',
+    finished_at: '2026-12-12T00:00:01Z',
+    input_json: {},
+    output_json: {}
+  });
+  const expandedOf = (id: string) => wrapper.get(`.result-stub[data-node="${id}"]`).attributes('data-expanded');
+  try {
+    await flushPromises();
+    const panel = wrapper.getComponent(runPanel);
+    panel.vm.$emit('snapshot', 'v', { n1: row('n1', 'succeeded'), n2: row('n2', 'failed') }, undefined, {
+      ...run,
+      status: 'failed'
+    });
+    await flushPromises();
+    expect(expandedOf('n2')).toBe('true');
+    expect(expandedOf('n1')).toBe('false');
+    await wrapper.get('.result-stub[data-node="n1"] .panel-toggle').trigger('click');
+    expect(expandedOf('n1')).toBe('true');
+    expect(expandedOf('n2')).toBe('false');
+    panel.vm.$emit('snapshot', 'v', { n1: row('n1', 'succeeded'), n2: row('n2', 'running') }, undefined, run);
+    await flushPromises();
+    panel.vm.$emit('snapshot', 'v', { n1: row('n1', 'succeeded'), n2: row('n2', 'succeeded') }, undefined, {
+      ...run,
+      status: 'succeeded'
+    });
+    await flushPromises();
+    expect(expandedOf('n2')).toBe('false');
+    expect(expandedOf('n1')).toBe('true');
   } finally {
     wrapper.unmount();
   }

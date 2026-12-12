@@ -54,6 +54,7 @@ interface NodeCommand {
   run: () => void;
   icon?: string;
   disabled?: boolean;
+  hidden?: boolean;
   shortcut?: string;
 }
 const actions = computed<NodeCommand[]>(() => [
@@ -63,7 +64,8 @@ const actions = computed<NodeCommand[]>(() => [
     run: () => emit('debug'),
     label: $t('workflow.nodeDebug'),
     icon: 'mdi:bug-outline',
-    disabled: props.debugDisabled
+    disabled: props.debugDisabled,
+    hidden: !props.editable
   },
   {
     key: 'duplicate',
@@ -90,9 +92,10 @@ const actions = computed<NodeCommand[]>(() => [
     shortcut: 'Delete'
   }
 ]);
-const toolbar = computed(() => actions.value.filter(item => item.icon));
+const visibleActions = computed(() => actions.value.filter(item => !item.hidden));
+const toolbar = computed(() => visibleActions.value.filter(item => item.icon));
 const options = computed(() =>
-  actions.value
+  visibleActions.value
     .filter(item => menu.value?.full || !item.icon)
     .map(item => ({
       key: item.key,
@@ -251,6 +254,16 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
     </template>
     <small v-if="description" class="description">{{ description }}</small>
     <slot name="fields" />
+    <div
+      v-if="$slots.panel"
+      class="node-panel-slot nodrag nopan"
+      @pointerdown.stop
+      @click.stop
+      @dblclick.stop
+      @contextmenu.stop.prevent
+    >
+      <slot name="panel" />
+    </div>
     <button
       v-if="motion"
       type="button"
@@ -370,6 +383,14 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
 .wide {
   min-width: 220px;
   max-width: 320px;
+}
+.node-panel-slot {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: 100%;
+  cursor: default;
 }
 header {
   display: flex;

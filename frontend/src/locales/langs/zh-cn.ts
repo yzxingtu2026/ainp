@@ -41,6 +41,21 @@ const local: App.I18n.Schema = {
     statusSkipped: '分支跳过',
     statusCancelled: '已取消',
     runFailedToast: '工作流运行失败，点击查看运行历史',
+    resultPanel: {
+      expand: '展开运行结果',
+      collapse: '收起运行结果',
+      history: '在检查器查看历史',
+      debugTitle: '调试输入',
+      run: '运行',
+      sourceDebug: '调试',
+      sourceDraft: '试运行',
+      sourcePublished: '发布',
+      skipped: '本次运行跳过该节点',
+      mediaFallback: '媒体加载失败，点击打开链接',
+      openViewer: '打开内置查看器',
+      copyPath: '复制取值路径',
+      videoThumb: '视频'
+    },
 
     draftRun: '试运行',
     draftRunBadge: '草稿',

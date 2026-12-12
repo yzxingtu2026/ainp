@@ -105,6 +105,8 @@ AI Builder 的预览消息仍只支持图片。全局助手/Workspace 的共享 
 
 图片预览统一支持以鼠标位置为中心的滚轮缩放，缩放范围限制为 25%–500%；放大后可按住拖动查看局部，双击恢复 100%。切换附件、关闭预览或组件卸载时必须同时复位缩放、位移与 pointer capture。该交互属于 `AttachmentPreview` 公共能力，业务页面不得另行包装图片查看器。
 
+无附件实体的纯媒体 URL（如工作流快照中的图片/视频字段）经 `AttachmentUrlSource {url, name, contentType}` 描述符适配后复用同一查看器：`useAttachmentPreview.open` 直接 fetch 成 Blob，沿用 50 MiB 上限、取消信号与错误态，下载复用内存 Blob。URL 来源 fail-closed 只放行图片/视频（响应 content-type 优先、描述符兜底，两者都不得把 URL 来源升级为 PDF）；PDF iframe 仍只接受经鉴权 prepare/transfer 的附件 Blob。业务侧适配层见 `src/utils/workflow/media.ts` 的 `mediaPreviewSource`，不得另建第二套查看器。
+
 Chrome 原生 PDF Viewer 无法在 sandbox iframe 中运行，会显示“此页面已被 Chrome 屏蔽”；`allow-same-origin` 也不能解除该限制。因此统一组件的 PDF iframe **禁止设置 `sandbox`**，并必须保留 `referrerpolicy="no-referrer"`。这不是放宽附件来源：iframe 的 `src` 只能是组件在附件状态为 ready、MIME 精确等于 `application/pdf`、大小未超限后，经鉴权 prepare/transfer 创建的内存 Blob URL；业务 URL、Provider URL、object key 与长期 token 仍不能进入组件。若后续安全策略要求 iframe 必须 sandbox，则不得继续依赖浏览器原生 Viewer，应另行引入 PDF.js 等受控渲染方案。
 
 Blob 预览需要先完整下载到浏览器内存，统一上限为 **50 MiB**。超过上限时不调用 preview prepare/transfer，界面明确显示文件大小和上限，仅保留显式下载，不宣称流式播放。视频 Range 与短时流式 URL 由 #256 另行建设；在该能力交付前，大视频统一降级为下载。
