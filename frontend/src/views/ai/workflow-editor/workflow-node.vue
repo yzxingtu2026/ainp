@@ -233,10 +233,10 @@ watch(
   gap: 2px;
   padding: 3px;
   border: 1px solid var(--workflow-menu-border);
-  border-radius: 6px;
+  border-radius: var(--wf-radius-small, 6px);
   background: var(--workflow-menu-bg);
   color: var(--workflow-menu-text);
-  box-shadow: 0 3px 10px #0002;
+  box-shadow: var(--wf-shadow, 0 3px 10px #0002);
 }
 .node-tools button {
   display: grid;

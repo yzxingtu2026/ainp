@@ -1097,11 +1097,11 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
 
 <style scoped lang="scss">
 .editor {
-  --workflow-menu-bg: rgb(var(--container-bg-color));
+  --workflow-menu-bg: var(--wf-surface, rgb(var(--container-bg-color)));
   --workflow-menu-text: rgb(var(--base-text-color));
-  --workflow-menu-border: #8993a560;
+  --workflow-menu-border: var(--wf-border, #8993a560);
   --workflow-menu-hover: #8993a528;
-  --workflow-danger: #d54c58;
+  --workflow-danger: rgb(var(--error-color));
   display: flex;
   flex-direction: column;
   min-height: 0;
