@@ -49,6 +49,24 @@ test('default source handle connects downstream and rejects a second end node', 
   assert.equal(quickConnectEdge(graph, handle, 'action', 'fresh')?.source_handle, 'default');
 });
 
+test('a freshly appended end node does not reject its own quick-connect edge', () => {
+  const handle = { nodeId: 'start', handle: 'default', type: 'source' as const };
+  const appended: Graph = {
+    ...graph,
+    nodes: [...graph.nodes, { id: 'fresh', type: 'end', config: {}, position: { x: 720, y: 0 } }]
+  };
+  assert.deepEqual(quickConnectEdge(appended, handle, 'end', 'fresh'), {
+    source: 'start',
+    target: 'fresh',
+    source_handle: 'default'
+  });
+  const second: Graph = {
+    ...appended,
+    nodes: [...appended.nodes, { id: 'done', type: 'end', config: {}, position: { x: 960, y: 0 } }]
+  };
+  assert.equal(quickConnectEdge(second, handle, 'end', 'fresh'), null);
+});
+
 test('target handle click builds an upstream edge, rejects end sources and defaults branch to true', () => {
   const handle = { nodeId: 'gate', handle: 'input', type: 'target' as const };
   assert.deepEqual(quickConnectEdge(graph, handle, 'action', 'fresh'), { source: 'fresh', target: 'gate' });

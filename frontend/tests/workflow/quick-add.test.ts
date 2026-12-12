@@ -275,6 +275,42 @@ describe('handle quick-add popover', () => {
     }
   });
 
+  it('closes on Escape even when focus is outside the popover', async () => {
+    const wrapper = await mountEditor();
+    try {
+      await handle(wrapper, 'start', 'default').trigger('click', { clientX: 0, clientY: 0 });
+      expect(wrapper.find('.quick-palette').exists()).toBe(true);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await flushPromises();
+      expect(wrapper.find('.quick-palette').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('quick-adds a downstream end node and selects it with the connecting edge in place', async () => {
+    const wrapper = await mountEditor();
+    try {
+      await handle(wrapper, 'start', 'default').trigger('click', { clientX: 0, clientY: 0 });
+      await entry(wrapper, 'end').trigger('click');
+      const canvas = wrapper.getComponent(flow);
+      const nodes = canvas.props('nodes') as CanvasNode[];
+      const fresh = nodes.find(node => node.id !== 'start' && node.id !== 'gate');
+      expect(fresh?.data.kind).toBe('end');
+      expect(fresh?.selected).toBe(true);
+      const edges = canvas.props('edges') as Edge[];
+      expect(edges.at(-1)).toMatchObject({
+        source: 'start',
+        target: fresh?.id,
+        sourceHandle: 'default',
+        targetHandle: 'input'
+      });
+      expect(wrapper.find('.quick-palette').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it('offers no plus affordance and no popover in read-only mode', async () => {
     api.denied = ['workflow.update'];
     const wrapper = await mountEditor();

@@ -598,6 +598,16 @@ function openQuickAdd(nodeId: string, payload: { handle: string; type: 'source' 
   quickSearch.value = '';
   quickAdd.value = { nodeId, ...payload };
 }
+function quickAddEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !quickAdd.value) return;
+  event.preventDefault();
+  event.stopPropagation();
+  quickAdd.value = null;
+}
+watch(quickAdd, open => {
+  if (open) document.addEventListener('keydown', quickAddEscape, true);
+  else document.removeEventListener('keydown', quickAddEscape, true);
+});
 async function ensureNodeVisible(id: string) {
   await nextTick();
   const instance = flow.value;
@@ -833,6 +843,7 @@ onScopeDispose(() => {
   window.removeEventListener('beforeunload', unload);
   window.removeEventListener('pointermove', bindingDragMove);
   window.removeEventListener('pointerup', bindingDragEnd);
+  document.removeEventListener('keydown', quickAddEscape, true);
 });
 watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { immediate: true });
 </script>
