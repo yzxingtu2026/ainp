@@ -22,12 +22,13 @@ import (
 type nodeRunner struct {
 	service *Service
 	run     WorkflowRun
+	outputs *workflow.RunOutputs
 }
 type nodeFailure struct{ node, reason string }
 
 func (e *nodeFailure) Error() string { return fmt.Sprintf("节点 %s：%s", e.node, e.reason) }
 
-func (x *nodeRunner) inputs(ctx context.Context, n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
+func (x *nodeRunner) inputs(ctx context.Context, n workflow.Node, parents workflow.Outputs, bindings *workflow.NodeBindings) (json.RawMessage, error) {
 	switch n.Type {
 	case "trigger.manual", "trigger.action_event":
 		return x.run.InputJSON, nil
@@ -36,7 +37,7 @@ func (x *nodeRunner) inputs(ctx context.Context, n workflow.Node, parents workfl
 	case "http":
 		return json.Marshal(map[string]any{"credential_name": n.Config["credential_name"]})
 	default:
-		return workflow.Arguments(n, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
+		return bindings.Arguments(n, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
 	}
 }
 
@@ -56,21 +57,26 @@ func (x *nodeRunner) ExecuteIteration(ctx context.Context, n workflow.Node, pare
 }
 
 func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workflow.Outputs, loop workflow.IterationFunc) (json.RawMessage, error) {
+	scope := workflow.CurrentItem(ctx)
+	var bindings *workflow.NodeBindings
+	if scope == nil {
+		bindings = x.outputs.Bindings(n.ID, i18n.FromCtx(ctx))
+	}
 	var args, out json.RawMessage
 	var mapErr error
 	if n.Type == "branch" {
 		var evaluation workflow.BranchEvaluation
-		evaluation, mapErr = workflow.EvaluateBranch(n, x.run.InputJSON, parents, i18n.FromCtx(ctx), workflow.CurrentItem(ctx))
+		evaluation, mapErr = bindings.EvaluateBranch(n, x.run.InputJSON, parents, i18n.FromCtx(ctx), workflow.CurrentItem(ctx))
 		if mapErr == nil {
 			args, mapErr = json.Marshal(evaluation)
 			out = json.RawMessage(strconv.FormatBool(evaluation.Result))
 		}
 	} else {
-		args, mapErr = x.inputs(ctx, n, parents)
+		args, mapErr = x.inputs(ctx, n, parents, bindings)
 		out = args
 	}
 	row := WorkflowNodeRun{ID: uuid.NewString(), RunID: x.run.ID, NodeID: n.ID, RunSnapshot: RunSnapshot{Status: Running, InputJSON: args, StartedAt: time.Now().UTC()}}
-	scope := workflow.CurrentItem(ctx)
+	row.SkippedSources = bindings.SkippedSources()
 	if scope != nil {
 		row.ParentRunID = &scope.ParentRunID
 		row.ItemIndex = &scope.Index
@@ -113,6 +119,9 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 	}
 	switch row.Status {
 	case Succeeded:
+		if scope == nil && x.outputs != nil {
+			x.outputs.Record(n.ID, string(row.OutputJSON))
+		}
 		return row.OutputJSON, nil
 	case Failed, Cancelled:
 		return nil, &nodeFailure{n.ID, row.Error}
@@ -144,15 +153,22 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		failure = fmt.Errorf("上次外部调用结果未知，请核对外部系统后重新运行")
 	}
 	if failure == nil && n.Type == "connector.call" {
-		out, failure = x.connector(ctx, n, parents)
+		out, failure = x.connector(ctx, n, parents, bindings)
 	}
 	if failure == nil && n.Type == "http" {
-		out, failure = x.http(ctx, n, parents)
+		out, failure = x.http(ctx, n, parents, bindings)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	fields := map[string]any{"status": Succeeded, "output_json": out, "finished_at": time.Now().UTC()}
+	if paths := bindings.SkippedSources(); len(paths) > 0 {
+		raw, err := json.Marshal(paths)
+		if err != nil {
+			return nil, err
+		}
+		fields["skipped_sources"] = json.RawMessage(raw)
+	}
 	if loop != nil {
 		raw, err := json.Marshal(summary)
 		if err != nil {
@@ -175,6 +191,9 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 	}
 	if failure != nil {
 		return nil, &nodeFailure{n.ID, failure.Error()}
+	}
+	if scope == nil && x.outputs != nil {
+		x.outputs.Record(n.ID, string(out))
 	}
 	return out, nil
 }

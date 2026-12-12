@@ -1,7 +1,7 @@
 import { validBranch } from '@/utils/workflow/branch';
 import type { Capability, Catalog } from '@/service/api/workflows';
 import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
-import { isObject, matches, portable } from '@/utils/workflow/graph';
+import { isObject, matches, portable, upstreamIds } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 
 export function paletteActions(catalog: Catalog) {
@@ -72,7 +72,7 @@ function validSource(graph: Graph, target: string, path: unknown) {
   const [root, encoded] = path.split('/');
   if (root !== '$nodes' || !encoded) return false;
   const source = encoded.replaceAll('~1', '/').replaceAll('~0', '~');
-  return graph.edges.some(e => e.target === target && e.source === source) && graph.nodes.some(n => n.id === source);
+  return upstreamIds(graph, target).has(source) && graph.nodes.some(n => n.id === source);
 }
 
 export type BindingIssue =
@@ -93,7 +93,7 @@ export function bindingIssue(graph: Graph, catalog: Catalog, target: string, pat
   const sourceId = segments[1].replaceAll('~1', '/').replaceAll('~0', '~');
   const source = graph.nodes.find(n => n.id === sourceId);
   if (!source) return 'workflow.bindingNodeMissing';
-  if (!graph.edges.some(e => e.target === target && e.source === sourceId)) return 'workflow.bindingEdgeMissing';
+  if (!upstreamIds(graph, target).has(sourceId)) return 'workflow.bindingEdgeMissing';
   let schema = describe(source, catalog).output;
   for (const segment of segments.slice(2)) {
     if (arraySpec(schema)) {
@@ -183,15 +183,15 @@ function childPaths(base: string, schema?: Schema | null): { label: string; valu
   });
 }
 export function upstream(graph: Graph, id: string, catalog: Catalog) {
+  const ids = upstreamIds(graph, id);
   return [
     { value: '$input', label: '$input' },
-    ...graph.edges
-      .filter(e => e.target === id)
-      .flatMap(e => {
-        const node = graph.nodes.find(n => n.id === e.source);
-        if (!node) return [];
+    ...graph.nodes
+      .filter(node => ids.has(node.id))
+      .flatMap(node => {
         const base = '$nodes/' + node.id.replaceAll('~', '~0').replaceAll('/', '~1');
-        return [{ value: base, label: base }, ...childPaths(base, describe(node, catalog).output)];
+        const info = describe(node, catalog);
+        return [{ value: base, label: info.title }, ...childPaths(base, info.output)];
       })
   ];
 }

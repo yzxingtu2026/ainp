@@ -64,12 +64,16 @@ func portableHTTP(cfg map[string]any) error {
 // HTTPConfig resolves expressions only in request data. The credential name,
 // method and execution policy remain fixed in the published graph.
 func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (httpnode.Config, error) {
+	return (*NodeBindings)(nil).HTTPConfig(config, input, parents, scope...)
+}
+
+func (b *NodeBindings) HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (httpnode.Config, error) {
 	resolved := make(map[string]any, len(config))
 	for k, v := range config {
 		switch k {
 		case "url", "body", "query", "headers":
 			var err error
-			v, err = resolveHTTPValue(v, input, parents, scope...)
+			v, err = b.resolveHTTPValue(v, input, parents, scope...)
 			if err != nil {
 				return httpnode.Config{}, err
 			}
@@ -90,12 +94,12 @@ func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs, s
 	return c, nil
 }
 
-func resolveHTTPValue(value any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (any, error) {
+func (b *NodeBindings) resolveHTTPValue(value any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (any, error) {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, item := range v {
-			x, err := resolveHTTPValue(item, input, parents, scope...)
+			x, err := b.resolveHTTPValue(item, input, parents, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -105,7 +109,7 @@ func resolveHTTPValue(value any, input json.RawMessage, parents Outputs, scope .
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			x, err := resolveHTTPValue(item, input, parents, scope...)
+			x, err := b.resolveHTTPValue(item, input, parents, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -114,10 +118,10 @@ func resolveHTTPValue(value any, input json.RawMessage, parents Outputs, scope .
 		return out, nil
 	case string:
 		matches := expression.FindAllStringSubmatchIndex(v, -1)
-		var b strings.Builder
+		var text strings.Builder
 		last := 0
 		for _, m := range matches {
-			x, err := Resolve(v[m[2]:m[3]], input, parents, scope...)
+			x, err := b.resolvePath(v[m[2]:m[3]], input, parents, false, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -129,12 +133,12 @@ func resolveHTTPValue(value any, input json.RawMessage, parents Outputs, scope .
 			default:
 				return nil, fmt.Errorf("HTTP 文本插值须为标量")
 			}
-			b.WriteString(v[last:m[0]])
-			fmt.Fprint(&b, x)
+			text.WriteString(v[last:m[0]])
+			fmt.Fprint(&text, x)
 			last = m[1]
 		}
-		b.WriteString(v[last:])
-		return b.String(), nil
+		text.WriteString(v[last:])
+		return text.String(), nil
 	}
 	return value, nil
 }

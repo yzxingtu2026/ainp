@@ -57,7 +57,7 @@ func checkConnectors(db tenant.TenantDatabase, g workflow.Graph) error {
 	}
 	return nil
 }
-func (x *nodeRunner) connector(ctx context.Context, n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
+func (x *nodeRunner) connector(ctx context.Context, n workflow.Node, parents workflow.Outputs, bindings *workflow.NodeBindings) (json.RawMessage, error) {
 	ac, err := x.service.triggerActor(ctx, x.run)
 	if err != nil {
 		return nil, fmt.Errorf("触发者身份或授权已失效")
@@ -78,7 +78,7 @@ func (x *nodeRunner) connector(ctx context.Context, n workflow.Node, parents wor
 	if err != nil {
 		return nil, err
 	}
-	raw, err := workflow.Arguments(n, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
+	raw, err := bindings.Arguments(n, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
 	if err != nil {
 		return nil, err
 	}

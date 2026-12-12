@@ -133,6 +133,25 @@ export function portable(value: unknown): boolean {
     return portableEntry(value, raw, child);
   });
 }
+export function upstreamIds(graph: Graph, target: string): Set<string> {
+  const incoming = new Map<string, string[]>();
+  for (const edge of graph.edges) {
+    const sources = incoming.get(edge.target) ?? [];
+    sources.push(edge.source);
+    incoming.set(edge.target, sources);
+  }
+  const ids = new Set<string>();
+  const pending = [target];
+  for (let i = 0; i < pending.length; i++) {
+    for (const source of incoming.get(pending[i]) ?? []) {
+      if (source === target || ids.has(source)) continue;
+      ids.add(source);
+      pending.push(source);
+    }
+  }
+  return ids;
+}
+
 export function validConnection(
   nodes: GraphNode[],
   edges: GraphEdge[],

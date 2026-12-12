@@ -1,9 +1,9 @@
 import type { Graph, Values } from './graph';
 import type { NodeRunLatest } from '@/service/api/workflows';
-import { isObject } from './graph';
+import { isObject, upstreamIds } from './graph';
 
 export function debugParents(graph: Graph, nodeId: string) {
-  const ids = new Set(graph.edges.filter(edge => edge.target === nodeId).map(edge => edge.source));
+  const ids = upstreamIds(graph, nodeId);
   return graph.nodes.filter(node => ids.has(node.id));
 }
 /** Select historical run input and successful upstream outputs for the editor. */

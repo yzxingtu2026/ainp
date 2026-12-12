@@ -71,7 +71,8 @@ func (r *Registry) pathSchema(g Graph, path string, actions ActionSchema) (map[s
 		}
 		for _, part := range strings.Split(path, "/")[2:] {
 			key := unescape(part)
-			switch schema["type"] {
+			kind, _ := schema["type"].(string)
+			switch kind {
 			case "array":
 				idx, err := strconv.Atoi(key)
 				if err != nil || idx < 0 {
@@ -88,7 +89,7 @@ func (r *Registry) pathSchema(g Graph, path string, actions ActionSchema) (map[s
 					child, _ = schema["additionalProperties"].(map[string]any)
 				}
 				schema = child
-			case nil:
+			case "":
 				return map[string]any{}, true
 			default:
 				return nil, false
@@ -100,6 +101,11 @@ func (r *Registry) pathSchema(g Graph, path string, actions ActionSchema) (map[s
 		return schema, true
 	}
 	return nil, false
+}
+
+func (r *Registry) ValidOutputPath(g Graph, path string, actions ActionSchema) bool {
+	_, ok := r.pathSchema(g, path, actions)
+	return ok
 }
 
 func (cfg IterationConfig) ValidatePaths(n Node, outer Graph, parents map[string]bool, r *Registry, actions ActionSchema, lang string) error {

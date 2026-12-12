@@ -741,7 +741,8 @@ watch(edges, (next, previous) => {
           (item.sourceHandle ?? '') === (edge.sourceHandle ?? '')
       )
   );
-  const broken = removed.flatMap(edge => edgeDependents(graph.value, { source: edge.source, target: edge.target }));
+  if (!removed.length) return;
+  const broken = edgeDependents({ ...graph.value, edges: previous }, next);
   if (broken.length) window.$message?.warning($t('workflow.bindingEdgeRemoved', { count: broken.length }));
 });
 async function load() {

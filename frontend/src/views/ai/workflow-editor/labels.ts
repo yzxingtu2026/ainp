@@ -2,7 +2,7 @@ import { editableRules, summarizeRule } from '@/utils/workflow/branch';
 import type { BranchRule } from '@/utils/workflow/branch';
 import type { Catalog } from '@/service/api/workflows';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
-import { fields, isObject } from '@/utils/workflow/graph';
+import { fields, isObject, upstreamIds } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
 import { arraySpec, bindingIssue, describe } from './catalog';
 import type { BindingIssue } from './catalog';
@@ -166,17 +166,16 @@ export function resolveTypedPath(options: PickerOption[], text: string): string 
 }
 export function pickerTree(graph: Graph, catalog: Catalog, nodeId: string): PickerOption[] {
   const roots: PickerOption[] = [{ key: '$input', label: $t('workflow.runInput'), type: 'object' }];
-  const seen = new Set<string>();
-  for (const edge of graph.edges) {
-    if (edge.target !== nodeId || seen.has(edge.source)) continue;
-    const node = graph.nodes.find(item => item.id === edge.source);
-    if (!node) continue;
-    seen.add(node.id);
-    const children = fieldOptions(nodePath(node.id), describe(node, catalog).output);
+  const upstream = upstreamIds(graph, nodeId);
+  for (const node of graph.nodes) {
+    if (!upstream.has(node.id)) continue;
+    const output = describe(node, catalog).output;
+    const base = nodePath(node.id);
+    const children = arraySpec(output) ? [arrayItemOption(base, output?.items, 0)] : fieldOptions(base, output);
     roots.push({
-      key: nodePath(node.id),
+      key: base,
       label: nodeTitle(node, catalog),
-      type: 'object',
+      type: node.type === 'branch' ? 'boolean' : schemaType(output),
       ...(children.length ? { children } : {})
     });
   }

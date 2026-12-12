@@ -14,6 +14,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/statemachine"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
 const RunJobType = "workflow.execute"
@@ -139,7 +140,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 			return job.Permanent(err)
 		}
 	}
-	engine := nodeRunner{s, r}
+	engine := nodeRunner{service: s, run: r}
 	var execute func(context.Context) (map[string]json.RawMessage, error)
 	if r.TriggerSource == NodeDebug {
 		if r.NodeDebugSnapshot == nil || len(v.GraphJSON.Nodes) != 1 {
@@ -165,6 +166,18 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 			return map[string]json.RawMessage{n.ID: out}, err
 		}
 	} else {
+		engine.outputs = workflow.NewRunOutputs(v.GraphJSON)
+		if env.Attempt > 1 {
+			var completed []WorkflowNodeRun
+			err := s.db.WithContext(ctx).Select("node_id", "output_json").
+				Where("run_id = ? AND status = ? AND parent_run_id IS NULL", id, Succeeded).Find(&completed).Error
+			if err != nil {
+				return err
+			}
+			for _, row := range completed {
+				engine.outputs.Record(row.NodeID, string(row.OutputJSON))
+			}
+		}
 		program, compileErr := workflowgraph.Compile(ctx, v.GraphJSON, s.nodes, &engine, checkpoints{s, id, env.Attempt}, s.actionOutputSchema)
 		err = compileErr
 		if err == nil {
