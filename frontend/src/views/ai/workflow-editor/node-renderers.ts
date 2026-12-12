@@ -3,6 +3,7 @@ import type { WorkflowNodeRegistration } from '@/composition/contract';
 import SchemaForm from './schema-form.vue';
 
 const builtinPanels: Record<string, ReturnType<typeof defineAsyncComponent>> = {
+  script: defineAsyncComponent(() => import('./script-panel.vue')),
   end: defineAsyncComponent(() => import('./end-panel.vue')),
   'trigger.action_event': defineAsyncComponent(() => import('./action-event-panel.vue'))
 };

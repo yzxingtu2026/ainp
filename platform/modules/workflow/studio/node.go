@@ -95,6 +95,15 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 	if failure == nil && (custom || n.Type == "action") {
 		out, failure = x.invoke(ctx, n, row, extension)
 	}
+	if failure == nil && n.Type == "script" {
+		out, failure = x.script(ctx, n, row)
+	}
+	if failure == nil {
+		switch n.Type {
+		case "agent", "image.generate", "video.generate":
+			out, failure = x.aiNode(ctx, n, row, resumed)
+		}
+	}
 	if resumed && n.Type == "connector.call" {
 		failure = fmt.Errorf("上次外部调用结果未知，请核对外部系统后重新运行")
 	}

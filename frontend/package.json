@@ -80,6 +80,7 @@
     "lossless-json": "4.3.0",
     "marked": "^18.0.6",
     "modern-screenshot": "^4.7.0",
+    "monaco-editor": "0.52.2",
     "naive-ui": "2.44.1",
     "nprogress": "0.2.0",
     "pinia": "3.0.4",

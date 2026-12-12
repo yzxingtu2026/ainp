@@ -21,6 +21,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
+	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -48,6 +49,7 @@ const (
 )
 
 type AgentRuntimeService struct {
+	workflowAudit audit.Recorder
 	db            tenantdata.GuardedDatabase
 	conversations *ConversationService
 	sessions      *SessionService
@@ -189,6 +191,9 @@ func (s *AgentRuntimeService) get(ctx context.Context, id string) (*AgentRun, *a
 	if err = s.db.WithContext(ctx).Where("user_id=? AND id=?", ac.PrincipalID, id).First(&row).Error; err != nil {
 		return nil, nil, errs.New(errs.CodeNotFound, "agent run not found")
 	}
+	if row.WorkflowRunID != nil && string(action.NormalizeActor(ac).Principal.Kind) != row.PrincipalKind {
+		return nil, nil, errs.New(errs.CodeNotFound, "agent run not found")
+	}
 	return &row, ac, nil
 }
 
@@ -205,7 +210,7 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 		return nil, errs.New(errs.CodeIdempotencyKeyRequired, "idempotency key required")
 	}
 	var existingRun AgentRun
-	if existingErr := s.db.WithContext(ctx).Where("user_id=? AND idempotency_key=?", ac.PrincipalID, key).First(&existingRun).Error; existingErr == nil {
+	if existingErr := s.db.WithContext(ctx).Where("workflow_run_id IS NULL").Where("user_id=? AND idempotency_key=?", ac.PrincipalID, key).First(&existingRun).Error; existingErr == nil {
 		return existingRun, nil
 	} else if !errors.Is(existingErr, gorm.ErrRecordNotFound) {
 		return nil, existingErr
@@ -285,7 +290,7 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 			return errs.New(errs.CodeRevisionConflict, "conversation changed while starting run")
 		}
 		var duplicate AgentRun
-		if e := tx.Where("user_id=? AND idempotency_key=?", ac.PrincipalID, key).First(&duplicate).Error; e == nil {
+		if e := tx.Where("workflow_run_id IS NULL").Where("user_id=? AND idempotency_key=?", ac.PrincipalID, key).First(&duplicate).Error; e == nil {
 			run = duplicate
 			return nil
 		} else if !errors.Is(e, gorm.ErrRecordNotFound) {
@@ -401,7 +406,7 @@ func (s *AgentRuntimeService) List(ctx context.Context, r AgentRunListRequest) (
 		return nil, err
 	}
 	r.Normalize()
-	q := s.db.WithContext(ctx).Where("user_id=?", ac.PrincipalID)
+	q := s.db.WithContext(ctx).Where("workflow_run_id IS NULL AND user_id=?", ac.PrincipalID)
 	if r.Status != "" {
 		q = q.Where("status=?", r.Status)
 	}
@@ -530,6 +535,10 @@ func (s *AgentRuntimeService) Cancel(ctx context.Context, r AgentRunIDRequest) (
 	if err != nil {
 		return nil, err
 	}
+	if run.WorkflowRunID != nil {
+		return nil, errs.New(errs.CodeConflict, "请通过所属工作流控制该运行")
+	}
+
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		followUpID, err := s.startQueuedFollowUp(ctx, tx, run)
 		if err != nil {
@@ -702,6 +711,10 @@ func (s *AgentRuntimeService) requeue(ctx context.Context, r AgentRunIDRequest, 
 	if err != nil {
 		return nil, err
 	}
+	if run.WorkflowRunID != nil {
+		return nil, errs.New(errs.CodeConflict, "请通过所属工作流控制该运行")
+	}
+
 	if ac.AuthVersion != run.AuthVersion || ac.SessionID != run.SessionID {
 		return nil, errs.New(errs.CodeForbidden, "run authorization changed")
 	}
@@ -863,7 +876,7 @@ func (s *AgentRuntimeService) claim(ctx context.Context, runID, worker string) (
 		if e := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", runID).First(&run).Error; e != nil {
 			return e
 		}
-		if run.Status != "queued" && !(run.Status == "running" && (run.LeaseExpiresAt == nil || run.LeaseExpiresAt.Before(now))) {
+		if run.WorkflowRunID != nil || run.Status != "queued" && !(run.Status == "running" && (run.LeaseExpiresAt == nil || run.LeaseExpiresAt.Before(now))) {
 			noop = true
 			return nil
 		}
@@ -2738,6 +2751,9 @@ func (s *AgentRuntimeService) terminalLike(ctx context.Context, run *AgentRun, s
 }
 
 func (s *AgentRuntimeService) terminalWithDecision(ctx context.Context, run *AgentRun, status, category, completionReason string, finished bool, decision aiagentruntime.TerminalDecision) error {
+	return s.commitTerminal(ctx, run, status, category, completionReason, finished, decision, nil)
+}
+func (s *AgentRuntimeService) commitTerminal(ctx context.Context, run *AgentRun, status, category, completionReason string, finished bool, decision aiagentruntime.TerminalDecision, save func(*gorm.DB) error) error {
 	if err := aiagentruntime.ValidateRunTransition(aiagentruntime.RunStatus(run.Status), aiagentruntime.RunStatus(status)); err != nil {
 		return errs.New(errs.CodeConflict, err.Error())
 	}
@@ -2754,8 +2770,13 @@ func (s *AgentRuntimeService) terminalWithDecision(ctx context.Context, run *Age
 		updates["finished_at"] = now
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if save != nil {
+			if err := save(tx); err != nil {
+				return err
+			}
+		}
 		var followUpID string
-		if finished {
+		if finished && run.WorkflowRunID == nil {
 			var err error
 			followUpID, err = s.startQueuedFollowUp(ctx, tx, run)
 			if err != nil {
@@ -2788,6 +2809,10 @@ func (s *AgentRuntimeService) terminalWithDecision(ctx context.Context, run *Age
 			"completed_operation_count": operations.Completed, "failed_operation_count": operations.Failed,
 			"unfinished_operation_count": operations.Unfinished,
 		}
+		if run.WorkflowRunID != nil {
+			payload["workflow_run_id"] = *run.WorkflowRunID
+			payload["workflow_node_run_id"] = *run.WorkflowNodeRunID
+		}
 		if followUpID != "" {
 			payload["follow_up_run_id"] = followUpID
 		}
@@ -2799,7 +2824,9 @@ func (s *AgentRuntimeService) terminalWithDecision(ctx context.Context, run *Age
 			if _, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunTerminalEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: payload}); e != nil {
 				return e
 			}
-			return s.enqueuePendingDetachedDeliveries(ctx, tx, run.ConversationID)
+			if run.WorkflowRunID == nil {
+				return s.enqueuePendingDetachedDeliveries(ctx, tx, run.ConversationID)
+			}
 		}
 		return nil
 	})

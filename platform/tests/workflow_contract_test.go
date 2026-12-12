@@ -57,13 +57,13 @@ func TestWorkflowPortableGraphReferencesAndActionArguments(t *testing.T) {
 	if err := graph.RegisterBuiltins(r); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Register(graph.NodeType{ID: "agent", Title: "智能体", Category: "agent", ExecutorRef: "agent", ConfigSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}); err != nil {
+	if err := r.Register(graph.NodeType{ID: "custom.agent", Title: "智能体", Category: "custom.agent", ExecutorRef: "custom.agent", ConfigSchema: json.RawMessage(`{"type":"object"}`), OutputSchema: json.RawMessage(`{"type":"object"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	valid := []string{
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"max_tokens":100,"token_count":5}},"position":{"x":0,"y":0}}],"edges":[]}`,
-		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agentCode":"greeter","agentVersion":2},"position":{"x":0,"y":0}}],"edges":[]}`,
-		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agent-code":"greeter","agent-version":"v2"},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"custom.agent","config":{"agentCode":"greeter","agentVersion":2},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"custom.agent","config":{"agent-code":"greeter","agent-version":"v2"},"position":{"x":0,"y":0}}],"edges":[]}`,
 	}
 	for _, raw := range valid {
 		if _, err := graph.LoadGraph([]byte(raw), r); err != nil {
@@ -71,13 +71,13 @@ func TestWorkflowPortableGraphReferencesAndActionArguments(t *testing.T) {
 		}
 	}
 	for _, version := range []any{2, int64(2), float64(2)} {
-		if err := r.ValidateConfig("agent", map[string]any{"agent_code": "greeter", "agent_version": version}); err != nil {
+		if err := r.ValidateConfig("custom.agent", map[string]any{"agent_code": "greeter", "agent_version": version}); err != nil {
 			t.Fatalf("Go numeric version %T rejected: %v", version, err)
 		}
 	}
 	for _, raw := range []string{
-		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agent_code":"greeter"},"position":{"x":0,"y":0}}],"edges":[]}`,
-		`{"schema_version":1,"nodes":[{"id":"n","type":"agent","config":{"agent_code":"greeter","agent_version":0},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"custom.agent","config":{"agent_code":"greeter"},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"custom.agent","config":{"agent_code":"greeter","agent_version":0},"position":{"x":0,"y":0}}],"edges":[]}`,
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"access_token":"secret"}},"position":{"x":0,"y":0}}],"edges":[]}`,
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"tenant_id":12}},"position":{"x":0,"y":0}}],"edges":[]}`,
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"conversation_id":"dd81ca63-e48a-4127-b0d1-802286214e36"}},"position":{"x":0,"y":0}}],"edges":[]}`,
@@ -175,7 +175,7 @@ func TestWorkflowCatalogAndMenus(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := result.(studio.Catalog)
-		if len(c.NodeTypes) != 7 {
+		if len(c.NodeTypes) != 11 {
 			t.Fatalf("missing builtins: %+v", c.NodeTypes)
 		}
 		items := map[string]studio.ActionNode{}

@@ -446,6 +446,10 @@ function add(kind: string, id: string, point?: { x: number; y: number }) {
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
     data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
+  if (kind === 'script') {
+    node.data.config = { language: 'node', source: '' };
+    sandbox.value = { nodes: [...(sandbox.value?.nodes ?? []), node.id], actions: sandbox.value?.actions ?? [] };
+  }
   nodes.value = [...nodes.value, node];
   selectedId.value = node.id;
   inspectedId.value = '';
@@ -936,6 +940,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :is="renderers.panel(selected.type)"
             :key="selected.id"
             :schema="configSchema"
+            :mapping-sources="selected.type === 'script' ? refs : undefined"
             :sources="selected.type === 'end' ? refs : undefined"
             :condition-sources="selected.type === 'branch' ? refs : undefined"
             :catalog="selected.type === 'trigger.action_event' ? catalog : undefined"

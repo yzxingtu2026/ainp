@@ -51,6 +51,8 @@ import (
 
 type App struct {
 	WorkflowNodes              *workflow.Registry
+	WorkflowAgent              workflow.AgentRuntime
+	WorkflowMedia              func(context.Context, string, string) (workflow.MediaOutput, error)
 	RunnerDirectory            sandboxrunner.Directory
 	SandboxJobs                sandboxrunner.Dispatcher
 	SandboxRunEvents           sandboxrunner.RunEvents
