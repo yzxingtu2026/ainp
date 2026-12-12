@@ -80,7 +80,7 @@ function move(i: number, j: number, offset: number) {
     <div v-for="(path, j) in group.sources" :key="j" class="aggregate-row">
       <SmartField
         reference-only
-        :value="''"
+        value=""
         :spec="{ type: 'string' }"
         :path="path"
         :binding="bindings[i][j]"
