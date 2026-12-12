@@ -49,6 +49,9 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 		return err
 	}
 	for _, n := range g.Nodes {
+		if err := s.validateAINode(auth.WithContext(ctx, ac), n); err != nil {
+			return err
+		}
 		e, _ := s.nodes.Extension(n.Type)
 		if n.Type != "action" && e.ActionID == "" {
 			continue

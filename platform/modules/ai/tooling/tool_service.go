@@ -1463,7 +1463,14 @@ func (s *ToolService) project(ctx context.Context, scope *ToolScope, d aitool.De
 	if scope.AgentRunID != nil {
 		runtimeScope.AgentRunID = *scope.AgentRunID
 	}
-	return s.registry.Project(ctx, runtimeScope, d)
+	projected, visible, err := s.registry.Project(ctx, runtimeScope, d)
+	if actor := auth.MustFromContext(ctx); actor.WorkflowNodeRunID != "" && actor.Client == "agent" {
+		needs, _ := aitool.PermissionAsk.Confirmation(projected)
+		if needs || projected.Risk == aitool.RiskCritical {
+			return projected, false, err
+		}
+	}
+	return projected, visible, err
 }
 func (s *ToolService) scope(ctx context.Context, ac *auth.Context, id string) (*ToolScope, error) {
 	now := time.Now().UTC()

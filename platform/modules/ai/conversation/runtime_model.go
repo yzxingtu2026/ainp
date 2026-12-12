@@ -14,9 +14,11 @@ type AgentRun struct {
 	PrincipalKind                  string          `gorm:"size:128;not null;default:'ainp.account';uniqueIndex:ux_ai_run_idem,priority:4" json:"-"`
 	ClientSurface                  string          `gorm:"size:128;not null;default:''" json:"-"`
 	Audience                       string          `gorm:"size:255;not null;default:''" json:"-"`
-	ConversationID                 string          `gorm:"size:64;not null;index" json:"conversation_id"`
+	ConversationID                 string          `gorm:"size:64;index" json:"conversation_id,omitempty"`
+	WorkflowRunID                  *string         `gorm:"size:64" json:"workflow_run_id,omitempty"`
+	WorkflowNodeRunID              *string         `gorm:"size:64" json:"workflow_node_run_id,omitempty"`
 	ConversationRevision           uint64          `gorm:"not null" json:"conversation_revision"`
-	TriggerMessageID               string          `gorm:"size:64;not null" json:"trigger_message_id"`
+	TriggerMessageID               string          `gorm:"size:64" json:"trigger_message_id,omitempty"`
 	AgentVersionID                 string          `gorm:"size:64;not null" json:"agent_version_id"`
 	ModelAliasOverride             string          `gorm:"size:64;not null;default:''" json:"model_alias,omitempty"`
 	ReasoningEffort                string          `gorm:"size:16;not null;default:''" json:"reasoning_effort,omitempty"`

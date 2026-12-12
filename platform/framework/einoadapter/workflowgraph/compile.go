@@ -70,8 +70,9 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 				return nil, fmt.Errorf("结束输出节点不能有出边")
 			}
 			hasEnd = true
+		case "branch", "action", "http", "connector.call", "script", "agent", "image.generate", "video.generate":
 		default:
-			if _, ok := types.Extension(n.Type); !ok && n.Type != "branch" && n.Type != "action" && n.Type != "http" && n.Type != "connector.call" && n.Type != "script" {
+			if _, ok := types.Extension(n.Type); !ok {
 				return nil, fmt.Errorf("节点 %s 的执行器尚未注册", n.ID)
 			}
 		}

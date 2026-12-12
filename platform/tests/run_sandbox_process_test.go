@@ -3,20 +3,21 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
-	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/state"
 	"github.com/yzxingtu2026/ainp/platform/host"
-	"github.com/yzxingtu2026/ainp/platform/modules/system/access/model"
+
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
 
@@ -40,7 +41,7 @@ func TestWorkflowSandboxJailAcrossProcesses(t *testing.T) {
 			t.Fatalf("provision jail rootfs: %v", err)
 		}
 	}
-	seedRunOwner(t, f)
+
 	const pySource = `import json, os, urllib.request
 url = os.environ["AINP_API_BASE_URL"] + "actions/system.role_list"
 request = urllib.request.Request(url, b"{}", {"Authorization": "Bearer " + os.environ["AINP_TOKEN"], "Content-Type": "application/json"})
@@ -64,6 +65,7 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 	f.expect(f.post("/api/v1/workflows/publish", admin, map[string]any{"code": w.Code, "revision": w.Revision}), "")
 	runner := exec.Command(filepath.Join(bin, "ainp-sandbox-runner"), "-backend", "jail", "-name", "workflow-jail")
 	runner.Env = []string{"PATH=" + os.Getenv("PATH"), "AINP_SANDBOX_API_BASE=" + f.server.URL, "AINP_SANDBOX_RUNNER_TOKEN=" + f.secret, "AINP_SANDBOX_ROOTFS_DIR=" + rootfs, "AINP_SANDBOX_STATE_DIR=" + filepath.Join(t.TempDir(), "runner")}
+	runner.Stderr = os.Stderr
 	if err := runner.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -104,16 +106,7 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 	if r := f.post("/api/v1/workflows/run", "dev:tenant-a:limited:workflow.run", map[string]string{"code": w.Code}); r.Code != errs.CodeForbidden {
 		t.Fatalf("manual trigger without script grant: %s", r.Key)
 	}
-	now := time.Now()
-	id := "user-a"
-	session := model.AuthSession{ID: "run-owner-session", TenantID: "tenant-a", PrincipalKind: string(auth.PrincipalKindAccount), PrincipalID: id, AccountID: &id, Realm: "tenant", ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, AuthVersion: 1, LastSeenAt: now, ExpiresAt: now.Add(time.Hour)}
-	if err := f.fresh().Create(&session).Error; err != nil {
-		t.Fatal(err)
-	}
-	token, _, err := f.platform.App.Tokens.Issue("tenant-a", id, session.ID, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := workflowOwnerToken(t, f)
 	r = f.post("/api/v1/workflows/run", token, map[string]any{"code": w.Code, "input": map[string]any{"value": "run-api-ok"}})
 	var started studio.WorkflowRun
 	if r.Code != 0 || json.Unmarshal(r.Data, &started) != nil {
@@ -122,7 +115,7 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 	until := time.Now().Add(90 * time.Second)
 	for time.Now().Before(until) {
 		var run studio.WorkflowRun
-		if err := f.fresh().First(&run, "id=?", started.ID).Error; err != nil {
+		if err := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx).First(&run, "id=?", started.ID).Error; err != nil {
 			t.Fatal(err)
 		}
 		if run.Status == studio.Failed {
@@ -139,6 +132,29 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 				t.Fatal(err)
 			}
 			if count == 2 {
+				for _, tc := range []struct {
+					code, source, summary string
+					seconds               int
+				}{{"script-exit", "raise SystemExit(7)", "执行失败", 20}, {"script-timeout", "import time; time.sleep(60)", "超时", 2}} {
+					step := script("failed", "python", tc.source, "value", "$input/value")
+					step["config"].(map[string]any)["timeout_seconds"] = tc.seconds
+					graph["nodes"] = []any{node("start", "trigger.manual", map[string]any{}), step}
+					graph["edges"] = []map[string]string{{"source": "start", "target": "failed"}}
+					graph["sandbox"] = map[string]any{"nodes": []string{"failed"}, "actions": []string{}}
+					f.expect(f.post("/api/v1/workflows/create", admin, map[string]any{"code": tc.code, "name": tc.code, "enabled": true, "graph_json": graph}), "")
+					f.expect(f.post("/api/v1/workflows/publish", admin, map[string]any{"code": tc.code, "revision": 1}), "")
+					result := f.post("/api/v1/workflows/run", token, map[string]any{"code": tc.code, "input": map[string]int{"value": 1}})
+					f.expect(result, "")
+					var failed studio.WorkflowRun
+					if err := json.Unmarshal(result.Data, &failed); err != nil {
+						t.Fatal(err)
+					}
+					waitSandboxStub(t, func() bool {
+						var nodeRun studio.WorkflowNodeRun
+						db := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx)
+						return db.Where("run_id=? AND node_id=?", failed.ID, "failed").First(&nodeRun).Error == nil && nodeRun.Status == studio.Failed && strings.Contains(nodeRun.Error, tc.summary)
+					})
+				}
 				return
 			}
 		}

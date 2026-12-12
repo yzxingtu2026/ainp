@@ -270,3 +270,17 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 `NodeSnapshot` 升级为单一结构化组件，在检查器、配置抽屉快照区、节点调试结果与运行详情四处复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
 
 运行详情以时间线替代原折叠面板：顶部为运行输入/运行输出（含 end 结果，无 end 时为全量 map，输出为空时隐藏）/状态/总耗时/触发来源；节点按开始时间排序为垂直时间线，失败节点红色高亮并在顶部汇总摘要，展开查看与检查器一致的结构化 I/O。草稿/节点调试运行同视图并带徽标。只读账号可查看检查器与快照，调试入口禁用。不新增后端日志基础设施与实时推送，沿用现有轮询；无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts` 与 `run-panel.test.ts`。
+
+### 智能体节点
+
+`agent` 通过 `agent_code` 和正整数 `agent_version` 引用本租户可见、已启用的智能体及其不可变发布版本。将文本填入 `arguments.message` 或将上游字段映射到 `mapping.message`。可选的 `message_template` 用 `{{message}}` 插入该文本，例如 `请将以下说明归纳为 JSON：{{message}}`。默认超时 120 秒，可配置 1–600 秒。节点输出含 `text`、`agent_run_id`、Token 用量 `usage`，末轮文本是合法 JSON 时还提供解析后的 `structured`。
+
+发布时检查工作流创建者可见的版本、已启用的工具绑定及其契约必选工具。显式绑定高风险、关键风险或按 ask 模式需要确认的工具会使发布失败。worker 执行时重新解析版本和工具权限，使用创建者与触发者的有效权限交集。模型经 Eino 与统一模型预算执行，工具经 Tool Service 加载、校验和执行。节点超时、授权失效或模型调用中断时可通过中文节点摘要和智能体运行记录追踪。
+
+迁移 0098 为 Agent Run 增加工作流来源。会话 Run 关联原来的 Conversation 和触发消息。工作流 Run 的两列均为 NULL，按租户复合外键绑定 WorkflowRun 和 NodeRun，每个节点运行最多创建一条 Agent Run。输入和末轮输出存于工作流节点快照，智能体开始审计及终态事件携带工作流运行标识。末轮输出与智能体成功终态同事务提交，worker 接管时可恢复结果，未提交的模型调用按结果未知处理。
+
+### 图片和视频生成节点
+
+`image.generate` 和 `video.generate` 是独立工作流组件。发布时需在节点显式设置 `waive_confirmation: true` 授权付费生成，`arguments.prompt` 或 `mapping.prompt` 提供提示词。组件复用租户默认图片或视频模型、受控附件存储及原有生成执行器。成功输出为 `{"attachment_id":"…"}`，后续节点可通过 `$nodes/<节点>/attachment_id` 引用。
+
+图片组件等待图片落库。视频组件在当前工作流 worker 内提交任务、按间隔轮询至终态并获取附件；工作流在附件可用后进入下游节点，轮询不另派 worker job。视频使用租户视频任务超时设置（60–3600 秒），取消和失败会终止等待。节点运行标识作为生成附件的稳定任务标识，worker 恢复时不会重新提交结果未知的付费任务。

@@ -104,3 +104,18 @@ func ListEnabledToolBindings(ctx context.Context, db *gorm.DB, agentID string) (
 	}
 	return repos.tools.Find("agent_id=? AND status=?", agentID, "enabled")
 }
+
+// ResolveWorkflowVersion uses portable release numbers and the same tenant and
+// owner visibility rules as an interactive agent selection.
+func ResolveWorkflowVersion(ctx context.Context, db *gorm.DB, code string, number int, actor string) (Agent, AgentVersion, error) {
+	repos, err := newAgentRepositories(ctx, db)
+	if err != nil {
+		return Agent{}, AgentVersion{}, err
+	}
+	row, err := repos.agents.First("code=? AND status=? AND (visibility=? OR owner_user_id=?)", code, "enabled", "tenant", actor)
+	if err != nil {
+		return row, AgentVersion{}, err
+	}
+	version, err := repos.versions.First("agent_id=? AND version=? AND kind=?", row.ID, number, AgentVersionKindRelease)
+	return row, version, err
+}

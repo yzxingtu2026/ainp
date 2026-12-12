@@ -28,6 +28,8 @@ type agentRunJobPayload struct {
 }
 
 func RegisterAgentRuntime(a *app.App, runtime *AgentRuntimeService) error {
+	runtime.workflowAudit = a.Auditor
+	a.WorkflowAgent = runtime
 	a.SandboxRunEvents = runtime
 	auditOn := true
 	actions := []action.Action{

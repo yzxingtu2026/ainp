@@ -21,10 +21,14 @@ export function describe(node: GraphNode, catalog: Catalog) {
           c => c.name === node.config.capability && c.fingerprint === node.config.fingerprint
         )
       : undefined;
+  const modelInput = ['agent', 'image.generate', 'video.generate'].includes(node.type)
+    ? type?.config_schema.properties?.arguments
+    : undefined;
   return {
     type,
     capability,
-    input: capability?.input_schema ?? action?.input_schema,
+    input: capability?.input_schema ?? action?.input_schema ??
+      (modelInput ? { ...modelInput, required: [node.type === 'agent' ? 'message' : 'prompt'] } : undefined),
     action,
     recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
     title: capability?.name || action?.name || type?.title || node.type,
@@ -104,7 +108,7 @@ export function validDraft(graph: Graph, catalog: Catalog) {
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (
-      (node.type === 'action' || node.type === 'connector.call' || node.type === 'script') &&
+      ['action', 'connector.call', 'script', 'agent', 'image.generate', 'video.generate'].includes(node.type) &&
       mapped !== undefined &&
       (!isObject(mapped) || !Object.values(mapped).every(path => !bindingIssue(graph, catalog, node.id, path)))
     )

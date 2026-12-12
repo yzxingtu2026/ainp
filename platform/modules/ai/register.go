@@ -28,6 +28,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/pagecapture"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/sandboxexec"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/videogeneration"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/workflowmedia"
 	aihelp "github.com/yzxingtu2026/ainp/platform/modules/ai/help"
 	knowledgepkg "github.com/yzxingtu2026/ainp/platform/modules/ai/knowledge"
 	memorypkg "github.com/yzxingtu2026/ainp/platform/modules/ai/memory"
@@ -329,10 +330,13 @@ func Register(a *app.App) error {
 	agentRuntime.SetPageCaptureDependencies(a.AIAssetResolver, a.AttachmentResourceLinker)
 	videoSlot := videogeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)
 	agentRuntime.SetGeneratedVideoLookup(a.LookupGeneratedVideo)
-	if err := agentRuntime.RegisterLocalTaskExecutor(videogeneration.TaskType, videoSlot.Executor(a.VideoRuntime, a.LookupGeneratedVideo, a.CreateGeneratedVideo)); err != nil {
+	videoExecutor := videoSlot.Executor(a.VideoRuntime, a.LookupGeneratedVideo, a.CreateGeneratedVideo)
+	imageExecutor := imagegeneration.Executor(a.SettingValues, a.AIAssetResolver, a.ImageRuntime, a.CreateGeneratedImage)
+	a.WorkflowMedia = workflowmedia.New(a.SettingValues, imageExecutor, videoExecutor)
+	if err := agentRuntime.RegisterLocalTaskExecutor(videogeneration.TaskType, videoExecutor); err != nil {
 		return err
 	}
-	if err := agentRuntime.RegisterLocalTaskExecutor(imagegeneration.TaskType, imagegeneration.Executor(a.SettingValues, a.AIAssetResolver, a.ImageRuntime, a.CreateGeneratedImage)); err != nil {
+	if err := agentRuntime.RegisterLocalTaskExecutor(imagegeneration.TaskType, imageExecutor); err != nil {
 		return err
 	}
 	var sandboxCfg config.SandboxRunnerConfig

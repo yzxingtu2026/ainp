@@ -3,12 +3,14 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
@@ -19,6 +21,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/demo"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
+	"gorm.io/gorm"
 )
 
 func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
@@ -58,6 +61,12 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := audit.NewGormRecorder(db).AutoMigrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE ai_agent_runs (tenant_id text, conversation_id text NOT NULL, trigger_message_id text NOT NULL)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO ai_agent_runs VALUES ('tenant-a','existing-conversation','existing-message')").Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := migrations.BaselineThrough(db, 89); err != nil {
@@ -149,6 +158,29 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	}
 	if err := nodeRuns.Create(&studio.WorkflowNodeRun{ID: "node-run", RunID: run.ID, NodeID: "hello", RunSnapshot: run.RunSnapshot}); err != nil {
 		t.Fatal(err)
+	}
+	fixture, err := tenant.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := "INSERT INTO ai_agent_runs(tenant_id,conversation_id,trigger_message_id,workflow_run_id,workflow_node_run_id) VALUES(?,?,?,?,?)"
+	for _, tc := range []struct {
+		name, tenant                          string
+		conversation, message, workflow, node any
+		sqlstate                              string
+	}{
+		{"partial conversation", "tenant-a", "conversation", nil, nil, nil, "23514"},
+		{"mixed sources", "tenant-a", "conversation", "trigger", "run", "node-run", "23514"},
+		{"foreign tenant", "tenant-b", nil, nil, "run", "node-run", "23503"},
+		{"wrong workflow", "tenant-a", nil, nil, "other", "node-run", "23503"},
+		{"workflow", "tenant-a", nil, nil, "run", "node-run", ""},
+		{"duplicate node", "tenant-a", nil, nil, "run", "node-run", "23505"},
+	} {
+		err := fixture.Session(&gorm.Session{NewDB: true}).Exec(insert, tc.tenant, tc.conversation, tc.message, tc.workflow, tc.node).Error
+		var pgErr *pgconn.PgError
+		if tc.sqlstate == "" && err != nil || tc.sqlstate != "" && (!errors.As(err, &pgErr) || pgErr.Code != tc.sqlstate) {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
 	}
 	if got := invoke(owner, "run_list", code).(pagination.Result[studio.WorkflowRun]); got.Total != 1 {
 		t.Fatalf("run history: %+v", got)
