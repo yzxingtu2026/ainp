@@ -3,7 +3,7 @@ import { computed, h, ref, watch, onScopeDispose, onMounted, nextTick, shallowRe
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
-import type { Connection, Edge, VueFlowInstance } from '@xyflow/vue';
+import type { Connection, Edge, NodeDragEvent, VueFlowInstance } from '@xyflow/vue';
 import '@xyflow/vue/style.css';
 import { workflows } from '@/service/api/workflows';
 import type { Catalog, Connector, Detail, NodeRun, Run } from '@/service/api/workflows';
@@ -19,7 +19,21 @@ import {
   isObject,
   validConnection
 } from '@/utils/workflow/graph';
-import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
+import type { CanvasNode, Graph, GraphNode, Values } from '@/utils/workflow/graph';
+import {
+  bodyCanvasId,
+  bodyInset,
+  bodyOf,
+  containerAt,
+  containerSize,
+  entryHandle,
+  entryNode,
+  placementIssue,
+  terminal,
+  withinBody
+} from '@/utils/workflow/iteration';
+import { iterationProgress } from '@/utils/workflow/iteration-runs';
+import IterationPanel from './iteration-panel.vue';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
@@ -27,12 +41,14 @@ import {
   branchDraftIssue,
   describe,
   endDraftIssue,
+  iterationIssue,
+  scopedBody,
   paletteActions,
   panelConfigSchema,
   projectCapability,
   validDraft
 } from './catalog';
-import { bindingDisplay, cardFields, pickerTree } from './labels';
+import { bindingDisplay, bindingLabel, cardFields, pickerTree } from './labels';
 import { nodeTitle } from './node-title';
 import { bindPlan, edgeDependents, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
@@ -117,16 +133,69 @@ const timeline = shallowRef(history('')),
   records = shallowRef<Record<string, NodeRun>>({});
 const activeRun = shallowRef<Run | null>(null);
 const historyRun = shallowRef<Run | null>(null);
-const graph = computed(() => fromCanvas(nodes.value, edges.value, sandbox.value)),
-  raw = computed(() => writeJson(graph.value));
-const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value);
+const graph = computed(() => fromCanvas(nodes.value, edges.value, sandbox.value));
+const editorSnapshot = computed(() =>
+  writeJson({
+    graph: graph.value,
+    entries: edges.value.filter(e => e.sourceHandle === entryHandle).map(e => [e.source, e.target])
+  })
+);
+const dirty = computed(() => Boolean(detail.value) && editorSnapshot.value !== saved.value);
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
+const contexts = computed(() => {
+  const entries = new Map<string, { graph: Graph; node: GraphNode; parent?: string }>();
+  for (const node of graph.value.nodes) {
+    entries.set(node.id, { graph: graph.value, node });
+    if (node.type !== 'iteration') continue;
+    const body = scopedBody(graph.value, node, catalog.value);
+    for (const child of body.nodes)
+      entries.set(bodyCanvasId(node.id, child.id), { graph: body, node: child, parent: node.id });
+  }
+  return entries;
+});
+const loopIssues = computed(() => {
+  const issues = new Map<string, NonNullable<ReturnType<typeof iterationIssue>>>();
+  for (const node of graph.value.nodes.filter(n => n.type === 'iteration')) {
+    const entry = entryNode(bodyOf(node.config));
+    const connected =
+      entry &&
+      edges.value.some(
+        e => e.source === node.id && e.sourceHandle === entryHandle && e.target === bodyCanvasId(node.id, entry.id)
+      );
+    const issue =
+      iterationIssue(graph.value, node, catalog.value) ?? (!connected ? 'workflow.iterationEntryInvalid' : undefined);
+    if (issue) issues.set(node.id, issue);
+  }
+  return issues;
+});
+const loopSizes = computed(
+  () =>
+    new Map(
+      nodes.value
+        .filter(n => n.data.kind === 'iteration')
+        .map(n => {
+          const size = containerSize(nodes.value.filter(child => child.parentId === n.id));
+          return [n.id, { width: size.width + 'px', height: size.height + 'px' }];
+        })
+    )
+);
+const editingBody = ref('');
+function focusBody(id: string) {
+  editingBody.value = id;
+  const children = nodes.value.filter(n => n.parentId === id);
+  void flow.value?.fitView({ nodes: children.length ? children : [{ id }], padding: 0.2 });
+}
+function setContext(id: string) {
+  const node = nodes.value.find(n => n.id === id);
+  editingBody.value = node?.parentId ?? (node?.data.kind === 'iteration' ? id : '');
+}
 const draftIssue = computed(
   () =>
+    loopIssues.value.values().next().value ??
     endDraftIssue(graph.value) ??
     (graph.value.nodes.some(node => branchDraftIssue(graph.value, node)) ? 'workflow.branchInvalid' : undefined)
 );
-const valid = computed(() => validDraft(graph.value, catalog.value));
+const valid = computed(() => !loopIssues.value.size && validDraft(graph.value, catalog.value));
 const focusDescription = ref(false);
 const canvasEl = ref<HTMLElement>();
 const followRun = ref(true);
@@ -141,6 +210,30 @@ const skipped = computed(() =>
     activeRun.value
   )
 );
+const childRuns = shallowRef<NodeRun[]>([]);
+const canvasRuns = computed(() => {
+  const result = { ...records.value };
+  const parents = new Map(Object.values(records.value).map(r => [r.id, r.node_id]));
+  for (const row of childRuns.value) {
+    const parent = parents.get(row.parent_run_id ?? '');
+    if (!parent) continue;
+    const id = bodyCanvasId(parent, row.node_id);
+    if (!result[id] || (result[id].item_index ?? -1) <= (row.item_index ?? -1)) result[id] = row;
+  }
+  return result;
+});
+const loopProgress = computed(() => {
+  const progress = new Map<string, string>();
+  for (const node of graph.value.nodes) {
+    const record = records.value[node.id];
+    if (node.type === 'iteration' && record)
+      progress.set(
+        node.id,
+        iterationProgress(record, childRuns.value, node, records.value, activeRun.value?.input_json)
+      );
+  }
+  return progress;
+});
 const activeEdges = computed(() => activeEdgeIds(edges.value, records.value, activeRun.value));
 const progress = computed(() => runProgress(records.value, graph.value.nodes.length));
 const elapsed = computed(() => {
@@ -271,6 +364,7 @@ watch(panelNodeId, id => {
   );
 });
 function inspect(id: string, description = false) {
+  setContext(id);
   focusDescription.value = description;
   selectedId.value = id;
 }
@@ -329,15 +423,22 @@ watch(
   }
 );
 
-const selected = computed(() => graph.value.nodes.find(n => n.id === selectedId.value));
+const selectedContext = computed(() => contexts.value.get(selectedId.value));
+const selected = computed(() => selectedContext.value?.node);
+function sourcesFor(id: string) {
+  const context = contexts.value.get(id);
+  return context ? pickerTree(context.graph, catalog.value, context.node.id) : [];
+}
 const spec = computed(() => selected.value && describe(selected.value, catalog.value));
 const configSchema = computed(() => (selected.value ? panelConfigSchema(selected.value, catalog.value) : {}));
-const sourceTree = computed(() => pickerTree(graph.value, catalog.value, selectedId.value));
-const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, nodeTitle(n, catalog.value)])));
+const sourceTree = computed(() => sourcesFor(selectedId.value));
+const labels = computed(() => new Map([...contexts.value].map(([id, c]) => [id, nodeTitle(c.node, catalog.value)])));
 const descriptions = computed(
-  () => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).description]))
+  () => new Map([...contexts.value].map(([id, c]) => [id, describe(c.node, catalog.value).description]))
 );
-const cards = computed(() => new Map(graph.value.nodes.map(n => [n.id, cardFields(n, catalog.value, graph.value)])));
+const cards = computed(
+  () => new Map([...contexts.value].map(([id, c]) => [id, cardFields(c.node, catalog.value, c.graph)]))
+);
 function wideCard(id: string, kind: string) {
   if (renderers.card(kind)) return false;
   const card = cards.value.get(id);
@@ -369,13 +470,18 @@ function categoryRank(category: string) {
   if (category === 'action') return 2;
   return 3;
 }
-function collectPalette(needle: string): PaletteGroup[] {
+function collectPalette(needle: string, parent = editingBody.value): PaletteGroup[] {
   const meta = new Map((catalog.value.groups ?? []).map(group => [group.kind + ':' + group.id, group]));
   const groups = new Map<string, PaletteGroup>();
   const collect = (kind: 'category' | 'capability' | 'connector', id: string, entry: PaletteEntry) => {
     const key = kind + ':' + id;
     const info = meta.get(key);
-    const title = kind === 'connector' ? $t('workflow.connectors') : (info?.title ?? id);
+    const title =
+      id === 'loop-control'
+        ? $t('workflow.iterationControl')
+        : kind === 'connector'
+          ? $t('workflow.connectors')
+          : (info?.title ?? id);
     if (!(entry.title + ' ' + entry.id + ' ' + title + ' ' + id).toLowerCase().includes(needle)) return;
     if (!groups.has(key)) {
       const icon =
@@ -390,7 +496,8 @@ function collectPalette(needle: string): PaletteGroup[] {
   };
   for (const n of catalog.value.node_types) {
     if (n.id === 'action' || n.id === 'connector.call') continue;
-    collect('category', n.category, { id: n.id, kind: n.id, title: n.title });
+    if (placementIssue(n.id, Boolean(parent))) continue;
+    collect('category', terminal(n.id) ? 'loop-control' : n.category, { id: n.id, kind: n.id, title: n.title });
   }
   for (const [connectorCode, caps] of Object.entries(catalog.value.previews ?? {})) {
     for (const cap of caps) {
@@ -418,26 +525,39 @@ let timer: ReturnType<typeof setTimeout> | undefined,
   dragging = false,
   restoring = false;
 let inFlight: Promise<boolean> | undefined;
-function restore(text: string) {
+function restore(text: string, entries?: [string, string][]) {
   restoring = true;
   const model = toCanvas(readJson(text) as Graph);
   sandbox.value = model.sandbox;
   nodes.value = model.nodes;
-  edges.value = model.edges;
+  edges.value = entries
+    ? [
+        ...model.edges.filter(e => e.sourceHandle !== entryHandle),
+        ...entries.map(([source, target]) => ({
+          id: crypto.randomUUID(),
+          source,
+          target,
+          sourceHandle: entryHandle,
+          targetHandle: 'input'
+        }))
+      ]
+    : model.edges;
   void nextTick(() => {
     restoring = false;
   });
 }
 function remember() {
-  timeline.value.record(raw.value);
+  timeline.value.record(editorSnapshot.value);
   triggerRef(timeline);
 }
 function travel(direction: 'undo' | 'redo') {
-  restore(timeline.value[direction]());
+  const state = readJson(timeline.value[direction]()) as { graph: Graph; entries: [string, string][] };
+  restore(writeJson(state.graph), state.entries);
+  if (!nodes.value.some(n => n.id === editingBody.value)) editingBody.value = '';
   triggerRef(timeline);
 }
 watch(
-  raw,
+  editorSnapshot,
   () => {
     if (detail.value && !dragging) remember();
   },
@@ -458,9 +578,31 @@ function updateText(id: string, key: 'name' | 'description', value: string) {
 function duplicate(id: string) {
   const source = nodes.value.find(n => n.id === id);
   if (!editable.value || !source) return;
-  const copy = duplicateNode(source, labels.value.get(id) ?? source.data.kind, $t('workflow.copySuffix'));
+  const context = contexts.value.get(id);
+  if (!context) return;
+  const copy = duplicateNode(
+    { ...source, data: { ...source.data, config: context.node.config } },
+    labels.value.get(id) ?? source.data.kind,
+    $t('workflow.copySuffix')
+  );
   if (sandbox.value?.nodes.includes(id)) sandbox.value = { ...sandbox.value, nodes: [...sandbox.value.nodes, copy.id] };
+  if (source.parentId) {
+    copy.data.localId = copy.id;
+    copy.id = bodyCanvasId(source.parentId, copy.id);
+    copy.parentId = source.parentId;
+    copy.extent = 'parent';
+  }
   nodes.value = [...nodes.value, copy];
+  if (copy.data.kind === 'iteration') {
+    const model = toCanvas({
+      schema_version: 1,
+      nodes: [{ ...context.node, id: copy.id, config: copy.data.config }],
+      edges: []
+    });
+    copy.data.bodyOffset = model.nodes[0].data.bodyOffset;
+    nodes.value = [...nodes.value, ...model.nodes.filter(n => n.parentId)];
+    edges.value = [...edges.value, ...model.edges.map(edge => ({ ...edge, id: crypto.randomUUID() }))];
+  }
   selectNode(copy.id);
 }
 function canvasKeydown(event: KeyboardEvent) {
@@ -479,11 +621,15 @@ function canvasKeydown(event: KeyboardEvent) {
   event.preventDefault();
   if (!event.repeat) duplicate(selection[0].id);
 }
+function nodesDeleted(deleted: CanvasNode[]) {
+  if (deleted.some(n => n.data.kind === 'iteration')) window.$message?.warning($t('workflow.iterationDeleted'));
+  if (deleted.some(n => n.id === editingBody.value)) editingBody.value = '';
+}
 function removeNode(id: string) {
   if (editable.value) void flow.value?.deleteElements({ nodes: [{ id }] });
 }
 async function copyId(id: string) {
-  if (await copyPlainText(id)) window.$message?.success($t('workflow.nodeIdCopied'));
+  if (await copyPlainText(contexts.value.get(id)?.node.id ?? id)) window.$message?.success($t('workflow.nodeIdCopied'));
   else window.$message?.warning($t('workflow.copyFailed'));
 }
 function updateConfig(config: Values) {
@@ -493,14 +639,13 @@ function updateConfig(config: Values) {
 const bindPicker = shallowRef<{ nodeId: string; key: string; x: number; y: number } | null>(null);
 const pickerSession = ref(0);
 const bindDrag = shallowRef<{
+  sourceParent?: string;
   path: string;
   from: { x: number; y: number };
   to: { x: number; y: number };
   target: { nodeId: string; key: string; valid: boolean; reason?: string } | null;
 } | null>(null);
-const pickerOptions = computed(() =>
-  bindPicker.value ? pickerTree(graph.value, catalog.value, bindPicker.value.nodeId) : []
-);
+const pickerOptions = computed(() => (bindPicker.value ? sourcesFor(bindPicker.value.nodeId) : []));
 const drawerBindings = computed(() => {
   const node = selected.value;
   if (!node || !isObject(node.config.mapping)) return {};
@@ -508,7 +653,7 @@ const drawerBindings = computed(() => {
   return Object.fromEntries(
     Object.entries(node.config.mapping).map(([key, path]) => [
       key,
-      bindingDisplay(graph.value, catalog.value, node.id, path, properties[key])
+      bindingDisplay(selectedContext.value!.graph, catalog.value, node.id, path, properties[key])
     ])
   );
 });
@@ -527,19 +672,21 @@ function applyBinding(
   success: 'workflow.bindSuccess' | 'workflow.autoBindSuccess' = 'workflow.bindSuccess'
 ) {
   if (!editable.value) return;
-  const plan = bindPlan(graph.value, path, target);
+  const context = contexts.value.get(target.nodeId);
+  if (!context) return;
+  const plan = bindPlan(context.graph, path, { ...target, nodeId: context.node.id });
   if (!plan.ok) {
     window.$message?.warning($t(plan.reason));
     return;
   }
-  const node = graph.value.nodes.find(n => n.id === target.nodeId);
+  const node = context.node;
   if (!node) return;
   setNodeConfig(target.nodeId, 'config' in plan ? plan.config : { ...node.config, mapping: plan.mapping });
   if (plan.edge)
     edges.value = addEdge(
       {
-        source: plan.edge.source,
-        target: plan.edge.target,
+        source: context.parent ? bodyCanvasId(context.parent, plan.edge.source) : plan.edge.source,
+        target: target.nodeId,
         sourceHandle: plan.edge.source_handle ?? null,
         targetHandle: 'input'
       },
@@ -549,7 +696,7 @@ function applyBinding(
 }
 function unbind(nodeId: string, key: string) {
   if (!editable.value) return;
-  const node = graph.value.nodes.find(n => n.id === nodeId);
+  const node = contexts.value.get(nodeId)?.node;
   if (!node || !isObject(node.config.mapping)) return;
   setNodeConfig(nodeId, { ...node.config, mapping: unbindPlan(node.config.mapping, key) });
   window.$message?.success($t('workflow.unbindSuccess'));
@@ -578,7 +725,11 @@ function bindingDragMove(event: PointerEvent) {
   let target: { nodeId: string; key: string; valid: boolean; reason?: string } | null = null;
   if (hit?.dataset.bindNode && hit.dataset.bindKey !== undefined) {
     const candidate = { nodeId: hit.dataset.bindNode, key: hit.dataset.bindKey };
-    const plan = bindPlan(graph.value, state.path, candidate);
+    const context = contexts.value.get(candidate.nodeId);
+    const plan =
+      context && context.parent === state.sourceParent
+        ? bindPlan(context.graph, state.path, { ...candidate, nodeId: context.node.id })
+        : { ok: false, reason: 'workflow.invalidEdge' };
     target = { ...candidate, valid: plan.ok, reason: plan.ok ? undefined : plan.reason };
   }
   bindDrag.value = { ...state, to: canvasPoint(event), target };
@@ -589,23 +740,32 @@ function bindingDragEnd() {
   window.removeEventListener('pointerup', bindingDragEnd);
   bindDrag.value = null;
   if (!state?.target) return;
+  if (!state.target.valid && state.target.reason === 'workflow.invalidEdge') {
+    invalidEdge();
+    return;
+  }
   applyBinding(state.path, { nodeId: state.target.nodeId, key: state.target.key });
 }
-function startBindingDrag(path: string, event: PointerEvent) {
+function startBindingDrag(path: string, event: PointerEvent, sourceParent?: string) {
   if (!editable.value) return;
   const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect();
   const from = rect ? canvasPoint({ clientX: rect.right, clientY: rect.top + rect.height / 2 }) : canvasPoint(event);
-  bindDrag.value = { path, from, to: canvasPoint(event), target: null };
+  bindDrag.value = { path, sourceParent, from, to: canvasPoint(event), target: null };
   window.addEventListener('pointermove', bindingDragMove);
   window.addEventListener('pointerup', bindingDragEnd);
 }
-function createNode(kind: string, id: string, point?: { x: number; y: number }) {
+function createNode(kind: string, id: string, point?: { x: number; y: number }, parent = editingBody.value) {
   if (!editable.value) return undefined;
+  const issue = placementIssue(kind, Boolean(parent));
+  if (issue) {
+    window.$message?.warning($t(issue));
+    return;
+  }
   if (kind === 'end' && nodes.value.some(n => n.data.kind === 'end')) {
     window.$message?.warning($t('workflow.endDuplicate'));
     return undefined;
   }
-  const options = collectPalette('').flatMap(group => group.entries);
+  const options = collectPalette('', parent).flatMap(group => group.entries);
   const entry = options.find(item => item.kind === kind && item.id === id);
   if (!entry) return undefined;
   const node: CanvasNode = {
@@ -614,9 +774,29 @@ function createNode(kind: string, id: string, point?: { x: number; y: number }) 
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
     data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
+  if (kind === 'iteration')
+    node.data.config = {
+      input: '',
+      output: {},
+      max_iterations: 100,
+      on_item_error: 'fail',
+      graph: { nodes: [], edges: [] }
+    };
+  if (parent) {
+    node.data.localId = node.id;
+    node.id = bodyCanvasId(parent, node.id);
+    node.parentId = parent;
+    node.extent = 'parent';
+    node.position = withinBody(
+      point ?? { x: bodyInset.x + nodes.value.filter(n => n.parentId === parent).length * 64, y: bodyInset.y }
+    );
+  }
   if (kind === 'script') {
     node.data.config = { language: 'node', source: '' };
-    sandbox.value = { nodes: [...(sandbox.value?.nodes ?? []), node.id], actions: sandbox.value?.actions ?? [] };
+    sandbox.value = {
+      nodes: [...new Set([...(sandbox.value?.nodes ?? []), parent || node.id])],
+      actions: sandbox.value?.actions ?? []
+    };
   }
   nodes.value = [...nodes.value, node];
   return node;
@@ -630,11 +810,13 @@ const quickSearch = ref('');
 const quickPalette = computed(() => {
   const state = quickAdd.value;
   if (!state) return [];
-  return collectPalette(quickSearch.value.trim().toLowerCase()).map(group => ({
+  const context = contexts.value.get(state.nodeId);
+  if (!context) return [];
+  return collectPalette(quickSearch.value.trim().toLowerCase(), context.parent ?? '').map(group => ({
     ...group,
     entries: group.entries.map(entry => ({
       ...entry,
-      disabled: !quickConnectEdge(graph.value, state, entry.kind, 'quick-preview')
+      disabled: !quickConnectEdge(context.graph, { ...state, nodeId: context.node.id }, entry.kind, 'quick-preview')
     }))
   }));
 });
@@ -659,10 +841,11 @@ async function ensureNodeVisible(id: string) {
   const canvas = canvasEl.value;
   const node = nodes.value.find(item => item.id === id);
   if (!instance || !canvas || !node) return;
+  const parent = nodes.value.find(n => n.id === node.parentId);
   const center = offscreenCenter(
     {
-      x: node.position.x,
-      y: node.position.y,
+      x: node.position.x + (parent?.position.x ?? 0),
+      y: node.position.y + (parent?.position.y ?? 0),
       width: node.measured?.width ?? 200,
       height: node.measured?.height ?? 80
     },
@@ -677,12 +860,25 @@ function pickQuickNode(entry: PaletteEntry) {
   if (!state || !editable.value || entry.disabled) return;
   const anchor = nodes.value.find(n => n.id === state.nodeId);
   if (!anchor) return;
-  const node = createNode(entry.kind, entry.id, quickConnectPoint(anchor.position, state.type));
+  const context = contexts.value.get(anchor.id);
+  if (!context) return;
+  const node = createNode(entry.kind, entry.id, quickConnectPoint(anchor.position, state.type), context.parent ?? '');
   if (!node) return;
-  const edge = quickConnectEdge(graph.value, state, entry.kind, node.id);
+  const edge = quickConnectEdge(
+    context.graph,
+    { ...state, nodeId: context.node.id },
+    entry.kind,
+    node.data.localId ?? node.id
+  );
   if (!edge) return;
+  const canvasId = (local: string) => (context.parent ? bodyCanvasId(context.parent, local) : local);
   edges.value = addEdge(
-    { source: edge.source, target: edge.target, sourceHandle: edge.source_handle ?? null, targetHandle: 'input' },
+    {
+      source: canvasId(edge.source),
+      target: canvasId(edge.target),
+      sourceHandle: edge.source_handle ?? null,
+      targetHandle: 'input'
+    },
     edges.value
   );
   selectedId.value = '';
@@ -697,16 +893,32 @@ function drop(event: DragEvent) {
   if (!data || !flow.value) return;
   try {
     const [kind, id] = JSON.parse(data);
-    add(kind, id, flow.value.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+    const point = flow.value.screenToFlowPosition({ x: event.clientX, y: event.clientY });
+    const container = containerAt(nodes.value, point);
+    const local = container ? { x: point.x - container.position.x, y: point.y - container.position.y } : point;
+    const added = createNode(kind, id, local, container?.id ?? '');
+    if (added) inspect(added.id);
   } catch {
     return;
   }
 }
 function validEdge(edge: Connection | Edge) {
+  const from = contexts.value.get(edge.source),
+    to = contexts.value.get(edge.target);
+  if (!from || !to) return false;
+  if (edge.sourceHandle === entryHandle)
+    return (
+      from.node.type === 'iteration' &&
+      to.parent === edge.source &&
+      !edges.value.some(e => e.source === edge.source && e.sourceHandle === entryHandle && e.target !== edge.target) &&
+      !to.graph.edges.some(e => e.target === to.node.id)
+    );
+  if (from.parent !== to.parent) return false;
+  if (to.parent && edges.value.some(e => e.sourceHandle === entryHandle && e.target === edge.target)) return false;
   return validConnection(
-    graph.value.nodes,
-    graph.value.edges,
-    { source: edge.source, target: edge.target, source_handle: edge.sourceHandle ?? undefined },
+    from.graph.nodes,
+    from.graph.edges,
+    { source: from.node.id, target: to.node.id, source_handle: edge.sourceHandle ?? undefined },
     edge.targetHandle,
     'id' in edge
   );
@@ -714,10 +926,51 @@ function validEdge(edge: Connection | Edge) {
 function invalidEdge() {
   window.$message?.warning($t('workflow.invalidEdge'));
 }
-function startDrag() {
+let dragOrigin: CanvasNode['position'] | undefined;
+function startDrag(e: NodeDragEvent<CanvasNode>) {
+  dragOrigin = { ...e.node.position };
   dragging = true;
 }
-function stopDrag() {
+function stopDrag(e: NodeDragEvent<CanvasNode>) {
+  const node = e.node;
+  const pointer = 'changedTouches' in e.event ? e.event.changedTouches[0] : e.event;
+  const point = pointer && flow.value?.screenToFlowPosition({ x: pointer.clientX, y: pointer.clientY });
+  const parent = point && containerAt(nodes.value, point, node.id);
+  if (node.parentId) {
+    if (parent?.id !== node.parentId) window.$message?.warning($t('workflow.iterationMoveOut'));
+    nodes.value = nodes.value.map(n =>
+      n.id === node.id
+        ? { ...n, position: withinBody(parent?.id === node.parentId ? node.position : (dragOrigin ?? node.position)) }
+        : n
+    );
+  } else if (parent) {
+    const issue = placementIssue(node.data.kind, true);
+    if (issue || e.nodes.length > 1) {
+      window.$message?.warning($t(issue ?? 'workflow.iterationMoveOne'));
+      nodes.value = nodes.value.map(n => (n.id === node.id ? { ...n, position: dragOrigin ?? n.position } : n));
+    } else {
+      const localId = nodes.value.some(n => n.parentId === parent.id && n.data.localId === node.id)
+        ? 'n-' + crypto.randomUUID()
+        : node.id;
+      const child: CanvasNode = {
+        ...node,
+        parentId: parent.id,
+        extent: 'parent',
+        id: bodyCanvasId(parent.id, localId),
+        data: { ...node.data, localId },
+        position: withinBody({ x: node.position.x - parent.position.x, y: node.position.y - parent.position.y })
+      };
+      nodes.value = [...nodes.value.filter(n => n.id !== node.id), child];
+      edges.value = edges.value.filter(edge => edge.source !== node.id && edge.target !== node.id);
+      if (sandbox.value?.nodes.includes(node.id))
+        sandbox.value = {
+          ...sandbox.value,
+          nodes: [...new Set(sandbox.value.nodes.map(id => (id === node.id ? parent.id : id)))]
+        };
+      if (selectedId.value === node.id) selectedId.value = child.id;
+      editingBody.value = parent.id;
+    }
+  }
   dragging = false;
   remember();
   schedule();
@@ -765,6 +1018,7 @@ async function load() {
   historyRun.value = null;
   saveFailed.value = false;
   selectedId.value = '';
+  editingBody.value = '';
   records.value = {};
   detail.value = null;
   connectorRows.value = [];
@@ -785,8 +1039,8 @@ async function load() {
   if (!result.data || result.data.version.graph_json.schema_version !== 1) return;
   catalog.value = types?.data ?? catalog.value;
   restore(writeJson(result.data.version.graph_json));
-  saved.value = raw.value;
-  timeline.value = history(raw.value);
+  saved.value = editorSnapshot.value;
+  timeline.value = history(editorSnapshot.value);
   detail.value = result.data;
   if (
     hasAuth('workflow.connector_list') &&
@@ -795,7 +1049,10 @@ async function load() {
   ) {
     void listConnectors(1);
     const codes = new Set(
-      graph.value.nodes.filter(n => n.type === 'connector.call').map(n => String(n.config.connector_code))
+      [...contexts.value.values()]
+        .map(c => c.node)
+        .filter(n => n.type === 'connector.call')
+        .map(n => String(n.config.connector_code))
     );
     for (const key of codes) void preview(key);
   }
@@ -806,7 +1063,7 @@ async function persist() {
   if (!detail.value || !editable.value || !valid.value) return false;
   const current = generation,
     model = graph.value,
-    snapshot = raw.value;
+    snapshot = editorSnapshot.value;
   saving.value = true;
   saveFailed.value = false;
   inFlight = workflows
@@ -841,7 +1098,7 @@ function schedule() {
   clearTimeout(timer);
   if (dirty.value && editable.value && valid.value && !dragging) timer = setTimeout(() => void persist(), 650);
 }
-watch(raw, () => {
+watch(editorSnapshot, () => {
   debugKey = crypto.randomUUID();
   records.value = {};
   saveFailed.value = false;
@@ -871,10 +1128,17 @@ function unload(event: BeforeUnloadEvent) {
     event.returnValue = '';
   }
 }
-function applyRunSnapshot(version: string, rows: Record<string, NodeRun>, snapshot?: Graph, run?: Run) {
+function applyRunSnapshot(
+  version: string,
+  rows: Record<string, NodeRun>,
+  snapshot?: Graph,
+  run?: Run,
+  children: NodeRun[] = []
+) {
   const canvas = snapshot && toCanvas(snapshot);
   const sameGraph = !canvas || sameRunGraph(fromCanvas(canvas.nodes, canvas.edges, snapshot?.sandbox), graph.value);
   records.value = version === detail.value?.version.id && !dirty.value && sameGraph ? rows : {};
+  childRuns.value = children;
   const current = activeRun.value;
   if (!run) activeRun.value = null;
   else if (
@@ -1092,7 +1356,12 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 if (e.connectionState.isValid === false) invalidEdge();
               }
             "
-            @node-double-click="e => inspect(e.node.id)"
+            @node-double-click="
+              e => (contexts.get(e.node.id)?.node.type === 'iteration' ? focusBody(e.node.id) : inspect(e.node.id))
+            "
+            @node-click="e => setContext(e.node.id)"
+            @pane-click="editingBody = ''"
+            @nodes-delete="nodesDeleted"
             @node-drag-start="startDrag"
             @node-drag-stop="stopDrag"
             @move-start="followMoveStart"
@@ -1100,14 +1369,15 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             <template #node-workflow="{ id, data, selected: active }">
               <WorkflowNode
                 :kind="data.kind"
+                :style="loopSizes.get(id)"
                 :selected="active"
                 :title="labels.get(id) ?? data.kind"
                 :editable="editable"
                 :connecting="connecting"
                 :description="descriptions.get(id)"
-                :debug-disabled="nodeDebugDisabled"
-                :motion="nodeMotion(records[id], skipped.has(id))"
-                :duration="nodeDuration(records[id])"
+                :debug-disabled="nodeDebugDisabled || Boolean(contexts.get(id)?.parent)"
+                :motion="nodeMotion(canvasRuns[id], skipped.has(id))"
+                :duration="nodeDuration(canvasRuns[id])"
                 :wide="wideCard(id, data.kind)"
                 :data-bind-node="id"
                 :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
@@ -1128,7 +1398,33 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :title="labels.get(id) ?? data.kind"
                   />
                 </template>
-                <template v-else #fields>
+                <template v-else-if="data.kind === 'iteration'" #fields>
+                  <div class="loop-fields">
+                    <button
+                      type="button"
+                      class="nodrag"
+                      :title="String(data.config.input ?? '')"
+                      @click.stop="inspect(id)"
+                    >
+                      {{
+                        data.config.input
+                          ? bindingLabel(graph, catalog, String(data.config.input))
+                          : $t('workflow.iterationInput')
+                      }}
+                    </button>
+                    <span v-for="row in cards.get(id)?.outputs.filter(o => o.key)" :key="row.key" :title="row.path">
+                      {{ row.label }}
+                    </span>
+                    <button v-if="loopIssues.has(id)" type="button" class="nodrag loop-issue" @click.stop="inspect(id)">
+                      {{ $t(loopIssues.get(id)!) }}
+                    </button>
+                    <button class="nodrag" type="button" @click.stop="focusBody(id)">
+                      {{ $t('workflow.iterationFocus') }}
+                    </button>
+                    <span v-if="loopProgress.get(id)">{{ loopProgress.get(id) }}</span>
+                  </div>
+                </template>
+                <template v-else-if="!terminal(data.kind)" #fields>
                   <NodeCardFields
                     :node-id="id"
                     :branch="data.kind === 'branch'"
@@ -1141,10 +1437,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     @copy="copyPath"
                     @bind="(key, event) => openBindingPicker(id, key, event)"
                     @unbind="key => unbind(id, key)"
-                    @bind-start="(path, event) => startBindingDrag(path, event)"
+                    @bind-start="(path, event) => startBindingDrag(path, event, contexts.get(id)?.parent)"
                   />
                 </template>
-                <template #panel>
+                <template v-if="!contexts.get(id)?.parent" #panel>
                   <NodeResultPanel
                     :code="code"
                     :node-id="id"
@@ -1321,11 +1617,11 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           <NFormItem :label="$t('workflow.name')">
             <NInput
               :value="selected.name ?? ''"
-              :placeholder="labels.get(selected.id)"
+              :placeholder="labels.get(selectedId)"
               :disabled="!editable"
               :maxlength="nodeNameLimit"
               :count-graphemes="value => [...value].length"
-              @update:value="v => updateText(selected!.id, 'name', v)"
+              @update:value="v => updateText(selectedId, 'name', v)"
             />
           </NFormItem>
           <NFormItem :label="$t('workflow.nodeDescription')">
@@ -1336,14 +1632,23 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
               :autofocus="focusDescription"
               :maxlength="nodeDescriptionLimit"
               :count-graphemes="value => [...value].length"
-              @update:value="v => updateText(selected!.id, 'description', v)"
+              @update:value="v => updateText(selectedId, 'description', v)"
             />
           </NFormItem>
           <NAlert v-if="spec?.recommendation" type="info" class="my-3">
             {{ $t(spec.recommendation) }}
           </NAlert>
+          <IterationPanel
+            v-if="selected.type === 'iteration'" :issue="loopIssues.get(selected.id)"
+            :graph="graph"
+            :node="selected"
+            :catalog="catalog"
+            :disabled="!editable"
+            @change="updateConfig"
+          />
           <component
             :is="renderers.panel(selected.type)"
+            v-else-if="!terminal(selected.type)"
             :key="selected.id"
             :schema="configSchema"
             :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
@@ -1351,9 +1656,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             v-bind="
               selected.type === 'branch'
                 ? {
-                  graph,
+                  graph: selectedContext!.graph,
                   nodeId: selected.id,
-                  dropTarget: bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null
+                  canvasId: selectedId,
+                  dropTarget: bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null
                 }
                 : {}
             "
@@ -1369,14 +1675,14 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :mapping="isObject(selected.config.mapping) ? selected.config.mapping : {}"
             :sources="sourceTree"
             :disabled="!editable"
-            :node-id="selected.id"
+            :node-id="selectedId"
             :bindings="drawerBindings"
             :drag-active="Boolean(bindDrag)"
-            :drop-target="bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null"
+            :drop-target="bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
-            @bind="(key, path) => applyBinding(path, { nodeId: selected!.id, key })"
-            @convert="(key, path) => applyBinding(path, { nodeId: selected!.id, key }, 'workflow.autoBindSuccess')"
-            @unbind="key => unbind(selected!.id, key)"
+            @bind="(key, path) => applyBinding(path, { nodeId: selectedId, key })"
+            @convert="(key, path) => applyBinding(path, { nodeId: selectedId, key }, 'workflow.autoBindSuccess')"
+            @unbind="key => unbind(selectedId, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
         </NDrawerContent>
@@ -1395,6 +1701,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           :graph="graph"
           :catalog="catalog"
           :live="records[inspectorNodeId] ?? null"
+          :children="childRuns"
           :active-run="activeRun"
           :debug-disabled="nodeDebugDisabled"
           @copy-id="copyId(inspectorNodeId)"
@@ -1887,5 +2194,20 @@ h2 {
 .wf-panel-leave-to {
   opacity: 0;
   transform: translateX(-8px);
+}
+.loop-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.loop-fields button,
+.loop-fields span {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--workflow-menu-hover);
+}
+.loop-issue {
+  color: rgb(var(--warning-color));
 }
 </style>

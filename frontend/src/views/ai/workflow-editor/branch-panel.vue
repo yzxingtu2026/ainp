@@ -16,6 +16,7 @@ const props = defineProps<{
   graph: Graph;
   catalog: Catalog;
   nodeId: string;
+  canvasId?: string;
   sources: PickerOption[];
   value: Values;
   disabled?: boolean;
@@ -113,7 +114,7 @@ function display(path: unknown) {
       <div
         class="field-drop"
         :class="dropTarget?.key === 'left:' + index ? (dropTarget.valid ? 'drop-ok' : 'drop-bad') : ''"
-        :data-bind-node="nodeId"
+        :data-bind-node="canvasId ?? nodeId"
         :data-bind-key="'left:' + index"
         :data-field-key="'left:' + index"
       >

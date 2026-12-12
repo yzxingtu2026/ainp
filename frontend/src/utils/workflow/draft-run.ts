@@ -5,6 +5,10 @@ import { isObject, migrateBranch, validConnection, writeJson } from './graph';
 export function draftTopologyValid(graph: Graph): boolean {
   const triggers = graph.nodes.filter(n => ['trigger.manual', 'trigger.action_event'].includes(n.type));
   if (triggers.length !== 1) return false;
+  return connectedDag(graph, triggers[0].id);
+}
+
+export function connectedDag(graph: Graph, entry: string): boolean {
   const nodes = new Map(graph.nodes.map(n => [n.id, n]));
   if (nodes.size !== graph.nodes.length) return false;
   const edges = new Map<string, string[]>();
@@ -27,7 +31,7 @@ export function draftTopologyValid(graph: Graph): boolean {
     seen.add(id);
     return true;
   }
-  return visit(triggers[0].id) && seen.size === nodes.size;
+  return visit(entry) && seen.size === nodes.size;
 }
 
 /** Compare JSON graph content regardless of object key order; retain big integers. */

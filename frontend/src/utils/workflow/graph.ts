@@ -1,3 +1,4 @@
+import { bodyCanvasId, bodyInset, bodyOf, entryHandle, entryNode, remapIterationCopy, terminal } from './iteration';
 import { parse, stringify } from 'lossless-json';
 import type { Edge, Node } from '@xyflow/vue';
 
@@ -29,12 +30,19 @@ export interface GraphEdge {
   source_handle?: string;
 }
 export interface Graph {
+  /** Editor-only scope for binding helpers. */
+  itemSchema?: Schema;
   sandbox?: { nodes: string[]; actions: string[] };
   schema_version: number;
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
-export type CanvasNode = Node<{ kind: string; config: Values } & Pick<GraphNode, 'name' | 'description'>>;
+export type CanvasNode = Node<
+  { kind: string; localId?: string; bodyOffset?: GraphNode['position']; config: Values } & Pick<
+    GraphNode,
+    'name' | 'description'
+  >
+>;
 
 export function readJson(raw: string): unknown {
   return parse(raw, undefined, token => {
@@ -99,7 +107,13 @@ const normalize = (key: string) =>
 
 function referencePath(value: unknown): value is string {
   return (
-    typeof value === 'string' && (value === '$input' || value.startsWith('$input/') || value.startsWith('$nodes/'))
+    typeof value === 'string' &&
+    (value === '$input' ||
+      value.startsWith('$input/') ||
+      value.startsWith('$nodes/') ||
+      value === '$item' ||
+      value.startsWith('$item/') ||
+      value === '$index')
   );
 }
 function portableEntry(parent: Values, raw: string, child: unknown): boolean {
@@ -152,6 +166,13 @@ export function upstreamIds(graph: Graph, target: string): Set<string> {
   return ids;
 }
 
+/** Body runs receive direct predecessor outputs. The main graph retains ancestor lookup. */
+export function bindingSources(graph: Graph, target: string): Set<string> {
+  if (graph.itemSchema || graph.nodes.some(n => n.id === target && n.type === 'iteration')) {
+    return new Set(graph.edges.filter(e => e.target === target).map(e => e.source));
+  }
+  return upstreamIds(graph, target);
+}
 export function validConnection(
   nodes: GraphNode[],
   edges: GraphEdge[],
@@ -166,6 +187,7 @@ export function validConnection(
     !to ||
     from === to ||
     from.type === 'end' ||
+    terminal(from.type) ||
     to.type.startsWith('trigger.') ||
     (targetHandle && targetHandle !== 'input')
   )
@@ -195,25 +217,56 @@ export function migrateBranch(config: Values): Values {
 
 export function toCanvas(graph: Graph) {
   if (graph.schema_version !== 1) throw new Error('schema_version');
-  return {
-    sandbox: graph.sandbox,
-    nodes: graph.nodes.map(
-      (n): CanvasNode => ({
-        id: n.id,
+  const nodes: CanvasNode[] = [];
+  const edges: Edge[] = [];
+  function append(part: Graph, parent?: string, offset = bodyInset) {
+    const id = (local: string) => (parent ? bodyCanvasId(parent, local) : local);
+    for (const n of part.nodes) {
+      const position = { ...n.position };
+      if (parent) {
+        position.x = (position.x ?? 0) + offset.x;
+        position.y = (position.y ?? 0) + offset.y;
+      }
+      const body = !parent && n.type === 'iteration' ? bodyOf(n.config) : undefined;
+      const bodyOffset = body && {
+        x: bodyInset.x - Math.min(0, ...body.nodes.map(child => child.position.x)),
+        y: bodyInset.y - Math.min(0, ...body.nodes.map(child => child.position.y))
+      };
+      nodes.push({
+        id: id(n.id),
         type: 'workflow',
-        position: { ...n.position },
+        position,
+        ...(parent ? { parentId: parent, extent: 'parent' as const } : {}),
         data: {
           kind: n.type,
           config: n.type === 'branch' ? migrateBranch(n.config) : n.config,
           name: n.name,
-          description: n.description
+          description: n.description,
+          ...(bodyOffset && { bodyOffset }),
+          ...(parent && { localId: n.id })
         }
-      })
-    ),
-    edges: graph.edges.map(
-      (e, i): Edge => ({ id: 'edge-' + i, source: e.source, target: e.target, sourceHandle: e.source_handle })
-    )
-  };
+      });
+      if (body) append(body, n.id, bodyOffset);
+    }
+    for (const edge of part.edges)
+      edges.push({
+        id: 'edge-' + edges.length,
+        source: id(edge.source),
+        target: id(edge.target),
+        sourceHandle: edge.source_handle
+      });
+    const entry = parent && entryNode(part);
+    if (parent && entry)
+      edges.push({
+        id: 'edge-' + edges.length,
+        source: parent,
+        sourceHandle: entryHandle,
+        target: id(entry.id),
+        targetHandle: 'input'
+      });
+  }
+  append(graph);
+  return { sandbox: graph.sandbox, nodes, edges };
 }
 export const nodeNameLimit = 80;
 export const nodeDescriptionLimit = 500;
@@ -245,6 +298,7 @@ export function duplicateNode(source: CanvasNode, title: string, suffix: string)
       if (isObject(rule.right) && isNodePath(rule.right.path)) rule.right = { path: '' };
     }
   }
+  if (source.data.kind === 'iteration') remapIterationCopy(config);
   return {
     id: 'n-' + crypto.randomUUID(),
     type: 'workflow',
@@ -255,22 +309,34 @@ export function duplicateNode(source: CanvasNode, title: string, suffix: string)
 }
 export function fromCanvas(nodes: CanvasNode[], edges: Edge[], sandbox?: Graph['sandbox']): Graph {
   const grantedNodes = sandbox?.nodes.filter(id => nodes.some(node => node.id === id));
+  function serialize(parent?: string, offset = bodyInset): Pick<Graph, 'nodes' | 'edges'> {
+    const members = nodes.filter(node => node.parentId === parent);
+    const ids = new Map(members.map(node => [node.id, node.data.localId ?? node.id]));
+    return {
+      nodes: members.map(n => ({
+        id: ids.get(n.id)!,
+        type: n.data.kind,
+        position: parent ? { x: n.position.x - offset.x, y: n.position.y - offset.y } : { ...n.position },
+        config:
+          !parent && n.data.kind === 'iteration'
+            ? { ...n.data.config, graph: serialize(n.id, n.data.bodyOffset) }
+            : n.data.config,
+        ...(n.data.name && { name: n.data.name }),
+        ...(n.data.description && { description: n.data.description })
+      })),
+      edges: edges
+        .filter(e => ids.has(e.source) && ids.has(e.target))
+        .map(e => ({
+          source: ids.get(e.source)!,
+          target: ids.get(e.target)!,
+          ...(e.sourceHandle ? { source_handle: e.sourceHandle } : {})
+        }))
+    };
+  }
   return {
     schema_version: 1,
     ...(sandbox && grantedNodes?.length ? { sandbox: { nodes: grantedNodes, actions: sandbox.actions } } : {}),
-    nodes: nodes.map(n => ({
-      id: n.id,
-      type: n.data.kind,
-      position: { ...n.position },
-      config: n.data.config,
-      ...(n.data.name && { name: n.data.name }),
-      ...(n.data.description && { description: n.data.description })
-    })),
-    edges: edges.map(e => ({
-      source: e.source,
-      target: e.target,
-      ...(e.sourceHandle ? { source_handle: e.sourceHandle } : {})
-    }))
+    ...serialize()
   };
 }
 export function history(first: string) {

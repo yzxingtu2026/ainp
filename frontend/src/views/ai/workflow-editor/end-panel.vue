@@ -6,7 +6,13 @@ import type { Values } from '@/utils/workflow/graph';
 import type { PickerOption } from './labels';
 import SourceSelect from './source-select.vue';
 
-const props = defineProps<{ value: Values; sources: PickerOption[]; disabled?: boolean }>();
+const props = defineProps<{
+  value: Values;
+  sources: PickerOption[];
+  label?: string;
+  invalidFields?: string[];
+  disabled?: boolean;
+}>();
 const emit = defineEmits<{ change: [value: Values] }>();
 const rows = computed(() => Object.entries(isObject(props.value.mapping) ? props.value.mapping : {}));
 
@@ -28,7 +34,7 @@ function add() {
 </script>
 
 <template>
-  <NFormItem data-field-key="mapping" :label="$t('workflow.endFields')">
+  <NFormItem data-field-key="mapping" :label="label ?? $t('workflow.endFields')">
     <div class="w-full space-y-2">
       <div v-for="([key, path], i) in rows" :key="i" class="space-y-1">
         <NInput
@@ -43,8 +49,12 @@ function add() {
           :options="sources"
           :disabled="disabled"
           :placeholder="$t('workflow.source')"
-          @update:value="v => update(v == null ? rows.filter((_, j) => i !== j) : rows.map((entry, j) => (i === j ? [key, v] : entry)))"
+          @update:value="
+            v =>
+              update(v == null ? rows.filter((_, j) => i !== j) : rows.map((entry, j) => (i === j ? [key, v] : entry)))
+          "
         />
+        <small v-if="invalidFields?.includes(key)" role="alert">{{ $t('workflow.iterationOutputInvalid') }}</small>
         <NButton size="small" :disabled="disabled" @click="update(rows.filter((_, j) => i !== j))">
           {{ $t('common.delete') }}
         </NButton>

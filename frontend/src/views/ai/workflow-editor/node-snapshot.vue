@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import type { Snapshot } from '@/service/api/workflows';
+import type { NodeRun, Snapshot } from '@/service/api/workflows';
 import type { Schema } from '@/utils/workflow/graph';
 import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { isObject, writeJson } from '@/utils/workflow/graph';
 import { debugDuration } from '@/utils/workflow/node-debug';
 import { $t } from '@/locales';
+import { bodyOf } from '@/utils/workflow/iteration';
+import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
+import type { GraphNode } from '@/utils/workflow/graph';
 import CodeTag from '@/components/common/code-tag.vue';
 import SnapshotTree from './snapshot-tree.vue';
 
@@ -17,10 +20,36 @@ const props = withDefaults(
     level?: 'node' | 'run';
     meta?: boolean;
     nodeType?: string;
+    iteration?: GraphNode;
+    children?: NodeRun[];
   }>(),
-  { input: null, output: null, level: 'node', meta: true, nodeType: undefined }
+  { input: null, output: null, level: 'node', meta: true, nodeType: undefined, iteration: undefined, children: undefined }
 );
 const emit = defineEmits<{ copy: [path: string]; preview: [source: AttachmentUrlSource] }>();
+const inputSchema = computed(() =>
+  props.nodeType === 'iteration'
+    ? {
+        type: 'object',
+        properties: {
+          input_length: { title: $t('workflow.iterationInputLength') },
+          executed: { title: $t('workflow.iterationExecuted') },
+          completed: { title: $t('workflow.iterationCompleted') },
+          continued: { title: $t('workflow.iterationContinued') },
+          broken: { title: $t('workflow.iterationBroken') },
+          skip_errors: { title: $t('workflow.iterationSkipped') }
+        }
+      }
+    : props.input
+);
+const placeholders = computed(() => {
+  const labels = new Map<number, string>();
+  if (props.iteration && 'node_id' in props.record) {
+    for (const round of iterationRounds(props.record as NodeRun, props.children ?? [], bodyOf(props.iteration.config)))
+      if (round.placeholder)
+        labels.set(round.index, $t('workflow.iterationPlaceholder', { reason: $t(roundLabels[round.status]) }));
+  }
+  return labels;
+});
 const json = ref(false);
 const duration = computed(() => debugDuration(props.record.started_at, props.record.finished_at));
 const source = computed(() => ('trigger_source' in props.record ? String(props.record.trigger_source) : ''));
@@ -55,7 +84,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
   <SnapshotTree
     v-else
     :value="record.input_json"
-    :schema="input"
+    :schema="inputSchema"
     :node-type="nodeType"
     @copy="emit('copy', $event)"
     @preview="emit('preview', $event)"
@@ -67,6 +96,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
       v-else
       :value="record.output_json"
       :schema="output"
+      :placeholders="placeholders"
       :node-type="nodeType"
       @copy="emit('copy', $event)"
       @preview="emit('preview', $event)"

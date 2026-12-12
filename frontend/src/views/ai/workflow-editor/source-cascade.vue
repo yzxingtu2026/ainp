@@ -26,7 +26,9 @@ const columns = computed(() => {
   return result;
 });
 const results = computed(() => searchPicker(resolved.value, needle.value));
-const noUpstream = computed(() => props.options.length <= 1);
+const noUpstream = computed(
+  () => props.options.length === 0 || (props.options.length === 1 && props.options[0].key === '$input')
+);
 
 function expand(depth: number, option: PickerOption) {
   trail.value = [...trail.value.slice(0, depth), option.key];

@@ -1275,3 +1275,46 @@ it('shows run glance, follows the running node, pauses on user moves and jumps t
     window.$message = undefined as unknown as typeof window.$message;
   }
 });
+
+it('projects body children, focuses the existing canvas, scopes the palette and reparents a dragged node', async () => {
+  const { catalog, example, child } = await import('./iteration-fixture');
+  const graph = example();
+  graph.nodes.push(child('new-step', 'action'));
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({ data: catalog });
+  paletteOpen.value = true;
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, VueFlow: flow } } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(flow);
+    const children = () => (canvas.props('nodes') as CanvasNode[]).filter(n => n.parentId === 'loop');
+    expect(children()[0]).toMatchObject({ extent: 'parent', data: { localId: 'detail' } });
+    expect(wrapper.find('[data-entry-id="iteration.break"]').exists()).toBe(false);
+    const fitView = vi.fn();
+    canvas.vm.$emit('init', { fitView, screenToFlowPosition: (point: unknown) => point });
+    canvas.vm.$emit('node-double-click', { node: { id: 'loop' } });
+    await nextTick();
+    expect(fitView).toHaveBeenCalledWith(expect.objectContaining({ nodes: children() }));
+    expect(wrapper.find('[data-entry-id="iteration.break"]').exists()).toBe(true);
+    expect(wrapper.find('[data-entry-id="iteration"]').exists()).toBe(false);
+    const grab = (canvas.props('nodes') as CanvasNode[]).find(n => n.id === 'new-step')!;
+    const drag = { node: grab, nodes: [grab], event: new MouseEvent('mouseup', { clientX: 90, clientY: 200 }) };
+    canvas.vm.$emit('node-drag-start', drag);
+    canvas.vm.$emit('node-drag-stop', drag);
+    await nextTick();
+    expect(children().map(n => n.data.localId)).toEqual(['detail', 'new-step']);
+    const moved = children()[1];
+    const outside = { node: moved, nodes: [moved], event: new MouseEvent('mouseup', { clientX: 9000, clientY: 200 }) };
+    canvas.vm.$emit('node-drag-start', outside);
+    canvas.vm.$emit('node-drag-stop', outside);
+    await nextTick();
+    expect(children()[1].position).toEqual(moved.position);
+    canvas.vm.$emit('pane-click');
+    await nextTick();
+    expect(wrapper.find('[data-entry-id="iteration.continue"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
