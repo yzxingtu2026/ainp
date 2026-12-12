@@ -30,6 +30,7 @@ import { copyPlainText } from '@/components/ai/clipboard';
 import { getAdminApplication } from '@/composition/runtime';
 import { workflowRenderers } from './node-renderers';
 import WorkflowNode from './workflow-node.vue';
+import WorkflowEdge from './workflow-edge.vue';
 import NodeCardFields from './node-card-fields.vue';
 import OutputSchemaTree from './output-schema-tree.vue';
 import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
@@ -487,8 +488,13 @@ function stopDrag() {
   remember();
   schedule();
 }
+const connecting = ref(false);
 function connect(edge: Connection) {
   if (editable.value && validEdge(edge)) edges.value = addEdge(edge, edges.value);
+}
+function removeEdge(id: string) {
+  if (!editable.value) return;
+  edges.value = edges.value.filter(edge => edge.id !== id);
 }
 watch(edges, (next, previous) => {
   if (restoring || !detail.value || !previous) return;
@@ -836,8 +842,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 :is-valid-connection="validEdge"
                 @init="flow = $event"
                 @connect="connect"
+                @connect-start="connecting = true"
                 @connect-end="
                   e => {
+                    connecting = false;
                     if (e.connectionState.isValid === false) invalidEdge();
                   }
                 "
@@ -886,6 +894,9 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                       />
                     </template>
                   </WorkflowNode>
+                </template>
+                <template #edge-default="edgeProps">
+                  <WorkflowEdge v-bind="edgeProps" :editable="editable" :connecting="connecting" @remove="removeEdge" />
                 </template>
                 <Background />
                 <Controls :show-interactive="false" />
@@ -1190,6 +1201,7 @@ h2 {
   position: relative;
   flex: 1;
   min-width: 0;
+  --workflow-edge-active-color: #4785cf;
 }
 .bind-preview {
   position: absolute;
