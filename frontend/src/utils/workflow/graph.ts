@@ -291,6 +291,9 @@ export function duplicateNode(source: CanvasNode, title: string, suffix: string)
     }
   }
   if (source.data.kind === 'branch' && isNodePath(config.condition)) delete config.condition;
+  if (source.data.kind === 'aggregate' && Array.isArray(config.groups)) {
+    for (const group of config.groups) if (isObject(group)) group.sources = [];
+  }
   if (source.data.kind === 'branch' && Array.isArray(config.rules)) {
     for (const rule of config.rules) {
       if (!isObject(rule)) continue;

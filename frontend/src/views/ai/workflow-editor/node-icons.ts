@@ -2,6 +2,7 @@ export const fallbackGroupIcon = 'mdi:puzzle-outline';
 
 export function nodeIcon(kind: string) {
   if (kind.startsWith('trigger.')) return 'mdi:lightning-bolt';
+  if (kind === 'aggregate') return 'mdi:merge';
   if (kind === 'iteration') return 'mdi:repeat-variant';
   if (kind === 'iteration.break') return 'mdi:stop-circle-outline';
   if (kind === 'iteration.continue') return 'mdi:skip-next-circle-outline';

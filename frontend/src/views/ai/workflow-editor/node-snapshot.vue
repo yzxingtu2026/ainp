@@ -23,7 +23,15 @@ const props = withDefaults(
     iteration?: GraphNode;
     children?: NodeRun[];
   }>(),
-  { input: null, output: null, level: 'node', meta: true, nodeType: undefined, iteration: undefined, children: undefined }
+  {
+    input: null,
+    output: null,
+    level: 'node',
+    meta: true,
+    nodeType: undefined,
+    iteration: undefined,
+    children: undefined
+  }
 );
 const emit = defineEmits<{ copy: [path: string]; preview: [source: AttachmentUrlSource] }>();
 const inputSchema = computed(() =>
@@ -49,6 +57,24 @@ const placeholders = computed(() => {
         labels.set(round.index, $t('workflow.iterationPlaceholder', { reason: $t(roundLabels[round.status]) }));
   }
   return labels;
+});
+const aggregateNotes = computed(() => {
+  const notes = new Map<string, string>();
+  if (props.nodeType === 'aggregate' && Array.isArray(props.record.input_json)) {
+    props.record.input_json.forEach((group, index) => {
+      if (!isObject(group) || typeof group.name !== 'string') return;
+      const labels = [
+        group.name,
+        group.matched == null
+          ? $t('workflow.aggregateAllNull')
+          : $t('workflow.aggregateMatched', { index: group.matched })
+      ];
+      if (Array.isArray(group.skipped))
+        for (const position of group.skipped) labels.push($t('workflow.aggregateSkipped', { index: position }));
+      notes.set('/' + index, labels.join(' · '));
+    });
+  }
+  return notes;
 });
 const json = ref(false);
 const duration = computed(() => debugDuration(props.record.started_at, props.record.finished_at));
@@ -76,7 +102,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
     </NButton>
   </NSpace>
   <h4>{{ $t(level === 'run' ? 'workflow.input' : 'workflow.nodeInput') }}</h4>
-  <p v-for="path in record.skipped_sources" :key="path">
+  <p v-for="path in !json && aggregateNotes.size ? [] : record.skipped_sources" :key="path">
     {{ $t('workflow.sourceSkipped') }} ·
     <code>{{ path }}</code>
   </p>
@@ -85,6 +111,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
     v-else
     :value="record.input_json"
     :schema="inputSchema"
+    :annotations="aggregateNotes"
     :node-type="nodeType"
     @copy="emit('copy', $event)"
     @preview="emit('preview', $event)"

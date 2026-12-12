@@ -96,7 +96,8 @@ func TestWorkflowUpstreamCompile(t *testing.T) {
 	}
 }
 
-func TestWorkflowUpstreamAccountWorker(t *testing.T) {
+func accountWorker(t *testing.T) func(string, any) any {
+	t.Helper()
 	a, db, schema := newWorkflowWorkerFixture(t)
 	ctx := workflowActor("tenant-a", "*")
 	ac := auth.MustFromContext(ctx)
@@ -104,13 +105,13 @@ func TestWorkflowUpstreamAccountWorker(t *testing.T) {
 	if err := db.AutoMigrate(&model.TenantAccount{}, &model.AccountRole{}, &model.Role{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.WithContext(ctx).Create(&model.TenantAccount{ID: "alice", TenantID: ac.TenantID, Username: "alice"}).Error; err != nil {
+	if err := db.WithContext(ctx).Create(&model.TenantAccount{ID: "alice", TenantID: ac.TenantID, Username: "alice", DisplayName: "Alice Example"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	a.Outbox.Start(ctx)
 	defer a.Outbox.Stop()
 	startWorkflowWorker(t, schema, "no")
-	invoke := func(verb string, body any) any {
+	return func(verb string, body any) any {
 		t.Helper()
 		raw, err := json.Marshal(body)
 		if err != nil {
@@ -122,6 +123,10 @@ func TestWorkflowUpstreamAccountWorker(t *testing.T) {
 		}
 		return out
 	}
+}
+
+func TestWorkflowUpstreamAccountWorker(t *testing.T) {
+	invoke := accountWorker(t)
 	const code = "account-branch"
 	invoke("create", map[string]any{"code": code, "name": code, "enabled": true, "graph_json": accountBranchGraph()})
 	invoke("publish", map[string]any{"code": code, "revision": 1})

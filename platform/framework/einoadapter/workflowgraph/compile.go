@@ -99,6 +99,10 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 			if len(outgoing[n.ID]) != 0 {
 				return nil, workflow.IterationError(lang, "terminal", n.ID)
 			}
+		case "aggregate":
+			if err := types.ValidateAggregate(spec, n, upstream[n.ID], actions, lang); err != nil {
+				return nil, err
+			}
 		case "iteration", "branch", "action", "http", "connector.call", "script", "agent", "image.generate", "video.generate":
 		default:
 			if _, ok := types.Extension(n.Type); !ok {

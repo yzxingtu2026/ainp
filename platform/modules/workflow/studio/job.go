@@ -152,6 +152,9 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 		}
 		execute = func(ctx context.Context) (map[string]json.RawMessage, error) {
 			n := v.GraphJSON.Nodes[0]
+			if n.Type == "aggregate" {
+				engine.outputs = workflow.NewRunOutputs(fullGraph)
+			}
 			var out json.RawMessage
 			var err error
 			if n.Type == "iteration" {

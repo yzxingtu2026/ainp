@@ -429,7 +429,7 @@ function sourcesFor(id: string) {
   const context = contexts.value.get(id);
   return context ? pickerTree(context.graph, catalog.value, context.node.id) : [];
 }
-const spec = computed(() => selected.value && describe(selected.value, catalog.value));
+const spec = computed(() => selected.value && describe(selected.value, catalog.value, selectedContext.value?.graph));
 const configSchema = computed(() => (selected.value ? panelConfigSchema(selected.value, catalog.value) : {}));
 const sourceTree = computed(() => sourcesFor(selectedId.value));
 const labels = computed(() => new Map([...contexts.value].map(([id, c]) => [id, nodeTitle(c.node, catalog.value)])));
@@ -774,6 +774,7 @@ function createNode(kind: string, id: string, point?: { x: number; y: number }, 
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
     data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
+  if (kind === 'aggregate') node.data.config = { groups: [{ name: '', sources: [] }] };
   if (kind === 'iteration')
     node.data.config = {
       input: '',
@@ -1427,6 +1428,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 <template v-else-if="!terminal(data.kind)" #fields>
                   <NodeCardFields
                     :node-id="id"
+                    :aggregate="data.kind === 'aggregate'"
                     :branch="data.kind === 'branch'"
                     :inputs="cards.get(id)?.inputs ?? []"
                     :outputs="cards.get(id)?.outputs ?? []"
@@ -1652,18 +1654,20 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :key="selected.id"
             :schema="configSchema"
             :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
-            :sources="['end', 'branch'].includes(selected.type) ? sourceTree : undefined"
+            :sources="['end', 'branch', 'aggregate'].includes(selected.type) ? sourceTree : undefined"
             v-bind="
-              selected.type === 'branch'
+              ['branch', 'aggregate'].includes(selected.type)
                 ? {
-                  graph: selectedContext!.graph,
-                  nodeId: selected.id,
-                  canvasId: selectedId,
-                  dropTarget: bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null
-                }
+                    graph: selectedContext!.graph,
+                    nodeId: selected.id,
+                    ...(selected.type === 'branch' && {
+                      canvasId: selectedId,
+                      dropTarget: bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null
+                    })
+                  }
                 : {}
             "
-            :catalog="['trigger.action_event', 'branch'].includes(selected.type) ? catalog : undefined"
+            :catalog="['trigger.action_event', 'branch', 'aggregate'].includes(selected.type) ? catalog : undefined"
             :value="selected.config"
             :disabled="!editable"
             @change="updateConfig"

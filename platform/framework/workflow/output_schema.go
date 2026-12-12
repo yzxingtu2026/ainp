@@ -9,8 +9,17 @@ import (
 // ActionSchema supplies instance-specific output contracts for action nodes.
 type ActionSchema func(actionID string) json.RawMessage
 
-// OutputSchema infers the instance schema, including each iteration output array.
+// OutputSchema describes a standalone node. Aggregate field types are resolved
+// by pathSchema when the enclosing graph is available.
 func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, error) {
+	if n.Type == "aggregate" {
+		lookup := newOutputLookup(r, Graph{}, actions)
+		schema, ok := lookup.node(n)
+		if !ok {
+			return nil, aggregateError("", "config")
+		}
+		return schema, nil
+	}
 	if n.Type == "iteration" {
 		cfg, err := ReadIteration(n)
 		if err != nil {
@@ -57,21 +66,71 @@ func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, e
 }
 
 func (r *Registry) pathSchema(g Graph, path string, actions ActionSchema) (map[string]any, bool) {
+	return newOutputLookup(r, g, actions).path(path)
+}
+
+// A graph-scoped cache bounds schema inference across chains of aggregate nodes.
+type outputLookup struct {
+	registry *Registry
+	graph    Graph
+	actions  ActionSchema
+	cache    map[string]map[string]any
+}
+
+func newOutputLookup(r *Registry, g Graph, actions ActionSchema) *outputLookup {
+	return &outputLookup{r, g, actions, map[string]map[string]any{}}
+}
+
+func (l *outputLookup) node(n Node) (map[string]any, bool) {
+	if schema, ok := l.cache[n.ID]; ok {
+		return schema, schema != nil
+	}
+	l.cache[n.ID] = nil // Reject recursive references in invalid drafts.
+	if n.Type != "aggregate" {
+		schema, err := l.registry.OutputSchema(n, l.actions)
+		if err != nil {
+			return nil, false
+		}
+		l.cache[n.ID] = schema
+		return schema, true
+	}
+	groups, err := aggregateGroups(n, "")
+	if err != nil {
+		return nil, false
+	}
+	fields := map[string]any{}
+	for _, group := range groups {
+		if l.graph.Nodes == nil {
+			fields[group.Name] = map[string]any{}
+			continue
+		}
+		schema, ok := l.path(group.Sources[0])
+		if !ok {
+			return nil, false
+		}
+		fields[group.Name] = schema
+	}
+	schema := map[string]any{"type": "object", "properties": fields, "additionalProperties": false}
+	l.cache[n.ID] = schema
+	return schema, true
+}
+
+func (l *outputLookup) path(path string) (map[string]any, bool) {
 	source, mapped := PathSource(path)
 	if !mapped {
 		return map[string]any{}, true
 	}
-	for _, n := range g.Nodes {
+	for _, n := range l.graph.Nodes {
 		if n.ID != source {
 			continue
 		}
-		schema, err := r.OutputSchema(n, actions)
-		if err != nil {
+		schema, ok := l.node(n)
+		if !ok {
 			return nil, false
 		}
 		for _, part := range strings.Split(path, "/")[2:] {
 			key := unescape(part)
-			kind, _ := schema["type"].(string)
+			kind := aggregateType(schema["type"])
 			switch kind {
 			case "array":
 				idx, err := strconv.Atoi(key)

@@ -1,5 +1,5 @@
 import type { Catalog } from '@/service/api/workflows';
-import type { GraphNode, Schema } from '@/utils/workflow/graph';
+import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { isObject } from '@/utils/workflow/graph';
 import { describe } from './catalog';
 import type { BindingIssue } from './catalog';
@@ -35,7 +35,8 @@ export function fieldPath(id: string, key: string) {
 }
 export function schemaType(spec?: Schema | null): string {
   if (!spec) return 'any';
-  if (spec.type) return spec.type === 'integer' ? 'number' : spec.type;
+  const type = Array.isArray(spec.type) ? spec.type.filter(kind => kind !== 'null').join('|') : spec.type;
+  if (type) return type === 'integer' ? 'number' : type;
   if (spec.properties) return 'object';
   if (spec.items) return 'array';
   return 'any';
@@ -57,8 +58,8 @@ export function valuePreview(value: unknown): { preview?: string; badge?: string
   const text = String(value);
   return { preview: [...text].length > previewLimit ? [...text].slice(0, previewLimit).join('') + '…' : text };
 }
-export function outputRows(node: GraphNode, catalog: Catalog): CardOutputRow[] {
-  const entries = Object.entries(describe(node, catalog).output?.properties ?? {});
+export function outputRows(node: GraphNode, catalog: Catalog, graph?: Graph): CardOutputRow[] {
+  const entries = Object.entries(describe(node, catalog, graph).output?.properties ?? {});
   if (!entries.length) return [{ key: '', label: '', type: 'any', path: nodePath(node.id) }];
   return entries.map(([key, spec]) => ({
     key,

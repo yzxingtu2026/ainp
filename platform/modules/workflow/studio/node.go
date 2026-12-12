@@ -64,7 +64,17 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 	}
 	var args, out json.RawMessage
 	var mapErr error
-	if n.Type == "branch" {
+	if n.Type == "aggregate" {
+		var values map[string]any
+		var matches []workflow.AggregateMatch
+		values, matches, mapErr = bindings.EvaluateAggregate(n, parents, i18n.FromCtx(ctx))
+		if mapErr == nil {
+			args, mapErr = json.Marshal(matches)
+		}
+		if mapErr == nil {
+			out, mapErr = json.Marshal(values)
+		}
+	} else if n.Type == "branch" {
 		var evaluation workflow.BranchEvaluation
 		evaluation, mapErr = bindings.EvaluateBranch(n, x.run.InputJSON, parents, i18n.FromCtx(ctx), workflow.CurrentItem(ctx))
 		if mapErr == nil {

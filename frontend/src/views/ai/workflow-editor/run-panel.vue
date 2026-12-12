@@ -154,7 +154,7 @@ function iterationNode(id: string) {
 }
 function outputSchema(id: string) {
   const node = version.value?.graph_json.nodes.find(n => n.id === id);
-  return node ? describe(node, props.catalog).output : undefined;
+  return node ? describe(node, props.catalog, version.value?.graph_json).output : undefined;
 }
 function inputSchema(id: string) {
   const node = version.value?.graph_json.nodes.find(n => n.id === id);
@@ -291,7 +291,7 @@ onScopeDispose(() => {
               :record="record"
               :iteration="iterationNode(record.node_id)"
               :children="records"
-              :node-type="iterationNode(record.node_id)?.type"
+              :node-type="version?.graph_json.nodes.find(n => n.id === record.node_id)?.type"
               :input="inputSchema(record.node_id)"
               :output="outputSchema(record.node_id)"
             />

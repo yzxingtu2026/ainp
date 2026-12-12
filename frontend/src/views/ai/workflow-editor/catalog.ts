@@ -1,3 +1,5 @@
+import { aggregateGroups, aggregateShape, validGroupName } from '@/utils/workflow/aggregate';
+import type { AggregateGroup } from '@/utils/workflow/aggregate';
 import { connectedDag } from '@/utils/workflow/draft-run';
 import { validBranch } from '@/utils/workflow/branch';
 import type { Capability, Catalog } from '@/service/api/workflows';
@@ -33,7 +35,7 @@ export function panelConfigSchema(node: GraphNode, catalog: Catalog): Schema {
     required: schema.required?.filter(key => !hidden.has(key))
   };
 }
-export function describe(node: GraphNode, catalog: Catalog) {
+export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache = new Map<string, Schema>()) {
   const type = catalog.node_types.find(n => n.id === node.type);
   const action = node.type === 'action' ? catalog.actions.find(a => a.action_id === node.config.action_id) : undefined;
   const capability =
@@ -64,15 +66,22 @@ export function describe(node: GraphNode, catalog: Catalog) {
       '',
     title: node.name?.trim() || capability?.name || action?.name || type?.title || node.type,
     output:
-      node.type === 'iteration'
-        ? iterationOutput(node, catalog)
-        : node.type === 'trigger.action_event'
-          ? deriveEventOutput(node.config, catalog)
-          : (action?.output_schema ?? type?.output_schema)
+      node.type === 'aggregate' && graph
+        ? aggregateOutput(node, graph, catalog, cache)
+        : node.type === 'iteration'
+          ? iterationOutput(node, catalog)
+          : node.type === 'trigger.action_event'
+            ? deriveEventOutput(node.config, catalog)
+            : (action?.output_schema ?? type?.output_schema)
   };
 }
 // Undefined signals a missing field. An empty schema means its type is unknown.
-export function pathSchema(graph: Graph, catalog: Catalog, path: unknown): Schema | undefined {
+export function pathSchema(
+  graph: Graph,
+  catalog: Catalog,
+  path: unknown,
+  cache = new Map<string, Schema>()
+): Schema | undefined {
   if (typeof path !== 'string' || /~(?![01])/.test(path)) return;
   const [root, ...segments] = path.split('/');
   let schema: Schema;
@@ -83,7 +92,7 @@ export function pathSchema(graph: Graph, catalog: Catalog, path: unknown): Schem
     const id = segments.shift()?.replaceAll('~1', '/').replaceAll('~0', '~');
     const source = graph.nodes.find(n => n.id === id);
     if (!source || (source.type === 'iteration' && graph.itemSchema)) return;
-    const info = describe(source, catalog);
+    const info = describe(source, catalog, graph, cache);
     if (source.type === 'branch') schema = { type: 'boolean' };
     else if (source.type === 'script' || source.type === 'connector.call') schema = {};
     else schema = (source.type === 'action' ? info.action?.output_schema : info.output) ?? {};
@@ -95,11 +104,50 @@ export function pathSchema(graph: Graph, catalog: Catalog, path: unknown): Schem
     } else {
       const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
       if (schema.properties && !Object.hasOwn(schema.properties, key)) return;
-      if (schema.type && schema.type !== 'object') return;
+      if (schema.type && candidateType(schema) !== 'object') return;
       schema = schema.properties?.[key] ?? {};
     }
   }
   return schema;
+}
+
+function aggregateOutput(node: GraphNode, graph: Graph, catalog: Catalog, cache: Map<string, Schema>): Schema {
+  const existing = cache.get(node.id);
+  if (existing) return existing;
+  // Draft references can form cycles while the user is editing.
+  cache.set(node.id, {});
+  const properties = Object.fromEntries(
+    aggregateGroups(node.config)
+      .filter(group => group.name)
+      .map(group => [group.name, { ...pathSchema(graph, catalog, group.sources[0], cache), title: group.name }])
+  );
+  const schema = { type: 'object', properties };
+  cache.set(node.id, schema);
+  return schema;
+}
+
+function candidateType(schema?: Schema) {
+  const type = schema?.type;
+  return Array.isArray(type)
+    ? type
+        .filter(kind => kind !== 'null')
+        .sort()
+        .join('|')
+    : type;
+}
+
+export function candidateIssues(graph: Graph, catalog: Catalog, nodeId: string, group: AggregateGroup) {
+  let known: string | undefined;
+  return group.sources.map(path => {
+    if (!path.startsWith('$nodes/') || !validSource(graph, nodeId, path))
+      return bindingIssue(graph, catalog, nodeId, path) ?? 'workflow.bindingPathInvalid';
+    const schema = pathSchema(graph, catalog, path);
+    if (!schema) return 'workflow.bindingFieldMissing';
+    const kind = candidateType(schema);
+    if (known && kind && known !== kind) return 'workflow.bindingTypeMismatch';
+    if (kind) known = kind;
+    return undefined;
+  });
 }
 
 function iterationOutput(node: GraphNode, catalog: Catalog): Schema {
@@ -155,7 +203,7 @@ export function bindingIssue(graph: Graph, catalog: Catalog, target: string, pat
   const source = graph.nodes.find(n => n.id === sourceId);
   if (!source) return 'workflow.bindingNodeMissing';
   if (!bindingSources(graph, target).has(sourceId)) return 'workflow.bindingEdgeMissing';
-  let schema = describe(source, catalog).output;
+  let schema = describe(source, catalog, graph).output;
   for (const segment of segments.slice(2)) {
     if (arraySpec(schema)) {
       if (!/^\d+$/.test(segment)) return 'workflow.bindingPathInvalid';
@@ -255,6 +303,16 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
   return graph.nodes.every(node => {
     const { type, input } = describe(node, catalog);
     if (placementIssue(node.type, Boolean(graph.itemSchema))) return false;
+    if (node.type === 'aggregate') {
+      const groups = aggregateGroups(node.config);
+      return (
+        Boolean(type) &&
+        aggregateShape(node.config) &&
+        groups.every(
+          group => validGroupName(groups, group.name) && !candidateIssues(graph, catalog, node.id, group).some(Boolean)
+        )
+      );
+    }
     if (node.type === 'iteration') return Boolean(type) && !iterationIssue(graph, node, catalog);
     if (graph.itemSchema && node.type === 'http') {
       if (!validTemplates([node.config.url, node.config.headers, node.config.query, node.config.body])) return false;
@@ -311,7 +369,7 @@ export function upstream(graph: Graph, id: string, catalog: Catalog) {
       .filter(node => ids.has(node.id))
       .flatMap(node => {
         const base = '$nodes/' + node.id.replaceAll('~', '~0').replaceAll('/', '~1');
-        const info = describe(node, catalog);
+        const info = describe(node, catalog, graph);
         return [{ value: base, label: info.title }, ...childPaths(base, info.output)];
       })
   ];

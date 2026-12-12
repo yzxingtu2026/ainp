@@ -70,6 +70,12 @@ function remapConfig(node: GraphNode, ids: Map<string, string>) {
   if (isObject(config.mapping))
     for (const [key, path] of Object.entries(config.mapping))
       if (typeof path === 'string') config.mapping[key] = rewritePath(path, ids);
+  if (node.type === 'aggregate' && Array.isArray(config.groups)) {
+    for (const group of config.groups) {
+      if (isObject(group) && Array.isArray(group.sources))
+        group.sources = group.sources.map(path => (typeof path === 'string' ? rewritePath(path, ids) : path));
+    }
+  }
   if (node.type === 'branch') {
     if (typeof config.condition === 'string') config.condition = rewritePath(config.condition, ids);
     for (const rule of Array.isArray(config.rules) ? config.rules : []) {

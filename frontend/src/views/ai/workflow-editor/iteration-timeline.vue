@@ -50,7 +50,7 @@ const tones = {
         @toggle="toggle(row.id, $event)"
       >
         <summary>{{ names.get(row.node_id) ?? row.node_id }}</summary>
-        <NodeSnapshot v-if="expanded.has(row.id)" :record="row" />
+        <NodeSnapshot v-if="expanded.has(row.id)" :record="row" :node-type="body.nodes.find(n => n.id === row.node_id)?.type" />
       </details>
     </details>
   </details>
