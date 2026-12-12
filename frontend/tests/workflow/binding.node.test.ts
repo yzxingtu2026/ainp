@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { bindPlan, edgeDependents, unbindPlan } from '../../src/views/ai/workflow-editor/binding';
-import { bindingIssue, validDraft } from '../../src/views/ai/workflow-editor/catalog';
+import { bindingIssue, upstream, validDraft } from '../../src/views/ai/workflow-editor/catalog';
 import { portable } from '../../src/utils/workflow/graph';
 import type { Catalog } from '../../src/service/api/workflows';
 import type { Graph } from '../../src/utils/workflow/graph';
@@ -123,9 +123,7 @@ test('bindingIssue detects deleted nodes, edges and fields; unbind and edgeDepen
   assert.equal(bindingIssue(bound, catalog, 'sink', '$nodes/echo/gone'), 'workflow.bindingFieldMissing');
   assert.equal(bindingIssue(graph, catalog, 'sink', '$nodes/echo/ok'), 'workflow.bindingEdgeMissing');
   assert.equal(bindingIssue(bound, catalog, 'sink', '$nodes/ghost/ok'), 'workflow.bindingNodeMissing');
-  assert.deepEqual(edgeDependents(bound, { source: 'echo', target: 'sink' }), [
-    { nodeId: 'sink', key: 'text', path: '$nodes/echo/ok' }
-  ]);
+  assert.deepEqual(edgeDependents(bound, graph.edges), [{ nodeId: 'sink', key: 'text', path: '$nodes/echo/ok' }]);
   assert.deepEqual(unbindPlan({ text: '$nodes/echo/ok', other: '$input' }, 'text'), { other: '$input' });
   const broken: Graph = { ...bound, edges: graph.edges };
   assert.equal(validDraft(broken, catalog), false);
@@ -199,4 +197,33 @@ test('bindingIssue validates array indexes and items fields for array element bi
     )
   };
   assert.equal(validDraft(broken, arrayCatalog), false);
+});
+
+test('a branch preserves ancestor outputs and bindings across alternate paths', () => {
+  const indirect = {
+    ...graph,
+    edges: [
+      ...graph.edges,
+      { source: 'echo', target: 'gate' },
+      { source: 'gate', target: 'sink', source_handle: 'true' }
+    ]
+  };
+  const path = '$nodes/echo/ok';
+  assert.ok(upstream(indirect, 'sink', catalog).some(option => option.value === path));
+  const target = { nodeId: 'sink', key: 'text' };
+  assert.deepEqual(bindPlan(indirect, path, target), { ok: true, mapping: { text: path } });
+  assert.equal(bindingIssue(indirect, catalog, 'sink', path), undefined);
+  const bound = {
+    ...indirect,
+    nodes: indirect.nodes.map(n => (n.id === 'sink' ? { ...n, config: { ...n.config, mapping: { text: path } } } : n))
+  };
+  const direct = { source: 'echo', target: 'sink' };
+  assert.deepEqual(edgeDependents({ ...bound, edges: [...bound.edges, direct] }, bound.edges), []);
+  assert.deepEqual(
+    edgeDependents(
+      bound,
+      bound.edges.filter(edge => edge.source !== 'echo')
+    ),
+    [{ ...target, path }]
+  );
 });

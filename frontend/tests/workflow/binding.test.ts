@@ -187,10 +187,13 @@ describe('binding issue detection', () => {
     expect(validDraft(brokenNode, catalog)).toBe(false);
   });
   it('lists downstream mappings that depend on a removed edge', () => {
-    expect(edgeDependents(bound, { source: 'echo', target: 'sink' })).toEqual([
-      { nodeId: 'sink', key: 'text', path: '$nodes/echo/ok' }
-    ]);
-    expect(edgeDependents(bound, { source: 'start', target: 'echo' })).toEqual([]);
+    expect(edgeDependents(bound, graph.edges)).toEqual([{ nodeId: 'sink', key: 'text', path: '$nodes/echo/ok' }]);
+    expect(
+      edgeDependents(
+        bound,
+        bound.edges.filter(edge => edge.source !== 'start')
+      )
+    ).toEqual([]);
   });
 });
 
@@ -204,8 +207,8 @@ describe('binding picker tree', () => {
       catalog,
       'sink'
     );
-    expect(linkedTree.map(item => item.label)).toEqual(['workflow.runInput', '回声']);
-    expect(linkedTree[1].children?.map(item => item.key)).toEqual(['$nodes/echo/ok', '$nodes/echo/a~1b']);
+    expect(linkedTree.map(item => item.label)).toEqual(['workflow.runInput', '手动触发', '回声']);
+    expect(linkedTree[2].children?.map(item => item.key)).toEqual(['$nodes/echo/ok', '$nodes/echo/a~1b']);
     const deep = pickerTree(graph, catalog, 'echo');
     const data = deep
       .find(item => item.key === '$nodes/start')
@@ -231,7 +234,7 @@ describe('binding picker tree', () => {
       ]
     };
     const tree = pickerTree(linked, catalog, 'sink');
-    expect(tree.map(item => item.key)).toEqual(['$input', '$nodes/echo']);
+    expect(tree.map(item => item.key)).toEqual(['$input', '$nodes/start', '$nodes/echo']);
     expect(searchPicker(tree, '回声').map(item => item.key)).toEqual([
       '$nodes/echo',
       '$nodes/echo/ok',

@@ -56,6 +56,18 @@ describe('snapshot tree', () => {
 });
 
 describe('node snapshot', () => {
+  it('shows why a skipped reference resolved to null in both snapshot modes', async () => {
+    const path = '$nodes/detail/id';
+    const wrapper = mount(NodeSnapshot, {
+      props: { record: { ...record, skipped_sources: [path], input_json: { id: null } } },
+      global
+    });
+    expect(wrapper.text()).toContain('workflow.sourceSkipped');
+    expect(wrapper.get('code').text()).toBe(path);
+    await wrapper.get('.mode-toggle').trigger('click');
+    expect(wrapper.get('code').text()).toBe(path);
+    expect(wrapper.findAll('pre')[0].text()).toContain('null');
+  });
   it('puts the error first and shows status, source and duration badges with schema trees', () => {
     const wrapper = mount(NodeSnapshot, { props: { record, output }, global });
     const alert = wrapper.get('.alert');

@@ -47,6 +47,10 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
     </NButton>
   </NSpace>
   <h4>{{ $t(level === 'run' ? 'workflow.input' : 'workflow.nodeInput') }}</h4>
+  <p v-for="path in record.skipped_sources" :key="path">
+    {{ $t('workflow.sourceSkipped') }} ·
+    <code>{{ path }}</code>
+  </p>
   <pre v-if="json">{{ writeJson(record.input_json, true) }}</pre>
   <SnapshotTree
     v-else

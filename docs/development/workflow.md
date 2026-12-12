@@ -44,7 +44,7 @@
 
 ### 工作流返回值
 
-`workflow.run` 异步返回运行标识和排队状态。调用方用该标识查询 `workflow.run_get`，在状态为 `succeeded` 时读取 `output_json`。图中有 `end` 时，返回值为该节点的映射对象。例如 `{"mapping":{"order":"$input/order","total":"$nodes/quote/total"}}` 返回 `{"order":"A123","total":42}`。结束节点至少需要一条入边，只能引用直接前驱或运行输入，并允许其他叶子独立结束。映射为空或所选分支未经过结束节点时，结果为 `{}`。图中没有 `end` 时，继续使用引擎原有的按节点标识组织的输出。逐节点运行记录可通过 `workflow.node_run_list` 查询。
+`workflow.run` 异步返回运行标识和排队状态。调用方用该标识查询 `workflow.run_get`，在状态为 `succeeded` 时读取 `output_json`。图中有 `end` 时，返回值为该节点的映射对象。例如 `{"mapping":{"order":"$input/order","total":"$nodes/quote/total"}}` 返回 `{"order":"A123","total":42}`。结束节点至少需要一条入边，只能引用可达上游或运行输入，并允许其他叶子独立结束。映射为空或所选分支未经过结束节点时，结果为 `{}`。图中没有 `end` 时，继续使用引擎原有的按节点标识组织的输出。逐节点运行记录可通过 `workflow.node_run_list` 查询。
 
 ## 节点类型注册
 
@@ -55,7 +55,7 @@
 | script | 必填 language（node/python）和 source，可映射脚本入参 |
 | http | 必填 method 和 url，可引用租户凭据并映射上游数据 |
 | action | 必填 action_id，可选 arguments 对象 |
-| end | 可选的唯一结束输出节点，通过 mapping 将字段名映射到运行输入或直接前驱 |
+| end | 可选的唯一结束输出节点，通过 mapping 将字段名映射到运行输入或可达上游 |
 | trigger.manual | 空对象 |
 | trigger.action_event | 必填 action_id，可配置 filters、mapping、allow_workflow |
 | branch | 1–16 条结构化条件，组合方式为全部满足或任一满足；兼容旧布尔路径 |
@@ -117,13 +117,13 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 在画布添加脚本节点后，选择 Node.js 或 Python，在 Monaco 编辑器填写源码。画布将新增的节点 ID 写入图的 `sandbox.nodes`。已有 `sandbox.actions` 对该授权清单中的所有节点生效。使用 API 创建图时须显式列出可派发的节点。
 
-`arguments` 提供默认入参，`mapping` 将工作流输入或直接前驱的字段覆盖到同名入参。Node.js 用 `JSON.parse(process.env.AINP_INPUT_JSON)` 读取对象，Python 用 `json.loads(os.environ["AINP_INPUT_JSON"])`。密钥通过租户设置显式授予该工作流，再由 runner 注入环境。填写逻辑名称 `runner_name` 可指定当前租户的在线运行器，省略时选择按 ID 排序的第一个在线运行器。
+`arguments` 提供默认入参，`mapping` 将工作流输入或可达上游的字段覆盖到同名入参。Node.js 用 `JSON.parse(process.env.AINP_INPUT_JSON)` 读取对象，Python 用 `json.loads(os.environ["AINP_INPUT_JSON"])`。密钥通过租户设置显式授予该工作流，再由 runner 注入环境。填写逻辑名称 `runner_name` 可指定当前租户的在线运行器，省略时选择按 ID 排序的第一个在线运行器。
 
 作业从节点开始计时，`timeout_seconds` 默认取沙箱配置上限。非零退出码、超时或取消会使节点失败。节点使用沙箱回执中的已脱敏标准输出（回执摘要上限 8192 字节）。有效 JSON 保留原类型，其余作为文本传给下游。脚本应将结果控制在回执上限内。
 
 ## 字段映射与分支
 
-动作的 arguments 提供字面输入，mapping 为目标顶层字段名到来源路径的对象。同名映射覆盖字面值。路径以 `$input`（本次运行的输入对象）或 `$nodes/<节点标识>`（实际执行的一条直接入边的输出）起始。后续斜线段依次选取对象属性或数组下标，段内的 `~1`、`~0` 分别表示斜线、波浪号。读取整个对象和 JSON null 均保留原类型，缺字段、越界下标或路径来源未执行会使节点失败。
+动作的 arguments 提供字面输入，mapping 为目标顶层字段名到来源路径的对象。同名映射覆盖字面值。路径以 `$input`（本次运行的输入对象）或 `$nodes/<节点标识>`（沿控制流可达当前节点的上游输出）起始。后续斜线段依次选取对象属性或数组下标，段内的 `~1`、`~0` 分别表示斜线、波浪号。读取整个对象和 JSON null 均保留原类型，已执行来源的字段缺失或下标越界会使映射失败。分支跳过的上游返回 null，节点快照的 `skipped_sources` 列出实际读取的跳过路径，检查器会在输入旁展示原因。迁移 0100 新增该可空元数据列。
 
 ```json
 {
@@ -139,7 +139,7 @@ branch 配置示例：
 {"match":"all","rules":[{"left":"$input/amount","operator":"gt","right":100},{"left":"$nodes/order/status","operator":"eq","right":{"path":"$input/expected"}}]}
 ```
 
-`match` 缺省为 `all`（且），也可为 `any`（或）。左右变量均可引用运行输入或直接上游。`eq/ne` 按 JSON 类型深度比较，数字按值比较。数值运算为 `gt/gte/lt/lte`，文本运算为 `contains/not_contains/starts_with/ends_with`。`empty/not_empty` 将缺失、null、空字符串、空数组及空对象视为空，`is_true/is_false` 严格检查布尔类型。这四个运算符省略右值。其余运算符的右值为 JSON 标量或路径引用。逐条求值，类型不符时记录节点与条件序号。检查器的输入快照包含每条条件的左右值、运算符、结果和整体结果。
+`match` 缺省为 `all`（且），也可为 `any`（或）。左右变量均可引用运行输入或可达上游。`eq/ne` 按 JSON 类型深度比较，数字按值比较。数值运算为 `gt/gte/lt/lte`，文本运算为 `contains/not_contains/starts_with/ends_with`。`empty/not_empty` 将缺失、null、空字符串、空数组及空对象视为空，`is_true/is_false` 严格检查布尔类型。这四个运算符省略右值。其余运算符的右值为 JSON 标量或路径引用。逐条求值，类型不符时记录节点与条件序号。检查器的输入快照包含每条条件的左右值、运算符、结果和整体结果。
 
 历史配置 `{"condition":"$input/ok"}` 继续直接运行，等价于单条 `is_true`。编辑器保存草稿时写入结构化条件。端口显示「满足」和「不满足」，节点输出仍为 JSON 布尔值。两条出边分别设置 source_handle 为 true、false 字符串，且目标必须不同。普通出边可以并行执行。汇合节点等待被选中路径的前驱完成，未选择的路径不产生 NodeRun。Run 的 output_json 以终点节点标识为键保存所有被选择的终点输出。
 
@@ -147,7 +147,7 @@ branch 配置示例：
 
 启动在同一事务内固定版本、保存输入并写入 workflow.run_requested.v1。Outbox 消费者以 Run ID 为幂等键投递 workflow.execute（default 队列、单次任务一小时、最多五次尝试）。运行状态通过 workflow.run_status 状态机推进，终态和 workflow.run_changed.v1 事件同事务提交。run_get、run_list、node_run_list 提供租户隔离的轮询读取。取消立即记录终态，正在运行的节点收到上下文取消信号。
 
-Eino compose 按 DAG 编译，分支使用 GraphBranch，节点通过 framework/workflow.NodeExecutor 调用。各执行轮次结束后，Eino 将序列化的检查点写入同一 PostgreSQL 的 workflow_runs.checkpoint。Worker 重启后按同一 Run ID 从检查点继续；节点运行由租户、Run 和节点标识唯一确定。若 NodeRun 已成功而检查点尚未写入，恢复时直接使用其输出。Job 的重试序号参与状态及检查点条件更新，过期 worker 无法覆盖新尝试的结果。
+Eino compose 按 DAG 编译，分支使用 GraphBranch，节点通过 framework/workflow.NodeExecutor 调用。各执行轮次结束后，Eino 将序列化的检查点写入同一 PostgreSQL 的 workflow_runs.checkpoint。Worker 将成功的主图节点输出保存在本次运行的注册表内。解析路径时优先读取直接前驱，再查注册表。重启时从同租户、同一 Run 的成功主图 NodeRun 回填注册表，然后从检查点继续；节点运行由租户、Run 和节点标识唯一确定。若 NodeRun 已成功而检查点尚未写入，恢复时直接使用其输出。Job 的重试序号参与状态及检查点条件更新，过期 worker 无法覆盖新尝试的结果。
 
 action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0，可设 0 至 5，表示失败后的额外尝试次数。每次尝试使用稳定的节点与尝试幂等键；Action 应消费 context 取消信号。若进程在外部副作用发生后、成功快照提交前退出，该窗口的重复副作用保护依赖目标 Action 自身的幂等契约。
 
@@ -173,19 +173,19 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 ### 点选与拖拽参数绑定
 
-画布支持字段级参数绑定，学 Langflow 交互、不学其图语义：所有点选操作编译为现有 edges + `config.mapping`，`schema_version=1`、compile 与 `validConnection` 语义零改动。从上游卡片输出字段行的端口点拖拽到下游卡片输入字段行或抽屉字段行，松手即绑定：两节点间无控制流边且 `validConnection` 允许时自动创建 default handle 边并与 mapping 同步骤写入；已有边仅写 mapping；非法目标（自连、触发器目标、branch 出口歧义、end 作为来源、不支持绑定的节点）拒绝并给出中文原因，不产生脏边或脏 mapping。拖拽过程有贝塞尔连线预览，合法目标行高亮、非法目标显示禁止态。卡片「绑定/修复」入口弹出与抽屉一致的来源级联（`source-cascade.vue`），点选与拖拽等价。
+画布支持字段级参数绑定，学 Langflow 交互、不学其图语义：所有点选操作编译为现有 edges + `config.mapping`，`schema_version=1`、连线合法性沿用 `validConnection`。从上游卡片输出字段行的端口点拖拽到下游卡片输入字段行或抽屉字段行，松手即绑定：两节点间无可达路径且 `validConnection` 允许时自动创建 default handle 边并与 mapping 同步骤写入；已有可达路径时仅写 mapping；非法目标（自连、触发器目标、branch 出口歧义、end 作为来源、不支持绑定的节点）拒绝并给出中文原因，不产生脏边或脏 mapping。拖拽过程有贝塞尔连线预览，合法目标行高亮、非法目标显示禁止态。卡片「绑定/修复」入口弹出与抽屉一致的来源级联（`source-cascade.vue`），点选与拖拽等价。
 
-绑定 chip 支持解绑（清除该字段 mapping、恢复手动输入，字面值暂存于 `arguments` 不丢失）；上游节点删除、边删除、上游字段不存在或来源类型与参数类型不匹配时 chip 进入警告态并显示中文原因（类型不匹配仅提示，不阻止保存），提供「修复」（重选来源）与解绑入口，`validDraft` 阻止失效绑定的保存与发布。删除边时若下游存在依赖该边的 mapping，给出中文提示但不阻止删除。绑定、解绑与自动建边作为一步复合操作进入撤销/重做时间线；只读态（无 `workflow.update`）全部绑定操作禁用。纯逻辑沉淀在 `src/views/ai/workflow-editor/binding.ts`（bindPlan / unbindPlan / edgeDependents）、`catalog.ts` 的 bindingIssue 与 `labels.ts`（bindingLabel / bindingDisplay / pickerTree / searchPicker / pickerLabel），由 vitest 与 tsx node 双 runner 覆盖（`tests/workflow/binding.test.ts`、`binding.node.test.ts`），组件交互见 `card-components.test.ts`、`form.test.ts` 与 `source-cascade.test.ts`。
+绑定 chip 支持解绑（清除该字段 mapping、恢复手动输入，字面值暂存于 `arguments` 不丢失）；上游节点删除、最后一条可达路径断开、上游字段不存在或来源类型与参数类型不匹配时 chip 进入警告态并显示中文原因（类型不匹配仅提示，不阻止保存），提供「修复」（重选来源）与解绑入口，`validDraft` 阻止失效绑定的保存与发布。删除边时若下游存在依赖该边的 mapping，给出中文提示但不阻止删除。绑定、解绑与自动建边作为一步复合操作进入撤销/重做时间线；只读态（无 `workflow.update`）全部绑定操作禁用。纯逻辑沉淀在 `src/views/ai/workflow-editor/binding.ts`（bindPlan / unbindPlan / edgeDependents）、`catalog.ts` 的 bindingIssue 与 `labels.ts`（bindingLabel / bindingDisplay / pickerTree / searchPicker / pickerLabel），由 vitest 与 tsx node 双 runner 覆盖（`tests/workflow/binding.test.ts`、`binding.node.test.ts`），组件交互见 `card-components.test.ts`、`form.test.ts` 与 `source-cascade.test.ts`。
 
 ### 智能输入与来源级联
 
 抽屉参数每字段一行智能输入（`smart-field.vue`）取代「字面值 + 来源下拉 + 绑定按钮」三件套：直接打字即字面值（值编辑仍复用 `schema-value.vue`）；输入框尾部「引用上游」图标或在输入中键入 `@` 在光标处打开来源级联，选中即绑定并自动移除触发的 `@`，Esc 关闭保留已输入文本；绑定后行内显示「节点名 · 字段名」chip（带类型图标），hover tooltip 展示原始取值路径（排障用），× 解绑恢复字面值，绑定期间字面值不可编辑。
 
-来源级联（`source-cascade.vue`）一级为「运行输入」+ 已连边上游节点显示名，二级为输出字段中文 title + 类型图标，三级展开对象子字段；支持按节点名/字段名搜索（结果为「节点名 · 字段名」人读链），无上游时提示「请先连接上游节点」。任何一级不出现 `$nodes`/`$input`/raw ID，原始路径仅存在于 chip tooltip 与选中事件载荷。end 输出映射、branch 条件来源与 script 映射来源统一复用该级联与标签治理（`source-select.vue` / SmartField）。
+来源级联（`source-cascade.vue`）一级为「运行输入」+ 所有可达上游节点显示名，二级为输出字段中文 title + 类型图标，三级展开对象子字段；支持按节点名/字段名搜索（结果为「节点名 · 字段名」人读链），无上游时提示「请先连接上游节点」。任何一级不出现 `$nodes`/`$input`/raw ID，原始路径仅存在于 chip tooltip 与选中事件载荷。end 输出映射、branch 条件来源与 script 映射来源统一复用该级联与标签治理（`source-select.vue` / SmartField）。
 
 数组字段在级联中按元素展开：元素行以用户语言显示「第 N 项」（默认第 1 项、下标 0），行内提供非负整数下标输入，修改下标即重基该元素子树路径并重置更深层选择，搜索结果同样使用已选下标；子字段按 `items` schema 继续展开，交互对齐检查器快照树的数组下标展开。`bindingIssue` 对数组段校验非负整数下标并按 `items` schema 继续校验后续字段存在（替换旧的「无 properties 即放行」）；`catalog.ts` 的 `upstream()` 同步展开数组下标 0 路径。绑定 chip 标签与类型按数组段逐段遍历（如「账号列表 · 数据项.第 1 项.ID」），tooltip 保留原始路径；拖拽绑定与 `validConnection`/mapping 机制零改动。纯逻辑沉淀在 `labels.ts`（arrayItemOption / retargetArrayItem / resolveArrayIndexes）。
 
-智能输入框手填 `$nodes/`、`$input/` 前缀字符串时自适应转绑定（`labels.ts` 的 `resolveTypedPath`，纯前端解析，失焦或回车时结算）：节点段支持显示名（须在已连边上游中唯一）或节点 ID，字段段支持字段名/中文 title 与数组下标；解析成功自动写入 mapping 并提示「已转换为绑定，可解绑恢复字面输入」，不新增弹窗；解析失败（节点不存在/重名/字段不存在/无边）时文本仅保留在输入框草稿、不写入 `arguments`（避免 portable 误报与运行时原样传参），字段级提示引导改走链接图标或 `@` 级联。非路径字符串的字面输入行为完全不变。
+智能输入框手填 `$nodes/`、`$input/` 前缀字符串时自适应转绑定（`labels.ts` 的 `resolveTypedPath`，纯前端解析，失焦或回车时结算）：节点段支持显示名（须在所有可达上游中唯一）或节点 ID，字段段支持字段名/中文 title 与数组下标；解析成功自动写入 mapping 并提示「已转换为绑定，可解绑恢复字面输入」，不新增弹窗；解析失败（节点不存在/重名/字段不存在/无边）时文本仅保留在输入框草稿、不写入 `arguments`（避免 portable 误报与运行时原样传参），字段级提示引导改走链接图标或 `@` 级联。非路径字符串的字面输入行为完全不变。
 
 内部身份字段恒隐藏于配置面板（`catalog.ts` 的 `panelConfigSchema`）：action 的 `action_id`、connector.call 的 `connector_code/capability/fingerprint`（无论 capability 是否已解析）、agent 的 `agent_code/agent_version`；值保留在 config，compile 语义零改动，身份变更路径为重建节点。字段级 JSON 兜底不受影响（身份键不在 `arguments`）。测试见 `tests/workflow/panel-config.test.ts` 与 `panel-config.node.test.ts`。
 
@@ -254,7 +254,7 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 }
 ```
 
-- 方法支持 GET、POST、PUT、PATCH、DELETE、HEAD。请求体可选 `none`（默认）、`json`、`form`（字符串键值对）或 `raw`（文本）。`url`、请求头值、查询值和请求体支持 `${$input/...}` 与 `${$nodes/<直接前驱>/...}`。整段表达式保留 JSON 类型，嵌在文本中的表达式接受标量。用 `query` 传查询参数时平台会执行 URL 编码。
+- 方法支持 GET、POST、PUT、PATCH、DELETE、HEAD。请求体可选 `none`（默认）、`json`、`form`（字符串键值对）或 `raw`（文本）。`url`、请求头值、查询值和请求体支持 `${$input/...}` 与 `${$nodes/<可达上游>/...}`。整段表达式保留 JSON 类型，嵌在文本中的表达式接受标量。用 `query` 传查询参数时平台会执行 URL 编码。
 - 运行默认以 2xx 为成功，可调整包含两端的状态码区间。超时默认 30 秒，最大 600 秒，涵盖读取响应与所有尝试。重试默认为零，最多额外尝试五次。写操作重试可能再次提交同一订单，外部系统支持幂等键时可通过请求头传递稳定业务标识。
 - 节点返回 `status_code`、`headers`、`body`、`duration_ms`。响应头上限 64 KiB，响应体读取上限 1 MiB。JSON 及 `+json` 媒体类型按 JSON 值返回，超限或格式错误时节点失败；其他正文按文本截断，使用凭据时超长文本整体隐去。HEAD 和空响应的正文为空字符串。
 
@@ -291,9 +291,9 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ## 单节点调试
 
-节点工具条与检查器的「节点调试」入口要求 `workflow.update`，只读态禁用。入口把节点下方的结果面板展开为输入态（`node-debug.vue` 内嵌表单，不再是弹窗）：默认调用 `workflow.node_run_latest` 预填，也可手动重新预填；无历史时手填。`$input` 复用 RunInput，每个直接上游的模拟输出按其 output_schema 编辑，支持结构化与 JSON 切换。提交前串行保存草稿，携带 revision 防止执行旧配置；调试真实执行，仅提示副作用说明，不弹逐次确认。发起后面板切结果态回显运行进度，终态按「失败展开、成功折叠」收口。
+节点工具条与检查器的「节点调试」入口要求 `workflow.update`，只读态禁用。入口把节点下方的结果面板展开为输入态（`node-debug.vue` 内嵌表单，不再是弹窗）：默认调用 `workflow.node_run_latest` 预填，也可手动重新预填；无历史时手填。`$input` 复用 RunInput，每个可达上游的模拟输出按其 output_schema 编辑，支持结构化与 JSON 切换。提交前串行保存草稿，携带 revision 防止执行旧配置；调试真实执行，仅提示副作用说明，不弹逐次确认。发起后面板切结果态回显运行进度，终态按「失败展开、成功折叠」收口。
 
-`workflow.node_debug` 接受 `{code, node_id, input, upstream, revision?}`，upstream 只允许目标节点的直接前驱 ID。服务锁定工作流记录，读取当前草稿，保存完整 graph_snapshot 和独立 node_debug_snapshot（迁移 0097），再经现有 Outbox → Job 入队。不要求图可编译为完整流程；目标节点仍按现有配置、租户双开关、创建者与触发者权限准入。Worker 只调用目标节点的 nodeRunner，使用保存的模拟上游，不执行其他节点；复用身份重鉴权、审计、幂等、重试、超时与取消。运行来源为 `node_debug`，完成事件与草稿试运行一样永不扇出。
+`workflow.node_debug` 接受 `{code, node_id, input, upstream, revision?}`，upstream 只允许目标节点的可达上游 ID。服务锁定工作流记录，读取当前草稿，保存完整 graph_snapshot 和独立 node_debug_snapshot（迁移 0097），再经现有 Outbox → Job 入队。不要求图可编译为完整流程；目标节点仍按现有配置、租户双开关、创建者与触发者权限准入。Worker 只调用目标节点的 nodeRunner，使用保存的模拟上游，不执行其他节点；复用身份重鉴权、审计、幂等、重试、超时与取消。运行来源为 `node_debug`，完成事件与草稿试运行一样永不扇出。
 
 `workflow.node_run_latest` 接受 `{code, node_id}`，权限为同名 Action 权限；在当前租户、当前工作流内按节点开始时间倒序取最近快照，无记录返回 null。结果在节点快照上增加 `run_id`、`trigger_source` 与来源运行的 `run_input`。结果面板轮询 run_get/node_run_list 展示输出、错误和节点起止时间差，历史支持节点调试来源过滤与徽标；这些查询分别使用原有权限。HTTP 预览继续保持原行为。无新增环境变量。
 

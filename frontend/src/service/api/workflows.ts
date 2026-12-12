@@ -63,6 +63,7 @@ export interface Catalog {
   }[];
 }
 export interface Snapshot {
+  skipped_sources?: string[];
   id: string;
   status: string;
   started_at: string;

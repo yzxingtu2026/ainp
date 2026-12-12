@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 
 	"github.com/cloudwego/eino/compose"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
@@ -63,7 +62,10 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 		}
 		parents[edge.Target][edge.Source] = true
 	}
-	scopedBindings := scope != nil || slices.ContainsFunc(spec.Nodes, func(n workflow.Node) bool { return n.Type == "iteration" })
+	upstream := parents
+	if scope == nil {
+		upstream = spec.Ancestors()
+	}
 	start := ""
 	hasEnd := false
 	var boundaries []string
@@ -110,18 +112,15 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 			for field, value := range mapping {
 				path, ok := value.(string)
 				if field == "" || !ok || !workflow.ValidPath(path, scope) {
-					return nil, workflow.IterationError(lang, "path", n.ID, value)
+					return nil, workflow.MappingPathError(lang, n.ID, fmt.Sprint(value))
 				}
-				if source, mapped := workflow.PathSource(path); mapped && scopedBindings && !parents[n.ID][source] && n.Type != "end" {
-					return nil, workflow.IterationError(lang, "path", n.ID, path)
-				}
-				if source, mapped := workflow.PathSource(path); n.Type == "end" && mapped && !parents[n.ID][source] {
-					return nil, fmt.Errorf("结束输出字段 %s 必须引用直接上游节点", field)
+				if source, mapped := workflow.PathSource(path); mapped && (!upstream[n.ID][source] || (scope == nil && !types.ValidOutputPath(spec, path, actions))) {
+					return nil, workflow.MappingPathError(lang, n.ID, path)
 				}
 			}
 		}
 		if n.Type == "http" {
-			if err := workflow.ValidateHTTPPaths(n, parents[n.ID], scope, scopedBindings, lang); err != nil {
+			if err := workflow.ValidateHTTPPaths(n, upstream[n.ID], scope, true, lang); err != nil {
 				return nil, err
 			}
 		}
@@ -172,7 +171,7 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 	for _, n := range spec.Nodes {
 		edges := outgoing[n.ID]
 		if n.Type == "branch" {
-			if err := workflow.ValidateBranchPaths(n, parents[n.ID], lang, scope); err != nil {
+			if err := workflow.ValidateBranchPaths(n, upstream[n.ID], lang, scope); err != nil {
 				return nil, err
 			}
 			targets := map[string]string{}

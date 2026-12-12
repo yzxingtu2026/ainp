@@ -191,9 +191,10 @@ func (r *Registry) List() []NodeType {
 	return out
 }
 func (r *Registry) ValidateConfig(id string, config map[string]any) error {
-	return r.validateConfig(id, config, nil, "")
+	return r.validateConfig(Node{ID: id, Type: id, Config: config}, nil, "")
 }
-func (r *Registry) validateConfig(id string, config map[string]any, scope *ItemScope, lang string) error {
+func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
+	id, config := n.Type, n.Config
 	r.mu.RLock()
 	d, ok := r.types[id]
 	r.mu.RUnlock()
@@ -211,7 +212,7 @@ func (r *Registry) validateConfig(id string, config map[string]any, scope *ItemS
 	}
 	if id == "branch" {
 		// Condition operands are business values and paths, including literal URLs and UUIDs.
-		return ValidateBranchPaths(Node{ID: id, Config: config}, nil, lang, scope)
+		return ValidateBranchPaths(n, nil, lang, scope)
 	}
 	if id == "end" || id == "iteration" {
 		// Output names are user-defined. Graph validation visits each body config separately.

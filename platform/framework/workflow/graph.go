@@ -94,7 +94,7 @@ func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 		if err := validateIterationPlacement(n, scope, lang); err != nil {
 			return err
 		}
-		if err := r.validateConfig(n.Type, n.Config, scope, lang); err != nil {
+		if err := r.validateConfig(n, scope, lang); err != nil {
 			if n.Type == "iteration" || scope != nil {
 				return IterationError(lang, "config", n.ID, err)
 			}

@@ -17,6 +17,14 @@ type ItemScope struct {
 }
 
 func ValidPath(path string, scope ...*ItemScope) bool {
+	for i := 0; i < len(path); i++ {
+		if path[i] == '~' {
+			i++
+			if i == len(path) || (path[i] != '0' && path[i] != '1') {
+				return false
+			}
+		}
+	}
 	if len(scope) > 0 && scope[0] != nil {
 		if path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/") {
 			return true
@@ -40,12 +48,12 @@ func PathSource(path string) (string, bool) {
 
 // Resolve selects a JSON value from run input or one selected predecessor.
 func Resolve(path string, input json.RawMessage, parents Outputs, scope ...*ItemScope) (any, error) {
-	return resolvePath(path, input, parents, false, scope...)
+	return (*NodeBindings)(nil).resolvePath(path, input, parents, false, scope...)
 }
 
-func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsNull bool, scope ...*ItemScope) (any, error) {
+func (b *NodeBindings) resolvePath(path string, input json.RawMessage, parents Outputs, missingAsNull bool, scope ...*ItemScope) (any, error) {
 	if !ValidPath(path, scope...) {
-		return nil, fmt.Errorf("字段映射路径无效")
+		return nil, b.pathError(path, "字段映射路径无效")
 	}
 	parts := strings.Split(path, "/")
 	raw := input
@@ -57,12 +65,9 @@ func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsN
 		raw = scope[0].Item
 	}
 	if source, mapped := PathSource(path); mapped {
-		v, ok := parents[source]
-		if !ok {
-			if missingAsNull {
-				return nil, nil
-			}
-			return nil, fmt.Errorf("找不到映射所需的上游节点")
+		v, skipped, err := b.source(path, source, parents, missingAsNull)
+		if err != nil || skipped {
+			return nil, err
 		}
 		raw = json.RawMessage(v)
 		idx = 2
@@ -71,7 +76,7 @@ func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsN
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	if err := d.Decode(&value); err != nil {
-		return nil, fmt.Errorf("字段映射来源不是有效 JSON")
+		return nil, b.pathError(path, "字段映射来源不是有效 JSON")
 	}
 	for _, key := range parts[idx:] {
 		key = unescape(key)
@@ -83,7 +88,7 @@ func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsN
 				if missingAsNull {
 					return nil, nil
 				}
-				return nil, fmt.Errorf("字段映射未找到目标字段")
+				return nil, b.pathError(path, "字段映射未找到目标字段")
 			}
 		case []any:
 			i, err := strconv.Atoi(key)
@@ -91,14 +96,14 @@ func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsN
 				if missingAsNull {
 					return nil, nil
 				}
-				return nil, fmt.Errorf("字段映射数组下标无效")
+				return nil, b.pathError(path, "字段映射数组下标无效")
 			}
 			value = v[i]
 		default:
 			if missingAsNull {
 				return nil, nil
 			}
-			return nil, fmt.Errorf("字段映射无法继续读取")
+			return nil, b.pathError(path, "字段映射无法继续读取")
 		}
 	}
 	return value, nil
@@ -110,6 +115,10 @@ func unescape(key string) string {
 
 // Arguments overlays resolved top-level fields onto literal arguments.
 func Arguments(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) (json.RawMessage, error) {
+	return (*NodeBindings)(nil).Arguments(n, input, parents, scope...)
+}
+
+func (b *NodeBindings) Arguments(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) (json.RawMessage, error) {
 	args := map[string]any{}
 	literals, _ := n.Config["arguments"].(map[string]any)
 	for k, v := range literals {
@@ -121,7 +130,7 @@ func Arguments(n Node, input json.RawMessage, parents Outputs, scope ...*ItemSco
 		if !ok {
 			return nil, fmt.Errorf("字段映射必须为路径")
 		}
-		value, err := Resolve(path, input, parents, scope...)
+		value, err := b.resolvePath(path, input, parents, false, scope...)
 		if err != nil {
 			return nil, err
 		}

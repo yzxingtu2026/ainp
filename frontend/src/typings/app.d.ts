@@ -530,6 +530,7 @@ declare namespace App {
         bindTargetUnsupported: string;
         bindingPathInvalid: string;
         bindingNodeMissing: string;
+        sourceSkipped: string;
         bindingEdgeMissing: string;
         bindingFieldMissing: string;
         bindingEdgeRemoved: string;

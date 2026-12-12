@@ -255,7 +255,7 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 	// The creator has permission for both graphs. Their legacy waiver values are irrelevant.
 	publish("missing")
 	publish("owner-denied")
-	w := create("graph", []any{trigger, step("once", "first"), node("choose", "branch", map[string]any{"condition": "$input/route"}), step("selected", "pause"), step("skipped", "fail"), step("parallel", "other"), node("join", "action", map[string]any{"action_id": "demo.step", "mapping": map[string]string{"value": "$nodes/selected/value"}})},
+	w := create("graph", []any{trigger, step("once", "first"), node("choose", "branch", map[string]any{"condition": "$input/route"}), step("selected", "pause"), step("skipped", "fail"), step("parallel", "other"), node("join", "action", map[string]any{"action_id": "demo.step", "mapping": map[string]string{"value": "$nodes/once/value"}})},
 		[]any{edge("start", "once", ""), edge("once", "choose", ""), edge("once", "parallel", ""), edge("choose", "selected", "true"), edge("choose", "skipped", "false"), edge("selected", "join", ""), edge("skipped", "join", ""), edge("parallel", "join", "")})
 	if w.OwnerID != "creator" {
 		t.Fatalf("owner %q", w.OwnerID)
@@ -287,7 +287,7 @@ func TestWorkflowWorkerRecoveryAndPolicies(t *testing.T) {
 	wait(4*time.Minute, func() bool { return get(r.ID).FinishedAt != nil })
 	done := get(r.ID)
 	rows := nodesFor(r.ID)
-	if done.Status != studio.Succeeded || len(rows) != 6 || rows["skipped"].ID != "" || rows["join"].Status != studio.Succeeded || !strings.Contains(string(rows["join"].OutputJSON), "pause") {
+	if done.Status != studio.Succeeded || len(rows) != 6 || rows["skipped"].ID != "" || rows["join"].Status != studio.Succeeded || !strings.Contains(string(rows["join"].OutputJSON), "first") {
 		t.Fatalf("resume: %+v nodes=%+v", done, rows)
 	}
 	var count int64
@@ -391,9 +391,11 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 	check(db.Exec("ALTER TABLE workflow_runs ADD COLUMN owner_auth_version bigint NOT NULL DEFAULT 0").Error)
 	// Other sandbox tables from 0095 are outside the worker fixture.
 	check(db.Exec("CREATE UNIQUE INDEX ux_workflow_node_run_binding ON workflow_node_runs (tenant_id, run_id, id)").Error)
-	iterationMigration, e := migrations.Find(99)
-	check(e)
-	check(db.Exec(iterationMigration.SQL).Error)
+	for _, version := range []int{99, 100} {
+		m, e := migrations.Find(version)
+		check(e)
+		check(db.Exec(m.SQL).Error)
+	}
 	check(db.AutoMigrate(&model.TenantSettingValue{}))
 	check(outbox.AutoMigrate(db))
 	check(job.AutoMigrate(db))

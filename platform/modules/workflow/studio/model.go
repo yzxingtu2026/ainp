@@ -77,12 +77,13 @@ type WorkflowRun struct {
 func (WorkflowRun) TableName() string { return "workflow_runs" }
 
 type WorkflowNodeRun struct {
-	ParentRunID *string `json:"parent_run_id,omitempty" title:"所属迭代节点运行"`
-	ItemIndex   *int    `json:"item_index,omitempty" title:"迭代下标"`
-	ID          string  `gorm:"primaryKey" json:"id" title:"记录标识"`
-	TenantID    string  `gorm:"not null" json:"-"`
-	RunID       string  `json:"run_id" title:"运行标识"`
-	NodeID      string  `json:"node_id" title:"画布节点标识"`
+	SkippedSources []string `gorm:"serializer:json;type:jsonb" json:"skipped_sources,omitempty" title:"被分支跳过的来源路径"`
+	ParentRunID    *string  `json:"parent_run_id,omitempty" title:"所属迭代节点运行"`
+	ItemIndex      *int     `json:"item_index,omitempty" title:"迭代下标"`
+	ID             string   `gorm:"primaryKey" json:"id" title:"记录标识"`
+	TenantID       string   `gorm:"not null" json:"-"`
+	RunID          string   `json:"run_id" title:"运行标识"`
+	NodeID         string   `json:"node_id" title:"画布节点标识"`
 	RunSnapshot
 }
 

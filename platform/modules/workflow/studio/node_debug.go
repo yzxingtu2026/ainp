@@ -54,7 +54,6 @@ func (s *Service) NodeDebug(ctx context.Context, req NodeDebugRequest) (any, err
 }
 func debugNode(ctx context.Context, g workflow.Graph, debug NodeDebugSnapshot) (workflow.Node, error) {
 	var target workflow.Node
-	parents := map[string]bool{}
 	for _, n := range g.Nodes {
 		if n.ID == debug.NodeID {
 			target = n
@@ -63,14 +62,10 @@ func debugNode(ctx context.Context, g workflow.Graph, debug NodeDebugSnapshot) (
 	if target.ID == "" {
 		return target, errs.ValidationKey("workflow.debug_node_missing", "调试节点不存在")
 	}
-	for _, edge := range g.Edges {
-		if edge.Target == target.ID {
-			parents[edge.Source] = true
-		}
-	}
+	parents := g.Ancestors()[target.ID]
 	for key := range debug.Upstream {
 		if !parents[key] {
-			return target, errs.ValidationKey("workflow.debug_upstream_invalid", "模拟输出只能来自目标节点的直接上游")
+			return target, errs.ValidationKey("workflow.debug_upstream_invalid", "模拟输出只能来自可到达目标节点的上游")
 		}
 	}
 	if target.Type == "branch" {
