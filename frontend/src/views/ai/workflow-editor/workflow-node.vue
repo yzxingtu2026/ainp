@@ -251,6 +251,16 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
     </template>
     <small v-if="description" class="description">{{ description }}</small>
     <slot name="fields" />
+    <div
+      v-if="$slots.panel"
+      class="node-panel-slot nodrag nopan"
+      @pointerdown.stop
+      @click.stop
+      @dblclick.stop
+      @contextmenu.stop.prevent
+    >
+      <slot name="panel" />
+    </div>
     <button
       v-if="motion"
       type="button"
@@ -370,6 +380,14 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
 .wide {
   min-width: 220px;
   max-width: 320px;
+}
+.node-panel-slot {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: 100%;
+  cursor: default;
 }
 header {
   display: flex;

@@ -41,6 +41,21 @@ const local: App.I18n.Schema = {
     statusSkipped: 'Skipped',
     statusCancelled: 'Cancelled',
     runFailedToast: 'Workflow run failed. Click to view run history.',
+    resultPanel: {
+      expand: 'Expand run result',
+      collapse: 'Collapse run result',
+      history: 'View history in inspector',
+      debugTitle: 'Debug input',
+      run: 'Run',
+      sourceDebug: 'Debug',
+      sourceDraft: 'Test run',
+      sourcePublished: 'Published',
+      skipped: 'This run skipped the node',
+      mediaFallback: 'Media failed to load. Click to open the link.',
+      openViewer: 'Open built-in viewer',
+      copyPath: 'Copy value path',
+      videoThumb: 'Video'
+    },
 
     draftRun: 'Test draft',
     draftRunBadge: 'Draft',

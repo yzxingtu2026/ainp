@@ -291,19 +291,29 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ## 单节点调试
 
-配置抽屉的「节点调试」入口要求 `workflow.update`，只读态禁用。弹窗默认调用 `workflow.node_run_latest` 预填，也可手动重新预填；无历史时手填。`$input` 复用 RunInput，每个直接上游的模拟输出按其 output_schema 编辑，支持结构化与 JSON 切换。提交前串行保存草稿，携带 revision 防止执行旧配置；调试真实执行，仅提示副作用说明，不弹逐次确认。
+节点工具条与检查器的「节点调试」入口要求 `workflow.update`，只读态禁用。入口把节点下方的结果面板展开为输入态（`node-debug.vue` 内嵌表单，不再是弹窗）：默认调用 `workflow.node_run_latest` 预填，也可手动重新预填；无历史时手填。`$input` 复用 RunInput，每个直接上游的模拟输出按其 output_schema 编辑，支持结构化与 JSON 切换。提交前串行保存草稿，携带 revision 防止执行旧配置；调试真实执行，仅提示副作用说明，不弹逐次确认。发起后面板切结果态回显运行进度，终态按「失败展开、成功折叠」收口。
 
 `workflow.node_debug` 接受 `{code, node_id, input, upstream, revision?}`，upstream 只允许目标节点的直接前驱 ID。服务锁定工作流记录，读取当前草稿，保存完整 graph_snapshot 和独立 node_debug_snapshot（迁移 0097），再经现有 Outbox → Job 入队。不要求图可编译为完整流程；目标节点仍按现有配置、租户双开关、创建者与触发者权限准入。Worker 只调用目标节点的 nodeRunner，使用保存的模拟上游，不执行其他节点；复用身份重鉴权、审计、幂等、重试、超时与取消。运行来源为 `node_debug`，完成事件与草稿试运行一样永不扇出。
 
-`workflow.node_run_latest` 接受 `{code, node_id}`，权限为同名 Action 权限；在当前租户、当前工作流内按节点开始时间倒序取最近快照，无记录返回 null。结果在节点快照上增加 `run_id`、`trigger_source` 与来源运行的 `run_input`。弹窗轮询 run_get/node_run_list 展示输出、错误和节点起止时间差，历史支持节点调试来源过滤与徽标；这些查询分别使用原有权限。HTTP 预览继续保持原行为。无新增环境变量。
+`workflow.node_run_latest` 接受 `{code, node_id}`，权限为同名 Action 权限；在当前租户、当前工作流内按节点开始时间倒序取最近快照，无记录返回 null。结果在节点快照上增加 `run_id`、`trigger_source` 与来源运行的 `run_input`。结果面板轮询 run_get/node_run_list 展示输出、错误和节点起止时间差，历史支持节点调试来源过滤与徽标；这些查询分别使用原有权限。HTTP 预览继续保持原行为。无新增环境变量。
 
 离线验证：`go test ./tests -run 'TestWorkflow(NodeDebug|DraftRun)'`；有 PostgreSQL/Redis 测试夹具时覆盖独立 Worker 的单节点、mock 映射、历史来源和租户隔离，缺失时按约定跳过。前端 `pnpm test:workflow` 包含 Vitest 组件与 tsx 纯逻辑双 runner。
 
+## 节点运行结果吸附面板
+
+`node-result-panel.vue` 渲染在节点卡片正下方、同宽的浮层插槽（`workflow-node.vue` 的 `node-panel-slot`，absolute 定位不改节点尺寸与边几何），z-index 高于边线，接受遮挡下游画布。三态与展开决策沉淀在 `src/utils/workflow/result-panel.ts`：无运行记录不渲染；有记录折叠为徽章条（语义色状态点 + 来源 tag「调试/试运行/发布」+ 耗时 + 150ms 旋转箭头）；展开为 I/O 内容区（最大高度 320px 内滚动，沿用编辑器浮层 token 与滚动条视觉）。失败默认展开、成功/跳过默认折叠（`defaultExpanded`/`expansionTransition`），全画布手风琴同时只展开一个（`accordion`，index.vue 的 `panelNodeId`）。面板只认最近一次运行：live 记录、调试轮询记录与 `node_run_latest` 三者取 started_at 最新；历史经「在检查器查看历史」跳转检查器弹窗。试运行全图每个跑过的节点发折叠徽章条，分支跳过节点显示跳过提示；只读模式面板可见、无调试入口。加载 skeleton、reduced-motion 全降级、静置零常驻动效。
+
+配置抽屉回归纯配置 + 名称/描述（`NodeInspector` 移出抽屉，由面板历史入口以弹窗打开）；调试输入态收进面板，抽屉不再有调试段。
+
+### 媒体字段渲染与纯 URL 查看器适配
+
+快照树（`snapshot-tree.ts`/`snapshot-tree.vue`）对字符串字段自动识别媒体：http(s) URL 命中扩展名白名单（图片 png/jpg/jpeg/gif/webp/bmp/svg；视频 mp4/webm/mov/m4v，query/fragment 不参与判定），或来源节点为 `image.generate`/`video.generate` 且字段名为 `url`（presigned 无扩展名场景）。纯逻辑在 `src/utils/workflow/media.ts`。图片行内懒加载缩略，视频为图标 + 时长占位；加载失败回退普通链接不阻塞树渲染。点击缩略经 `mediaPreviewSource` 适配为 `AttachmentUrlSource {url, name, contentType}`（name 取字段路径用户语言 title），复用公共 `attachment-preview.vue` 内置查看器（图片缩放/拖拽、video 播放），不新建第二套查看器。`useAttachmentPreview.open` 接受 URL 描述符：直接 fetch 成 blob、沿用 50MiB 上限与错误态，响应 content-type 优先、描述符兜底；下载复用 blob。媒体缩略与查看器在面板、检查器与运行详情同一渲染组件生效。不做 URL 内容嗅探/proxy。
+
 ## 节点检查器与运行时间线
 
-悬浮工具条和右键菜单中的「检查器」打开节点抽屉，自定义 card 也提供该入口。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（只读或草稿不可用时禁用），调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
+结果面板的「在检查器查看历史」打开检查器弹窗（悬浮工具条和右键菜单的「检查器」仍打开配置抽屉）。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（只读或草稿不可用时禁用），点击关闭弹窗并把结果面板展开为输入态；调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
 
-`NodeSnapshot` 升级为单一结构化组件，在检查器、节点调试结果与运行详情中复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
+`NodeSnapshot` 升级为单一结构化组件，在检查器、结果面板与运行详情中复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠/复制取值路径/媒体缩略，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
 
 运行详情以时间线替代原折叠面板：顶部为运行输入/运行输出（含 end 结果，无 end 时为全量 map，输出为空时隐藏）/状态/总耗时/触发来源；节点按开始时间排序为垂直时间线，失败节点红色高亮并在顶部汇总摘要，展开查看与检查器一致的结构化 I/O。草稿/节点调试运行同视图并带徽标。只读账号可查看检查器与快照，调试入口禁用。不新增后端日志基础设施与实时推送，沿用现有轮询；无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts` 与 `run-panel.test.ts`。
 
