@@ -151,8 +151,13 @@ cp -a "$tmp/node-$nodever-linux-$nodearch/lib/." "$target/lib/"
 # pnpm：经 npm 镜像安装到 rootfs 前缀。
 registry=${AINP_ROOTFS_NPM_REGISTRY:-https://registry.npmmirror.com}
 echo "正在安装 pnpm（$registry）…" >&2
-npm_config_registry="$registry" "$target/bin/node" "$target/lib/node_modules/npm/bin/npm-cli.js" \
-  install -g pnpm --prefix "$target" >&2 || { echo "pnpm 安装失败，可设 AINP_ROOTFS_NPM_REGISTRY 换源" >&2; exit 1; }
+# npm 生命周期脚本（含 pnpm postinstall）通过 PATH 查找 node；限本次调用可见，不污染其余步骤。
+(
+  PATH="$target/bin:$PATH" \
+  npm_config_registry="$registry" \
+  "$target/bin/node" "$target/lib/node_modules/npm/bin/npm-cli.js" \
+    install -g pnpm --prefix "$target"
+) >&2 || { echo "pnpm 安装失败，可设 AINP_ROOTFS_NPM_REGISTRY 换源" >&2; exit 1; }
 
 # pip 入口（deb 提供 pip3）。
 if [ -f "$target/bin/pip3" ] && [ ! -e "$target/bin/pip" ]; then
