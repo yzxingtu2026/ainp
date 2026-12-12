@@ -4,5 +4,6 @@ import { $t } from '@/locales';
 import { describe } from './catalog';
 
 export function nodeTitle(node: GraphNode, catalog: Catalog) {
-  return node.type === 'end' ? $t('workflow.endTitle') : describe(node, catalog).title;
+  const info = describe(node, catalog);
+  return node.type === 'end' && !node.name?.trim() && !info.type?.title ? $t('workflow.endTitle') : info.title;
 }

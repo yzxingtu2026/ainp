@@ -2,6 +2,12 @@
 
 工作流由 Host 为 API 和 Worker 注册。AI 中心下的列表入口是 `/ai/workflows`，隐藏的沉浸式编辑路由是 `/ai/workflows/:code/edit`。运行历史在编辑器中查询，连接器管理预留在列表页。运行由独立 worker 承载，画布可按运行标识轮询。
 
+## 节点名称与描述
+
+图格式 `schema_version: 1` 支持可选节点字段 `name`（最多 80 个字符）与 `description`（最多 500 个字符）。草稿和发布快照保留两者，连线、字段映射和执行仍使用稳定的节点 ID。未命名节点显示目录标题，未填写描述时使用目录中的本地化描述，缺失则留白。
+
+在画布选中节点后，可通过悬浮工具条或右键菜单打开检查器、调试、复制或删除。双击标题可改名，检查器可编辑描述并复制节点 ID。创建副本保留配置字面值与工作流输入映射，清除跨节点字段映射，副本需要重新连线。
+
 ## 租户与版本
 
 | 记录 | 约束与用途 |
@@ -269,9 +275,9 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ## 节点检查器与运行时间线
 
-画布卡片左下角的放大镜打开独立的检查器抽屉（与配置抽屉互斥，自定义 card 节点同样提供入口）。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（与配置抽屉同一弹窗，只读或草稿不可用时禁用），调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
+悬浮工具条和右键菜单中的「检查器」打开节点抽屉，自定义 card 也提供该入口。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（只读或草稿不可用时禁用），调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
 
-`NodeSnapshot` 升级为单一结构化组件，在检查器、配置抽屉快照区、节点调试结果与运行详情四处复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
+`NodeSnapshot` 升级为单一结构化组件，在检查器、节点调试结果与运行详情中复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
 
 运行详情以时间线替代原折叠面板：顶部为运行输入/运行输出（含 end 结果，无 end 时为全量 map，输出为空时隐藏）/状态/总耗时/触发来源；节点按开始时间排序为垂直时间线，失败节点红色高亮并在顶部汇总摘要，展开查看与检查器一致的结构化 I/O。草稿/节点调试运行同视图并带徽标。只读账号可查看检查器与快照，调试入口禁用。不新增后端日志基础设施与实时推送，沿用现有轮询；无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts` 与 `run-panel.test.ts`。
 

@@ -15,6 +15,7 @@ import (
 type ActionNode struct {
 	ActionID              string                  `json:"action_id" title:"动作标识"`
 	Name                  string                  `json:"name" title:"名称"`
+	Description           string                  `json:"description" title:"动作描述"`
 	Capability            string                  `json:"capability" title:"能力分组"`
 	WorkflowCandidate     bool                    `json:"workflow_candidate" title:"工作流面板候选"`
 	InputSchema           json.RawMessage         `json:"input_schema" title:"输入参数"`
@@ -55,13 +56,14 @@ func catalog(nodes *workflow.Registry, actions *action.Registry, capabilities *c
 		out := Catalog{NodeTypes: nodes.List(), Actions: []ActionNode{}, Groups: []CatalogGroup{}}
 		for i, n := range out.NodeTypes {
 			out.NodeTypes[i].Title = localized(ctx, n.TitleKey, n.Title)
+			out.NodeTypes[i].Description = localized(ctx, n.DescriptionKey, n.Description)
 		}
 		ac := auth.MustFromContext(ctx)
 		for _, a := range actions.List() {
 			if !action.AllowsActor(ac, a.Meta, a.ID) {
 				continue
 			}
-			item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Capability: a.Meta.Capability, WorkflowCandidate: a.Meta.WorkflowCandidate()}
+			item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Description: localized(ctx, a.Meta.DescriptionKey, a.Meta.Description), Capability: a.Meta.Capability, WorkflowCandidate: a.Meta.WorkflowCandidate()}
 			if ai := a.Meta.AI; ai != nil {
 				item.InputSchema = action.ToolInputSchema(ai.InputSchema)
 				item.OutputSchema = ai.OutputSchema

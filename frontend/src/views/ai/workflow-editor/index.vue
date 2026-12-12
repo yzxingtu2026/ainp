@@ -8,7 +8,18 @@ import type { TreeOption } from 'naive-ui';
 import '@xyflow/vue/style.css';
 import { workflows } from '@/service/api/workflows';
 import type { Catalog, Connector, Detail, NodeRun, Run } from '@/service/api/workflows';
-import { fromCanvas, history, toCanvas, readJson, writeJson, isObject, validConnection } from '@/utils/workflow/graph';
+import {
+  fromCanvas,
+  history,
+  toCanvas,
+  duplicateNode,
+  nodeNameLimit,
+  nodeDescriptionLimit,
+  readJson,
+  writeJson,
+  isObject,
+  validConnection
+} from '@/utils/workflow/graph';
 import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
@@ -41,7 +52,6 @@ import RunInput from './run-input.vue';
 import NodeDebug from './node-debug.vue';
 import NodeInspector from './node-inspector.vue';
 import { draftTopologyValid, sameRunGraph } from '@/utils/workflow/draft-run';
-import NodeSnapshot from './node-snapshot.vue';
 
 const route = useRoute(),
   router = useRouter(),
@@ -93,6 +103,11 @@ const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value)
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
 const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
+const focusDescription = ref(false);
+const canvasEl = ref<HTMLElement>();
+const nodeDebugDisabled = computed(
+  () => !editable.value || !valid.value || (!dirty.value && detail.value?.version.status !== 'draft')
+);
 const statusText = computed(() =>
   saving.value
     ? $t('workflow.saving')
@@ -115,14 +130,13 @@ watch(alertKind, () => {
 const workspaceEl = ref<HTMLElement>();
 const nodeDebugOpen = ref(false);
 const debugNodeId = ref('');
-const inspectedId = ref('');
 function openNodeDebug(id: string) {
   debugNodeId.value = id;
   nodeDebugOpen.value = true;
 }
-function inspect(id: string) {
-  inspectedId.value = id;
-  selectedId.value = '';
+function inspect(id: string, description = false) {
+  focusDescription.value = description;
+  selectedId.value = id;
 }
 async function prepareNodeDebug() {
   const current = generation;
@@ -195,7 +209,9 @@ const configSchema = computed(() => {
 });
 const refs = computed(() => upstream(graph.value, selectedId.value, catalog.value));
 const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, nodeTitle(n, catalog.value)])));
-const inspected = computed(() => graph.value.nodes.find(n => n.id === inspectedId.value));
+const descriptions = computed(
+  () => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).description]))
+);
 const cards = computed(() => new Map(graph.value.nodes.map(n => [n.id, cardFields(n, catalog.value, graph.value)])));
 function wideCard(id: string, kind: string) {
   if (renderers.card(kind)) return false;
@@ -203,8 +219,7 @@ function wideCard(id: string, kind: string) {
   return Boolean(card?.inputs.length || card?.outputs.length);
 }
 function locateField(id: string, key: string) {
-  selectedId.value = id;
-  inspectedId.value = '';
+  inspect(id);
   if (!key) return;
   let attempts = 12;
   const focus = () => {
@@ -338,11 +353,53 @@ watch(
   },
   { flush: 'post' }
 );
+function selectNode(id: string) {
+  nodes.value = nodes.value.map(n => (Boolean(n.selected) === (n.id === id) ? n : { ...n, selected: n.id === id }));
+  edges.value = edges.value.map(e => (e.selected ? { ...e, selected: false } : e));
+  canvasEl.value?.focus({ preventScroll: true });
+}
+function updateText(id: string, key: 'name' | 'description', value: string) {
+  if (!editable.value) return;
+  const limit = key === 'name' ? nodeNameLimit : nodeDescriptionLimit;
+  nodes.value = nodes.value.map(n =>
+    n.id === id ? { ...n, data: { ...n.data, [key]: [...value].slice(0, limit).join('') } } : n
+  );
+}
+function duplicate(id: string) {
+  const source = nodes.value.find(n => n.id === id);
+  if (!editable.value || !source) return;
+  const copy = duplicateNode(source, labels.value.get(id) ?? source.data.kind, $t('workflow.copySuffix'));
+  if (sandbox.value?.nodes.includes(id)) sandbox.value = { ...sandbox.value, nodes: [...sandbox.value.nodes, copy.id] };
+  nodes.value = [...nodes.value, copy];
+  selectNode(copy.id);
+}
+function canvasKeydown(event: KeyboardEvent) {
+  if (
+    !editable.value ||
+    event.isComposing ||
+    !(event.metaKey || event.ctrlKey) ||
+    event.altKey ||
+    event.shiftKey ||
+    event.key.toLowerCase() !== 'd' ||
+    (event.target as HTMLElement)?.closest('input, textarea, [contenteditable="true"]')
+  )
+    return;
+  const selection = nodes.value.filter(n => n.selected);
+  if (selection.length !== 1) return;
+  event.preventDefault();
+  if (!event.repeat) duplicate(selection[0].id);
+}
+function removeNode(id: string) {
+  if (editable.value) void flow.value?.deleteElements({ nodes: [{ id }] });
+}
+async function copyId(id: string) {
+  if (await copyPlainText(id)) window.$message?.success($t('workflow.nodeIdCopied'));
+  else window.$message?.warning($t('workflow.copyFailed'));
+}
 function updateConfig(config: Values) {
   if (!editable.value) return;
   nodes.value = nodes.value.map(n => (n.id === selectedId.value ? { ...n, data: { ...n.data, config } } : n));
 }
-const canvasEl = ref<HTMLElement>();
 const bindPicker = shallowRef<{ nodeId: string; key: string; x: number; y: number } | null>(null);
 const pickerSession = ref(0);
 const bindDrag = shallowRef<{
@@ -472,8 +529,7 @@ function add(kind: string, id: string, point?: { x: number; y: number }) {
     sandbox.value = { nodes: [...(sandbox.value?.nodes ?? []), node.id], actions: sandbox.value?.actions ?? [] };
   }
   nodes.value = [...nodes.value, node];
-  selectedId.value = node.id;
-  inspectedId.value = '';
+  inspect(node.id);
 }
 function drag(event: DragEvent, id: string, kind: string) {
   event.dataTransfer?.setData('application/workflow-node', JSON.stringify([kind, id]));
@@ -542,7 +598,6 @@ async function load() {
   debugRun.value = null;
   nodeDebugOpen.value = false;
   debugNodeId.value = '';
-  inspectedId.value = '';
   activeRun.value = null;
   saveFailed.value = false;
   selectedId.value = '';
@@ -801,7 +856,15 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         </template>
       </NModal>
       <div ref="workspaceEl" class="workspace">
-        <main v-show="tab === 'canvas'" ref="canvasEl" class="canvas" @dragover.prevent @drop.prevent="drop">
+        <main
+          v-show="tab === 'canvas'"
+          ref="canvasEl"
+          class="canvas"
+          tabindex="-1"
+          @keydown="canvasKeydown"
+          @dragover.prevent
+          @drop.prevent="drop"
+        >
           <VueFlow
             v-model:nodes="nodes"
             v-model:edges="edges"
@@ -824,12 +887,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 if (e.connectionState.isValid === false) invalidEdge();
               }
             "
-            @node-click="
-              e => {
-                selectedId = e.node.id;
-                inspectedId = '';
-              }
-            "
+            @node-double-click="e => inspect(e.node.id)"
             @node-drag-start="startDrag"
             @node-drag-stop="stopDrag"
           >
@@ -839,12 +897,20 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 :selected="active"
                 :title="labels.get(id) ?? data.kind"
                 :editable="editable"
-                :summary="String(data.config.action_id ?? data.config.condition ?? id)"
+                :description="descriptions.get(id)"
+                :debug-disabled="nodeDebugDisabled"
                 :status="records[id]?.status"
                 :wide="wideCard(id, data.kind)"
                 :data-bind-node="id"
                 :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
                 @inspect="inspect(id)"
+                @select="selectNode(id)"
+                @debug="openNodeDebug(id)"
+                @duplicate="duplicate(id)"
+                @remove="removeNode(id)"
+                @rename="value => updateText(id, 'name', value)"
+                @edit-description="inspect(id, true)"
+                @copy-id="copyId(id)"
               >
                 <template v-if="renderers.card(data.kind)" #default>
                   <component
@@ -1044,14 +1110,27 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         "
       >
         <NDrawerContent v-if="selected" closable :title="spec?.title ?? selected.type">
-          <small>{{ selected.id }}</small>
-          <NButton
-            data-testid="node-debug"
-            :disabled="!editable || !valid || (!dirty && detail?.version.status !== 'draft')"
-            @click="openNodeDebug(selected.id)"
-          >
-            {{ $t('workflow.nodeDebug') }}
-          </NButton>
+          <NFormItem :label="$t('workflow.name')">
+            <NInput
+              :value="selected.name ?? ''"
+              :placeholder="labels.get(selected.id)"
+              :disabled="!editable"
+              :maxlength="nodeNameLimit"
+              :count-graphemes="value => [...value].length"
+              @update:value="v => updateText(selected!.id, 'name', v)"
+            />
+          </NFormItem>
+          <NFormItem :label="$t('workflow.nodeDescription')">
+            <NInput
+              type="textarea"
+              :value="selected.description ?? ''"
+              :disabled="!editable"
+              :autofocus="focusDescription"
+              :maxlength="nodeDescriptionLimit"
+              :count-graphemes="value => [...value].length"
+              @update:value="v => updateText(selected!.id, 'description', v)"
+            />
+          </NFormItem>
           <NAlert v-if="spec?.recommendation" type="info" class="my-3">
             {{ $t(spec.recommendation) }}
           </NAlert>
@@ -1084,38 +1163,17 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @unbind="key => unbind(selected!.id, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
-          <NodeSnapshot
-            v-if="records[selected.id]"
-            :record="records[selected.id]"
-            :input="spec?.input"
-            :output="spec?.output"
-          />
-        </NDrawerContent>
-      </NDrawer>
-      <NDrawer
-        :show="Boolean(inspected)"
-        :width="410"
-        :to="workspaceEl"
-        :show-mask="false"
-        :block-scroll="false"
-        :auto-focus="false"
-        @update:show="
-          v => {
-            if (!v) inspectedId = '';
-          }
-        "
-      >
-        <NDrawerContent v-if="inspected" closable :title="labels.get(inspectedId) ?? inspected.type">
           <NodeInspector
-            :key="code + inspected.id"
+            :key="code + selected.id"
             :code="code"
-            :node-id="inspected.id"
+            :node-id="selected.id"
             :graph="graph"
             :catalog="catalog"
-            :live="records[inspected.id] ?? null"
+            :live="records[selected.id] ?? null"
             :active-run="activeRun"
-            :debug-disabled="!editable || !valid || (!dirty && detail?.version.status !== 'draft')"
-            @debug="openNodeDebug(inspected!.id)"
+            :debug-disabled="nodeDebugDisabled"
+            @copy-id="copyId(selected!.id)"
+            @debug="openNodeDebug(selected!.id)"
           />
         </NDrawerContent>
       </NDrawer>
@@ -1166,6 +1224,11 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
   height: 100%;
   min-height: 0;
   padding: 0 16px;
+  --workflow-menu-bg: var(--wf-surface, rgb(var(--container-bg-color)));
+  --workflow-menu-text: rgb(var(--base-text-color));
+  --workflow-menu-border: var(--wf-border, #8993a560);
+  --workflow-menu-hover: #8993a528;
+  --workflow-danger: rgb(var(--error-color));
 
   @include tokens.workflow-editor-tokens;
 }
