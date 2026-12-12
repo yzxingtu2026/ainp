@@ -205,10 +205,17 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 		return fmt.Errorf("节点配置必须是对象")
 	}
 	if err := d.config.Validate(config); err != nil {
+		if id == "aggregate" {
+			return aggregateError(lang, "config")
+		}
 		if id == "iteration" {
 			return IterationError(lang, "fields")
 		}
 		return fmt.Errorf("节点 %s 配置不符合 Schema", id)
+	}
+	if id == "aggregate" {
+		_, err := aggregateGroups(n, lang)
+		return err
 	}
 	if id == "branch" {
 		// Condition operands are business values and paths, including literal URLs and UUIDs.

@@ -13,6 +13,7 @@ const props = defineProps<{
   value: unknown;
   schema?: Schema | null;
   nodeType?: string;
+  annotations?: Map<string, string>;
   placeholders?: Map<number, string>;
 }>();
 const emit = defineEmits<{ copy: [path: string]; preview: [source: AttachmentUrlSource] }>();
@@ -48,7 +49,7 @@ function openViewer(row: SnapshotRow) {
       <span v-else class="tree-spacer" />
       <span class="tree-label" :title="row.help || row.path">
         <Icon :icon="outputTypeIcon(row.type)" class="tree-icon" />
-        <span v-if="row.label" class="tree-name">{{ row.label }}</span>
+        <span v-if="row.label" class="tree-name">{{ annotations?.get(row.path) ?? row.label }}</span>
         <small class="tree-type">{{ row.type }}</small>
         <span v-if="row.badge" class="tree-badge">{{ row.badge }}</span>
         <template v-else-if="row.media && !failed.has(row.path)">

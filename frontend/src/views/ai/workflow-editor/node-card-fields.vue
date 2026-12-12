@@ -11,6 +11,7 @@ const props = defineProps<{
   nodeId?: string;
   editable?: boolean;
   branch?: boolean;
+  aggregate?: boolean;
   dragActive?: boolean;
   dropTarget?: { key: string; valid: boolean } | null;
 }>();
@@ -21,7 +22,7 @@ const emit = defineEmits<{
   unbind: [key: string];
   bindStart: [path: string, event: PointerEvent];
 }>();
-const visible = computed(() => props.inputs.slice(0, props.branch ? 1 : cardFieldLimit));
+const visible = computed(() => props.inputs.slice(0, props.branch || props.aggregate ? 1 : cardFieldLimit));
 const hidden = computed(() => props.inputs.length - visible.value.length);
 function dropClass(key: string) {
   if (!props.dragActive || props.dropTarget?.key !== key) return '';
@@ -44,7 +45,7 @@ function dropClass(key: string) {
       @click.stop="emit('locate', row.key)"
       @keydown.enter.stop="emit('locate', row.key)"
     >
-      <span class="field-name" :class="{ required: row.required, summary: branch }">{{ row.label }}</span>
+      <span class="field-name" :class="{ required: row.required, summary: branch || aggregate }">{{ row.label }}</span>
       <span
         v-if="row.binding"
         class="binding-chip"
@@ -57,7 +58,7 @@ function dropClass(key: string) {
       </span>
       <span v-else-if="row.badge" class="type-badge">{{ row.badge }}</span>
       <span v-else-if="row.preview !== undefined" class="field-value">{{ row.preview }}</span>
-      <span v-else-if="!branch" class="field-unset">{{ $t('workflow.unset') }}</span>
+      <span v-else-if="!branch && !aggregate" class="field-unset">{{ $t('workflow.unset') }}</span>
       <button
         v-if="editable && row.binding?.issue"
         type="button"

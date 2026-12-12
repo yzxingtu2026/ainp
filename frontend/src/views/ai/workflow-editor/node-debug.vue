@@ -120,7 +120,7 @@ onScopeDispose(() => {
       <section v-for="parent in parents" :key="parent.id">
         <h4>{{ describe(parent, catalog).title }} · {{ parent.id }}</h4>
         <SchemaValue
-          :spec="describe(parent, catalog).output ?? {}"
+          :spec="describe(parent, catalog, graph).output ?? {}"
           :value="upstream[parent.id]"
           @valid="
             valid => {

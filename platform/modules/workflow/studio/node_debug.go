@@ -52,7 +52,7 @@ func (s *Service) NodeDebug(ctx context.Context, req NodeDebugRequest) (any, err
 	}
 	return s.start(ctx, req.StartRequest, req.Revision, &NodeDebugSnapshot{NodeID: req.NodeID, Upstream: upstream})
 }
-func debugNode(ctx context.Context, g workflow.Graph, debug NodeDebugSnapshot) (workflow.Node, error) {
+func (s *Service) debugNode(ctx context.Context, g workflow.Graph, debug NodeDebugSnapshot) (workflow.Node, error) {
 	var target workflow.Node
 	for _, n := range g.Nodes {
 		if n.ID == debug.NodeID {
@@ -67,6 +67,9 @@ func debugNode(ctx context.Context, g workflow.Graph, debug NodeDebugSnapshot) (
 		if !parents[key] {
 			return target, errs.ValidationKey("workflow.debug_upstream_invalid", "模拟输出只能来自可到达目标节点的上游")
 		}
+	}
+	if target.Type == "aggregate" {
+		return target, s.nodes.ValidateAggregate(g, target, parents, s.actionOutputSchema, i18n.FromCtx(ctx))
 	}
 	if target.Type == "branch" {
 		return target, workflow.ValidateBranchPaths(target, parents, i18n.FromCtx(ctx))

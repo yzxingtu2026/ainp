@@ -37,7 +37,7 @@ const historicalChildren = ref<NodeRun[]>([]);
 const loading = ref(false);
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-const info = computed(() => (target.value ? describe(target.value, props.catalog) : undefined));
+const info = computed(() => (target.value ? describe(target.value, props.catalog, props.graph) : undefined));
 function running(status?: string) {
   return status === 'queued' || status === 'running';
 }

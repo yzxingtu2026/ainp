@@ -45,7 +45,7 @@ let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let autoExpandEmitted = false;
 const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
-const info = computed(() => (target.value ? describe(target.value, props.catalog) : undefined));
+const info = computed(() => (target.value ? describe(target.value, props.catalog, props.graph) : undefined));
 /** Only the most recent run feeds the panel; history stays in the inspector. */
 const record = computed(() => {
   const rows = [props.live, debugRecord.value, latest.value].filter((row): row is NodeRun => Boolean(row));

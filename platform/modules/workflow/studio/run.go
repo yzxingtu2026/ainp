@@ -141,7 +141,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			validate := func() error { return s.validatePublish(ctx, w, v.GraphJSON) }
 			if debug != nil {
 				validate = func() error {
-					n, err := debugNode(ctx, v.GraphJSON, *debug)
+					n, err := s.debugNode(ctx, v.GraphJSON, *debug)
 					if err != nil {
 						return err
 					}

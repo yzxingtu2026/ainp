@@ -1,3 +1,4 @@
+import { aggregateGroups } from '@/utils/workflow/aggregate';
 import { editableRules, summarizeRule } from '@/utils/workflow/branch';
 import type { BranchRule } from '@/utils/workflow/branch';
 import type { Catalog } from '@/service/api/workflows';
@@ -40,7 +41,7 @@ export function bindingLabel(graph: Graph, catalog: Catalog, path: string): stri
   if (!source) return $t('workflow.bindingNodeMissing');
   const title = nodeTitle(source, catalog);
   if (segments.length === 2) return title;
-  let schema = describe(source, catalog).output;
+  let schema = describe(source, catalog, graph).output;
   const names: string[] = [];
   for (const segment of segments.slice(2)) {
     if (arraySpec(schema)) {
@@ -181,7 +182,7 @@ export function pickerTree(graph: Graph, catalog: Catalog, nodeId: string | null
   const upstream = nodeId === null ? new Set(graph.nodes.map(n => n.id)) : bindingSources(graph, nodeId);
   for (const node of graph.nodes) {
     if (!upstream.has(node.id)) continue;
-    const output = describe(node, catalog).output;
+    const output = describe(node, catalog, graph).output;
     const base = nodePath(node.id);
     const children = arraySpec(output) ? [arrayItemOption(base, output?.items, 0)] : fieldOptions(base, output);
     roots.push({
@@ -233,6 +234,15 @@ export function branchSummary(rule: BranchRule, graph: Graph, catalog: Catalog) 
 
 export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): CardInputRow[] {
   const info = describe(node, catalog);
+  if (node.type === 'aggregate')
+    return aggregateGroups(node.config).map((group, index) => ({
+      key: 'group-' + index,
+      label: $t('workflow.aggregateSummary', {
+        name: group.name || $t('workflow.endFieldName'),
+        count: group.sources.length
+      }),
+      required: false
+    }));
   if (node.type === 'branch')
     return editableRules(node.config).map((rule, index) => ({
       key: 'left:' + index,
@@ -272,5 +282,5 @@ export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): Card
   }));
 }
 export function cardFields(node: GraphNode, catalog: Catalog, graph: Graph) {
-  return { inputs: inputRows(node, catalog, graph), outputs: outputRows(node, catalog) };
+  return { inputs: inputRows(node, catalog, graph), outputs: outputRows(node, catalog, graph) };
 }

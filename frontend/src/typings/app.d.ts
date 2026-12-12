@@ -323,6 +323,17 @@ declare namespace App {
         iterationMoveOne: string;
         iterationItem: string;
         iterationIndex: string;
+        aggregateAddGroup: string;
+        aggregateRemoveGroup: string;
+        aggregateAddSource: string;
+        aggregateUp: string;
+        aggregateDown: string;
+        aggregateNameInvalid: string;
+        aggregateSourcesRequired: string;
+        aggregateSummary: string;
+        aggregateMatched: string;
+        aggregateAllNull: string;
+        aggregateSkipped: string;
         iterationInput: string;
         iterationOutput: string;
         iterationLimit: string;
