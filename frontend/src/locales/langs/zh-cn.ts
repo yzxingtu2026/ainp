@@ -150,7 +150,8 @@ const local: App.I18n.Schema = {
     bindingNodeMissing: '上游节点已删除',
     bindingEdgeMissing: '与上游节点的连线已删除',
     bindingFieldMissing: '上游输出字段不存在',
-    bindingEdgeRemoved: '连线已删除，{count} 个参数绑定失效，可在字段上修复或解绑'
+    bindingEdgeRemoved: '连线已删除，{count} 个参数绑定失效，可在字段上修复或解绑',
+    edgeRemove: '删除连线'
   },
   common: {
     action: '操作',

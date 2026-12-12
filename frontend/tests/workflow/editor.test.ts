@@ -563,3 +563,111 @@ it('opens the inspector from the card magnifier and forwards its debug entry to 
     wrapper.unmount();
   }
 });
+
+const edgeStored: Graph = {
+  schema_version: 1,
+  nodes: [
+    { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+    {
+      id: 'hello',
+      type: 'action',
+      config: { action_id: 'demo.hello', mapping: { text: '$nodes/start/data' } },
+      position: { x: 200, y: 0 }
+    },
+    { id: 'next', type: 'action', config: { action_id: 'demo.hello' }, position: { x: 400, y: 0 } }
+  ],
+  edges: [
+    { source: 'start', target: 'hello', source_handle: 'default' },
+    { source: 'hello', target: 'next', source_handle: 'default' }
+  ]
+};
+const edgeCanvas = defineComponent({
+  name: 'EdgeCanvas',
+  props: ['nodes', 'edges', 'deleteKeyCode'],
+  emits: ['update:nodes', 'update:edges'],
+  setup: (props, ctx) => () =>
+    h(
+      'div',
+      (props.edges as Array<{ id: string }>).map(edge =>
+        h(
+          'div',
+          { class: 'edge-slot', 'data-edge-id': edge.id },
+          ctx.slots['edge-default']?.({
+            ...edge,
+            sourceX: 0,
+            sourceY: 0,
+            targetX: 100,
+            targetY: 40,
+            sourcePosition: 'right',
+            targetPosition: 'left',
+            selected: true
+          })
+        )
+      )
+    )
+});
+const edgeStubs = {
+  ...stubs,
+  VueFlow: edgeCanvas,
+  BaseEdge: { props: ['id', 'path'], template: '<path :id="id" :d="path" />' },
+  EdgeLabelRenderer: { template: '<div><slot /></div>' }
+};
+function mockEdgeDraft() {
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 1,
+      version: { id: 'v', status: 'draft', graph_json: structuredClone(edgeStored) }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: ['trigger.manual', 'action'].map(id => ({
+        id,
+        title: id,
+        category: 'test',
+        config_schema: { type: 'object' }
+      }))
+    }
+  });
+}
+
+it('deletes edges from the midpoint button and warns only for broken bindings', async () => {
+  mockEdgeDraft();
+  const warning = vi.fn();
+  window.$message = { warning } as unknown as typeof window.$message;
+  const wrapper = mount(Editor, { global: { stubs: edgeStubs } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(edgeCanvas);
+    expect(canvas.props('deleteKeyCode')).toEqual(['Delete', 'Backspace']);
+    expect(wrapper.findAll('.edge-remove')).toHaveLength(2);
+    await wrapper.get('[data-edge-id="edge-1"] .edge-remove').trigger('click');
+    expect(canvas.props('edges')).toMatchObject([{ id: 'edge-0' }]);
+    expect(warning).not.toHaveBeenCalled();
+    await wrapper.get('[data-edge-id="edge-0"] .edge-remove').trigger('click');
+    expect(canvas.props('edges')).toHaveLength(0);
+    expect(warning).toHaveBeenCalledWith('workflow.bindingEdgeRemoved');
+  } finally {
+    wrapper.unmount();
+    window.$message = undefined;
+  }
+});
+
+it('keeps edge deletion disabled in read-only mode', async () => {
+  mockEdgeDraft();
+  api.denied = ['workflow.update'];
+  const wrapper = mount(Editor, { global: { stubs: edgeStubs } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(edgeCanvas);
+    expect(canvas.props('deleteKeyCode')).toBeNull();
+    expect(wrapper.findAll('.edge-remove')).toHaveLength(0);
+    await wrapper.get('.edge-slot g').trigger('pointerenter');
+    expect(wrapper.findAll('.edge-remove')).toHaveLength(0);
+  } finally {
+    wrapper.unmount();
+  }
+});
