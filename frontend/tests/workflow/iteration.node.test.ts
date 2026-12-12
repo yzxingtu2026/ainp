@@ -43,6 +43,13 @@ test('validates array inputs, local bindings, output fields, entry reachability 
   assert.equal(iterationIssue(graph, loop, catalog), 'workflow.iterationEntryInvalid');
   body.edges.push({ source: 'detail', target: 'control' });
   assert.ok(validDraft(graph, catalog));
+  body.nodes.push(child('after', 'iteration.continue'));
+  body.edges = [
+    { source: 'detail', target: 'control' },
+    { source: 'control', target: 'after' }
+  ];
+  assert.equal(iterationIssue(graph, loop, catalog), 'workflow.iterationEntryInvalid');
+  body.edges = [{ source: 'detail', target: 'control' }];
   body.edges.push({ source: 'control', target: 'detail' });
   assert.equal(validDraft(graph, catalog), false);
   body.edges.pop();

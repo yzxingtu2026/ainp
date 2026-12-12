@@ -5,7 +5,7 @@ import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/uti
 import { isObject, matches, portable, bindingSources } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 
-import { bodyOf, entryNode, placementIssue } from '@/utils/workflow/iteration';
+import { bodyOf, entryNode, placementIssue, terminal } from '@/utils/workflow/iteration';
 
 export function paletteActions(catalog: Catalog) {
   return catalog.actions.filter(action => action.workflow_candidate);
@@ -232,6 +232,8 @@ export function iterationIssue(graph: Graph, node: GraphNode, catalog: Catalog) 
     const issue = placementIssue(child.type, true);
     if (issue) return issue;
   }
+  if (body.edges.some(edge => terminal(body.nodes.find(child => child.id === edge.source)?.type ?? '')))
+    return 'workflow.iterationEntryInvalid';
   const entry = entryNode(body);
   if (!entry || !connectedDag(body, entry.id)) return 'workflow.iterationEntryInvalid';
   if (!isObject(config.output) || invalidOutputFields(body, catalog, config.output).length)
