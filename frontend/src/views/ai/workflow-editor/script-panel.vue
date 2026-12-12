@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { editor } from 'monaco-editor/esm/vs/editor/editor.api';
 import 'monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution';
 import 'monaco-editor/esm/vs/basic-languages/python/python.contribution';
+// oxlint-disable-next-line import/default -- Vite virtual worker module
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import { $t } from '@/locales';
 import { isObject } from '@/utils/workflow/graph';
