@@ -115,7 +115,11 @@ let clock: ReturnType<typeof setInterval> | undefined;
 let failureNotified = '';
 const runLive = computed(() => runActive(activeRun.value));
 const skipped = computed(() =>
-  skippedNodeIds(graph.value.nodes.map(node => node.id), records.value, activeRun.value)
+  skippedNodeIds(
+    graph.value.nodes.map(node => node.id),
+    records.value,
+    activeRun.value
+  )
 );
 const activeEdges = computed(() => activeEdgeIds(edges.value, records.value, activeRun.value));
 const progress = computed(() => runProgress(records.value, graph.value.nodes.length));
@@ -154,7 +158,11 @@ watch(activeRun, (run, previous) => {
     const failedRun = run;
     window.$message?.error('', {
       render: () =>
-        h('span', { class: 'run-failure-link', onClick: () => openRunHistory(failedRun) }, $t('workflow.runFailedToast'))
+        h(
+          'span',
+          { class: 'run-failure-link', onClick: () => openRunHistory(failedRun) },
+          $t('workflow.runFailedToast')
+        )
     });
   }
 });
@@ -486,7 +494,11 @@ const bindPreviewPath = computed(() => {
 function setNodeConfig(id: string, config: Values) {
   nodes.value = nodes.value.map(n => (n.id === id ? { ...n, data: { ...n.data, config } } : n));
 }
-function applyBinding(path: string, target: BindTarget) {
+function applyBinding(
+  path: string,
+  target: BindTarget,
+  success: 'workflow.bindSuccess' | 'workflow.autoBindSuccess' = 'workflow.bindSuccess'
+) {
   if (!editable.value) return;
   const plan = bindPlan(graph.value, path, target);
   if (!plan.ok) {
@@ -506,7 +518,7 @@ function applyBinding(path: string, target: BindTarget) {
       },
       edges.value
     );
-  window.$message?.success($t('workflow.bindSuccess'));
+  window.$message?.success($t(success));
 }
 function unbind(nodeId: string, key: string) {
   if (!editable.value) return;
@@ -1269,6 +1281,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :drop-target="bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
             @bind="(key, path) => applyBinding(path, { nodeId: selected!.id, key })"
+            @convert="(key, path) => applyBinding(path, { nodeId: selected!.id, key }, 'workflow.autoBindSuccess')"
             @unbind="key => unbind(selected!.id, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />

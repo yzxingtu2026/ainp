@@ -72,6 +72,7 @@ func TestWorkflowPortableGraphReferencesAndActionArguments(t *testing.T) {
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"max_tokens":100,"token_count":5}},"position":{"x":0,"y":0}}],"edges":[]}`,
 		`{"schema_version":1,"nodes":[{"id":"n","type":"custom.agent","config":{"agentCode":"greeter","agentVersion":2},"position":{"x":0,"y":0}}],"edges":[]}`,
 		`{"schema_version":1,"nodes":[{"id":"n","type":"custom.agent","config":{"agent-code":"greeter","agent-version":"v2"},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","mapping":{"id":"$nodes/list/data_items/0/id","token":"$input/token"}},"position":{"x":0,"y":0}}],"edges":[]}`,
 	}
 	for _, raw := range valid {
 		if _, err := graph.LoadGraph([]byte(raw), r); err != nil {
@@ -89,6 +90,8 @@ func TestWorkflowPortableGraphReferencesAndActionArguments(t *testing.T) {
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"access_token":"secret"}},"position":{"x":0,"y":0}}],"edges":[]}`,
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"tenant_id":12}},"position":{"x":0,"y":0}}],"edges":[]}`,
 		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"conversation_id":"dd81ca63-e48a-4127-b0d1-802286214e36"}},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","arguments":{"id":"$nodes/list/data_items/0/id"}},"position":{"x":0,"y":0}}],"edges":[]}`,
+		`{"schema_version":1,"nodes":[{"id":"n","type":"action","config":{"action_id":"demo.hello","mapping":{"id":"literal-id"}},"position":{"x":0,"y":0}}],"edges":[]}`,
 	} {
 		if _, err := graph.LoadGraph([]byte(raw), r); err == nil || strings.IndexFunc(err.Error(), func(r rune) bool { return unicode.Is(unicode.Han, r) }) < 0 {
 			t.Fatalf("invalid graph accepted without Chinese error: %s: %v", raw, err)

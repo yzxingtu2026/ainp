@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { Icon } from '@iconify/vue';
 import { $t } from '@/locales';
 import { outputTypeIcon } from './card-fields';
-import { searchPicker } from './labels';
+import { resolveArrayIndexes, searchPicker } from './labels';
 import type { PickerOption } from './labels';
 
 const props = defineProps<{ options: PickerOption[] }>();
@@ -11,19 +11,32 @@ const emit = defineEmits<{ select: [path: string]; close: [] }>();
 
 const needle = ref('');
 const searchInput = ref<{ focus?: () => void }>();
-const trail = ref<PickerOption[]>([]);
+const trail = ref<string[]>([]);
+const indexes = ref<Record<string, number>>({});
+const resolved = computed(() => resolveArrayIndexes(props.options, indexes.value));
 const columns = computed(() => {
-  const result = [props.options];
-  for (const item of trail.value) {
-    if (item.children?.length) result.push(item.children);
+  const result = [resolved.value];
+  let level = resolved.value;
+  for (const key of trail.value) {
+    const option = level.find(item => item.key === key);
+    if (!option?.children?.length) break;
+    level = option.children;
+    result.push(level);
   }
   return result;
 });
-const results = computed(() => searchPicker(props.options, needle.value));
+const results = computed(() => searchPicker(resolved.value, needle.value));
 const noUpstream = computed(() => props.options.length <= 1);
 
 function expand(depth: number, option: PickerOption) {
-  trail.value = [...trail.value.slice(0, depth), option];
+  trail.value = [...trail.value.slice(0, depth), option.key];
+}
+function setIndex(option: PickerOption, index: number) {
+  if (option.arrayBase === undefined) return;
+  const next = Math.max(0, Math.floor(index));
+  indexes.value = { ...indexes.value, [option.arrayBase]: next };
+  const position = trail.value.indexOf(option.key);
+  if (position >= 0) trail.value = [...trail.value.slice(0, position), option.arrayBase + '/' + next];
 }
 onMounted(() => searchInput.value?.focus?.());
 </script>
@@ -58,12 +71,23 @@ onMounted(() => searchInput.value?.focus?.());
           v-for="option in column"
           :key="option.key"
           class="cascade-row"
-          :class="{ active: trail[depth]?.key === option.key }"
+          :class="{ active: trail[depth] === option.key }"
         >
           <button type="button" class="cascade-label" @click="emit('select', option.key)">
             <Icon :icon="outputTypeIcon(option.type ?? 'any')" class="cascade-icon" />
             <span class="cascade-text">{{ option.label }}</span>
           </button>
+          <NInputNumber
+            v-if="option.arrayBase !== undefined"
+            class="cascade-index"
+            size="tiny"
+            :show-button="false"
+            :min="0"
+            :value="Number(option.key.slice(option.arrayBase.length + 1))"
+            :aria-label="$t('workflow.arrayIndex')"
+            @update:value="value => setIndex(option, value ?? 0)"
+            @click.stop
+          />
           <button
             v-if="option.children?.length"
             type="button"
@@ -157,5 +181,10 @@ onMounted(() => searchInput.value?.focus?.());
 }
 .cascade-expand:hover {
   background-color: rgba(137, 147, 165, 0.2);
+}
+.cascade-index {
+  flex-shrink: 0;
+  width: 64px;
+  margin-right: 4px;
 }
 </style>

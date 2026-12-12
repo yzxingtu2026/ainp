@@ -52,7 +52,12 @@ export function describe(node: GraphNode, catalog: Catalog) {
       (modelInput ? { ...modelInput, required: [node.type === 'agent' ? 'message' : 'prompt'] } : undefined),
     action,
     recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
-    description: node.description?.trim() || capability?.description?.trim() || action?.description?.trim() || type?.description?.trim() || '',
+    description:
+      node.description?.trim() ||
+      capability?.description?.trim() ||
+      action?.description?.trim() ||
+      type?.description?.trim() ||
+      '',
     title: node.name?.trim() || capability?.name || action?.name || type?.title || node.type,
     output:
       node.type === 'trigger.action_event'
@@ -75,6 +80,10 @@ export type BindingIssue =
   | 'workflow.bindingEdgeMissing'
   | 'workflow.bindingFieldMissing'
   | 'workflow.bindingTypeMismatch';
+export function arraySpec(schema?: Schema | null): boolean {
+  if (!schema) return false;
+  return schema.type ? schema.type === 'array' : Boolean(!schema.properties && schema.items);
+}
 export function bindingIssue(graph: Graph, catalog: Catalog, target: string, path: unknown): BindingIssue | undefined {
   if (typeof path !== 'string' || !path) return 'workflow.bindingPathInvalid';
   if (path === '$input' || path.startsWith('$input/')) return undefined;
@@ -86,6 +95,11 @@ export function bindingIssue(graph: Graph, catalog: Catalog, target: string, pat
   if (!graph.edges.some(e => e.target === target && e.source === sourceId)) return 'workflow.bindingEdgeMissing';
   let schema = describe(source, catalog).output;
   for (const segment of segments.slice(2)) {
+    if (arraySpec(schema)) {
+      if (!/^\d+$/.test(segment)) return 'workflow.bindingPathInvalid';
+      schema = schema?.items;
+      continue;
+    }
     const properties = schema?.properties;
     if (!properties) return undefined;
     const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
@@ -146,10 +160,14 @@ export function validDraft(graph: Graph, catalog: Catalog) {
     return matches(schema, Object.fromEntries(Object.entries(args).filter(([k]) => !Object.hasOwn(mapping, k))));
   });
 }
-function paths(base: string, schema?: Schema | null): { label: string; value: string }[] {
+function childPaths(base: string, schema?: Schema | null): { label: string; value: string }[] {
+  if (arraySpec(schema)) {
+    const value = base + '/0';
+    return [{ value, label: '[0] · ' + value }, ...childPaths(value, schema?.items)];
+  }
   return Object.entries(schema?.properties ?? {}).flatMap(([key, spec]) => {
     const value = base + '/' + key.replaceAll('~', '~0').replaceAll('/', '~1');
-    return [{ value, label: (spec.title || key) + ' · ' + value }, ...paths(value, spec)];
+    return [{ value, label: (spec.title || key) + ' · ' + value }, ...childPaths(value, spec)];
   });
 }
 export function upstream(graph: Graph, id: string, catalog: Catalog) {
@@ -161,7 +179,7 @@ export function upstream(graph: Graph, id: string, catalog: Catalog) {
         const node = graph.nodes.find(n => n.id === e.source);
         if (!node) return [];
         const base = '$nodes/' + node.id.replaceAll('~', '~0').replaceAll('/', '~1');
-        return [{ value: base, label: base }, ...paths(base, describe(node, catalog).output)];
+        return [{ value: base, label: base }, ...childPaths(base, describe(node, catalog).output)];
       })
   ];
 }

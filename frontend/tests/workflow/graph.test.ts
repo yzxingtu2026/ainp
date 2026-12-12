@@ -95,6 +95,18 @@ describe('workflow editor', () => {
     }
     expect(portable({ action_id: 'demo.hello', credential_name: 'mail', max_tokens: 100 })).toBe(true);
   });
+  it('exempts binding references inside mapping but keeps literal key rejection elsewhere', () => {
+    expect(portable({ mapping: { id: '$nodes/n-list/data_items/0/id', token: '$input/token' } })).toBe(true);
+    expect(portable({ mapping: { credential_name: '$nodes/n-list/name', user_id: '$input/uid' } })).toBe(true);
+    for (const config of [
+      { mapping: { id: 'literal-id' } },
+      { mapping: { id: 5 } },
+      { mapping: { token: 'dd81ca63-e48a-4127-b0d1-802286214e36' } },
+      { arguments: { id: '$nodes/n-list/data_items/0/id' } },
+      { arguments: { id: 'literal-id' } }
+    ])
+      expect(portable(config)).toBe(false);
+  });
   it('matches default and branch ports, rejects self, missing, duplicate and incoming trigger edges', () => {
     const nodes = [...graph.nodes, { ...graph.nodes[1], id: 'b', type: 'branch' }];
     expect(validConnection(nodes, [], graph.edges[0])).toBe(true);
@@ -162,6 +174,41 @@ describe('workflow editor', () => {
     const mapped = { ...graph.nodes[1], config: { action_id: 'demo.hello', mapping: { name: '$nodes/start/a~1b' } } };
     expect(validDraft({ ...graph, nodes: [graph.nodes[0], mapped] }, catalog)).toBe(true);
     expect(upstream(graph, 'hello', catalog).map(x => x.value)).toContain('$nodes/start/a~1b');
+  });
+  it('expands array item paths in upstream options and accepts mapping.id references in drafts', () => {
+    const listOutput = {
+      type: 'object',
+      properties: {
+        data_items: {
+          type: 'array',
+          title: '数据项',
+          items: { type: 'object', properties: { id: { type: 'string' }, name: { type: 'string' } } }
+        }
+      }
+    };
+    const types = {
+      ...catalog,
+      node_types: catalog.node_types.map(t => (t.id === 'trigger.manual' ? { ...t, output_schema: listOutput } : t))
+    };
+    const values = upstream(graph, 'hello', types).map(x => x.value);
+    expect(values).toContain('$nodes/start/data_items');
+    expect(values).toContain('$nodes/start/data_items/0');
+    expect(values).toContain('$nodes/start/data_items/0/id');
+    const detailSchema = { type: 'object', required: ['id'], properties: { id: { type: 'string' } } };
+    const actions = {
+      ...types,
+      actions: [{ ...catalog.actions[0], input_schema: detailSchema }]
+    };
+    const mapped = {
+      ...graph.nodes[1],
+      config: { action_id: 'demo.hello', mapping: { id: '$nodes/start/data_items/0/id' } }
+    };
+    expect(validDraft({ ...graph, nodes: [graph.nodes[0], mapped] }, actions)).toBe(true);
+    const broken = {
+      ...graph.nodes[1],
+      config: { action_id: 'demo.hello', mapping: { id: '$nodes/start/data_items/first/id' } }
+    };
+    expect(validDraft({ ...graph, nodes: [graph.nodes[0], broken] }, actions)).toBe(false);
   });
   it('validates explicit output connections and paths without requiring all leaves to join', () => {
     const start = graph.nodes[0];

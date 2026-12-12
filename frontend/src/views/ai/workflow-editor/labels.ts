@@ -2,7 +2,7 @@ import type { Catalog } from '@/service/api/workflows';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { fields, isObject } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
-import { bindingIssue, describe } from './catalog';
+import { arraySpec, bindingIssue, describe } from './catalog';
 import type { BindingIssue } from './catalog';
 import { encodeSegment, nodePath, outputRows, schemaType, valuePreview } from './card-fields';
 import type { CardInputRow } from './card-fields';
@@ -25,6 +25,11 @@ export function bindingLabel(graph: Graph, catalog: Catalog, path: string): stri
   let schema = describe(source, catalog).output;
   const names: string[] = [];
   for (const segment of segments.slice(2)) {
+    if (arraySpec(schema)) {
+      names.push($t('workflow.arrayItem', { index: Number(segment) + 1 }));
+      schema = schema?.items;
+      continue;
+    }
     const key = decodeSegment(segment);
     const spec = schema?.properties?.[key];
     names.push(spec?.title || key);
@@ -42,6 +47,11 @@ function bindingType(graph: Graph, catalog: Catalog, path: string): string {
   if (!source) return 'any';
   let schema = describe(source, catalog).output;
   for (const segment of segments.slice(2)) {
+    if (arraySpec(schema)) {
+      schema = schema?.items;
+      if (!schema) return 'any';
+      continue;
+    }
     const spec = schema?.properties?.[decodeSegment(segment)];
     if (!spec) return 'any';
     schema = spec;
@@ -83,13 +93,74 @@ export interface PickerOption {
   label: string;
   type?: string;
   children?: PickerOption[];
+  arrayBase?: string;
+}
+export function arrayItemOption(base: string, items: Schema | null | undefined, index: number): PickerOption {
+  const value = base + '/' + index;
+  const children = arraySpec(items) ? [arrayItemOption(value, items?.items, 0)] : fieldOptions(value, items);
+  return {
+    key: value,
+    label: $t('workflow.arrayItem', { index: index + 1 }),
+    type: schemaType(items),
+    arrayBase: base,
+    ...(children.length ? { children } : {})
+  };
 }
 function fieldOptions(base: string, schema?: Schema | null): PickerOption[] {
   return Object.entries(schema?.properties ?? {}).map(([key, spec]) => {
     const value = base + '/' + encodeSegment(key);
-    const children = fieldOptions(value, spec);
+    const children = arraySpec(spec) ? [arrayItemOption(value, spec.items, 0)] : fieldOptions(value, spec);
     return { key: value, label: spec.title || key, type: schemaType(spec), ...(children.length ? { children } : {}) };
   });
+}
+export function retargetArrayItem(option: PickerOption, index: number): PickerOption {
+  if (option.arrayBase === undefined) return option;
+  const previous = option.key;
+  const next = option.arrayBase + '/' + index;
+  if (previous === next) return option;
+  const rewrite = (item: PickerOption): PickerOption => ({
+    ...item,
+    key: next + item.key.slice(previous.length),
+    ...(item.arrayBase !== undefined && item.arrayBase.startsWith(previous)
+      ? { arrayBase: next + item.arrayBase.slice(previous.length) }
+      : {}),
+    ...(item.children ? { children: item.children.map(rewrite) } : {})
+  });
+  return { ...rewrite(option), label: $t('workflow.arrayItem', { index: index + 1 }) };
+}
+export function resolveArrayIndexes(options: PickerOption[], indexes: Record<string, number>): PickerOption[] {
+  return options.map(option => {
+    const item = option.arrayBase !== undefined ? retargetArrayItem(option, indexes[option.arrayBase] ?? 0) : option;
+    return item.children ? { ...item, children: resolveArrayIndexes(item.children, indexes) } : item;
+  });
+}
+export function resolveTypedPath(options: PickerOption[], text: string): string | undefined {
+  const trimmed = text.trim();
+  if (trimmed === '$input') return '$input';
+  if (trimmed.startsWith('$input/')) return trimmed;
+  if (!trimmed.startsWith('$nodes/')) return undefined;
+  const segments = trimmed.slice('$nodes/'.length).split('/');
+  const roots = options.filter(option => option.key.startsWith('$nodes/'));
+  const exact = roots.filter(option => option.key === '$nodes/' + segments[0]);
+  const named = exact.length ? exact : roots.filter(option => option.label === segments[0]);
+  if (named.length !== 1) return undefined;
+  let option = named[0];
+  for (const segment of segments.slice(1)) {
+    const children = option.children ?? [];
+    if (option.type === 'array' && /^\d+$/.test(segment)) {
+      const item = children.find(child => child.arrayBase !== undefined);
+      if (!item) return undefined;
+      option = retargetArrayItem(item, Number(segment));
+      continue;
+    }
+    const exactChild = children.filter(child => child.key === option.key + '/' + segment);
+    const namedChild = exactChild.length
+      ? exactChild
+      : children.filter(child => child.label === decodeSegment(segment));
+    if (namedChild.length !== 1) return undefined;
+    option = namedChild[0];
+  }
+  return option.key;
 }
 export function pickerTree(graph: Graph, catalog: Catalog, nodeId: string): PickerOption[] {
   const roots: PickerOption[] = [{ key: '$input', label: $t('workflow.runInput'), type: 'object' }];

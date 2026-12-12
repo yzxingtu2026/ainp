@@ -38,6 +38,8 @@
 
 节点配置使用逻辑引用：Action 使用 `action_id`，Agent 使用 agent_code 与 agent_version，凭据使用 `credential_name`。执行时由运行环境解析引用并重新鉴权。图内禁止保存租户或资源的物理主键、明文密钥和环境 URL。内置 HTTP 节点的 url 字段可保存外部服务地址，规则见下文「HTTP 请求节点」。校验会递归检查对象、数组中的引用字段、凭据字段、UUID 和地址；扩展类型仍须用 ConfigSchema 明确限制各字段的用途。节点参数中的大整数按 JSON 数字保留。
 
+可移植性扫描（前端 `utils/workflow/graph.ts` 与后端 `framework/workflow/graph.go` 的 `portable`）的键名拒绝规则（`id`/`*_id`/`ids`/`token` 与凭据类键名）只作用于字面值：`config.mapping` 内取值为 `$nodes/…`/`$input/…` 路径引用的条目属逻辑引用，豁免键名拒绝（路径本身不含租户数据）；字面值拒绝保持不变——`arguments.id` 字面量、嵌套凭据键、UUID/URL 字面量仍拒，`arguments` 内的路径样字符串也不豁免（运行时不会解析，见「智能输入与来源级联」的自适应转绑定）。动作事件映射键名规则（eventKeyForbidden）语义独立、不受影响。
+
 `schema_version` 单调递增。缺失或未知版本会被拒绝。扩展格式时必须保留已发布版本的读取与校验路径，或提供显式迁移函数；用版本 1 的样例验证历史文件可加载。执行策略、环境凭据、数据库 ID 和运行记录均位于导出图之外。
 
 ### 工作流返回值
@@ -168,6 +170,10 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 抽屉参数每字段一行智能输入（`smart-field.vue`）取代「字面值 + 来源下拉 + 绑定按钮」三件套：直接打字即字面值（值编辑仍复用 `schema-value.vue`）；输入框尾部「引用上游」图标或在输入中键入 `@` 在光标处打开来源级联，选中即绑定并自动移除触发的 `@`，Esc 关闭保留已输入文本；绑定后行内显示「节点名 · 字段名」chip（带类型图标），hover tooltip 展示原始取值路径（排障用），× 解绑恢复字面值，绑定期间字面值不可编辑。
 
 来源级联（`source-cascade.vue`）一级为「运行输入」+ 已连边上游节点显示名，二级为输出字段中文 title + 类型图标，三级展开对象子字段；支持按节点名/字段名搜索（结果为「节点名 · 字段名」人读链），无上游时提示「请先连接上游节点」。任何一级不出现 `$nodes`/`$input`/raw ID，原始路径仅存在于 chip tooltip 与选中事件载荷。end 输出映射、branch 条件来源与 script 映射来源统一复用该级联与标签治理（`source-select.vue` / SmartField）。
+
+数组字段在级联中按元素展开：元素行以用户语言显示「第 N 项」（默认第 1 项、下标 0），行内提供非负整数下标输入，修改下标即重基该元素子树路径并重置更深层选择，搜索结果同样使用已选下标；子字段按 `items` schema 继续展开，交互对齐检查器快照树的数组下标展开。`bindingIssue` 对数组段校验非负整数下标并按 `items` schema 继续校验后续字段存在（替换旧的「无 properties 即放行」）；`catalog.ts` 的 `upstream()` 同步展开数组下标 0 路径。绑定 chip 标签与类型按数组段逐段遍历（如「账号列表 · 数据项.第 1 项.ID」），tooltip 保留原始路径；拖拽绑定与 `validConnection`/mapping 机制零改动。纯逻辑沉淀在 `labels.ts`（arrayItemOption / retargetArrayItem / resolveArrayIndexes）。
+
+智能输入框手填 `$nodes/`、`$input/` 前缀字符串时自适应转绑定（`labels.ts` 的 `resolveTypedPath`，纯前端解析，失焦或回车时结算）：节点段支持显示名（须在已连边上游中唯一）或节点 ID，字段段支持字段名/中文 title 与数组下标；解析成功自动写入 mapping 并提示「已转换为绑定，可解绑恢复字面输入」，不新增弹窗；解析失败（节点不存在/重名/字段不存在/无边）时文本仅保留在输入框草稿、不写入 `arguments`（避免 portable 误报与运行时原样传参），字段级提示引导改走链接图标或 `@` 级联。非路径字符串的字面输入行为完全不变。
 
 内部身份字段恒隐藏于配置面板（`catalog.ts` 的 `panelConfigSchema`）：action 的 `action_id`、connector.call 的 `connector_code/capability/fingerprint`（无论 capability 是否已解析）、agent 的 `agent_code/agent_version`；值保留在 config，compile 语义零改动，身份变更路径为重建节点。字段级 JSON 兜底不受影响（身份键不在 `arguments`）。测试见 `tests/workflow/panel-config.test.ts` 与 `panel-config.node.test.ts`。
 

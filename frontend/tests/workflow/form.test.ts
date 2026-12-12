@@ -111,6 +111,61 @@ describe('workflow schema rendering', () => {
     expect(form.emitted('change')?.at(-1)).toEqual([{ name: '你好' }]);
     expect(form.emitted('bind')?.at(-1)).toEqual(['name', '$nodes/a/output']);
   });
+  it('converts typed upstream paths into bindings on blur or enter without storing literals', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+    });
+    const input = form.get('input');
+    await input.setValue('$nodes/采集/output');
+    expect(form.emitted('change')).toBeUndefined();
+    expect((input.element as HTMLInputElement).value).toBe('$nodes/采集/output');
+    await input.trigger('focusout');
+    expect(form.emitted('convert')?.at(-1)).toEqual(['name', '$nodes/a/output']);
+    expect(form.emitted('change')).toBeUndefined();
+    await input.setValue('$nodes/a/output');
+    await input.trigger('keydown.enter');
+    expect(form.emitted('convert')?.at(-1)).toEqual(['name', '$nodes/a/output']);
+    expect(form.emitted('change')).toBeUndefined();
+  });
+  it('guides unresolved or ambiguous typed paths instead of silently storing them', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+    });
+    const input = form.get('input');
+    await input.setValue('$nodes/采集/gone');
+    await input.trigger('focusout');
+    expect(form.text()).toContain('workflow.pathGuidance');
+    expect(form.emitted('change')).toBeUndefined();
+    expect(form.emitted('convert')).toBeUndefined();
+    await input.setValue('你好');
+    expect(form.text()).not.toContain('workflow.pathGuidance');
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '你好' }]);
+    const duplicated = [
+      ...sources,
+      {
+        key: '$nodes/b',
+        label: '采集',
+        type: 'object',
+        children: [{ key: '$nodes/b/output', label: '结果', type: 'string' }]
+      }
+    ];
+    await form.setProps({ sources: duplicated });
+    await input.setValue('$nodes/采集/output');
+    await input.trigger('focusout');
+    expect(form.text()).toContain('workflow.pathGuidance');
+    expect(form.emitted('convert')).toBeUndefined();
+  });
+  it('keeps literal path strings unchanged on fields without binding sources', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: { value: {}, schema: { properties: { name: { type: 'string' } } } }
+    });
+    await form.get('input').setValue('$nodes/采集/output');
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '$nodes/采集/output' }]);
+    expect(form.emitted('convert')).toBeUndefined();
+  });
   it('keeps the typed @ literal when the cascade closes with Esc', async () => {
     const form = mount(SchemaForm, {
       global,

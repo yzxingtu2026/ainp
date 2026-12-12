@@ -125,23 +125,48 @@ var uuidValue = regexp.MustCompile(`(?i)^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]
 var urlValue = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://`)
 var camelBoundary = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 
+func referencePath(value any) bool {
+	text, ok := value.(string)
+	if !ok {
+		return false
+	}
+	return text == "$input" || strings.HasPrefix(text, "$input/") || strings.HasPrefix(text, "$nodes/")
+}
+
+func portableEntry(parent map[string]any, key string, item any) error {
+	k := normalizeKey(key)
+	if k == "agent_code" && !hasAgentVersion(parent) {
+		return fmt.Errorf("智能体引用缺少版本")
+	}
+	if k == "action_id" || k == "agent_code" || k == "credential_name" {
+		ref, _ := item.(string)
+		if !logicalID.MatchString(ref) || uuidValue.MatchString(ref) {
+			return fmt.Errorf("节点配置需要逻辑标识")
+		}
+	} else if forbiddenKey(k) {
+		return fmt.Errorf("节点配置不能包含物理主键或明文凭据")
+	}
+	return portable(item)
+}
+
 func portable(value any) error {
 	switch v := value.(type) {
 	case map[string]any:
 		for key, item := range v {
-			k := normalizeKey(key)
-			if k == "agent_code" && !hasAgentVersion(v) {
-				return fmt.Errorf("智能体引用缺少版本")
-			}
-			if k == "action_id" || k == "agent_code" || k == "credential_name" {
-				ref, _ := item.(string)
-				if !logicalID.MatchString(ref) || uuidValue.MatchString(ref) {
-					return fmt.Errorf("节点配置需要逻辑标识")
+			if normalizeKey(key) == "mapping" {
+				if mapping, ok := item.(map[string]any); ok {
+					for name, path := range mapping {
+						if referencePath(path) {
+							continue
+						}
+						if err := portable(map[string]any{name: path}); err != nil {
+							return err
+						}
+					}
+					continue
 				}
-			} else if forbiddenKey(k) {
-				return fmt.Errorf("节点配置不能包含物理主键或明文凭据")
 			}
-			if err := portable(item); err != nil {
+			if err := portableEntry(v, key, item); err != nil {
 				return err
 			}
 		}

@@ -19,6 +19,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   change: [value: Values];
   bind: [key: string, path: string];
+  convert: [key: string, path: string];
   unbind: [key: string];
 }>();
 function update(key: string, value: unknown) {
@@ -39,12 +40,13 @@ function fieldOptions(field: ReturnType<typeof fields>[number]) {
   if (field.key === 'condition' && !field.spec.enum && props.conditionSources) return props.conditionSources;
   return props.sources;
 }
-function bindField(field: ReturnType<typeof fields>[number], path: string) {
+function bindField(field: ReturnType<typeof fields>[number], path: string, converted = false) {
   if (field.key === 'condition' && !field.spec.enum && props.conditionSources) {
     update(field.key, path);
     return;
   }
-  emit('bind', field.key, path);
+  if (converted) emit('convert', field.key, path);
+  else emit('bind', field.key, path);
 }
 </script>
 
@@ -73,6 +75,7 @@ function bindField(field: ReturnType<typeof fields>[number], path: string) {
           :disabled="disabled"
           @change="item => update(field.key, item)"
           @bind="path => bindField(field, path)"
+          @convert="path => bindField(field, path, true)"
           @unbind="emit('unbind', field.key)"
         />
         <small v-if="field.help">{{ field.help }}</small>
