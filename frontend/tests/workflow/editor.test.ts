@@ -929,3 +929,137 @@ it('keeps edge deletion disabled in read-only mode', async () => {
     wrapper.unmount();
   }
 });
+
+it('shows run glance, follows the running node, pauses on user moves and jumps to history on failure', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'n1', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      { id: 'n2', type: 'action', config: {}, position: { x: 1000, y: 500 } }
+    ],
+    edges: [{ source: 'n1', target: 'n2' }]
+  };
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      description: '',
+      enabled: true,
+      revision: 1,
+      published_version_id: null,
+      version: { id: 'v', number: 1, status: 'draft', graph_json: graph }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [
+        { id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: {}, output_schema: {} },
+        { id: 'action', title: 'Action', category: 'action', config_schema: {}, output_schema: {} }
+      ]
+    }
+  });
+  const setCenter = vi.fn();
+  const fakeFlow = { viewport: { value: { x: 0, y: 0, zoom: 1 } }, setCenter };
+  const canvas = defineComponent({
+    name: 'FollowCanvas',
+    props: ['nodes', 'edges'],
+    emits: ['init', 'moveStart'],
+    setup: () => () => h('div')
+  });
+  const runPanel = defineComponent({
+    name: 'RunPanel',
+    props: ['detail', 'catalog', 'started', 'active'],
+    emits: ['snapshot'],
+    setup: () => () => h('div')
+  });
+  const message = { error: vi.fn(), success: vi.fn(), warning: vi.fn() };
+  window.$message = message as unknown as typeof window.$message;
+  const runningRun = {
+    id: 'r1',
+    version_id: 'v',
+    trigger_source: 'draft_debug',
+    status: 'running',
+    started_at: '2026-12-12T00:00:00Z',
+    input_json: {},
+    output_json: null
+  };
+  const failedRun = {
+    ...runningRun,
+    id: 'r2',
+    status: 'failed',
+    finished_at: '2026-12-12T00:00:03Z',
+    error: 'boom'
+  };
+  const records = {
+    n1: {
+      id: 'nr1',
+      node_id: 'n1',
+      status: 'succeeded',
+      started_at: '2026-12-12T00:00:00Z',
+      finished_at: '2026-12-12T00:00:01Z',
+      input_json: {},
+      output_json: {}
+    },
+    n2: {
+      id: 'nr2',
+      node_id: 'n2',
+      status: 'running',
+      started_at: '2026-12-12T00:00:01Z',
+      input_json: {},
+      output_json: null
+    }
+  };
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: canvas,
+        RunPanel: runPanel,
+        NButton: { template: '<button><slot /></button>' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    const follow = () => wrapper.get('[data-testid="follow-run"]');
+    expect(follow().text()).toBe('workflow.followRun');
+    const panel = wrapper.getComponent(runPanel);
+    wrapper.getComponent(canvas).vm.$emit('init', fakeFlow);
+    panel.vm.$emit('snapshot', 'v', records, undefined, runningRun);
+    await flushPromises();
+    expect(wrapper.text()).toContain('workflow.runningProgress');
+    expect(setCenter).toHaveBeenCalledWith(1100, 540, { duration: 300, zoom: 1 });
+    wrapper.getComponent(canvas).vm.$emit('moveStart', { event: new MouseEvent('mousedown'), viewport: {} });
+    await nextTick();
+    expect(follow().text()).toBe('workflow.followRunPaused');
+    setCenter.mockClear();
+    panel.vm.$emit('snapshot', 'v', { ...records }, undefined, runningRun);
+    await flushPromises();
+    expect(setCenter).not.toHaveBeenCalled();
+    await follow().trigger('click');
+    expect(follow().text()).toBe('workflow.followRun');
+    wrapper.getComponent(canvas).vm.$emit('moveStart', { event: null, viewport: {} });
+    await nextTick();
+    expect(follow().text()).toBe('workflow.followRun');
+    await follow().trigger('click');
+    expect(follow().text()).toBe('workflow.followRunPaused');
+    panel.vm.$emit('snapshot', 'v', {}, undefined, { ...runningRun, id: 'r2', status: 'queued' });
+    await flushPromises();
+    expect(follow().text()).toBe('workflow.followRun');
+    panel.vm.$emit('snapshot', 'v', { ...records, n2: { ...records.n2, status: 'failed' } }, undefined, failedRun);
+    await flushPromises();
+    expect(wrapper.get('[data-testid="run-glance-pill"]').text()).toContain('workflow.statusFailed');
+    expect(message.error).toHaveBeenCalledTimes(1);
+    const toast = message.error.mock.calls[0][1].render();
+    toast.props.onClick();
+    await nextTick();
+    expect(wrapper.getComponent(runPanel).props('active')).toBe(true);
+    expect(wrapper.getComponent(runPanel).props('started')).toMatchObject({ id: 'r2' });
+    await wrapper.get('[data-testid="run-glance-pill"]').trigger('click');
+    expect(wrapper.getComponent(runPanel).props('started')).toMatchObject({ id: 'r2' });
+  } finally {
+    wrapper.unmount();
+    window.$message = undefined as unknown as typeof window.$message;
+  }
+});

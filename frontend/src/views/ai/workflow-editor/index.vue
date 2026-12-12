@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, onScopeDispose, onMounted, nextTick, shallowRef, triggerRef } from 'vue';
+import { computed, h, ref, watch, onScopeDispose, onMounted, nextTick, shallowRef, triggerRef } from 'vue';
 import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
 import { Icon } from '@iconify/vue';
 import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
@@ -52,6 +52,17 @@ import RunInput from './run-input.vue';
 import NodeDebug from './node-debug.vue';
 import NodeInspector from './node-inspector.vue';
 import { draftTopologyValid, sameRunGraph } from '@/utils/workflow/draft-run';
+import { debugDuration } from '@/utils/workflow/node-debug';
+import {
+  activeEdgeIds,
+  followAfterMove,
+  followCenter,
+  motionDuration,
+  nodeMotion,
+  runActive,
+  runProgress,
+  skippedNodeIds
+} from '@/utils/workflow/run-motion';
 
 const route = useRoute(),
   router = useRouter(),
@@ -97,6 +108,7 @@ const tab = ref('canvas'),
 const timeline = shallowRef(history('')),
   records = shallowRef<Record<string, NodeRun>>({});
 const activeRun = shallowRef<Run | null>(null);
+const historyRun = shallowRef<Run | null>(null);
 const graph = computed(() => fromCanvas(nodes.value, edges.value, sandbox.value)),
   raw = computed(() => writeJson(graph.value));
 const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value);
@@ -105,6 +117,69 @@ const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
 const focusDescription = ref(false);
 const canvasEl = ref<HTMLElement>();
+const followRun = ref(true);
+const now = ref(Date.now());
+let clock: ReturnType<typeof setInterval> | undefined;
+let failureNotified = '';
+const runLive = computed(() => runActive(activeRun.value));
+const skipped = computed(() =>
+  skippedNodeIds(graph.value.nodes.map(node => node.id), records.value, activeRun.value)
+);
+const activeEdges = computed(() => activeEdgeIds(edges.value, records.value, activeRun.value));
+const progress = computed(() => runProgress(records.value, graph.value.nodes.length));
+const elapsed = computed(() => {
+  const run = activeRun.value;
+  if (!run) return '';
+  return motionDuration(debugDuration(run.started_at, run.finished_at ?? new Date(now.value).toISOString()));
+});
+function nodeDuration(record?: NodeRun) {
+  return record ? debugDuration(record.started_at, record.finished_at) : null;
+}
+function openRunHistory(run?: Run | null) {
+  if (run) historyRun.value = run;
+  tab.value = 'runs';
+}
+function followMoveStart(move: { event: unknown }) {
+  followRun.value = followAfterMove(followRun.value, move.event);
+}
+watch(
+  runLive,
+  live => {
+    clearInterval(clock);
+    if (live) {
+      now.value = Date.now();
+      clock = setInterval(() => {
+        now.value = Date.now();
+      }, 1000);
+    }
+  },
+  { immediate: true }
+);
+watch(activeRun, (run, previous) => {
+  if (run && runActive(run) && run.id !== previous?.id) followRun.value = true;
+  if (run?.status === 'failed' && failureNotified !== run.id) {
+    failureNotified = run.id;
+    const failedRun = run;
+    window.$message?.error('', {
+      render: () =>
+        h('span', { class: 'run-failure-link', onClick: () => openRunHistory(failedRun) }, $t('workflow.runFailedToast'))
+    });
+  }
+});
+watch([records, followRun, runLive, nodes], () => {
+  const instance = flow.value;
+  const canvas = canvasEl.value;
+  if (!instance || !canvas || !followRun.value || !runLive.value) return;
+  const center = followCenter({
+    follow: followRun.value,
+    run: activeRun.value,
+    records: records.value,
+    nodes: nodes.value,
+    viewport: instance.viewport.value,
+    size: { width: canvas.clientWidth, height: canvas.clientHeight }
+  });
+  if (center) void instance.setCenter(center.x, center.y, { duration: 300, zoom: instance.viewport.value.zoom });
+});
 const nodeDebugDisabled = computed(
   () => !editable.value || !valid.value || (!dirty.value && detail.value?.version.status !== 'draft')
 );
@@ -149,6 +224,7 @@ const debugOpen = ref(false),
   debugInputValid = ref(true);
 const debugRun = ref<Run | null>(null);
 function nodeDebugStarted(run: Run) {
+  historyRun.value = null;
   debugRun.value = run;
   if (detail.value && run.graph_snapshot && sameRunGraph(run.graph_snapshot, graph.value))
     detail.value.version.id = run.version_id;
@@ -174,6 +250,7 @@ async function startDraft() {
     const { data } = await workflows.draftRun(code.value, detail.value.revision, debugInput.value.input, debugKey);
     if (data && current === generation) {
       debugKey = crypto.randomUUID();
+      historyRun.value = null;
       debugRun.value = data;
       // update returns only a revision when the first post-publish edit creates a draft.
       detail.value.version.id = data.version_id;
@@ -599,6 +676,7 @@ async function load() {
   nodeDebugOpen.value = false;
   debugNodeId.value = '';
   activeRun.value = null;
+  historyRun.value = null;
   saveFailed.value = false;
   selectedId.value = '';
   records.value = {};
@@ -725,6 +803,7 @@ onMounted(() => window.addEventListener('beforeunload', unload));
 onScopeDispose(() => {
   generation++;
   clearTimeout(timer);
+  clearInterval(clock);
   window.removeEventListener('beforeunload', unload);
   window.removeEventListener('pointermove', bindingDragMove);
   window.removeEventListener('pointerup', bindingDragEnd);
@@ -746,6 +825,43 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           <i class="status-dot" />
           {{ statusText }}
         </span>
+        <div v-if="activeRun" class="run-glance">
+          <template v-if="runLive">
+            <span class="glance-track">
+              <i :style="{ width: progress.percent + '%' }" />
+            </span>
+            <span>{{ $t('workflow.runningProgress', { done: progress.done, total: progress.total }) }}</span>
+            <span class="glance-time">{{ elapsed }}</span>
+          </template>
+          <button
+            v-else
+            type="button"
+            class="glance-pill"
+            :class="activeRun.status"
+            data-testid="run-glance-pill"
+            @click="openRunHistory(activeRun)"
+          >
+            <Icon
+              :icon="
+                activeRun.status === 'succeeded'
+                  ? 'mdi:check-circle'
+                  : activeRun.status === 'failed'
+                    ? 'mdi:close-circle'
+                    : 'mdi:minus-circle'
+              "
+            />
+            {{
+              $t(
+                activeRun.status === 'succeeded'
+                  ? 'workflow.statusSucceeded'
+                  : activeRun.status === 'failed'
+                    ? 'workflow.statusFailed'
+                    : 'workflow.statusCancelled'
+              )
+            }}
+            <span class="glance-time">{{ elapsed }}</span>
+          </button>
+        </div>
         <button
           v-if="debugRun && tab === 'canvas'"
           type="button"
@@ -890,6 +1006,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @node-double-click="e => inspect(e.node.id)"
             @node-drag-start="startDrag"
             @node-drag-stop="stopDrag"
+            @move-start="followMoveStart"
           >
             <template #node-workflow="{ id, data, selected: active }">
               <WorkflowNode
@@ -899,7 +1016,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 :editable="editable"
                 :description="descriptions.get(id)"
                 :debug-disabled="nodeDebugDisabled"
-                :status="records[id]?.status"
+                :motion="nodeMotion(records[id], skipped.has(id))"
+                :duration="nodeDuration(records[id])"
                 :wide="wideCard(id, data.kind)"
                 :data-bind-node="id"
                 :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
@@ -937,7 +1055,13 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
               </WorkflowNode>
             </template>
             <template #edge-default="edgeProps">
-              <WorkflowEdge v-bind="edgeProps" :editable="editable" :connecting="connecting" @remove="removeEdge" />
+              <WorkflowEdge
+                v-bind="edgeProps"
+                :editable="editable"
+                :connecting="connecting"
+                :active-flow="activeEdges.has(edgeProps.id)"
+                @remove="removeEdge"
+              />
             </template>
             <Background :gap="18" :size="0.8" />
             <Controls :show-interactive="false" />
@@ -971,16 +1095,28 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
               </button>
             </div>
           </Transition>
-          <NSpace v-if="editable" class="tools" :size="4">
-            <NButton size="small" quaternary :disabled="!timeline.canUndo" @click="travel('undo')">
-              <template #icon><Icon icon="mdi:undo-variant" /></template>
-              {{ $t('workflow.undo') }}
+          <div class="tools tool-buttons">
+            <template v-if="editable">
+              <NButton size="small" quaternary :disabled="!timeline.canUndo" @click="travel('undo')">
+                <template #icon><Icon icon="mdi:undo-variant" /></template>
+                {{ $t('workflow.undo') }}
+              </NButton>
+              <NButton size="small" quaternary :disabled="!timeline.canRedo" @click="travel('redo')">
+                <template #icon><Icon icon="mdi:redo-variant" /></template>
+                {{ $t('workflow.redo') }}
+              </NButton>
+            </template>
+            <NButton
+              size="small"
+              quaternary
+              :type="followRun ? 'primary' : 'default'"
+              data-testid="follow-run"
+              @click="followRun = !followRun"
+            >
+              <template #icon><Icon icon="mdi:crosshairs-gps" /></template>
+              {{ $t(followRun ? 'workflow.followRun' : 'workflow.followRunPaused') }}
             </NButton>
-            <NButton size="small" quaternary :disabled="!timeline.canRedo" @click="travel('redo')">
-              <template #icon><Icon icon="mdi:redo-variant" /></template>
-              {{ $t('workflow.redo') }}
-            </NButton>
-          </NSpace>
+          </div>
           <template v-if="editable">
             <Transition name="wf-panel">
               <button
@@ -1090,7 +1226,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           <RunPanel
             :detail="detail"
             :catalog="catalog"
-            :started="debugRun"
+            :started="historyRun ?? debugRun"
             :active="tab === 'runs'"
             @snapshot="applyRunSnapshot"
           />
@@ -1286,6 +1422,53 @@ h2 {
   .status-dot {
     background: currentColor;
   }
+}
+.run-glance {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgb(var(--primary-color));
+}
+.glance-track {
+  display: inline-flex;
+  width: 72px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: rgb(var(--primary-color) / 18%);
+}
+.glance-track i {
+  height: 100%;
+  border-radius: 999px;
+  background-color: rgb(var(--primary-color));
+  transition: width 0.3s ease;
+}
+.glance-time {
+  opacity: 0.75;
+}
+.glance-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+.glance-pill.succeeded {
+  background-color: rgb(var(--success-color) / 14%);
+  color: rgb(var(--success-color));
+}
+.glance-pill.failed {
+  background-color: rgb(var(--error-color) / 14%);
+  color: rgb(var(--error-color));
+}
+.glance-pill.cancelled {
+  background-color: rgba(137, 147, 165, 0.16);
+  color: inherit;
 }
 .draft-pill {
   display: inline-flex;
@@ -1645,6 +1828,11 @@ h2 {
   padding: 4px;
 
   @include tokens.workflow-floating-card;
+}
+.tool-buttons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 .wf-fade-enter-active,
 .wf-fade-leave-active {

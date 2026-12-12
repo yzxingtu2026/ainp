@@ -335,6 +335,16 @@ declare namespace App {
         collapse: string;
         timelineFailed: string;
         noNodes: string;
+        followRun: string;
+        followRunPaused: string;
+        runningProgress: string;
+        statusQueued: string;
+        statusRunning: string;
+        statusSucceeded: string;
+        statusFailed: string;
+        statusSkipped: string;
+        statusCancelled: string;
+        runFailedToast: string;
         draftRun: string;
         draftRunBadge: string;
         draftRunPill: string;

@@ -17,6 +17,7 @@ const props = defineProps<{
   selected?: boolean;
   editable?: boolean;
   connecting?: boolean;
+  activeFlow?: boolean;
 }>();
 const emit = defineEmits<{ remove: [id: string] }>();
 
@@ -46,12 +47,29 @@ const geometry = computed(() =>
 );
 const active = computed(() => hovered.value || Boolean(props.selected));
 const removable = computed(() => Boolean(props.editable) && !props.connecting && active.value);
+const gradientId = computed(() => 'wf-edge-grad-' + props.id);
 </script>
 
 <template>
   <g @pointerenter="show" @pointerleave="hide">
     <BaseEdge :id="id" :path="geometry[0]" class="workflow-edge" :class="{ active }" :interaction-width="24" />
   </g>
+  <template v-if="activeFlow">
+    <defs>
+      <linearGradient
+        :id="gradientId"
+        gradientUnits="userSpaceOnUse"
+        :x1="sourceX"
+        :y1="sourceY"
+        :x2="targetX"
+        :y2="targetY"
+      >
+        <stop offset="0%" :style="{ stopColor: 'rgb(var(--primary-color))', stopOpacity: 0.25 }" />
+        <stop offset="100%" :style="{ stopColor: 'rgb(var(--primary-color))' }" />
+      </linearGradient>
+    </defs>
+    <path class="wf-edge-flow" :d="geometry[0]" :stroke="`url(#${gradientId})`" />
+  </template>
   <EdgeLabelRenderer>
     <button
       v-if="removable"

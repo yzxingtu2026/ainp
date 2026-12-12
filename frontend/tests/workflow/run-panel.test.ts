@@ -77,8 +77,10 @@ it('polls draft snapshots, marks history and details, cancels, and filters on th
       run
     ]);
     expect(api.versions).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1800);
-    expect(api.status.mock.calls.length).toBeGreaterThan(1);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(api.status).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(api.status).toHaveBeenCalledTimes(2);
     const cancel = wrapper.findAll('button').find(button => button.text() === 'workflow.cancel')!;
     await cancel.trigger('click');
     await flushPromises();

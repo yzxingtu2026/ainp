@@ -91,7 +91,9 @@ it('polls while the active run is running and refreshes on live record changes',
   try {
     await flushPromises();
     expect(api.nodeLatest).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1800);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(api.nodeLatest).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(api.nodeLatest).toHaveBeenCalledTimes(2);
     await wrapper.setProps({ activeRun: { ...activeRun, status: 'succeeded' } });
     await flushPromises();

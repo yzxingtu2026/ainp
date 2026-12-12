@@ -4,6 +4,8 @@ import { Handle, NodeToolbar, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
 import { nodeNameLimit } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
+import { motionDuration } from '@/utils/workflow/run-motion';
+import type { NodeMotion } from '@/utils/workflow/run-motion';
 import { nodeIcon } from './node-icons';
 const props = defineProps<{
   kind: string;
@@ -11,7 +13,8 @@ const props = defineProps<{
   description?: string;
   debugDisabled?: boolean;
   selected: boolean;
-  status?: string;
+  motion?: NodeMotion;
+  duration?: number | null;
   editable: boolean;
   wide?: boolean;
 }>();
@@ -25,6 +28,20 @@ const emit = defineEmits<{
   select: [];
   rename: [value: string];
 }>();
+const statusKeys = {
+  running: 'workflow.statusRunning',
+  queued: 'workflow.statusQueued',
+  succeeded: 'workflow.statusSucceeded',
+  failed: 'workflow.statusFailed',
+  skipped: 'workflow.statusSkipped',
+  cancelled: 'workflow.statusCancelled'
+} as const;
+const badgeTitle = computed(() => {
+  if (!props.motion) return '';
+  const label = $t(statusKeys[props.motion]);
+  const duration = motionDuration(props.duration ?? null);
+  return duration ? `${label} · ${duration}` : label;
+});
 const editing = ref(false);
 const draft = ref('');
 const titleInput = ref<HTMLInputElement>();
@@ -117,8 +134,11 @@ watch(
 <template>
   <article
     class="workflow-node"
+    :class="[
+      { selected, wide, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' },
+      motion ? `wf-${motion}` : ''
+    ]"
     @contextmenu.stop.prevent="openMenu($event, true)"
-    :class="{ selected, wide, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' }"
   >
     <Handle
       v-if="!kind.startsWith('trigger.')"
@@ -199,9 +219,23 @@ watch(
     </template>
     <small v-if="description" class="description">{{ description }}</small>
     <slot name="fields" />
-    <span v-if="status" class="status-badge" :class="status" :title="status" :aria-label="status">
-      <i class="status-pulse" />
-    </span>
+    <button
+      v-if="motion"
+      type="button"
+      class="wf-badge nodrag nopan"
+      :class="motion"
+      :title="badgeTitle"
+      :aria-label="badgeTitle"
+      @pointerdown.stop
+      @click.stop="emit('inspect')"
+    >
+      <span v-if="motion === 'running'" class="wf-spinner" />
+      <span v-else-if="motion === 'queued'" class="wf-dot" />
+      <Icon v-else-if="motion === 'succeeded'" icon="mdi:check" />
+      <Icon v-else-if="motion === 'failed'" icon="mdi:close" />
+      <Icon v-else-if="motion === 'skipped'" icon="mdi:slash-forward" />
+      <Icon v-else icon="mdi:minus" />
+    </button>
     <template v-if="kind === 'branch'">
       <span class="port yes">true</span>
       <Handle id="true" type="source" :position="Position.Right" :style="{ top: '32%' }" :is-connectable="editable" />
@@ -329,42 +363,6 @@ header {
   box-shadow:
     0 0 0 2px rgb(var(--primary-color, 64 128 255) / 35%),
     var(--wf-shadow, 0 4px 16px rgba(15, 23, 42, 0.08));
-}
-.status-badge {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: flex;
-  width: 8px;
-  height: 8px;
-}
-.status-pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: rgba(137, 147, 165, 0.7);
-}
-.status-badge.running .status-pulse,
-.status-badge.queued .status-pulse {
-  background: rgb(var(--info-color, 32 128 240));
-  animation: wf-status-breathe 1.6s ease-in-out infinite;
-}
-.status-badge.succeeded .status-pulse {
-  background: rgb(var(--success-color, 24 160 88));
-}
-.status-badge.failed .status-pulse {
-  background: rgb(var(--error-color, 208 48 80));
-}
-@keyframes wf-status-breathe {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.45;
-    transform: scale(0.8);
-  }
 }
 .port {
   position: absolute;

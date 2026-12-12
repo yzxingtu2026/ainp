@@ -39,7 +39,7 @@ async function refresh() {
     const { data } = await workflows.nodeLatest(props.code, props.nodeId);
     if (current !== generation) return;
     latest.value = data ?? null;
-    if (running(props.activeRun?.status)) timer = setTimeout(() => void refresh(), 1800);
+    if (running(props.activeRun?.status)) timer = setTimeout(() => void refresh(), 1000);
   } finally {
     if (current === generation) loading.value = false;
   }
