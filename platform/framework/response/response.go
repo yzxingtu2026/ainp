@@ -83,13 +83,13 @@ func Fail(c *gin.Context, err error) {
 		msg = ae.Message
 	}
 
-	// 校验字段 message 同步走 i18n
+	// 校验字段 message 同步走 i18n；通用 key 不覆盖业务给出的具体规则。
 	var data any
 	if len(ae.Fields) > 0 {
 		fields := make([]errs.FieldError, len(ae.Fields))
 		for i, f := range ae.Fields {
 			fields[i] = f
-			if f.MessageKey != "" {
+			if f.MessageKey != "" && (f.MessageKey != "validation.invalid" || f.Message == "") {
 				fields[i].Message = i18n.T(l, f.MessageKey)
 			}
 		}
