@@ -120,7 +120,7 @@ function display(path: unknown) {
         <SmartField
           reference-only
           :spec="{ type: 'string' }"
-          :value="''"
+          value=""
           :options="sources"
           :binding="display(rule.left)"
           :path="rule.left"
@@ -155,7 +155,7 @@ function display(path: unknown) {
           v-if="isObject(rule.right)"
           reference-only
           :spec="{ type: 'string' }"
-          :value="''"
+          value=""
           :options="sources"
           :path="rule.right.path"
           :binding="display(rule.right.path)"
