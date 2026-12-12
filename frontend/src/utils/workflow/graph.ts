@@ -16,6 +16,8 @@ export interface Schema {
   maximum?: number;
 }
 export interface GraphNode {
+  name?: string;
+  description?: string;
   id: string;
   type: string;
   config: Values;
@@ -32,7 +34,7 @@ export interface Graph {
   nodes: GraphNode[];
   edges: GraphEdge[];
 }
-export type CanvasNode = Node<{ kind: string; config: Values }>;
+export type CanvasNode = Node<{ kind: string; config: Values } & Pick<GraphNode, 'name' | 'description'>>;
 
 export function readJson(raw: string): unknown {
   return parse(raw, undefined, token => {
@@ -165,7 +167,7 @@ export function toCanvas(graph: Graph) {
         id: n.id,
         type: 'workflow',
         position: { ...n.position },
-        data: { kind: n.type, config: n.config }
+        data: { kind: n.type, config: n.config, name: n.name, description: n.description }
       })
     ),
     edges: graph.edges.map(
@@ -173,12 +175,50 @@ export function toCanvas(graph: Graph) {
     )
   };
 }
+export const nodeNameLimit = 80;
+export const nodeDescriptionLimit = 500;
+
+// HTTP request data can embed bindings inside otherwise literal strings.
+function detachHttpBindings(value: unknown): unknown {
+  if (typeof value === 'string') return value.replace(/\$\{\$nodes\/[^{}]+\}/g, '');
+  if (Array.isArray(value)) return value.map(detachHttpBindings);
+  if (isObject(value))
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, detachHttpBindings(child)]));
+  return value;
+}
+export function duplicateNode(source: CanvasNode, title: string, suffix: string): CanvasNode {
+  const config = readJson(writeJson(source.data.config)) as Values;
+  const isNodePath = (value: unknown) => typeof value === 'string' && value.startsWith('$nodes/');
+  if (isObject(config.mapping)) {
+    config.mapping = Object.fromEntries(Object.entries(config.mapping).filter(([, path]) => !isNodePath(path)));
+  }
+  if (source.data.kind === 'http') {
+    for (const key of ['url', 'headers', 'query', 'body']) {
+      if (Object.hasOwn(config, key)) config[key] = detachHttpBindings(config[key]);
+    }
+  }
+  if (source.data.kind === 'branch' && isNodePath(config.condition)) delete config.condition;
+  return {
+    id: 'n-' + crypto.randomUUID(),
+    type: 'workflow',
+    position: { x: source.position.x + 32, y: source.position.y + 32 },
+    data: { ...source.data, config, name: [...title].slice(0, nodeNameLimit - [...suffix].length).join('') + suffix },
+    selected: true
+  };
+}
 export function fromCanvas(nodes: CanvasNode[], edges: Edge[], sandbox?: Graph['sandbox']): Graph {
   const grantedNodes = sandbox?.nodes.filter(id => nodes.some(node => node.id === id));
   return {
     schema_version: 1,
     ...(sandbox && grantedNodes?.length ? { sandbox: { nodes: grantedNodes, actions: sandbox.actions } } : {}),
-    nodes: nodes.map(n => ({ id: n.id, type: n.data.kind, position: { ...n.position }, config: n.data.config })),
+    nodes: nodes.map(n => ({
+      id: n.id,
+      type: n.data.kind,
+      position: { ...n.position },
+      config: n.data.config,
+      ...(n.data.name && { name: n.data.name }),
+      ...(n.data.description && { description: n.data.description })
+    })),
     edges: edges.map(e => ({
       source: e.source,
       target: e.target,

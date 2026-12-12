@@ -61,6 +61,9 @@ it('loads the latest record, shows times and forwards the debug entry', async ()
     expect(snapshot.props('record')).toMatchObject({ run_id: 'r1', trigger_source: 'draft_debug' });
     expect(wrapper.text()).toContain('workflow.startedAt');
     expect(wrapper.text()).toContain('workflow.finishedAt');
+    expect(wrapper.get('details code').text()).toBe('step');
+    await wrapper.get('details button').trigger('click');
+    expect(wrapper.emitted('copyId')).toHaveLength(1);
     await wrapper.get('.debug-entry').trigger('click');
     expect(wrapper.emitted('debug')).toHaveLength(1);
   } finally {

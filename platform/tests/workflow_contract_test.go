@@ -33,11 +33,19 @@ func TestWorkflowPortableGraphV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	g.Nodes[1].Name = strings.Repeat("名", 80)
+	g.Nodes[1].Description = strings.Repeat("述", 500)
+	if err := g.Validate(r); err != nil {
+		t.Fatal(err)
+	}
 	roundtrip, err := json.Marshal(g)
 	if err != nil || !strings.Contains(string(roundtrip), "9007199254740993") {
 		t.Fatalf("v1 lost argument precision: %s %v", roundtrip, err)
 	}
 	for _, tc := range []struct{ from, to string }{
+		{`"id":"hello"`, `"id":"hello","name":"` + strings.Repeat("名", 81) + `"`},
+		{`"id":"hello"`, `"id":"hello","description":"` + strings.Repeat("述", 501) + `"`},
+		{`"id":"hello"`, `"id":"hello","unknown":true`},
 		{`"schema_version":1,`, ""}, {`"schema_version":1`, `"schema_version":2`},
 		{`"amount":9007199254740993`, `"tenant_id":12`}, {`"amount":9007199254740993`, `"nested":[{"apiKey":"test"}]`},
 		{`"amount":9007199254740993`, `"endpoint":"https://staging.example"`},
@@ -192,7 +200,7 @@ func TestWorkflowCatalogAndMenus(t *testing.T) {
 	}
 	items := catalog()
 	d, ok := items["demo.hello"]
-	if !ok || d.Capability != "demo" || d.Risk != "low" || d.SideEffect != "read" || d.EventTriggerCandidate || !strings.Contains(string(d.InputSchema), `"title":"称呼"`) || !strings.Contains(string(d.OutputSchema), `"title":"问候语"`) {
+	if !ok || d.Description == "" || d.Capability != "demo" || d.Risk != "low" || d.SideEffect != "read" || d.EventTriggerCandidate || !strings.Contains(string(d.InputSchema), `"title":"称呼"`) || !strings.Contains(string(d.OutputSchema), `"title":"问候语"`) {
 		t.Fatalf("invalid demo projection: %+v", d)
 	}
 	for _, id := range []string{"workflow.update", "workflow.delete"} {
@@ -212,6 +220,24 @@ func TestWorkflowCatalogAndMenus(t *testing.T) {
 	}
 	if err := i18n.LoadDir("../i18n"); err != nil {
 		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "zh-CN"} {
+		value, err := a.Actions.Invoke(i18n.WithLang(workflowActor("a", "workflow.node_catalog", "workflow.update"), lang), "workflow.node_catalog", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projected := value.(studio.Catalog)
+		for _, n := range projected.NodeTypes {
+			if n.Description == "" || n.Description != i18n.T(lang, n.DescriptionKey) {
+				t.Fatalf("%s node description: %+v", lang, n)
+			}
+		}
+		for _, item := range projected.Actions {
+			key := "action." + item.ActionID + ".description"
+			if item.Description != i18n.T(lang, key) {
+				t.Fatalf("%s action description: %+v", lang, item)
+			}
+		}
 	}
 	seen := 0
 	for _, m := range a.Menus.List() {

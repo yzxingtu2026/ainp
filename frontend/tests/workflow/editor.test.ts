@@ -8,6 +8,7 @@ import type { Detail } from '@/service/api/workflows';
 import { candidateFixture } from './candidate-fixture';
 
 const api = vi.hoisted(() => ({
+  nodeLatest: vi.fn().mockResolvedValue({ data: null }),
   connectors: vi.fn(),
   preview: vi.fn(),
   get: vi.fn(),
@@ -47,6 +48,8 @@ const stubs = {
   ...Object.fromEntries(
     'NTabs NTabPane NTag NSpace NButton NAlert NDrawer NDrawerContent NEmpty NSpin NInput'.split(' ').map(k => [k, box])
   ),
+  NodeToolbar: box,
+  NFormItem: box,
   NTooltip: { template: '<div><slot name="trigger" /><slot /></div>' }
 };
 const searchInput = {
@@ -71,9 +74,9 @@ it('counts and searches candidates only, and keeps excluded nodes editable with 
   const canvas = defineComponent({
     name: 'CandidateCanvas',
     props: ['nodes'],
-    emits: ['node-click'],
+    emits: ['node-double-click'],
     setup: (_, ctx) => () =>
-      h('button', { class: 'select-legacy', onClick: () => ctx.emit('node-click', { node: { id: 'n2' } }) })
+      h('button', { class: 'select-legacy', onClick: () => ctx.emit('node-double-click', { node: { id: 'n2' } }) })
   });
   const wrapper = mount(Editor, { global: { stubs: { ...stubs, NInput: searchInput, VueFlow: canvas } } });
   try {
@@ -509,6 +512,135 @@ it('disables invalid draft execution and hides the editor-only entry without upd
   }
 });
 
+it('duplicates the selected node without edges, warns on deleting a binding source and restores it in one undo', async () => {
+  const { graph, catalog } = candidateFixture();
+  graph.edges.push({ source: 'n0', target: 'n1' });
+  graph.nodes[1].config.mapping = { name: '$nodes/n0/name' };
+  api.get.mockResolvedValue({ data: { code: 'orders', revision: 1, version: { status: 'draft', graph_json: graph } } });
+  api.catalog.mockResolvedValue({ data: catalog });
+  const canvasStub = defineComponent({
+    props: ['nodes', 'edges'],
+    setup: (props, ctx) => () =>
+      h(
+        'div',
+        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.(n))
+      )
+  });
+  const warning = vi.fn();
+  vi.stubGlobal('$message', { warning });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        Handle: true,
+        VueFlow: canvasStub,
+        NButton: { template: '<button><slot /></button>' },
+        NodeCardFields: true
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(canvasStub);
+    const remove = vi.fn(({ nodes: [{ id }] }: { nodes: { id: string }[] }) => {
+      canvas.vm.$emit(
+        'update:nodes',
+        canvas.props('nodes').filter((n: CanvasNode) => n.id !== id)
+      );
+      canvas.vm.$emit(
+        'update:edges',
+        canvas.props('edges').filter((e: { source: string; target: string }) => e.source !== id && e.target !== id)
+      );
+    });
+    canvas.vm.$emit('init', { deleteElements: remove });
+    await wrapper.get('article[data-bind-node="n1"]').trigger('contextmenu');
+    await wrapper.get('main').trigger('keydown', { key: 'd', metaKey: true });
+    const selection = canvas.props('nodes').filter((n: CanvasNode) => n.selected);
+    expect(selection).toHaveLength(1);
+    expect(selection[0].data).toMatchObject({
+      name: '更新智能体workflow.copySuffix',
+      config: { mapping: {}, arguments: { name: '原值' } }
+    });
+    expect(canvas.props('edges')).toHaveLength(1);
+    await wrapper.get('article[data-bind-node="n0"]').trigger('contextmenu');
+    await wrapper.get('article[data-bind-node="n0"] button.remove').trigger('click');
+    expect(remove).toHaveBeenCalledWith({ nodes: [{ id: 'n0' }] });
+    expect(warning).toHaveBeenCalledWith('workflow.bindingEdgeRemoved');
+    expect(canvas.props('edges')).toHaveLength(0);
+    await wrapper
+      .findAll('.tools button')
+      .find(button => button.text() === 'workflow.undo')!
+      .trigger('click');
+    expect(canvas.props('nodes').map((n: CanvasNode) => n.id)).toContain('n0');
+    expect(canvas.props('edges')).toMatchObject([{ source: 'n0', target: 'n1' }]);
+  } finally {
+    wrapper.unmount();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('saves inspector text on a legacy graph and reloads it on the node card', async () => {
+  vi.useFakeTimers();
+  const { catalog, graph } = candidateFixture();
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({ data: catalog });
+  const canvasStub = defineComponent({
+    props: ['nodes'],
+    setup: (props, ctx) => () =>
+      h(
+        'div',
+        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.(n))
+      )
+  });
+  const options = {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: canvasStub,
+        Handle: true,
+        NInput: searchInput,
+        SchemaForm: true,
+        NodeCardFields: true,
+        NodeInspector: true
+      }
+    }
+  };
+  let wrapper = mount(Editor, options);
+  try {
+    await flushPromises();
+    const card = wrapper.get('article[data-bind-node="n1"]');
+    expect(card.get('.node-title').text()).toBe('更新智能体');
+    expect(card.find('.description').exists()).toBe(false);
+    expect(card.text()).not.toContain('ai.agent_update');
+    wrapper.getComponent(canvasStub).vm.$emit('node-double-click', { node: { id: 'n1' } });
+    await nextTick();
+    await wrapper.get('input[maxlength="80"]').setValue('审批');
+    await wrapper.get('input[maxlength="500"]').setValue('提交经理审批');
+    await vi.advanceTimersByTimeAsync(700);
+    expect(api.update).toHaveBeenCalledWith('orders', 1, {
+      graph_json: expect.objectContaining({
+        nodes: expect.arrayContaining([
+          expect.objectContaining({ id: 'n1', name: '审批', description: '提交经理审批' })
+        ])
+      })
+    });
+    const saved = vi.mocked(api.update).mock.lastCall as unknown as [string, number, { graph_json: Graph }];
+    wrapper.unmount();
+    api.get.mockResolvedValue({
+      data: { code: 'orders', revision: 2, version: { id: 'v', status: 'draft', graph_json: saved[2].graph_json } }
+    });
+    wrapper = mount(Editor, options);
+    await flushPromises();
+    const restored = wrapper.get('article[data-bind-node="n1"]');
+    expect(restored.get('.node-title').text()).toBe('审批');
+    expect(restored.get('.description').text()).toBe('提交经理审批');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('opens the inspector from the card magnifier and forwards its debug entry to the node debug modal', async () => {
   const graph: Graph = {
     schema_version: 1,
@@ -530,7 +662,7 @@ it('opens the inspector from the card magnifier and forwards its debug entry to 
     setup: (props, ctx) => () =>
       h(
         'div',
-        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.({ ...n, selected: false }))
+        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.({ ...n, selected: true }))
       )
   });
   const wrapper = mount(Editor, {

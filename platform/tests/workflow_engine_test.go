@@ -37,7 +37,8 @@ func TestWorkflowCompileAndCheckpoint(t *testing.T) {
 	if err := wf.RegisterBuiltins(r); err != nil {
 		t.Fatal(err)
 	}
-	g, err := wf.LoadGraph([]byte(workflowV1), r)
+	annotated := strings.Replace(workflowV1, `"id":"hello"`, `"id":"hello","name":"问候","description":"向客户问好"`, 1)
+	g, err := wf.LoadGraph([]byte(annotated), r)
 	if err != nil {
 		t.Fatal(err)
 	}
