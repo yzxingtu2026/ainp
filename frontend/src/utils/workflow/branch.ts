@@ -67,7 +67,8 @@ export function summarizeRule(
   if (!isOperator(rule.operator)) return pathLabel(rule.left);
   const parts = [pathLabel(rule.left), opLabel(rule.operator)];
   if (hasRight(rule.operator)) {
-    parts.push(isObject(rule.right) ? pathLabel(String(rule.right.path ?? '')) : writeJson(rule.right));
+    const literal = typeof rule.right === 'string' ? rule.right : writeJson(rule.right);
+    parts.push(isObject(rule.right) ? pathLabel(String(rule.right.path ?? '')) : literal);
   }
   return parts.join(' ');
 }

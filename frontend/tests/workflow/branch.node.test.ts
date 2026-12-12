@@ -41,6 +41,10 @@ test('rule summary uses variable and operator labels and preserves literal types
     ),
     '支付成功 为真'
   );
+  assert.equal(
+    summarizeRule({ left: '$input/status', operator: 'eq', right: 'active' }, label, () => '等于'),
+    '预期金额 等于 active'
+  );
 });
 test('checks both reference edges, bounds, operator arity and explicit null', () => {
   const rule = { left: '$input', operator: 'eq', right: null };
