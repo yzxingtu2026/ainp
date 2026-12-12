@@ -61,6 +61,9 @@ it('loads the latest record, shows times and forwards the debug entry', async ()
     expect(snapshot.props('record')).toMatchObject({ run_id: 'r1', trigger_source: 'draft_debug' });
     expect(wrapper.text()).toContain('workflow.startedAt');
     expect(wrapper.text()).toContain('workflow.finishedAt');
+    expect(wrapper.get('details code').text()).toBe('step');
+    await wrapper.get('details button').trigger('click');
+    expect(wrapper.emitted('copyId')).toHaveLength(1);
     await wrapper.get('.debug-entry').trigger('click');
     expect(wrapper.emitted('debug')).toHaveLength(1);
   } finally {
@@ -88,7 +91,9 @@ it('polls while the active run is running and refreshes on live record changes',
   try {
     await flushPromises();
     expect(api.nodeLatest).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(1800);
+    await vi.advanceTimersByTimeAsync(999);
+    expect(api.nodeLatest).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(api.nodeLatest).toHaveBeenCalledTimes(2);
     await wrapper.setProps({ activeRun: { ...activeRun, status: 'succeeded' } });
     await flushPromises();

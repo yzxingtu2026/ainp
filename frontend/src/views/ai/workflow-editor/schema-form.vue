@@ -39,6 +39,13 @@ function fieldOptions(field: ReturnType<typeof fields>[number]) {
   if (field.key === 'condition' && !field.spec.enum && props.conditionSources) return props.conditionSources;
   return props.sources;
 }
+function bindField(field: ReturnType<typeof fields>[number], path: string) {
+  if (field.key === 'condition' && !field.spec.enum && props.conditionSources) {
+    update(field.key, path);
+    return;
+  }
+  emit('bind', field.key, path);
+}
 </script>
 
 <template>
@@ -65,7 +72,7 @@ function fieldOptions(field: ReturnType<typeof fields>[number]) {
           :options="fieldOptions(field)"
           :disabled="disabled"
           @change="item => update(field.key, item)"
-          @bind="path => emit('bind', field.key, path)"
+          @bind="path => bindField(field, path)"
           @unbind="emit('unbind', field.key)"
         />
         <small v-if="field.help">{{ field.help }}</small>

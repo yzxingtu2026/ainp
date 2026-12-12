@@ -52,7 +52,8 @@ export function describe(node: GraphNode, catalog: Catalog) {
       (modelInput ? { ...modelInput, required: [node.type === 'agent' ? 'message' : 'prompt'] } : undefined),
     action,
     recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
-    title: capability?.name || action?.name || type?.title || node.type,
+    description: node.description?.trim() || capability?.description?.trim() || action?.description?.trim() || type?.description?.trim() || '',
+    title: node.name?.trim() || capability?.name || action?.name || type?.title || node.type,
     output:
       node.type === 'trigger.action_event'
         ? deriveEventOutput(node.config, catalog)

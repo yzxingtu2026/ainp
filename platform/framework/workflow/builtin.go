@@ -61,6 +61,7 @@ func RegisterBuiltins(r *Registry) error {
 		{ID: "branch", Title: "条件分支", Category: "control", ConfigSchema: action.SchemaFor[branchConfig]()},
 	} {
 		n.TitleKey = "workflow.node." + n.ID + ".title"
+		n.DescriptionKey = "workflow.node." + n.ID + ".description"
 		n.ExecutorRef = n.ID
 		if n.OutputSchema == nil {
 			n.OutputSchema = action.SchemaFor[map[string]any]()

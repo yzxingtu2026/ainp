@@ -26,7 +26,7 @@ func httpType() NodeType {
 	output["properties"].(map[string]any)["body"] = map[string]string{"title": "响应正文"}
 	config, _ := json.Marshal(schema)
 	result, _ := json.Marshal(output)
-	return NodeType{ID: "http", Title: "HTTP 请求", Category: "action", ExecutorRef: "http", TitleKey: "workflow.node.http.title", ConfigSchema: config, OutputSchema: result}
+	return NodeType{ID: "http", Title: "HTTP 请求", Category: "action", ExecutorRef: "http", TitleKey: "workflow.node.http.title", DescriptionKey: "workflow.node.http.description", ConfigSchema: config, OutputSchema: result}
 }
 
 func portableHTTP(cfg map[string]any) error {

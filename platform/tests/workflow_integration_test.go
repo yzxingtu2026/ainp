@@ -120,12 +120,16 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 		t.Fatalf("sorted workflow list: %+v", got)
 	}
 	rejected(owner, "list", `{"sort_by":"name;drop table workflows"}`, errs.CodeValidation)
-	invoke(owner, "update", `{"code":"orders","revision":1,"name":"订单处理","graph_json":`+workflowV1+`}`)
+	annotated := strings.Replace(workflowV1, `"id":"hello"`, `"id":"hello","name":"问候","description":"向客户问好"`, 1)
+	invoke(owner, "update", `{"code":"orders","revision":1,"name":"订单处理","graph_json":`+annotated+`}`)
 	rejected(owner, "publish", `{"code":"orders","revision":1}`, errs.CodeRevisionConflict)
 	invoke(owner, "publish", `{"code":"orders","revision":2}`)
 	published := invoke(owner, "get", code).(studio.Detail)
 	if published.PublishedVersionID == nil || *published.PublishedVersionID != created.Version.ID || published.Version.Status != studio.Published {
 		t.Fatalf("publish: %+v", published)
+	}
+	if node := published.Version.GraphJSON.Nodes[1]; node.Name != "问候" || node.Description != "向客户问好" {
+		t.Fatalf("published graph lost node metadata: %+v", node)
 	}
 	if err := db.Exec("UPDATE workflow_versions SET graph_json='{}' WHERE id=?", published.Version.ID).Error; err == nil {
 		t.Fatal("published version accepted SQL update")

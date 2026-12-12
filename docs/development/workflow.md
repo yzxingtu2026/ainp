@@ -2,6 +2,12 @@
 
 工作流由 Host 为 API 和 Worker 注册。AI 中心下的列表入口是 `/ai/workflows`，隐藏的沉浸式编辑路由是 `/ai/workflows/:code/edit`。运行历史在编辑器中查询，连接器管理预留在列表页。运行由独立 worker 承载，画布可按运行标识轮询。
 
+## 节点名称与描述
+
+图格式 `schema_version: 1` 支持可选节点字段 `name`（最多 80 个字符）与 `description`（最多 500 个字符）。草稿和发布快照保留两者，连线、字段映射和执行仍使用稳定的节点 ID。未命名节点显示目录标题，未填写描述时使用目录中的本地化描述，缺失则留白。
+
+在画布选中节点后，可通过悬浮工具条或右键菜单打开检查器、调试、复制或删除。双击标题可改名，检查器可编辑描述并复制节点 ID。创建副本保留配置字面值与工作流输入映射，清除跨节点字段映射，副本需要重新连线。
+
 ## 租户与版本
 
 | 记录 | 约束与用途 |
@@ -139,6 +145,10 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 默认管理后台通过 `workflowPages` 装配列表与编辑器。下游需要同时启用 `ai` 和 `workflow` 并显式装配工作流页面。页面权限来自后端菜单，节点和动作来自当前账号的 `workflow.node_catalog`。画布使用 `@xyflow/vue@2.1.0` 的受控节点与连线模型，扩展节点沿用同一节点插槽和目录 Schema；运行状态、选区和视口都属于显示状态。
 
+编辑器为单行 header（返回、标题、状态胶囊、草稿运行胶囊、画布/运行历史 pill 页签与操作按钮），不再有独立页签行和提示行；最近草稿运行时 header 显示 warning 胶囊，点击切到运行历史。工作区以 flex 撑满视口剩余高度（无固定像素魔数），保存失败/配置校验警告为画布顶部可关闭悬浮条，不占垂直空间。节点面板默认折叠为画布左缘约 36px 竖条（仅一个展开按钮），展开为 240px overlay 浮层浮在画布上，画布容器宽度不变、拖节点入画布不受影响；展开态仅会话内记忆（`palette-state.ts` 的 `paletteOpen`），刷新重置。检查器与配置抽屉挂载在工作区内，为无遮罩悬浮圆角卡片。
+
+编辑器级视觉 design token（圆角/阴影/blur/分类色及 vue-flow CSS 变量覆盖）收敛在 `frontend/src/views/ai/workflow-editor/editor-tokens.scss`，经 scoped `@include` 挂在编辑器根节点，暗色模式由 `.dark` 分支覆盖，不引新 UI 库、不改 Naive UI 全局主题。节点面板、工具栏、Controls、MiniMap、抽屉均为半透明底 + backdrop-blur 的悬浮圆角卡片，与画布边缘留 8-12px 间距；节点卡片为浅边框 + 软阴影 + 分类图标 chip（复用 `node-icons.ts` 图标与分类色），hover 微抬升、选中主题色 ring，运行状态用角标圆点表达（queued/running 呼吸动画，其余静态）；开合/hover/选中过渡统一 150-200ms ease，不做常驻动效。
+
 节点面板按 catalog groups 渲染折叠分组：组头为「图标 + 本地化组名 + 条目数徽标 + 展开箭头」，默认全部折叠；排序固定为 触发器 → 流程控制 → 执行动作 → 其余分组按本地化名称序。前端按 `title` 渲染、`id` 作 key，零硬编码翻译。搜索命中自动展开并高亮，无命中显示空态，清空恢复手动展开态；手动展开态仅会话内记忆（`palette-state.ts`），刷新回到全折叠。内置分类组头与节点条目图标和画布节点同源（`node-icons.ts`），能力组头用注册 Icon，Action 条目继承所属组图标。
 
 动作面板只展示 `workflow_candidate=true` 的动作，搜索与计数共用此候选集合，空能力组不显示。候选计算为 AI 工具暴露底线加 `Metadata.WorkflowExcluded` opt-out，详见[动作元数据](./action-metadata.md#工作流面板候选)。完整 catalog 不裁剪非候选动作；存量草稿、发布版本与节点快照继续据其 Schema 解析，选中非候选动作时抽屉提示「该动作不在推荐目录」，仍可编辑。发布与执行继续遵循各自原有的权限、风险和执行策略，不受候选标记改变。
@@ -273,9 +283,9 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ## 节点检查器与运行时间线
 
-画布卡片左下角的放大镜打开独立的检查器抽屉（与配置抽屉互斥，自定义 card 节点同样提供入口）。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（与配置抽屉同一弹窗，只读或草稿不可用时禁用），调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
+悬浮工具条和右键菜单中的「检查器」打开节点抽屉，自定义 card 也提供该入口。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（只读或草稿不可用时禁用），调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
 
-`NodeSnapshot` 升级为单一结构化组件，在检查器、配置抽屉快照区、节点调试结果与运行详情四处复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
+`NodeSnapshot` 升级为单一结构化组件，在检查器、节点调试结果与运行详情中复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠，无 schema 时按值推断），保留原始 JSON 切换兜底，错误置顶，状态/来源/耗时徽标可选（`meta`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
 
 运行详情以时间线替代原折叠面板：顶部为运行输入/运行输出（含 end 结果，无 end 时为全量 map，输出为空时隐藏）/状态/总耗时/触发来源；节点按开始时间排序为垂直时间线，失败节点红色高亮并在顶部汇总摘要，展开查看与检查器一致的结构化 I/O。草稿/节点调试运行同视图并带徽标。只读账号可查看检查器与快照，调试入口禁用。不新增后端日志基础设施与实时推送，沿用现有轮询；无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts` 与 `run-panel.test.ts`。
 

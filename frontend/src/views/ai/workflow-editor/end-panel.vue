@@ -43,7 +43,7 @@ function add() {
           :options="sources"
           :disabled="disabled"
           :placeholder="$t('workflow.source')"
-          @update:value="v => update(rows.map((entry, j) => (i === j ? [key, v ?? ''] : entry)))"
+          @update:value="v => update(v == null ? rows.filter((_, j) => i !== j) : rows.map((entry, j) => (i === j ? [key, v] : entry)))"
         />
         <NButton size="small" :disabled="disabled" @click="update(rows.filter((_, j) => i !== j))">
           {{ $t('common.delete') }}

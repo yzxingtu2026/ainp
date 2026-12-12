@@ -12,6 +12,7 @@ vi.mock('@/locales', () => ({
 vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
 vi.mock('@xyflow/vue', () => ({
   Handle: { props: ['id', 'type'], template: '<i class="handle" :data-id="id" />' },
+  NodeToolbar: { template: '<div><slot /></div>' },
   Position: { Left: 'left', Right: 'right' }
 }));
 vi.mock('@/components/common/code-tag.vue', () => ({ default: { render: () => null } }));
@@ -151,7 +152,57 @@ describe('output schema tree', () => {
 });
 
 describe('workflow node card', () => {
-  const props = { kind: 'action', title: '回声', summary: 'demo.echo', selected: false, editable: true };
+  const props = { kind: 'action', title: '回声', description: '执行回声', selected: false, editable: true };
+  it('commits an inline title with Enter and cancels with Escape', async () => {
+    const wrapper = mount(WorkflowNode, { props });
+    await wrapper.get('.node-title').trigger('dblclick');
+    const input = wrapper.get('input');
+    expect(input.attributes('maxlength')).toBe('80');
+    await input.setValue('已重命名');
+    await input.trigger('keydown.enter');
+    expect(wrapper.emitted('rename')).toEqual([['已重命名']]);
+    await wrapper.get('.node-title').trigger('dblclick');
+    await wrapper.get('input').setValue('取消此更改');
+    await wrapper.get('input').trigger('keydown.esc');
+    expect(wrapper.emitted('rename')).toHaveLength(1);
+    expect(wrapper.find('input').exists()).toBe(false);
+    await wrapper.setProps({ editable: false });
+    await wrapper.get('.node-title').trigger('dblclick');
+    expect(wrapper.find('input').exists()).toBe(false);
+  });
+  it('selects the right-clicked card and shares commands with the five toolbar buttons', async () => {
+    const dropdown = {
+      props: ['options'],
+      emits: ['select'],
+      template: `<ul><li v-for="o in options" :key="o.key"><button :disabled="o.disabled" @click="$emit('select', o.key)">{{ o.label }}</button></li></ul>`
+    };
+    const wrapper = mount(WorkflowNode, { props, global: { stubs: { NDropdown: dropdown } } });
+    expect(wrapper.find('[role="toolbar"]').exists()).toBe(false);
+    await wrapper.get('article').trigger('contextmenu');
+    expect(wrapper.emitted('select')).toHaveLength(1);
+    await wrapper.setProps({ selected: true });
+    const items = wrapper.findAll('li button');
+    expect(items.at(-1)!.text()).toMatch(/workflow.deleteNode.*Delete/);
+    expect(items[2].text()).toContain('⌘D');
+    await items[2].trigger('click');
+    expect(wrapper.emitted('duplicate')).toHaveLength(1);
+    const buttons = wrapper.findAll('[role="toolbar"] button');
+    expect(buttons).toHaveLength(5);
+    await buttons[1].trigger('click');
+    await buttons[2].trigger('click');
+    await buttons[3].trigger('click');
+    expect(wrapper.emitted('debug')).toHaveLength(1);
+    expect(wrapper.emitted('duplicate')).toHaveLength(2);
+    expect(wrapper.emitted('remove')).toHaveLength(1);
+    await buttons[4].trigger('click');
+    expect(wrapper.findAll('li button').map(b => b.text())).toEqual([
+      'workflow.renameNode',
+      'workflow.editDescription',
+      'workflow.copyNodeId'
+    ]);
+    await wrapper.findAll('li button')[2].trigger('click');
+    expect(wrapper.emitted('copyId')).toHaveLength(1);
+  });
   it('renders the fields slot inside the default card and widens it', () => {
     const wrapper = mount(WorkflowNode, {
       props: { ...props, wide: true },
@@ -173,10 +224,13 @@ describe('workflow node card', () => {
     expect(branch.findAll('.handle').map(handle => handle.attributes('data-id'))).toEqual(['input', 'true', 'false']);
   });
   it('exposes the inspector entry on default and custom cards', async () => {
-    const wrapper = mount(WorkflowNode, { props });
+    const wrapper = mount(WorkflowNode, { props: { ...props, selected: true } });
     await wrapper.get('.inspect').trigger('click');
     expect(wrapper.emitted('inspect')).toHaveLength(1);
-    const custom = mount(WorkflowNode, { props, slots: { default: '<strong class="custom">custom</strong>' } });
+    const custom = mount(WorkflowNode, {
+      props: { ...props, selected: true },
+      slots: { default: '<strong class="custom">custom</strong>' }
+    });
     await custom.get('.inspect').trigger('click');
     expect(custom.emitted('inspect')).toHaveLength(1);
   });
