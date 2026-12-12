@@ -109,7 +109,7 @@ func accountWorker(t *testing.T) func(string, any) any {
 		t.Fatal(err)
 	}
 	a.Outbox.Start(ctx)
-	defer a.Outbox.Stop()
+	t.Cleanup(a.Outbox.Stop)
 	startWorkflowWorker(t, schema, "no")
 	return func(verb string, body any) any {
 		t.Helper()
