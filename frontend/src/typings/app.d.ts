@@ -458,6 +458,7 @@ declare namespace App {
         bindingEdgeMissing: string;
         bindingFieldMissing: string;
         bindingEdgeRemoved: string;
+        edgeRemove: string;
       };
       system: {
         title: string;
