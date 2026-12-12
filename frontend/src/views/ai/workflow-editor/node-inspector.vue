@@ -8,6 +8,7 @@ import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
 import { branchDraftIssue, describe } from './catalog';
+import IterationTimeline from './iteration-timeline.vue';
 import NodeSnapshot from './node-snapshot.vue';
 
 const props = defineProps<{
@@ -16,6 +17,7 @@ const props = defineProps<{
   graph: Graph;
   catalog: Catalog;
   live?: NodeRun | null;
+  children?: NodeRun[];
   activeRun?: Run | null;
   debugDisabled: boolean;
 }>();
@@ -27,11 +29,14 @@ const emit = defineEmits<{
 }>();
 const { hasAuth } = useAuth();
 const latest = ref<NodeRunLatest | null>(null);
-const snapshot = computed(() => latest.value ?? props.live);
+const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
+const snapshot = computed(() =>
+  target.value?.type === 'iteration' ? (props.live ?? latest.value) : (latest.value ?? props.live)
+);
+const historicalChildren = ref<NodeRun[]>([]);
 const loading = ref(false);
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
-const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
 const info = computed(() => (target.value ? describe(target.value, props.catalog) : undefined));
 function running(status?: string) {
   return status === 'queued' || status === 'running';
@@ -45,6 +50,17 @@ async function refresh() {
     const { data } = await workflows.nodeLatest(props.code, props.nodeId);
     if (current !== generation) return;
     latest.value = data ?? null;
+    if (target.value?.type === 'iteration' && data && !props.live && hasAuth('workflow.node_run_list')) {
+      const rows: NodeRun[] = [];
+      for (let page = 1; ; page++) {
+        const result = await workflows.nodes(data.run_id, page);
+        if (current !== generation) return;
+        if (!result.data) break;
+        rows.push(...result.data.items.filter(r => r.parent_run_id === data.id));
+        if (!result.data.items.length || page * result.data.page_size >= result.data.total) break;
+      }
+      historicalChildren.value = rows;
+    }
     if (running(props.activeRun?.status)) timer = setTimeout(() => void refresh(), 1000);
   } finally {
     if (current === generation) loading.value = false;
@@ -104,11 +120,20 @@ onScopeDispose(() => {
         <dt>{{ $t('workflow.finishedAt') }}</dt>
         <dd>{{ formatDateTime(snapshot.finished_at) }}</dd>
       </dl>
+      <IterationTimeline
+        v-if="target?.type === 'iteration'"
+        :parent="snapshot"
+        :records="live ? (children ?? []) : historicalChildren"
+        :node="target"
+        :catalog="catalog"
+      />
       <NodeSnapshot
         :record="snapshot"
         :input="info?.input"
         :output="info?.output"
         :node-type="target?.type"
+        :iteration="target?.type === 'iteration' ? target : undefined"
+        :children="live ? children : historicalChildren"
         @copy="emit('copy', $event)"
         @preview="emit('preview', $event)"
       />

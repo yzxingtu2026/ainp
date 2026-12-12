@@ -11,13 +11,14 @@ import { debugDuration } from '@/utils/workflow/node-debug';
 import { runTimeline } from '@/utils/workflow/run-timeline';
 import { describe } from './catalog';
 import { nodeTitle } from './node-title';
+import IterationTimeline from './iteration-timeline.vue';
 import RunInput from './run-input.vue';
 import NodeSnapshot from './node-snapshot.vue';
 import AppSelect from '@/components/common/app-select.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 const props = defineProps<{ detail: Detail; catalog: Catalog; active: boolean; started?: Run | null }>();
 const emit = defineEmits<{
-  snapshot: [version: string, records: Record<string, NodeRun>, graph?: Graph, run?: Run];
+  snapshot: [version: string, records: Record<string, NodeRun>, graph?: Graph, run?: Run, children?: NodeRun[]];
 }>();
 const { hasAuth } = useAuth();
 const list = ref<Run[]>([]),
@@ -41,8 +42,8 @@ const sourceOptions = computed(() => [
   { label: $t('workflow.source_action_event'), value: 'action_event' }
 ]);
 const running = computed(() => selected.value && ['queued', 'running'].includes(selected.value.status));
-const ordered = computed(() => runTimeline(records.value));
-const failed = computed(() => records.value.filter(record => record.status === 'failed'));
+const ordered = computed(() => runTimeline(records.value.filter(r => !r.parent_run_id)));
+const failed = computed(() => records.value.filter(record => !record.parent_run_id && record.status === 'failed'));
 const totalDuration = computed(() => debugDuration(selected.value?.started_at, selected.value?.finished_at));
 let timer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0,
@@ -97,7 +98,10 @@ async function refresh(id: string, current: number) {
       next.push(...data.items);
       if (next.length >= data.total || !data.items.length) {
         records.value = next;
-        emit('snapshot', selected.value.version_id, byNode(next), selected.value.graph_snapshot, selected.value);
+        const roots = byNode(next.filter(r => !r.parent_run_id));
+        const children = next.filter(r => r.parent_run_id);
+        const extra: [NodeRun[]?] = children.length ? [children] : [];
+        emit('snapshot', selected.value.version_id, roots, selected.value.graph_snapshot, selected.value, ...extra);
         break;
       }
     }
@@ -144,6 +148,9 @@ async function cancel() {
   } finally {
     busy.value = false;
   }
+}
+function iterationNode(id: string) {
+  return version.value?.graph_json.nodes.find(n => n.id === id && n.type === 'iteration');
 }
 function outputSchema(id: string) {
   const node = version.value?.graph_json.nodes.find(n => n.id === id);
@@ -272,9 +279,19 @@ onScopeDispose(() => {
             <NButton size="tiny" quaternary class="io-toggle" @click="toggleNode(record.id)">
               {{ $t(expandedNodes.has(record.id) ? 'workflow.collapse' : 'workflow.expand') }}
             </NButton>
+            <IterationTimeline
+              v-if="iterationNode(record.node_id)"
+              :parent="record"
+              :records="records"
+              :node="iterationNode(record.node_id)!"
+              :catalog="catalog"
+            />
             <NodeSnapshot
               v-if="expandedNodes.has(record.id)"
               :record="record"
+              :iteration="iterationNode(record.node_id)"
+              :children="records"
+              :node-type="iterationNode(record.node_id)?.type"
               :input="inputSchema(record.node_id)"
               :output="outputSchema(record.node_id)"
             />

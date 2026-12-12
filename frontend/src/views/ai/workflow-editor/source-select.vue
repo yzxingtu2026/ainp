@@ -28,7 +28,13 @@ function select(path: string) {
   <div class="source-select">
     <NPopover :show="open" trigger="manual" placement="bottom-start" :width="360" @clickoutside="open = false">
       <template #trigger>
-        <button type="button" class="source-trigger" :disabled="disabled" @click="open = !open">
+        <button
+          type="button"
+          class="source-trigger"
+          :title="value ?? undefined"
+          :disabled="disabled"
+          @click="open = !open"
+        >
           <span class="source-text" :class="{ placeholder: !label }">
             {{ label ?? placeholder ?? $t('workflow.source') }}
           </span>

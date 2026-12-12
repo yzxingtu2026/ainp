@@ -9,7 +9,12 @@ import { outputTypeIcon } from './card-fields';
 import { snapshotRows } from './snapshot-tree';
 import type { SnapshotRow } from './snapshot-tree';
 
-const props = defineProps<{ value: unknown; schema?: Schema | null; nodeType?: string }>();
+const props = defineProps<{
+  value: unknown;
+  schema?: Schema | null;
+  nodeType?: string;
+  placeholders?: Map<number, string>;
+}>();
 const emit = defineEmits<{ copy: [path: string]; preview: [source: AttachmentUrlSource] }>();
 const expanded = ref(new Set<string>());
 const failed = ref(new Set<string>());
@@ -78,7 +83,13 @@ function openViewer(row: SnapshotRow) {
         >
           {{ row.preview }}
         </a>
-        <span v-else-if="row.preview !== undefined" class="tree-value">{{ row.preview }}</span>
+        <span v-else-if="row.preview !== undefined" class="tree-value">
+          {{
+            row.preview === 'null' && row.depth === 1 && /^\/[^/]+\/\d+$/.test(row.path)
+              ? (placeholders?.get(Number(row.path.split('/')[2])) ?? row.preview)
+              : row.preview
+          }}
+        </span>
         <button
           type="button"
           class="tree-copy"

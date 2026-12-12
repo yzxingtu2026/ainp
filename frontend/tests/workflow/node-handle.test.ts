@@ -82,3 +82,14 @@ describe('workflow node handles', () => {
     expect(wrapper.emitted('quickAdd')).toBeUndefined();
   });
 });
+
+it('gives the container a separate body entry and renders loop controls without outgoing handles', () => {
+  const loop = mount(WorkflowNode, { props: { ...base, kind: 'iteration' } });
+  expect(loop.get('[data-handleid="body-entry"]').attributes('data-handletype')).toBe('source');
+  expect(loop.find('[data-handleid="default"]').exists()).toBe(true);
+  for (const kind of ['iteration.break', 'iteration.continue']) {
+    const wrapper = mount(WorkflowNode, { props: { ...base, kind } });
+    expect(wrapper.findAll('[data-handletype="source"]')).toHaveLength(0);
+    expect(wrapper.find('[data-handleid="input"]').exists()).toBe(true);
+  }
+});

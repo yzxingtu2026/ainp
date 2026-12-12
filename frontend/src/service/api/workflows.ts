@@ -49,7 +49,14 @@ export interface CatalogGroup {
 export interface Catalog {
   previews?: Record<string, Capability[]>;
   groups?: CatalogGroup[];
-  node_types: { id: string; title: string; description?: string; category: string; config_schema: Schema; output_schema: Schema }[];
+  node_types: {
+    id: string;
+    title: string;
+    description?: string;
+    category: string;
+    config_schema: Schema;
+    output_schema: Schema;
+  }[];
   actions: {
     action_id: string;
     name: string;
@@ -83,6 +90,8 @@ export interface NodeRunLatest extends NodeRun {
   run_input: unknown;
 }
 export interface NodeRun extends Snapshot {
+  parent_run_id?: string | null;
+  item_index?: number | null;
   node_id: string;
 }
 const root = '/api/v1/workflows/';

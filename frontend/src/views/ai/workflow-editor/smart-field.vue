@@ -31,7 +31,14 @@ let atEdit: { element: HTMLInputElement | HTMLTextAreaElement; index: number } |
 function pathLike(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   const text = value.trim();
-  return text === '$input' || text.startsWith('$input/') || text.startsWith('$nodes/');
+  return (
+    text === '$item' ||
+    text.startsWith('$item/') ||
+    text === '$index' ||
+    text === '$input' ||
+    text.startsWith('$input/') ||
+    text.startsWith('$nodes/')
+  );
 }
 function onChange(value: unknown) {
   if (bindable.value && !props.disabled && typeof value === 'string' && (props.referenceOnly || pathLike(value))) {

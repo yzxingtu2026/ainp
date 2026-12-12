@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { Handle, NodeToolbar, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
+import { entryHandle, terminal } from '@/utils/workflow/iteration';
 import { nodeNameLimit } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
 import { motionDuration } from '@/utils/workflow/run-motion';
@@ -159,6 +160,9 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
     :class="[
       {
         selected,
+        iteration: kind === 'iteration',
+        'loop-break': kind === 'iteration.break',
+        'loop-continue': kind === 'iteration.continue',
         wide,
         trigger: kind.startsWith('trigger.'),
         branch: kind === 'branch',
@@ -312,7 +316,7 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
       </Handle>
     </template>
     <Handle
-      v-else-if="kind !== 'end'"
+      v-else-if="kind !== 'end' && !terminal(kind)"
       id="default"
       type="source"
       :position="Position.Right"
@@ -324,6 +328,15 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
     >
       <Icon v-if="editable" icon="mdi:plus" class="handle-plus" />
     </Handle>
+    <Handle
+      v-if="kind === 'iteration'"
+      :id="entryHandle"
+      type="source"
+      :position="Position.Right"
+      class="wf-handle body-entry"
+      :is-connectable="editable"
+      :title="$t('workflow.iterationEntry')"
+    />
   </article>
 </template>
 
@@ -499,5 +512,23 @@ header {
   .workflow-node :deep(.handle-plus) {
     transition: none;
   }
+}
+.workflow-node.iteration {
+  max-width: none;
+  background: color-mix(in srgb, var(--xy-node-background-color, white) 78%, transparent);
+  border: 2px solid var(--wf-cat-control, #8866bb);
+}
+.body-entry {
+  right: auto;
+  left: 18px;
+  top: 164px;
+}
+.workflow-node.loop-break {
+  --node-accent: #c54552;
+  border-color: var(--node-accent);
+}
+.workflow-node.loop-continue {
+  --node-accent: #bc831c;
+  border-color: var(--node-accent);
 }
 </style>

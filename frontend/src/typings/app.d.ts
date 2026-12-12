@@ -312,6 +312,38 @@ declare namespace App {
 
     type Schema = {
       workflow: {
+        iterationFocus: string;
+        iterationControl: string;
+        iterationEntry: string;
+        iterationNested: string;
+        iterationTerminalOnly: string;
+        iterationPlacement: string;
+        iterationDeleted: string;
+        iterationMoveOut: string;
+        iterationMoveOne: string;
+        iterationItem: string;
+        iterationIndex: string;
+        iterationInput: string;
+        iterationOutput: string;
+        iterationLimit: string;
+        iterationError: string;
+        iterationSkip: string;
+        iterationFail: string;
+        iterationInputInvalid: string;
+        iterationOutputInvalid: string;
+        iterationPolicyInvalid: string;
+        iterationBodyInvalid: string;
+        iterationEntryInvalid: string;
+        iterationPorts: string;
+        iterationRounds: string;
+        iterationRound: string;
+        iterationPlaceholder: string;
+        iterationSkipped: string;
+        iterationBroken: string;
+        iterationContinued: string;
+        iterationCompleted: string;
+        iterationInputLength: string;
+        iterationExecuted: string;
         nodeDebug: string;
         nodeDebugWarning: string;
         nodeDebugPrefill: string;
