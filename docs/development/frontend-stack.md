@@ -93,6 +93,13 @@ if (result.error) {
 4. 业务路由以**后端动态路由 / Metadata** 注入为主；Elegant Router 仅作本地开发辅助，不作为权限菜单的唯一真相源。
 5. 后续公共组件、主题 token、请求拦截等抽到 `frontend/packages/`（或等价公共包），业务 app 只消费公共能力。
 
+## 工作流运行动效
+
+- 运行态动效（节点呼吸 ring、徽章 pop/shake、活跃边渐变虚线流）的 keyframes 与颜色 token 收敛在 `frontend/src/styles/scss/workflow-motion.scss`，颜色一律挂主题 CSS 变量（`--primary-color` / `--success-color` / `--error-color`），由 `plugins/assets.ts` 全局引入一次；禁止在业务组件内另写 keyframes。卡片皮肤 token（#180）合入后并入其 token 文件。
+- 状态 class 映射、活跃边判定、跟随运行相机决策等纯逻辑放在 `src/utils/workflow/run-motion.ts`，组件只消费结果；测试见 `frontend/tests/workflow/run-motion*.test.ts`。
+- 动效仅运行中 + 结束瞬间存在，静置编辑器零常驻动画；`prefers-reduced-motion: reduce` 下全部降级为静态徽章/变色。
+- 运行期间快照轮询间隔 1000ms（run-panel 与 node-inspector），结束即停；跟随运行默认开，用户手动平移/缩放自动暂停，每次新运行重置为开。
+
 ## Agent / 开发者检查清单
 
 分页表格统一使用 `hooks/common/table.ts`：API 请求为 `page/page_size`，可选排序为 `sort_by/sort_dir`，响应为 `items/total/page/page_size`；筛选提交、重置、页大小或排序变化回到第一页。可排序列声明 `sortField`，公共 hook 配置远程表头排序，页面绑定 `remote` 和 `@update:sorter`；取消排序时省略排序参数，恢复模块默认顺序。类型化筛选定义只描述控件和序列化，不包含 SQL 字段、操作符或授权逻辑。

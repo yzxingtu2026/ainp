@@ -1,0 +1,163 @@
+// 工作流运行动效 token：颜色挂主题 CSS 变量，keyframes 收敛于此（#185，后续并入 #180 token）。
+:root {
+  --wf-run-muted: #8993a5;
+  --wf-run-badge-size: 20px;
+}
+
+@keyframes wf-breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(var(--primary-color) / 40%);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgb(var(--primary-color) / 12%);
+  }
+}
+
+@keyframes wf-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes wf-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+@keyframes wf-pop {
+  0% {
+    transform: scale(0);
+  }
+  70% {
+    transform: scale(1.25);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes wf-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-2px);
+  }
+  50% {
+    transform: translateX(2px);
+  }
+  75% {
+    transform: translateX(-2px);
+  }
+}
+
+@keyframes wf-flash {
+  0% {
+    border-color: rgb(var(--success-color));
+    box-shadow: 0 0 0 3px rgb(var(--success-color) / 30%);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(var(--success-color) / 0%);
+  }
+}
+
+.workflow-node {
+  &.wf-running {
+    animation: wf-breathe 1.2s ease-in-out infinite;
+  }
+  &.wf-succeeded {
+    animation: wf-flash 0.9s ease-out 1;
+  }
+  &.wf-failed {
+    border-color: rgb(var(--error-color) / 65%);
+    box-shadow: 0 0 0 2px rgb(var(--error-color) / 25%);
+    animation: wf-shake 0.3s ease-in-out 1;
+  }
+}
+
+.wf-badge {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--wf-run-badge-size);
+  height: var(--wf-run-badge-size);
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+
+  &.running {
+    background: rgb(var(--primary-color));
+  }
+  &.queued {
+    background: var(--wf-run-muted);
+    opacity: 0.6;
+  }
+  &.succeeded {
+    background: rgb(var(--success-color));
+    animation: wf-pop 0.2s cubic-bezier(0.34, 1.56, 0.64, 1) 1;
+  }
+  &.failed {
+    background: rgb(var(--error-color));
+    animation: wf-pop 0.2s cubic-bezier(0.34, 1.56, 0.64, 1) 1;
+  }
+  &.skipped,
+  &.cancelled {
+    background: var(--wf-run-muted);
+  }
+}
+
+.wf-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgb(255 255 255 / 35%);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: wf-spin 0.8s linear infinite;
+}
+
+.wf-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.wf-edge-flow {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 7 5;
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px rgb(var(--primary-color) / 60%));
+  animation: wf-dash 0.9s linear infinite;
+}
+
+.run-failure-link {
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workflow-node.wf-running,
+  .workflow-node.wf-succeeded,
+  .workflow-node.wf-failed,
+  .wf-badge.succeeded,
+  .wf-badge.failed,
+  .wf-spinner,
+  .wf-edge-flow {
+    animation: none;
+  }
+  .wf-spinner {
+    border-color: #fff;
+  }
+}

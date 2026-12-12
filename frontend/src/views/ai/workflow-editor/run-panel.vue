@@ -103,7 +103,7 @@ async function refresh(id: string, current: number) {
     }
   }
   if (current !== generation) return;
-  if (running.value && hasAuth('workflow.run_get')) timer = setTimeout(() => void refresh(id, current), 1800);
+  if (running.value && hasAuth('workflow.run_get')) timer = setTimeout(() => void refresh(id, current), 1000);
   else await loadList();
 }
 function select(run: Run) {

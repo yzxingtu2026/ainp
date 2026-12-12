@@ -1,25 +1,45 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { Handle, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
-import CodeTag from '@/components/common/code-tag.vue';
 import { $t } from '@/locales';
+import { motionDuration } from '@/utils/workflow/run-motion';
+import type { NodeMotion } from '@/utils/workflow/run-motion';
 import { nodeIcon } from './node-icons';
-defineProps<{
+const props = defineProps<{
   kind: string;
   title: string;
   summary: string;
   selected: boolean;
-  status?: string;
+  motion?: NodeMotion;
+  duration?: number | null;
   editable: boolean;
   wide?: boolean;
 }>();
 const emit = defineEmits<{ inspect: [] }>();
+const statusKeys = {
+  running: 'workflow.statusRunning',
+  queued: 'workflow.statusQueued',
+  succeeded: 'workflow.statusSucceeded',
+  failed: 'workflow.statusFailed',
+  skipped: 'workflow.statusSkipped',
+  cancelled: 'workflow.statusCancelled'
+} as const;
+const badgeTitle = computed(() => {
+  if (!props.motion) return '';
+  const label = $t(statusKeys[props.motion]);
+  const duration = motionDuration(props.duration ?? null);
+  return duration ? `${label} · ${duration}` : label;
+});
 </script>
 
 <template>
   <article
     class="workflow-node"
-    :class="{ selected, wide, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' }"
+    :class="[
+      { selected, wide, trigger: kind.startsWith('trigger.'), branch: kind === 'branch', end: kind === 'end' },
+      motion ? `wf-${motion}` : ''
+    ]"
   >
     <Handle
       v-if="!kind.startsWith('trigger.')"
@@ -36,7 +56,22 @@ const emit = defineEmits<{ inspect: [] }>();
       <small v-if="summary">{{ summary }}</small>
     </slot>
     <slot name="fields" />
-    <CodeTag v-if="status" code-set="workflow.run_status" :value="status" />
+    <button
+      v-if="motion"
+      type="button"
+      class="wf-badge nodrag"
+      :class="motion"
+      :title="badgeTitle"
+      :aria-label="badgeTitle"
+      @click.stop="emit('inspect')"
+    >
+      <span v-if="motion === 'running'" class="wf-spinner" />
+      <span v-else-if="motion === 'queued'" class="wf-dot" />
+      <Icon v-else-if="motion === 'succeeded'" icon="mdi:check" />
+      <Icon v-else-if="motion === 'failed'" icon="mdi:close" />
+      <Icon v-else-if="motion === 'skipped'" icon="mdi:slash-forward" />
+      <Icon v-else icon="mdi:minus" />
+    </button>
     <button
       type="button"
       class="inspect nodrag"
