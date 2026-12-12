@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { Handle, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
-import CodeTag from '@/components/common/code-tag.vue';
 import { $t } from '@/locales';
 import { nodeIcon } from './node-icons';
 defineProps<{
@@ -30,13 +29,17 @@ const emit = defineEmits<{ inspect: [] }>();
     />
     <slot>
       <header>
-        <Icon :icon="nodeIcon(kind)" />
-        {{ title }}
+        <span class="node-chip">
+          <Icon :icon="nodeIcon(kind)" />
+        </span>
+        <span class="node-title">{{ title }}</span>
       </header>
       <small v-if="summary">{{ summary }}</small>
     </slot>
     <slot name="fields" />
-    <CodeTag v-if="status" code-set="workflow.run_status" :value="status" />
+    <span v-if="status" class="status-badge" :class="status" :title="status" :aria-label="status">
+      <i class="status-pulse" />
+    </span>
     <button
       type="button"
       class="inspect nodrag"
@@ -64,15 +67,25 @@ const emit = defineEmits<{ inspect: [] }>();
 
 <style scoped>
 .workflow-node {
+  --node-accent: var(--wf-cat-action, #477cbd);
+
   position: relative;
   min-width: 160px;
   max-width: 240px;
   padding: 12px 18px 26px;
-  border-radius: 8px;
-  border: 1px solid #8893a3;
-  border-left: 4px solid #477cbd;
+  border-radius: var(--wf-radius, 12px);
+  border: 1px solid var(--wf-border, rgba(137, 147, 165, 0.24));
   background: var(--xy-node-background-color, white);
   color: var(--xy-node-color, #253449);
+  box-shadow: var(--wf-shadow, 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.06));
+  transition:
+    box-shadow var(--wf-duration, 0.18s) ease,
+    transform var(--wf-duration, 0.18s) ease,
+    border-color var(--wf-duration, 0.18s) ease;
+}
+.workflow-node:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--wf-shadow-lift, 0 8px 24px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08));
 }
 .inspect {
   position: absolute;
@@ -104,6 +117,24 @@ header {
   gap: 6px;
   font-weight: 600;
 }
+.node-chip {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--node-accent) 14%, transparent);
+  color: var(--node-accent);
+  font-size: 14px;
+}
+.node-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 small {
   display: block;
   overflow: hidden;
@@ -111,18 +142,57 @@ small {
   white-space: nowrap;
 }
 .trigger {
-  border-left-color: #248866;
+  --node-accent: var(--wf-cat-trigger, #248866);
 }
 .end {
-  border-left-width: 1px;
-  border-right: 4px solid #248866;
+  --node-accent: var(--wf-cat-end, #248866);
 }
 .branch {
-  border-left-color: #bd791c;
+  --node-accent: var(--wf-cat-control, #bd791c);
+
   padding-right: 40px;
 }
 .selected {
-  outline: 2px solid #4785cf;
+  border-color: rgb(var(--primary-color, 64 128 255) / 65%);
+  box-shadow:
+    0 0 0 2px rgb(var(--primary-color, 64 128 255) / 35%),
+    var(--wf-shadow, 0 4px 16px rgba(15, 23, 42, 0.08));
+}
+.status-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  width: 8px;
+  height: 8px;
+}
+.status-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(137, 147, 165, 0.7);
+}
+.status-badge.running .status-pulse,
+.status-badge.queued .status-pulse {
+  background: rgb(var(--info-color, 32 128 240));
+  animation: wf-status-breathe 1.6s ease-in-out infinite;
+}
+.status-badge.succeeded .status-pulse {
+  background: rgb(var(--success-color, 24 160 88));
+}
+.status-badge.failed .status-pulse {
+  background: rgb(var(--error-color, 208 48 80));
+}
+@keyframes wf-status-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
 }
 .port {
   position: absolute;

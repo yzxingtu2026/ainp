@@ -1,0 +1,46 @@
+@mixin workflow-editor-tokens {
+  --wf-radius: 12px;
+  --wf-radius-small: 8px;
+  --wf-blur: 10px;
+  --wf-edge-gap: 10px;
+  --wf-duration: 0.18s;
+  --wf-surface: rgb(var(--container-bg-color) / 88%);
+  --wf-border: rgba(137, 147, 165, 0.24);
+  --wf-shadow: 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.06);
+  --wf-shadow-lift: 0 8px 24px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08);
+  --wf-cat-trigger: #248866;
+  --wf-cat-control: #bd791c;
+  --wf-cat-action: #477cbd;
+  --wf-cat-end: #248866;
+  --xy-node-background-color: rgb(var(--container-bg-color));
+  --xy-node-color: inherit;
+  --xy-background-pattern-color: rgba(137, 147, 165, 0.32);
+  --xy-minimap-background-color: var(--wf-surface);
+  --xy-minimap-mask-background-color: rgba(137, 147, 165, 0.16);
+  --xy-controls-box-shadow: var(--wf-shadow);
+  --xy-controls-button-background-color: var(--wf-surface);
+  --xy-controls-button-background-color-hover: rgba(137, 147, 165, 0.16);
+  --xy-controls-button-color: inherit;
+  --xy-controls-button-border-color: var(--wf-border);
+
+  .dark & {
+    --wf-surface: rgb(var(--container-bg-color) / 82%);
+    --wf-border: rgba(148, 163, 184, 0.28);
+    --wf-shadow: 0 4px 16px rgba(0, 0, 0, 0.4), 0 1px 4px rgba(0, 0, 0, 0.3);
+    --wf-shadow-lift: 0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
+    --wf-cat-trigger: #3aa886;
+    --wf-cat-control: #d99a3d;
+    --wf-cat-action: #6ea3e0;
+    --wf-cat-end: #3aa886;
+    --xy-background-pattern-color: rgba(148, 163, 184, 0.22);
+    --xy-minimap-mask-background-color: rgba(15, 23, 42, 0.4);
+  }
+}
+
+@mixin workflow-floating-card {
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius);
+  background: var(--wf-surface);
+  backdrop-filter: blur(var(--wf-blur));
+  box-shadow: var(--wf-shadow);
+}
