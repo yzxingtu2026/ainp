@@ -13,7 +13,7 @@
   --wf-cat-action: #477cbd;
   --wf-cat-end: #248866;
   --xy-node-background-color: rgb(var(--container-bg-color));
-  --xy-node-color: inherit;
+  --xy-node-color: rgb(var(--base-text-color));
   --xy-background-pattern-color: rgba(137, 147, 165, 0.32);
   --xy-minimap-background-color: var(--wf-surface);
   --xy-minimap-mask-background-color: rgba(137, 147, 165, 0.16);
