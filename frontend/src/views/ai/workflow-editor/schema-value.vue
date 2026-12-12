@@ -25,10 +25,14 @@ import AppSelect from '@/components/common/app-select.vue';
 
 defineOptions({ name: 'SchemaValue' });
 
-const props = withDefaults(defineProps<{ spec: Schema; value: unknown; disabled?: boolean; depth?: number }>(), {
-  disabled: false,
-  depth: 0
-});
+const props = withDefaults(
+  defineProps<{ spec: Schema; value: unknown; disabled?: boolean; depth?: number; placeholder?: string }>(),
+  {
+    disabled: false,
+    depth: 0,
+    placeholder: undefined
+  }
+);
 const emit = defineEmits<{ change: [value: unknown]; valid: [valid: boolean] }>();
 
 const complex = computed(() => isComplex(props.spec));
@@ -204,7 +208,12 @@ function empty() {
       :max="spec.maximum"
       @update:value="num => commit(num ?? undefined)"
     />
-    <NInput v-else-if="spec.type === 'string'" :value="String(value ?? '')" @update:value="text => commit(text)" />
+    <NInput
+      v-else-if="spec.type === 'string'"
+      :value="String(value ?? '')"
+      :placeholder="placeholder"
+      @update:value="text => commit(text)"
+    />
     <NInput
       v-else
       type="textarea"

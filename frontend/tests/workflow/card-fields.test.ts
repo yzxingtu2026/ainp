@@ -1,16 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
-  bindingLabel,
   cardFieldLimit,
   fieldPath,
-  inputRows,
   nodePath,
   outputRows,
   schemaType,
   valuePreview
 } from '@/views/ai/workflow-editor/card-fields';
+import { bindingLabel, inputRows } from '@/views/ai/workflow-editor/labels';
 import type { Catalog } from '@/service/api/workflows';
 import type { Graph } from '@/utils/workflow/graph';
+
+vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 
 const catalog: Catalog = {
   node_types: [
@@ -90,7 +91,7 @@ describe('card input rows', () => {
     expect(rows.map(row => row.key)).toEqual(['name', 'count', 'payload', 'options', 'tags', 'note']);
     expect(rows[0]).toMatchObject({ label: '联系人', required: true, preview: 'Alice' });
     expect(rows[1]).toMatchObject({ preview: '3' });
-    expect(rows[2].binding).toEqual({ path: '$nodes/start/data', label: '手动触发 · 数据' });
+    expect(rows[2].binding).toEqual({ path: '$nodes/start/data', label: '手动触发 · 数据', type: 'object' });
     expect(rows[2].preview).toBeUndefined();
     expect(rows[3].badge).toBe('{…}');
     expect(rows[4].badge).toBe('[…]');
@@ -112,10 +113,11 @@ describe('card input rows', () => {
 });
 
 describe('binding labels and paths', () => {
-  it('labels $input references and falls back to the raw path for unknown sources', () => {
-    expect(bindingLabel(graph, catalog, '$input')).toBe('$input');
-    expect(bindingLabel(graph, catalog, '$input/order/no')).toBe('$input · order/no');
-    expect(bindingLabel(graph, catalog, '$nodes/missing/data')).toBe('$nodes/missing/data');
+  it('labels references in user language without raw paths or ids', () => {
+    expect(bindingLabel(graph, catalog, '$input')).toBe('workflow.runInput');
+    expect(bindingLabel(graph, catalog, '$input/order/no')).toBe('workflow.runInput · order.no');
+    expect(bindingLabel(graph, catalog, '$nodes/missing/data')).toBe('workflow.bindingNodeMissing');
+    expect(bindingLabel(graph, catalog, 'nonsense')).toBe('workflow.bindingPathInvalid');
     expect(bindingLabel(graph, catalog, '$nodes/start')).toBe('手动触发');
   });
   it('escapes and decodes node ids and field keys in value paths', () => {

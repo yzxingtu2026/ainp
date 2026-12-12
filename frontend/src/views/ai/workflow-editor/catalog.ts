@@ -10,6 +10,25 @@ export function paletteActions(catalog: Catalog) {
 export function projectCapability(code: string, capability: Capability) {
   return { connector_code: code, capability: capability.name, fingerprint: capability.fingerprint };
 }
+const identityConfigKeys: Record<string, readonly string[]> = {
+  action: ['action_id'],
+  'connector.call': ['connector_code', 'capability', 'fingerprint'],
+  agent: ['agent_code', 'agent_version']
+};
+export function panelConfigSchema(node: GraphNode, catalog: Catalog): Schema {
+  const info = describe(node, catalog);
+  const schema = info.type?.config_schema ?? {};
+  const hidden = new Set(identityConfigKeys[node.type] ?? []);
+  if (info.input?.properties) {
+    hidden.add('arguments');
+    hidden.add('mapping');
+  }
+  return {
+    ...schema,
+    properties: Object.fromEntries(Object.entries(schema.properties ?? {}).filter(([key]) => !hidden.has(key))),
+    required: schema.required?.filter(key => !hidden.has(key))
+  };
+}
 export function describe(node: GraphNode, catalog: Catalog) {
   const type = catalog.node_types.find(n => n.id === node.type);
   const action = node.type === 'action' ? catalog.actions.find(a => a.action_id === node.config.action_id) : undefined;
@@ -27,7 +46,9 @@ export function describe(node: GraphNode, catalog: Catalog) {
   return {
     type,
     capability,
-    input: capability?.input_schema ?? action?.input_schema ??
+    input:
+      capability?.input_schema ??
+      action?.input_schema ??
       (modelInput ? { ...modelInput, required: [node.type === 'agent' ? 'message' : 'prompt'] } : undefined),
     action,
     recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
@@ -52,7 +73,8 @@ export type BindingIssue =
   | 'workflow.bindingPathInvalid'
   | 'workflow.bindingNodeMissing'
   | 'workflow.bindingEdgeMissing'
-  | 'workflow.bindingFieldMissing';
+  | 'workflow.bindingFieldMissing'
+  | 'workflow.bindingTypeMismatch';
 export function bindingIssue(graph: Graph, catalog: Catalog, target: string, path: unknown): BindingIssue | undefined {
   if (typeof path !== 'string' || !path) return 'workflow.bindingPathInvalid';
   if (path === '$input' || path.startsWith('$input/')) return undefined;

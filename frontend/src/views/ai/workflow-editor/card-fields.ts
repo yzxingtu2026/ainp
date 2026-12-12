@@ -1,7 +1,7 @@
 import type { Catalog } from '@/service/api/workflows';
-import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
-import { fields, isObject } from '@/utils/workflow/graph';
-import { bindingIssue, describe } from './catalog';
+import type { GraphNode, Schema } from '@/utils/workflow/graph';
+import { isObject } from '@/utils/workflow/graph';
+import { describe } from './catalog';
 import type { BindingIssue } from './catalog';
 
 export interface CardInputRow {
@@ -11,7 +11,7 @@ export interface CardInputRow {
   preview?: string;
   badge?: string;
   bindable?: boolean;
-  binding?: { path: string; label: string; issue?: BindingIssue };
+  binding?: { path: string; label: string; type?: string; issue?: BindingIssue };
 }
 export interface CardOutputRow {
   key: string;
@@ -57,63 +57,6 @@ export function valuePreview(value: unknown): { preview?: string; badge?: string
   const text = String(value);
   return { preview: [...text].length > previewLimit ? [...text].slice(0, previewLimit).join('') + '…' : text };
 }
-export function bindingLabel(graph: Graph, catalog: Catalog, path: string): string {
-  if (path === '$input') return '$input';
-  if (path.startsWith('$input/')) return '$input · ' + path.slice('$input/'.length);
-  const segments = path.split('/');
-  if (segments[0] !== '$nodes' || segments.length < 2) return path;
-  const id = segments[1].replaceAll('~1', '/').replaceAll('~0', '~');
-  const source = graph.nodes.find(node => node.id === id);
-  if (!source) return path;
-  const info = describe(source, catalog);
-  if (segments.length === 2) return info.title;
-  let schema = info.output;
-  const names: string[] = [];
-  for (const segment of segments.slice(2)) {
-    const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
-    const spec = schema?.properties?.[key];
-    names.push(spec?.title || key);
-    schema = spec;
-  }
-  return info.title + ' · ' + names.join('.');
-}
-export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): CardInputRow[] {
-  const info = describe(node, catalog);
-  if (node.type === 'action' || node.type === 'connector.call') {
-    if (!info.input) return [];
-    const args = isObject(node.config.arguments) ? node.config.arguments : {};
-    const mapping = isObject(node.config.mapping) ? node.config.mapping : {};
-    return fields(info.input).map(field => {
-      const path = mapping[field.key];
-      if (typeof path === 'string' && path) {
-        return {
-          key: field.key,
-          label: field.label,
-          required: field.required,
-          bindable: true,
-          binding: {
-            path,
-            label: bindingLabel(graph, catalog, path),
-            issue: bindingIssue(graph, catalog, node.id, path)
-          }
-        };
-      }
-      return {
-        key: field.key,
-        label: field.label,
-        required: field.required,
-        bindable: true,
-        ...(Object.hasOwn(args, field.key) ? valuePreview(args[field.key]) : {})
-      };
-    });
-  }
-  return fields(info.type?.config_schema).map(field => ({
-    key: field.key,
-    label: field.label,
-    required: field.required,
-    ...(Object.hasOwn(node.config, field.key) ? valuePreview(node.config[field.key]) : {})
-  }));
-}
 export function outputRows(node: GraphNode, catalog: Catalog): CardOutputRow[] {
   const entries = Object.entries(describe(node, catalog).output?.properties ?? {});
   if (!entries.length) return [{ key: '', label: '', type: 'any', path: nodePath(node.id) }];
@@ -124,7 +67,4 @@ export function outputRows(node: GraphNode, catalog: Catalog): CardOutputRow[] {
     path: fieldPath(node.id, key),
     help: [spec.title || key, spec.description, schemaType(spec)].filter(Boolean).join(' · ')
   }));
-}
-export function cardFields(node: GraphNode, catalog: Catalog, graph: Graph) {
-  return { inputs: inputRows(node, catalog, graph), outputs: outputRows(node, catalog) };
 }

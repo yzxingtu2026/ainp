@@ -8,14 +8,15 @@ import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
 import { $t } from '@/locales';
 import { isObject } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
-import AppSelect from '@/components/common/app-select.vue';
+import type { PickerOption } from './labels';
+import SourceSelect from './source-select.vue';
 import SchemaForm from './schema-form.vue';
 
 const props = defineProps<{
   schema: Schema;
   value: Values;
   disabled?: boolean;
-  mappingSources?: { label: string; value: string }[];
+  mappingSources?: PickerOption[];
 }>();
 const emit = defineEmits<{ change: [value: Values] }>();
 const host = ref<HTMLDivElement>();
@@ -75,11 +76,9 @@ onBeforeUnmount(() => {
   <SchemaForm :schema="otherFields" :value="value" :disabled="disabled" @change="v => emit('change', v)" />
   <NSpace vertical>
     <NInput v-model:value="field" :placeholder="$t('workflow.keyLabel')" :disabled="disabled" />
-    <AppSelect
+    <SourceSelect
       v-model:value="path"
-      tag
-      filterable
-      :options="mappingSources"
+      :options="mappingSources ?? []"
       :placeholder="$t('workflow.source')"
       :disabled="disabled"
     />

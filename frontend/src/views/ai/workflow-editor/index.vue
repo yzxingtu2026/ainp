@@ -4,7 +4,6 @@ import { useRoute, useRouter, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vu
 import { Icon } from '@iconify/vue';
 import { addEdge, Background, Controls, MiniMap, VueFlow } from '@xyflow/vue';
 import type { Connection, Edge, VueFlowInstance } from '@xyflow/vue';
-import type { TreeOption } from 'naive-ui';
 import '@xyflow/vue/style.css';
 import { workflows } from '@/service/api/workflows';
 import type { Catalog, Connector, Detail, NodeRun, Run } from '@/service/api/workflows';
@@ -24,18 +23,10 @@ import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { $t } from '@/locales';
-import {
-  bindingIssue,
-  describe,
-  endDraftIssue,
-  paletteActions,
-  projectCapability,
-  upstream,
-  validDraft
-} from './catalog';
-import { bindingLabel, cardFields } from './card-fields';
+import { describe, endDraftIssue, paletteActions, panelConfigSchema, projectCapability, validDraft } from './catalog';
+import { bindingDisplay, cardFields, pickerTree } from './labels';
 import { nodeTitle } from './node-title';
-import { bindPlan, edgeDependents, pickerTree, unbindPlan } from './binding';
+import { bindPlan, edgeDependents, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
 import { copyPlainText } from '@/components/ai/clipboard';
 import { getAdminApplication } from '@/composition/runtime';
@@ -47,6 +38,7 @@ import OutputSchemaTree from './output-schema-tree.vue';
 import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
 import { expandedGroups, toggleGroup, paletteOpen } from './palette-state';
 import SchemaForm from './schema-form.vue';
+import SourceCascade from './source-cascade.vue';
 import RunPanel from './run-panel.vue';
 import RunInput from './run-input.vue';
 import NodeDebug from './node-debug.vue';
@@ -269,22 +261,8 @@ watch(
 
 const selected = computed(() => graph.value.nodes.find(n => n.id === selectedId.value));
 const spec = computed(() => selected.value && describe(selected.value, catalog.value));
-const configSchema = computed(() => {
-  const schema = spec.value?.type?.config_schema ?? {};
-  if (!spec.value?.input?.properties) return schema;
-  return {
-    ...schema,
-    properties: Object.fromEntries(
-      Object.entries(schema.properties ?? {}).filter(
-        ([k]) =>
-          k !== 'arguments' &&
-          k !== 'mapping' &&
-          !(spec.value?.capability && ['connector_code', 'capability', 'fingerprint'].includes(k))
-      )
-    )
-  };
-});
-const refs = computed(() => upstream(graph.value, selectedId.value, catalog.value));
+const configSchema = computed(() => (selected.value ? panelConfigSchema(selected.value, catalog.value) : {}));
+const sourceTree = computed(() => pickerTree(graph.value, catalog.value, selectedId.value));
 const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, nodeTitle(n, catalog.value)])));
 const descriptions = computed(
   () => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).description]))
@@ -485,20 +463,17 @@ const bindDrag = shallowRef<{
   to: { x: number; y: number };
   target: { nodeId: string; key: string; valid: boolean; reason?: string } | null;
 } | null>(null);
-const pickerOptions = computed<TreeOption[]>(() =>
-  bindPicker.value ? (pickerTree(graph.value, catalog.value, bindPicker.value.nodeId) as TreeOption[]) : []
+const pickerOptions = computed(() =>
+  bindPicker.value ? pickerTree(graph.value, catalog.value, bindPicker.value.nodeId) : []
 );
-const pickerExpanded = computed(() => pickerOptions.value.map(option => String(option.key)));
 const drawerBindings = computed(() => {
   const node = selected.value;
   if (!node || !isObject(node.config.mapping)) return {};
+  const properties = spec.value?.input?.properties ?? {};
   return Object.fromEntries(
     Object.entries(node.config.mapping).map(([key, path]) => [
       key,
-      {
-        label: typeof path === 'string' ? bindingLabel(graph.value, catalog.value, path) : String(path),
-        issue: bindingIssue(graph.value, catalog.value, node.id, path)
-      }
+      bindingDisplay(graph.value, catalog.value, node.id, path, properties[key])
     ])
   );
 });
@@ -545,10 +520,9 @@ function openBindingPicker(nodeId: string, key: string, event: MouseEvent) {
   pickerSession.value++;
   bindPicker.value = { nodeId, key, x: event.clientX, y: event.clientY };
 }
-function pickBinding(keys: Array<string | number | undefined>) {
+function pickBinding(path: string) {
   const picker = bindPicker.value;
-  const path = keys.find(key => typeof key === 'string');
-  if (!picker || !path) return;
+  if (!picker) return;
   bindPicker.value = null;
   applyBinding(path, { nodeId: picker.nodeId, key: picker.key });
 }
@@ -1274,9 +1248,9 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :is="renderers.panel(selected.type)"
             :key="selected.id"
             :schema="configSchema"
-            :mapping-sources="selected.type === 'script' ? refs : undefined"
-            :sources="selected.type === 'end' ? refs : undefined"
-            :condition-sources="selected.type === 'branch' ? refs : undefined"
+            :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
+            :sources="selected.type === 'end' ? sourceTree : undefined"
+            :condition-sources="selected.type === 'branch' ? sourceTree : undefined"
             :catalog="selected.type === 'trigger.action_event' ? catalog : undefined"
             :value="selected.config"
             :disabled="!editable"
@@ -1287,15 +1261,14 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :schema="spec.input"
             :value="isObject(selected.config.arguments) ? selected.config.arguments : {}"
             :mapping="isObject(selected.config.mapping) ? selected.config.mapping : {}"
-            :sources="refs"
+            :sources="sourceTree"
             :disabled="!editable"
             :node-id="selected.id"
             :bindings="drawerBindings"
             :drag-active="Boolean(bindDrag)"
             :drop-target="bindDrag?.target?.nodeId === selected.id ? bindDrag.target : null"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
-            @map="v => updateConfig({ ...selected!.config, mapping: v })"
-            @bind="(key, event) => openBindingPicker(selected!.id, key, event)"
+            @bind="(key, path) => applyBinding(path, { nodeId: selected!.id, key })"
             @unbind="key => unbind(selected!.id, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
@@ -1337,13 +1310,11 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
       >
         <div class="binding-picker">
           <h4>{{ $t('workflow.bindPickerTitle') }}</h4>
-          <NTree
+          <SourceCascade
             :key="pickerSession"
-            block-line
-            selectable
-            :data="pickerOptions"
-            :default-expanded-keys="pickerExpanded"
-            @update:selected-keys="keys => pickBinding(keys as string[])"
+            :options="pickerOptions"
+            @select="pickBinding"
+            @close="bindPicker = null"
           />
         </div>
       </NPopover>

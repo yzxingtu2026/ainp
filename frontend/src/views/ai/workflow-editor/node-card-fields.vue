@@ -51,6 +51,7 @@ function dropClass(key: string) {
         :title="row.binding.issue ? $t(row.binding.issue) : row.binding.path"
       >
         <Icon v-if="row.binding.issue" icon="mdi:alert-circle-outline" class="chip-icon" />
+        <Icon v-else :icon="outputTypeIcon(row.binding.type ?? 'any')" class="chip-icon" />
         <span class="chip-label">{{ row.binding.label }}</span>
       </span>
       <span v-else-if="row.badge" class="type-badge">{{ row.badge }}</span>

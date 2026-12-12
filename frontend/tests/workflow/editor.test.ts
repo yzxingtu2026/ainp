@@ -701,6 +701,102 @@ it('opens the inspector from the card magnifier and forwards its debug entry to 
   }
 });
 
+it('hides identity fields in the drawer and keeps identity plus mapping config when saving', async () => {
+  vi.useFakeTimers();
+  const bound: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      {
+        id: 'echo',
+        type: 'action',
+        config: { action_id: 'demo.echo', arguments: { text: '原值' }, mapping: { text: '$input/msg' } },
+        position: { x: 200, y: 0 }
+      }
+    ],
+    edges: [{ source: 'start', target: 'echo' }]
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: bound } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [
+        {
+          action_id: 'demo.echo',
+          name: '回声',
+          capability: 'demo',
+          workflow_candidate: true,
+          input_schema: { type: 'object', properties: { text: { type: 'string', title: '文本' } } },
+          output_schema: { type: 'object' }
+        }
+      ],
+      node_types: [
+        {
+          id: 'trigger.manual',
+          title: '开始',
+          category: 'trigger',
+          config_schema: { type: 'object' },
+          output_schema: { type: 'object', properties: { msg: { type: 'string' } } }
+        },
+        {
+          id: 'action',
+          title: '执行动作',
+          category: 'action',
+          config_schema: {
+            type: 'object',
+            required: ['action_id'],
+            properties: { action_id: { type: 'string' }, arguments: { type: 'object' }, mapping: { type: 'object' } }
+          },
+          output_schema: { type: 'object' }
+        }
+      ]
+    }
+  });
+  const canvas = defineComponent({
+    name: 'IdentityCanvas',
+    props: ['nodes'],
+    emits: ['node-double-click'],
+    setup: (_, ctx) => () =>
+      h('button', { class: 'select-echo', onClick: () => ctx.emit('node-double-click', { node: { id: 'echo' } }) })
+  });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, VueFlow: canvas } } });
+  try {
+    await flushPromises();
+    await wrapper.get('.select-echo').trigger('click');
+    await nextTick();
+    const forms = wrapper.findAllComponents({ name: 'SchemaForm' });
+    const configForm = forms.find(item => Object.hasOwn(item.props('value') as object, 'action_id'))!;
+    expect(Object.keys(configForm.props('schema').properties ?? {})).toEqual([]);
+    expect(forms.at(-1)!.props('mapping')).toEqual({ text: '$input/msg' });
+    forms.at(-1)!.vm.$emit('change', { text: '新值' });
+    await nextTick();
+    const config = wrapper
+      .getComponent(canvas)
+      .props('nodes')
+      .find((n: CanvasNode) => n.id === 'echo').data.config;
+    expect(config).toEqual({ action_id: 'demo.echo', arguments: { text: '新值' }, mapping: { text: '$input/msg' } });
+    await vi.advanceTimersByTimeAsync(700);
+    expect(api.update).toHaveBeenLastCalledWith('orders', 1, {
+      graph_json: {
+        schema_version: 1,
+        edges: [{ source: 'start', target: 'echo' }],
+        nodes: [
+          { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+          {
+            id: 'echo',
+            type: 'action',
+            config: { action_id: 'demo.echo', arguments: { text: '新值' }, mapping: { text: '$input/msg' } },
+            position: { x: 200, y: 0 }
+          }
+        ]
+      }
+    });
+  } finally {
+    wrapper.unmount();
+  }
+});
+
 it('keeps the palette collapsed by default, expands it as an overlay inside the canvas and remembers the session state', async () => {
   api.get.mockResolvedValue({
     data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }

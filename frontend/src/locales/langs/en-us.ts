@@ -177,6 +177,13 @@ const local: App.I18n.Schema = {
     bindingEdgeMissing: 'Connection to the upstream node was deleted',
     bindingFieldMissing: 'Upstream output field no longer exists',
     bindingEdgeRemoved: 'Connection deleted; {count} parameter binding(s) became invalid. Fix or unbind them',
+    bindingTypeMismatch: 'Upstream field type does not match the parameter type',
+    runInput: 'Run input',
+    pickSource: 'Reference upstream',
+    literalPlaceholder: "Type a value, or press {'@'} to reference upstream",
+    sourceSearch: 'Search nodes or fields',
+    sourceEmpty: 'Connect an upstream node first',
+    sourceNoMatch: 'No matching nodes or fields',
     edgeRemove: 'Delete connection'
   },
   common: {

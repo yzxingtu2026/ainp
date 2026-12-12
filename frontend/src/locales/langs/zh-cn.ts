@@ -175,6 +175,13 @@ const local: App.I18n.Schema = {
     bindingEdgeMissing: '与上游节点的连线已删除',
     bindingFieldMissing: '上游输出字段不存在',
     bindingEdgeRemoved: '连线已删除，{count} 个参数绑定失效，可在字段上修复或解绑',
+    bindingTypeMismatch: '上游字段类型与参数类型不匹配',
+    runInput: '运行输入',
+    pickSource: '引用上游',
+    literalPlaceholder: "输入值，或键入 {'@'} 引用上游",
+    sourceSearch: '搜索节点或字段',
+    sourceEmpty: '请先连接上游节点',
+    sourceNoMatch: '没有匹配的节点或字段',
     edgeRemove: '删除连线'
   },
   common: {
