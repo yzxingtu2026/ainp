@@ -145,6 +145,15 @@ class InstallScriptTest(unittest.TestCase):
             else:
                 self.assertIn("系统目录", result.stderr)
 
+    def test_builder_scopes_target_node_path_to_pnpm_install(self):
+        builder = (ROOT / "scripts/deployment/build-sandbox-rootfs.sh").read_text()
+        self.assertRegex(
+            builder,
+            r'PATH="\$target/bin:\$PATH"\s*\\\s*\n\s*npm_config_registry="\$registry"\s*\\\s*\n'
+            r'\s*"\$target/bin/node" "\$target/lib/node_modules/npm/bin/npm-cli.js"\s*\\\s*\n'
+            r'\s*install -g pnpm --prefix "\$target"',
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
