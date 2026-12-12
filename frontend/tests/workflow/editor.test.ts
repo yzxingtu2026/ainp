@@ -2,7 +2,7 @@ import { defineComponent, h, nextTick } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import Editor from '@/views/ai/workflow-editor/index.vue';
-import { expandedGroups } from '@/views/ai/workflow-editor/palette-state';
+import { expandedGroups, paletteOpen } from '@/views/ai/workflow-editor/palette-state';
 import type { CanvasNode, Graph } from '@/utils/workflow/graph';
 import type { Detail } from '@/service/api/workflows';
 import { candidateFixture } from './candidate-fixture';
@@ -66,6 +66,7 @@ const node: CanvasNode = {
 const initial: Graph = { schema_version: 1, nodes: [], edges: [] };
 
 it('counts and searches candidates only, and keeps excluded nodes editable with a recommendation notice', async () => {
+  paletteOpen.value = true;
   const { catalog, graph } = candidateFixture();
   api.get.mockResolvedValue({
     data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
@@ -110,6 +111,7 @@ afterEach(() => {
   vi.clearAllMocks();
   api.denied = [];
   expandedGroups.value = new Set();
+  paletteOpen.value = false;
 });
 it('serializes overlapping draft edits, advances revision and publishes only the saved graph', async () => {
   vi.useFakeTimers();
@@ -174,6 +176,7 @@ it('serializes overlapping draft edits, advances revision and publishes only the
 });
 
 it('previews an enabled connector and projects only the selected portable capability onto the canvas', async () => {
+  paletteOpen.value = true;
   const cap = {
     name: 'lookup',
     description: '查询订单',
@@ -227,6 +230,7 @@ it('previews an enabled connector and projects only the selected portable capabi
 });
 
 it('drops a catalog Action, renders an example extension and edits nodes without a custom panel', async () => {
+  paletteOpen.value = true;
   api.get.mockResolvedValue({
     data: { code: 'orders', name: 'Orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
   });
@@ -302,6 +306,7 @@ it('drops a catalog Action, renders an example extension and edits nodes without
 });
 
 it('renders localized collapsible groups in order, highlights search hits and remembers manual expansion', async () => {
+  paletteOpen.value = true;
   api.get.mockResolvedValue({
     data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
   });
@@ -481,7 +486,7 @@ it('starts a disabled unpublished draft only after showing the real-execution wa
     await flushPromises();
     expect(api.draftRun).toHaveBeenCalledWith('orders', 7, {}, expect.any(String));
     expect(api.publish).not.toHaveBeenCalled();
-    expect(wrapper.text()).toContain('workflow.draftRunBadge');
+    expect(wrapper.text()).toContain('workflow.draftRunPill');
   } finally {
     wrapper.unmount();
   }
@@ -691,6 +696,235 @@ it('opens the inspector from the card magnifier and forwards its debug entry to 
     expect(wrapper.find('.node-debug-stub').exists()).toBe(false);
     await wrapper.get('.inspector-debug').trigger('click');
     expect(wrapper.get('.node-debug-stub').text()).toBe('start');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps the palette collapsed by default, expands it as an overlay inside the canvas and remembers the session state', async () => {
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: initial } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  const mountEditor = () => mount(Editor, { global: { stubs: { ...stubs, VueFlow: flow } } });
+  const wrapper = mountEditor();
+  try {
+    await flushPromises();
+    expect(wrapper.find('.palette').exists()).toBe(false);
+    wrapper.get('.canvas [data-testid="palette-expand"]');
+    await wrapper.get('[data-testid="palette-expand"]').trigger('click');
+    const canvas = wrapper.get('.canvas');
+    expect(canvas.find('[data-testid="palette-panel"]').exists()).toBe(true);
+    expect(canvas.find('.palette-search').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="palette-expand"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="palette-collapse"]').trigger('click');
+    expect(wrapper.find('.palette').exists()).toBe(false);
+    await wrapper.get('[data-testid="palette-expand"]').trigger('click');
+    wrapper.get('.canvas [data-testid="palette-panel"]');
+  } finally {
+    wrapper.unmount();
+  }
+  const returned = mountEditor();
+  try {
+    await flushPromises();
+    returned.get('.canvas [data-testid="palette-panel"]');
+  } finally {
+    returned.unmount();
+  }
+});
+
+it('switches panes from the header segment and jumps to run history from the draft run pill', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 7,
+      enabled: false,
+      published_version_id: null,
+      version: { id: 'v', status: 'draft', graph_json: graph }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  api.draftRun.mockResolvedValue({
+    data: { id: 'run', version_id: 'v', trigger_source: 'draft_debug', status: 'queued', graph_snapshot: graph }
+  });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: flow,
+        NButton: { template: '<button><slot /></button>' },
+        NModal: { props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>' },
+        RunInput: { template: '<div />' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    expect(wrapper.get('[data-testid="tab-canvas"]').attributes('aria-selected')).toBe('true');
+    const hidden = (selector: string) => wrapper.get(selector).attributes('style')?.includes('display: none') ?? false;
+    expect(hidden('.canvas')).toBe(false);
+    expect(hidden('.runs-pane')).toBe(true);
+    await wrapper.get('[data-testid="tab-runs"]').trigger('click');
+    expect(hidden('.canvas')).toBe(true);
+    expect(hidden('.runs-pane')).toBe(false);
+    await wrapper.get('[data-testid="tab-canvas"]').trigger('click');
+    expect(hidden('.canvas')).toBe(false);
+    await wrapper.get('[data-testid="draft-run"]').trigger('click');
+    await wrapper.get('[data-testid="confirm-draft-run"]').trigger('click');
+    await flushPromises();
+    const pill = wrapper.get('[data-testid="draft-run-pill"]');
+    expect(pill.text()).toContain('workflow.draftRunPill');
+    await pill.trigger('click');
+    expect(hidden('.runs-pane')).toBe(false);
+    expect(wrapper.find('[data-testid="draft-run-pill"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('shows validation issues as a dismissible canvas overlay instead of a stacked alert row', async () => {
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [{ id: 'done', type: 'end', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({
+    data: { actions: [], node_types: [{ id: 'end', title: 'End', category: 'control', config_schema: {} }] }
+  });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, VueFlow: flow } } });
+  try {
+    await flushPromises();
+    const alert = wrapper.get('.canvas [data-testid="canvas-alert"]');
+    expect(alert.text()).toContain('workflow.endIncoming');
+    await wrapper.get('.alert-close').trigger('click');
+    expect(wrapper.find('[data-testid="canvas-alert"]').exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+const edgeStored: Graph = {
+  schema_version: 1,
+  nodes: [
+    { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+    {
+      id: 'hello',
+      type: 'action',
+      config: { action_id: 'demo.hello', mapping: { text: '$nodes/start/data' } },
+      position: { x: 200, y: 0 }
+    },
+    { id: 'next', type: 'action', config: { action_id: 'demo.hello' }, position: { x: 400, y: 0 } }
+  ],
+  edges: [
+    { source: 'start', target: 'hello', source_handle: 'default' },
+    { source: 'hello', target: 'next', source_handle: 'default' }
+  ]
+};
+const edgeCanvas = defineComponent({
+  name: 'EdgeCanvas',
+  props: ['nodes', 'edges', 'deleteKeyCode'],
+  emits: ['update:nodes', 'update:edges'],
+  setup: (props, ctx) => () =>
+    h(
+      'div',
+      (props.edges as Array<{ id: string }>).map(edge =>
+        h(
+          'div',
+          { class: 'edge-slot', 'data-edge-id': edge.id },
+          ctx.slots['edge-default']?.({
+            ...edge,
+            sourceX: 0,
+            sourceY: 0,
+            targetX: 100,
+            targetY: 40,
+            sourcePosition: 'right',
+            targetPosition: 'left',
+            selected: true
+          })
+        )
+      )
+    )
+});
+const edgeStubs = {
+  ...stubs,
+  VueFlow: edgeCanvas,
+  BaseEdge: { props: ['id', 'path'], template: '<path :id="id" :d="path" />' },
+  EdgeLabelRenderer: { template: '<div><slot /></div>' }
+};
+function mockEdgeDraft() {
+  api.get.mockResolvedValue({
+    data: {
+      code: 'orders',
+      name: 'Orders',
+      revision: 1,
+      version: { id: 'v', status: 'draft', graph_json: structuredClone(edgeStored) }
+    }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: ['trigger.manual', 'action'].map(id => ({
+        id,
+        title: id,
+        category: 'test',
+        config_schema: { type: 'object' }
+      }))
+    }
+  });
+}
+
+it('deletes edges from the midpoint button and warns only for broken bindings', async () => {
+  mockEdgeDraft();
+  const warning = vi.fn();
+  window.$message = { warning } as unknown as typeof window.$message;
+  const wrapper = mount(Editor, { global: { stubs: edgeStubs } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(edgeCanvas);
+    expect(canvas.props('deleteKeyCode')).toEqual(['Delete', 'Backspace']);
+    expect(wrapper.findAll('.edge-remove')).toHaveLength(2);
+    await wrapper.get('[data-edge-id="edge-1"] .edge-remove').trigger('click');
+    expect(canvas.props('edges')).toMatchObject([{ id: 'edge-0' }]);
+    expect(warning).not.toHaveBeenCalled();
+    await wrapper.get('[data-edge-id="edge-0"] .edge-remove').trigger('click');
+    expect(canvas.props('edges')).toHaveLength(0);
+    expect(warning).toHaveBeenCalledWith('workflow.bindingEdgeRemoved');
+  } finally {
+    wrapper.unmount();
+    window.$message = undefined;
+  }
+});
+
+it('keeps edge deletion disabled in read-only mode', async () => {
+  mockEdgeDraft();
+  api.denied = ['workflow.update'];
+  const wrapper = mount(Editor, { global: { stubs: edgeStubs } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(edgeCanvas);
+    expect(canvas.props('deleteKeyCode')).toBeNull();
+    expect(wrapper.findAll('.edge-remove')).toHaveLength(0);
+    await wrapper.get('.edge-slot g').trigger('pointerenter');
+    expect(wrapper.findAll('.edge-remove')).toHaveLength(0);
   } finally {
     wrapper.unmount();
   }

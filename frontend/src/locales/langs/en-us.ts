@@ -34,6 +34,7 @@ const local: App.I18n.Schema = {
 
     draftRun: 'Test draft',
     draftRunBadge: 'Draft',
+    draftRunPill: 'Draft run',
     draftRunWarning:
       'This test executes real actions and may modify business data. Tenant execution settings govern writes and deletions; individual actions do not prompt for confirmation.',
     draftRunConfirm: 'Confirm and run',
@@ -46,6 +47,9 @@ const local: App.I18n.Schema = {
 
     canvas: 'Canvas',
     runs: 'Run history',
+    paletteTitle: 'Node palette',
+    paletteExpand: 'Expand node palette',
+    paletteCollapse: 'Collapse node palette',
     previewConnector: 'Preview connector capabilities',
     connectorCode: 'Connector code',
     connectorKind: 'Kind',
@@ -162,7 +166,8 @@ const local: App.I18n.Schema = {
     bindingNodeMissing: 'Upstream node was deleted',
     bindingEdgeMissing: 'Connection to the upstream node was deleted',
     bindingFieldMissing: 'Upstream output field no longer exists',
-    bindingEdgeRemoved: 'Connection deleted; {count} parameter binding(s) became invalid. Fix or unbind them'
+    bindingEdgeRemoved: 'Connection deleted; {count} parameter binding(s) became invalid. Fix or unbind them',
+    edgeRemove: 'Delete connection'
   },
   common: {
     action: 'Action',

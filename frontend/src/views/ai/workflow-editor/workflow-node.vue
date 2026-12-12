@@ -3,7 +3,6 @@ import { computed, nextTick, ref, watch } from 'vue';
 import { Handle, NodeToolbar, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
 import { nodeNameLimit } from '@/utils/workflow/graph';
-import CodeTag from '@/components/common/code-tag.vue';
 import { $t } from '@/locales';
 import { nodeIcon } from './node-icons';
 const props = defineProps<{
@@ -192,14 +191,17 @@ watch(
     <div v-else-if="$slots.default" @dblclick.stop="rename"><slot /></div>
     <template v-else>
       <header>
-        <span class="icon-chip"><Icon :icon="nodeIcon(kind)" /></span>
+        <span class="node-chip">
+          <Icon :icon="nodeIcon(kind)" />
+        </span>
         <span class="node-title" :title="title" @dblclick.stop="rename">{{ title }}</span>
-        <span class="status-dot" :data-status="status" aria-hidden="true" />
       </header>
     </template>
     <small v-if="description" class="description">{{ description }}</small>
     <slot name="fields" />
-    <CodeTag v-if="status" code-set="workflow.run_status" :value="status" />
+    <span v-if="status" class="status-badge" :class="status" :title="status" :aria-label="status">
+      <i class="status-pulse" />
+    </span>
     <template v-if="kind === 'branch'">
       <span class="port yes">true</span>
       <Handle id="true" type="source" :position="Position.Right" :style="{ top: '32%' }" :is-connectable="editable" />
@@ -218,15 +220,25 @@ watch(
 
 <style scoped>
 .workflow-node {
+  --node-accent: var(--wf-cat-action, #477cbd);
+
   position: relative;
   min-width: 160px;
   max-width: 240px;
   padding: 12px 18px 26px;
-  border-radius: 8px;
-  border: 1px solid #8893a3;
-  border-left: 4px solid #477cbd;
-  background: var(--xy-node-background-color, var(--workflow-menu-bg));
-  color: var(--xy-node-color, var(--workflow-menu-text));
+  border-radius: var(--wf-radius, 12px);
+  border: 1px solid var(--wf-border, rgba(137, 147, 165, 0.24));
+  background: var(--xy-node-background-color, white);
+  color: var(--xy-node-color, #253449);
+  box-shadow: var(--wf-shadow, 0 4px 16px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.06));
+  transition:
+    box-shadow var(--wf-duration, 0.18s) ease,
+    transform var(--wf-duration, 0.18s) ease,
+    border-color var(--wf-duration, 0.18s) ease;
+}
+.workflow-node:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--wf-shadow-lift, 0 8px 24px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.08));
 }
 .node-tools {
   display: flex;
@@ -259,46 +271,6 @@ watch(
 .node-tools .remove {
   color: rgb(var(--error-color));
 }
-.icon-chip {
-  display: inline-flex;
-  flex: none;
-  border-radius: 5px;
-  padding: 3px;
-  background: var(--workflow-menu-hover);
-}
-.node-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rename-input {
-  width: 100%;
-  color: inherit;
-  background: transparent;
-  border: 1px solid currentColor;
-}
-.status-dot {
-  width: 7px;
-  height: 7px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.35;
-  flex: none;
-}
-.status-dot[data-status] {
-  opacity: 1;
-}
-.status-dot[data-status='succeeded'] {
-  background: #248866;
-}
-.status-dot[data-status='failed'] {
-  background: var(--workflow-danger);
-}
-.status-dot[data-status='running'] {
-  background: #4785cf;
-}
 .wide {
   min-width: 220px;
   max-width: 320px;
@@ -309,6 +281,24 @@ header {
   gap: 6px;
   font-weight: 600;
 }
+.node-chip {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--node-accent) 14%, transparent);
+  color: var(--node-accent);
+  font-size: 14px;
+}
+.node-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .description {
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -317,19 +307,64 @@ header {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.rename-input {
+  width: 100%;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentColor;
+}
 .trigger {
-  border-left-color: #248866;
+  --node-accent: var(--wf-cat-trigger, #248866);
 }
 .end {
-  border-left-width: 1px;
-  border-right: 4px solid #248866;
+  --node-accent: var(--wf-cat-end, #248866);
 }
 .branch {
-  border-left-color: #bd791c;
+  --node-accent: var(--wf-cat-control, #bd791c);
+
   padding-right: 40px;
 }
 .selected {
-  outline: 2px solid #4785cf;
+  border-color: rgb(var(--primary-color, 64 128 255) / 65%);
+  box-shadow:
+    0 0 0 2px rgb(var(--primary-color, 64 128 255) / 35%),
+    var(--wf-shadow, 0 4px 16px rgba(15, 23, 42, 0.08));
+}
+.status-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  width: 8px;
+  height: 8px;
+}
+.status-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: rgba(137, 147, 165, 0.7);
+}
+.status-badge.running .status-pulse,
+.status-badge.queued .status-pulse {
+  background: rgb(var(--info-color, 32 128 240));
+  animation: wf-status-breathe 1.6s ease-in-out infinite;
+}
+.status-badge.succeeded .status-pulse {
+  background: rgb(var(--success-color, 24 160 88));
+}
+.status-badge.failed .status-pulse {
+  background: rgb(var(--error-color, 208 48 80));
+}
+@keyframes wf-status-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
 }
 .port {
   position: absolute;

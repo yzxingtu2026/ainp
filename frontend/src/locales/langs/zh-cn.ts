@@ -34,6 +34,7 @@ const local: App.I18n.Schema = {
 
     draftRun: '试运行',
     draftRunBadge: '草稿',
+    draftRunPill: '草稿运行',
     draftRunWarning: '试运行将真实执行动作，可能修改业务数据。写入和删除受租户节点执行策略约束，运行中不会逐次确认。',
     draftRunConfirm: '确认并试运行',
     draftRunUnavailable: '请先修改并保存草稿',
@@ -45,6 +46,9 @@ const local: App.I18n.Schema = {
 
     canvas: '画布',
     runs: '运行历史',
+    paletteTitle: '节点面板',
+    paletteExpand: '展开节点面板',
+    paletteCollapse: '收起节点面板',
     previewConnector: '预览连接器能力',
     connectorCode: '连接器编码',
     connectorKind: '连接器类型',
@@ -160,7 +164,8 @@ const local: App.I18n.Schema = {
     bindingNodeMissing: '上游节点已删除',
     bindingEdgeMissing: '与上游节点的连线已删除',
     bindingFieldMissing: '上游输出字段不存在',
-    bindingEdgeRemoved: '连线已删除，{count} 个参数绑定失效，可在字段上修复或解绑'
+    bindingEdgeRemoved: '连线已删除，{count} 个参数绑定失效，可在字段上修复或解绑',
+    edgeRemove: '删除连线'
   },
   common: {
     action: '操作',
