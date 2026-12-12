@@ -205,11 +205,21 @@ func TestSandboxRunMigrationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	iterationUp, err := migrations.Find(99)
+	if err != nil {
+		t.Fatal(err)
+	}
 	down, err := os.ReadFile("../migrations/down/0095_run_sandbox.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, stmt := range []string{up.SQL, up.SQL, string(down), string(down), up.SQL} {
+	iterationDown, err := os.ReadFile("../migrations/down/0099_workflow_iteration.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 0099's parent-run foreign key depends on the 0095 binding index, so roll
+	// back the newer iteration schema before exercising 0095's down script.
+	for _, stmt := range []string{up.SQL, up.SQL, string(iterationDown), string(down), string(down), up.SQL, iterationUp.SQL} {
 		if err := f.platform.DB.WithContext(context.Background()).Exec(stmt).Error; err != nil {
 			t.Fatal(err)
 		}
