@@ -67,7 +67,8 @@ test('progress counts terminal nodes and durations render readably', () => {
 });
 
 test('follow camera pauses on user moves and pans only to off-screen running nodes', () => {
-  assert.equal(followAfterMove(true, {}), false);
+  assert.equal(followAfterMove(true, new Event('wheel')), false);
+  assert.equal(followAfterMove(true, { viewport: { x: 0, y: 0, zoom: 1 } }), true);
   assert.equal(followAfterMove(true, null), true);
   assert.equal(followAfterMove(false, null), false);
   const records = {

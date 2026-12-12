@@ -104,9 +104,12 @@ export function followCenter(options: {
   return center;
 }
 
-/** User-driven camera moves pause follow-run; programmatic pans (event null) keep it on. */
+/** User-driven camera moves pause follow-run; programmatic pans carry no native event and keep it on. */
 export function followAfterMove(follow: boolean, event: unknown): boolean {
-  return event ? false : follow;
+  const nativeEvent =
+    (typeof Event !== 'undefined' && event instanceof Event) ||
+    (typeof event === 'object' && event !== null && typeof (event as { type?: unknown }).type === 'string');
+  return nativeEvent ? false : follow;
 }
 
 export function motionDuration(ms: number | null): string {

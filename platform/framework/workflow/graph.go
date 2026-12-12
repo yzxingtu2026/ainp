@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 const SchemaVersion = 1
@@ -23,10 +24,12 @@ type Graph struct {
 	Edges         []Edge        `json:"edges" title:"连线"`
 }
 type Node struct {
-	ID       string         `json:"id" title:"画布节点标识"`
-	Type     string         `json:"type" title:"节点类型"`
-	Config   map[string]any `json:"config" title:"节点配置"`
-	Position *Position      `json:"position" title:"画布坐标"`
+	ID          string         `json:"id" title:"画布节点标识"`
+	Type        string         `json:"type" title:"节点类型"`
+	Name        string         `json:"name,omitempty" title:"节点名称"`
+	Description string         `json:"description,omitempty" title:"节点描述"`
+	Config      map[string]any `json:"config" title:"节点配置"`
+	Position    *Position      `json:"position" title:"画布坐标"`
 }
 type Position struct {
 	X *float64 `json:"x" title:"横坐标"`
@@ -73,6 +76,9 @@ func (g Graph) Validate(r *Registry) error {
 			return fmt.Errorf("画布节点标识为空或重复")
 		}
 		ids[n.ID] = true
+		if utf8.RuneCountInString(n.Name) > 80 || utf8.RuneCountInString(n.Description) > 500 {
+			return fmt.Errorf("节点名称最多 80 个字符，描述最多 500 个字符")
+		}
 		if n.Type == "script" && (g.Sandbox == nil || !slices.Contains(g.Sandbox.Nodes, n.ID)) {
 			return fmt.Errorf("脚本节点缺少显式沙箱授权")
 		}

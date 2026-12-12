@@ -64,7 +64,7 @@
   }
 }
 
-.workflow-node {
+article.workflow-node {
   &.wf-running {
     animation: wf-breathe 1.2s ease-in-out infinite;
   }
@@ -148,9 +148,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workflow-node.wf-running,
-  .workflow-node.wf-succeeded,
-  .workflow-node.wf-failed,
+  article.workflow-node.wf-running,
+  article.workflow-node.wf-succeeded,
+  article.workflow-node.wf-failed,
   .wf-badge.succeeded,
   .wf-badge.failed,
   .wf-spinner,

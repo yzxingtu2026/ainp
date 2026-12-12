@@ -16,13 +16,15 @@ import (
 )
 
 type NodeType struct {
-	ID           string          `json:"id" title:"类型标识"`
-	Title        string          `json:"title" title:"名称"`
-	TitleKey     string          `json:"title_key" title:"翻译键"`
-	Category     string          `json:"category" title:"分类"`
-	ConfigSchema json.RawMessage `json:"config_schema" title:"配置结构"`
-	OutputSchema json.RawMessage `json:"output_schema" title:"输出结构"`
-	ExecutorRef  string          `json:"executor_ref" title:"执行器引用"`
+	ID             string          `json:"id" title:"类型标识"`
+	Title          string          `json:"title" title:"名称"`
+	TitleKey       string          `json:"title_key" title:"翻译键"`
+	Description    string          `json:"description" title:"节点描述"`
+	DescriptionKey string          `json:"-"`
+	Category       string          `json:"category" title:"分类"`
+	ConfigSchema   json.RawMessage `json:"config_schema" title:"配置结构"`
+	OutputSchema   json.RawMessage `json:"output_schema" title:"输出结构"`
+	ExecutorRef    string          `json:"executor_ref" title:"执行器引用"`
 }
 
 type definition struct {

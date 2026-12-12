@@ -18,9 +18,10 @@ const props = defineProps<{
   activeRun?: Run | null;
   debugDisabled: boolean;
 }>();
-const emit = defineEmits<{ debug: [] }>();
+const emit = defineEmits<{ debug: []; copyId: [] }>();
 const { hasAuth } = useAuth();
 const latest = ref<NodeRunLatest | null>(null);
+const snapshot = computed(() => latest.value ?? props.live);
 const loading = ref(false);
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -69,7 +70,11 @@ onScopeDispose(() => {
 
 <template>
   <div class="node-inspector">
-    <small>{{ nodeId }}</small>
+    <details class="debug-info">
+      <summary>{{ $t('workflow.debugInfo') }}</summary>
+      <code>{{ nodeId }}</code>
+      <NButton size="tiny" @click="emit('copyId')">{{ $t('workflow.copyNodeId') }}</NButton>
+    </details>
     <NSpace align="center" size="small" class="inspector-actions">
       <NButton
         size="small"
@@ -82,16 +87,16 @@ onScopeDispose(() => {
       </NButton>
       <NButton size="small" :loading="loading" @click="refresh">{{ $t('workflow.refresh') }}</NButton>
     </NSpace>
-    <NSpin v-if="loading && !latest" size="small" class="inspector-loading" />
-    <NEmpty v-else-if="!latest" :description="$t('workflow.inspectorEmpty')" />
+    <NSpin v-if="loading && !snapshot" size="small" class="inspector-loading" />
+    <NEmpty v-else-if="!snapshot" :description="$t('workflow.inspectorEmpty')" />
     <template v-else>
       <dl class="inspector-meta">
         <dt>{{ $t('workflow.startedAt') }}</dt>
-        <dd>{{ formatDateTime(latest.started_at) }}</dd>
+        <dd>{{ formatDateTime(snapshot.started_at) }}</dd>
         <dt>{{ $t('workflow.finishedAt') }}</dt>
-        <dd>{{ formatDateTime(latest.finished_at) }}</dd>
+        <dd>{{ formatDateTime(snapshot.finished_at) }}</dd>
       </dl>
-      <NodeSnapshot :record="latest" :input="info?.input" :output="info?.output" />
+      <NodeSnapshot :record="snapshot" :input="info?.input" :output="info?.output" />
     </template>
   </div>
 </template>

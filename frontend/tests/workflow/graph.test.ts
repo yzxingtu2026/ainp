@@ -14,7 +14,7 @@ import {
   writeJson
 } from '@/utils/workflow/graph';
 import type { Graph, GraphEdge, Schema } from '@/utils/workflow/graph';
-import { upstream, validDraft } from '@/views/ai/workflow-editor/catalog';
+import { describe as describeNode, upstream, validDraft } from '@/views/ai/workflow-editor/catalog';
 import type { Catalog } from '@/service/api/workflows';
 const fixture = readFileSync(resolve('../platform/tests/testdata/workflow/v1.json'), 'utf8');
 const graph = readJson(fixture) as Graph;
@@ -57,6 +57,18 @@ describe('workflow editor', () => {
     expect(wire).toContain('9007199254740993');
     expect(readJson(wire)).toEqual(graph);
     expect(() => toCanvas({ ...graph, schema_version: 2 })).toThrow();
+  });
+  it('round-trips optional node metadata and falls back to action and type descriptions on old graphs', () => {
+    const node = graph.nodes[1];
+    const metadata = { ...catalog, actions: [{ ...catalog.actions[0], description: 'Action help' }] };
+    expect(describeNode(node, catalog)).toMatchObject({ title: 'Hello', description: '' });
+    expect(describeNode(node, metadata).description).toBe('Action help');
+    const named = { ...node, name: 'Greet', description: 'Welcome the customer' };
+    expect(describeNode(named, metadata)).toMatchObject({ title: named.name, description: named.description });
+    const model = toCanvas({ ...graph, nodes: [named] });
+    expect(fromCanvas(model.nodes, model.edges).nodes).toEqual([named]);
+    const types = { ...metadata, node_types: [{ ...catalog.node_types[0], description: 'Trigger help' }] };
+    expect(describeNode(graph.nodes[0], types).description).toBe('Trigger help');
   });
   it('preserves explicit sandbox grants on save and drops grants for deleted nodes', () => {
     const sandbox = { nodes: ['hello'], actions: ['system.role_list'] };

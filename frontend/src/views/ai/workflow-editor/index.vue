@@ -8,7 +8,18 @@ import type { TreeOption } from 'naive-ui';
 import '@xyflow/vue/style.css';
 import { workflows } from '@/service/api/workflows';
 import type { Catalog, Connector, Detail, NodeRun, Run } from '@/service/api/workflows';
-import { fromCanvas, history, toCanvas, readJson, writeJson, isObject, validConnection } from '@/utils/workflow/graph';
+import {
+  fromCanvas,
+  history,
+  toCanvas,
+  duplicateNode,
+  nodeNameLimit,
+  nodeDescriptionLimit,
+  readJson,
+  writeJson,
+  isObject,
+  validConnection
+} from '@/utils/workflow/graph';
 import type { CanvasNode, Graph, Values } from '@/utils/workflow/graph';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
@@ -30,10 +41,11 @@ import { copyPlainText } from '@/components/ai/clipboard';
 import { getAdminApplication } from '@/composition/runtime';
 import { workflowRenderers } from './node-renderers';
 import WorkflowNode from './workflow-node.vue';
+import WorkflowEdge from './workflow-edge.vue';
 import NodeCardFields from './node-card-fields.vue';
 import OutputSchemaTree from './output-schema-tree.vue';
 import { categoryIcon, fallbackGroupIcon, nodeIcon } from './node-icons';
-import { expandedGroups, toggleGroup } from './palette-state';
+import { expandedGroups, toggleGroup, paletteOpen } from './palette-state';
 import SchemaForm from './schema-form.vue';
 import RunPanel from './run-panel.vue';
 import RunInput from './run-input.vue';
@@ -51,8 +63,6 @@ import {
   runProgress,
   skippedNodeIds
 } from '@/utils/workflow/run-motion';
-import NodeSnapshot from './node-snapshot.vue';
-import WorkflowEdge from './workflow-edge.vue';
 
 const route = useRoute(),
   router = useRouter(),
@@ -105,16 +115,103 @@ const dirty = computed(() => Boolean(detail.value) && raw.value !== saved.value)
 const editable = computed(() => hasAuth('workflow.update') && catalog.value.node_types.length > 0 && !publishing.value);
 const endIssue = computed(() => endDraftIssue(graph.value));
 const valid = computed(() => validDraft(graph.value, catalog.value));
+const focusDescription = ref(false);
+const canvasEl = ref<HTMLElement>();
+const followRun = ref(true);
+const now = ref(Date.now());
+let clock: ReturnType<typeof setInterval> | undefined;
+let failureNotified = '';
+const runLive = computed(() => runActive(activeRun.value));
+const skipped = computed(() =>
+  skippedNodeIds(graph.value.nodes.map(node => node.id), records.value, activeRun.value)
+);
+const activeEdges = computed(() => activeEdgeIds(edges.value, records.value, activeRun.value));
+const progress = computed(() => runProgress(records.value, graph.value.nodes.length));
+const elapsed = computed(() => {
+  const run = activeRun.value;
+  if (!run) return '';
+  return motionDuration(debugDuration(run.started_at, run.finished_at ?? new Date(now.value).toISOString()));
+});
+function nodeDuration(record?: NodeRun) {
+  return record ? debugDuration(record.started_at, record.finished_at) : null;
+}
+function openRunHistory(run?: Run | null) {
+  if (run) historyRun.value = run;
+  tab.value = 'runs';
+}
+function followMoveStart(move: { event: unknown }) {
+  followRun.value = followAfterMove(followRun.value, move.event);
+}
+watch(
+  runLive,
+  live => {
+    clearInterval(clock);
+    if (live) {
+      now.value = Date.now();
+      clock = setInterval(() => {
+        now.value = Date.now();
+      }, 1000);
+    }
+  },
+  { immediate: true }
+);
+watch(activeRun, (run, previous) => {
+  if (run && runActive(run) && run.id !== previous?.id) followRun.value = true;
+  if (run?.status === 'failed' && failureNotified !== run.id) {
+    failureNotified = run.id;
+    const failedRun = run;
+    window.$message?.error('', {
+      render: () =>
+        h('span', { class: 'run-failure-link', onClick: () => openRunHistory(failedRun) }, $t('workflow.runFailedToast'))
+    });
+  }
+});
+watch([records, followRun, runLive, nodes], () => {
+  const instance = flow.value;
+  const canvas = canvasEl.value;
+  if (!instance || !canvas || !followRun.value || !runLive.value) return;
+  const center = followCenter({
+    follow: followRun.value,
+    run: activeRun.value,
+    records: records.value,
+    nodes: nodes.value,
+    viewport: instance.viewport.value,
+    size: { width: canvas.clientWidth, height: canvas.clientHeight }
+  });
+  if (center) void instance.setCenter(center.x, center.y, { duration: 300, zoom: instance.viewport.value.zoom });
+});
+const nodeDebugDisabled = computed(
+  () => !editable.value || !valid.value || (!dirty.value && detail.value?.version.status !== 'draft')
+);
+const statusText = computed(() =>
+  saving.value
+    ? $t('workflow.saving')
+    : dirty.value
+      ? $t('workflow.unsaved')
+      : detail.value?.version.status === 'draft'
+        ? $t('workflow.draft')
+        : $t('workflow.published')
+);
+const statusTone = computed(() =>
+  saving.value ? 'info' : dirty.value ? 'warning' : detail.value?.version.status === 'draft' ? 'neutral' : 'success'
+);
+const alertKind = computed(() =>
+  saveFailed.value ? 'error' : endIssue.value || (dirty.value && !valid.value) ? 'warning' : ''
+);
+const alertDismissed = ref(false);
+watch(alertKind, () => {
+  alertDismissed.value = false;
+});
+const workspaceEl = ref<HTMLElement>();
 const nodeDebugOpen = ref(false);
 const debugNodeId = ref('');
-const inspectedId = ref('');
 function openNodeDebug(id: string) {
   debugNodeId.value = id;
   nodeDebugOpen.value = true;
 }
-function inspect(id: string) {
-  inspectedId.value = id;
-  selectedId.value = '';
+function inspect(id: string, description = false) {
+  focusDescription.value = description;
+  selectedId.value = id;
 }
 async function prepareNodeDebug() {
   const current = generation;
@@ -189,7 +286,9 @@ const configSchema = computed(() => {
 });
 const refs = computed(() => upstream(graph.value, selectedId.value, catalog.value));
 const labels = computed(() => new Map(graph.value.nodes.map(n => [n.id, nodeTitle(n, catalog.value)])));
-const inspected = computed(() => graph.value.nodes.find(n => n.id === inspectedId.value));
+const descriptions = computed(
+  () => new Map(graph.value.nodes.map(n => [n.id, describe(n, catalog.value).description]))
+);
 const cards = computed(() => new Map(graph.value.nodes.map(n => [n.id, cardFields(n, catalog.value, graph.value)])));
 function wideCard(id: string, kind: string) {
   if (renderers.card(kind)) return false;
@@ -197,8 +296,7 @@ function wideCard(id: string, kind: string) {
   return Boolean(card?.inputs.length || card?.outputs.length);
 }
 function locateField(id: string, key: string) {
-  selectedId.value = id;
-  inspectedId.value = '';
+  inspect(id);
   if (!key) return;
   let attempts = 12;
   const focus = () => {
@@ -332,74 +430,53 @@ watch(
   },
   { flush: 'post' }
 );
+function selectNode(id: string) {
+  nodes.value = nodes.value.map(n => (Boolean(n.selected) === (n.id === id) ? n : { ...n, selected: n.id === id }));
+  edges.value = edges.value.map(e => (e.selected ? { ...e, selected: false } : e));
+  canvasEl.value?.focus({ preventScroll: true });
+}
+function updateText(id: string, key: 'name' | 'description', value: string) {
+  if (!editable.value) return;
+  const limit = key === 'name' ? nodeNameLimit : nodeDescriptionLimit;
+  nodes.value = nodes.value.map(n =>
+    n.id === id ? { ...n, data: { ...n.data, [key]: [...value].slice(0, limit).join('') } } : n
+  );
+}
+function duplicate(id: string) {
+  const source = nodes.value.find(n => n.id === id);
+  if (!editable.value || !source) return;
+  const copy = duplicateNode(source, labels.value.get(id) ?? source.data.kind, $t('workflow.copySuffix'));
+  if (sandbox.value?.nodes.includes(id)) sandbox.value = { ...sandbox.value, nodes: [...sandbox.value.nodes, copy.id] };
+  nodes.value = [...nodes.value, copy];
+  selectNode(copy.id);
+}
+function canvasKeydown(event: KeyboardEvent) {
+  if (
+    !editable.value ||
+    event.isComposing ||
+    !(event.metaKey || event.ctrlKey) ||
+    event.altKey ||
+    event.shiftKey ||
+    event.key.toLowerCase() !== 'd' ||
+    (event.target as HTMLElement)?.closest('input, textarea, [contenteditable="true"]')
+  )
+    return;
+  const selection = nodes.value.filter(n => n.selected);
+  if (selection.length !== 1) return;
+  event.preventDefault();
+  if (!event.repeat) duplicate(selection[0].id);
+}
+function removeNode(id: string) {
+  if (editable.value) void flow.value?.deleteElements({ nodes: [{ id }] });
+}
+async function copyId(id: string) {
+  if (await copyPlainText(id)) window.$message?.success($t('workflow.nodeIdCopied'));
+  else window.$message?.warning($t('workflow.copyFailed'));
+}
 function updateConfig(config: Values) {
   if (!editable.value) return;
   nodes.value = nodes.value.map(n => (n.id === selectedId.value ? { ...n, data: { ...n.data, config } } : n));
 }
-const canvasEl = ref<HTMLElement>();
-const followRun = ref(true);
-const now = ref(Date.now());
-let clock: ReturnType<typeof setInterval> | undefined;
-let failureNotified = '';
-const runLive = computed(() => runActive(activeRun.value));
-const skipped = computed(() =>
-  skippedNodeIds(graph.value.nodes.map(node => node.id), records.value, activeRun.value)
-);
-const activeEdges = computed(() => activeEdgeIds(edges.value, records.value, activeRun.value));
-const progress = computed(() => runProgress(records.value, graph.value.nodes.length));
-const elapsed = computed(() => {
-  const run = activeRun.value;
-  if (!run) return '';
-  return motionDuration(debugDuration(run.started_at, run.finished_at ?? new Date(now.value).toISOString()));
-});
-function nodeDuration(record?: NodeRun) {
-  return record ? debugDuration(record.started_at, record.finished_at) : null;
-}
-function openRunHistory(run?: Run | null) {
-  if (run) historyRun.value = run;
-  tab.value = 'runs';
-}
-function followMoveStart(move: { event: unknown }) {
-  followRun.value = followAfterMove(followRun.value, move.event);
-}
-watch(
-  runLive,
-  live => {
-    clearInterval(clock);
-    if (live) {
-      now.value = Date.now();
-      clock = setInterval(() => {
-        now.value = Date.now();
-      }, 1000);
-    }
-  },
-  { immediate: true }
-);
-watch(activeRun, (run, previous) => {
-  if (run && runActive(run) && run.id !== previous?.id) followRun.value = true;
-  if (run?.status === 'failed' && failureNotified !== run.id) {
-    failureNotified = run.id;
-    const failedRun = run;
-    window.$message?.error('', {
-      render: () =>
-        h('span', { class: 'run-failure-link', onClick: () => openRunHistory(failedRun) }, $t('workflow.runFailedToast'))
-    });
-  }
-});
-watch([records, followRun, runLive, nodes], () => {
-  const instance = flow.value;
-  const canvas = canvasEl.value;
-  if (!instance || !canvas || !followRun.value || !runLive.value) return;
-  const center = followCenter({
-    follow: followRun.value,
-    run: activeRun.value,
-    records: records.value,
-    nodes: nodes.value,
-    viewport: instance.viewport.value,
-    size: { width: canvas.clientWidth, height: canvas.clientHeight }
-  });
-  if (center) void instance.setCenter(center.x, center.y, { duration: 300, zoom: instance.viewport.value.zoom });
-});
 const bindPicker = shallowRef<{ nodeId: string; key: string; x: number; y: number } | null>(null);
 const pickerSession = ref(0);
 const bindDrag = shallowRef<{
@@ -529,8 +606,7 @@ function add(kind: string, id: string, point?: { x: number; y: number }) {
     sandbox.value = { nodes: [...(sandbox.value?.nodes ?? []), node.id], actions: sandbox.value?.actions ?? [] };
   }
   nodes.value = [...nodes.value, node];
-  selectedId.value = node.id;
-  inspectedId.value = '';
+  inspect(node.id);
 }
 function drag(event: DragEvent, id: string, kind: string) {
   event.dataTransfer?.setData('application/workflow-node', JSON.stringify([kind, id]));
@@ -565,8 +641,13 @@ function stopDrag() {
   remember();
   schedule();
 }
+const connecting = ref(false);
 function connect(edge: Connection) {
   if (editable.value && validEdge(edge)) edges.value = addEdge(edge, edges.value);
+}
+function removeEdge(id: string) {
+  if (!editable.value) return;
+  edges.value = edges.value.filter(edge => edge.id !== id);
 }
 watch(edges, (next, previous) => {
   if (restoring || !detail.value || !previous) return;
@@ -594,7 +675,6 @@ async function load() {
   debugRun.value = null;
   nodeDebugOpen.value = false;
   debugNodeId.value = '';
-  inspectedId.value = '';
   activeRun.value = null;
   historyRun.value = null;
   saveFailed.value = false;
@@ -608,6 +688,7 @@ async function load() {
   nodes.value = [];
   edges.value = [];
   catalog.value = { node_types: [], actions: [] };
+  alertDismissed.value = false;
   tab.value = route.query.tab === 'runs' ? 'runs' : 'canvas';
   const [result, types] = await Promise.all([
     workflows.get(code.value),
@@ -733,21 +814,17 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
 <template>
   <div class="editor">
     <header>
-      <NButton text @click="router.push('/ai/workflows')">← {{ $t('common.back') }}</NButton>
+      <NButton text size="small" @click="router.push('/ai/workflows')">
+        <template #icon><Icon icon="mdi:arrow-left" /></template>
+        {{ $t('common.back') }}
+      </NButton>
       <h2>{{ detail?.name }}</h2>
       <small>{{ code }}</small>
       <template v-if="detail">
-        <NTag size="small">
-          {{
-            saving
-              ? $t('workflow.saving')
-              : dirty
-                ? $t('workflow.unsaved')
-                : detail.version.status === 'draft'
-                  ? $t('workflow.draft')
-                  : $t('workflow.published')
-          }}
-        </NTag>
+        <span class="status-pill" :class="statusTone">
+          <i class="status-dot" />
+          {{ statusText }}
+        </span>
         <div v-if="activeRun" class="run-glance">
           <template v-if="runLive">
             <span class="glance-track">
@@ -785,16 +862,51 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             <span class="glance-time">{{ elapsed }}</span>
           </button>
         </div>
-        <NSpace class="ml-auto">
+        <button
+          v-if="debugRun && tab === 'canvas'"
+          type="button"
+          class="draft-pill"
+          data-testid="draft-run-pill"
+          @click="tab = 'runs'"
+        >
+          <i class="status-dot" />
+          {{ $t(debugRun.trigger_source === 'node_debug' ? 'workflow.nodeDebug' : 'workflow.draftRunPill') }}
+        </button>
+        <div class="tab-segment" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            data-testid="tab-canvas"
+            :aria-selected="tab === 'canvas'"
+            :class="{ active: tab === 'canvas' }"
+            @click="tab = 'canvas'"
+          >
+            {{ $t('workflow.canvas') }}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="tab-runs"
+            :aria-selected="tab === 'runs'"
+            :class="{ active: tab === 'runs' }"
+            @click="tab = 'runs'"
+          >
+            {{ $t('workflow.runs') }}
+          </button>
+        </div>
+        <NSpace class="ml-auto" align="center" :size="8" :wrap="false">
           <NTooltip v-if="editable" trigger="hover">
             <template #trigger>
               <span>
                 <NButton
                   data-testid="draft-run"
+                  quaternary
+                  size="small"
                   :disabled="debugUnavailable"
                   :loading="debugBusy"
                   @click="debugOpen = true"
                 >
+                  <template #icon><Icon icon="mdi:play-outline" /></template>
                   {{ $t('workflow.draftRun') }}
                 </NButton>
               </span>
@@ -809,12 +921,21 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
               )
             }}
           </NTooltip>
-          <NButton v-if="editable" :disabled="!dirty || !valid" :loading="saving" @click="persist">
+          <NButton
+            v-if="editable"
+            quaternary
+            size="small"
+            :disabled="!dirty || !valid"
+            :loading="saving"
+            @click="persist"
+          >
+            <template #icon><Icon icon="mdi:content-save-outline" /></template>
             {{ $t('workflow.save') }}
           </NButton>
           <NButton
             v-if="hasAuth('workflow.publish')"
             type="primary"
+            size="small"
             :loading="publishing"
             :disabled="saving || Boolean(endIssue) || (dirty && !valid) || !unpublished"
             @click="publish"
@@ -827,17 +948,6 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
     <NSpin v-if="loading" />
     <NEmpty v-else-if="!detail" :description="$t('workflow.unknownGraph')" />
     <template v-else>
-      <NAlert v-if="saveFailed" type="error">
-        {{ $t('workflow.saveFailed') }}
-        <NButton @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
-      </NAlert>
-      <NAlert v-else-if="endIssue || (dirty && !valid)" type="warning">{{ $t(endIssue ?? 'workflow.invalid') }}</NAlert>
-      <NSpace v-if="debugRun && tab === 'canvas'" align="center">
-        <NTag type="warning">
-          {{ $t(debugRun.trigger_source === 'node_debug' ? 'workflow.nodeDebug' : 'workflow.draftRunBadge') }}
-        </NTag>
-        <NButton @click="tab = 'runs'">{{ $t('workflow.runs') }}</NButton>
-      </NSpace>
       <NModal v-model:show="debugOpen" preset="card" :title="$t('workflow.draftRun')" style="width: min(640px, 90vw)">
         <NAlert type="warning">{{ $t('workflow.draftRunWarning') }}</NAlert>
         <RunInput
@@ -861,194 +971,258 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           </NSpace>
         </template>
       </NModal>
-      <NTabs v-model:value="tab" type="line">
-        <NTabPane name="canvas" :tab="$t('workflow.canvas')" display-directive="show">
-          <div class="workspace">
-            <aside v-if="editable" class="palette">
-              <div class="palette-search">
-                <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
-              </div>
-              <section v-if="connectorRows.length || connectorTotal" class="palette-connectors">
-                <h4>{{ $t('workflow.previewConnector') }}</h4>
-                <NButton v-for="item in connectorRows" :key="item.code" size="small" @click="preview(item.code)">
-                  {{ item.name }}
-                </NButton>
-                <NPagination
-                  v-if="connectorTotal > 20"
-                  simple
-                  :page="connectorPage"
-                  :page-size="20"
-                  :item-count="connectorTotal"
-                  @update:page="listConnectors"
-                />
-              </section>
-              <NEmpty
-                v-if="searching && !palette.length"
-                size="small"
-                class="palette-empty"
-                :description="$t('workflow.searchEmpty')"
-              />
-              <section
-                v-for="group in palette"
-                :key="group.key"
-                class="palette-group"
-                :class="{ open: expanded(group.key) }"
+      <div ref="workspaceEl" class="workspace">
+        <main
+          v-show="tab === 'canvas'"
+          ref="canvasEl"
+          class="canvas"
+          tabindex="-1"
+          @keydown="canvasKeydown"
+          @dragover.prevent
+          @drop.prevent="drop"
+        >
+          <VueFlow
+            v-model:nodes="nodes"
+            v-model:edges="edges"
+            fit-view
+            snap-to-grid
+            :snap-grid="[16, 16]"
+            selection-on-drag
+            :pan-on-drag="[1, 2]"
+            :nodes-draggable="editable"
+            :nodes-connectable="editable"
+            :delete-key-code="editable ? ['Delete', 'Backspace'] : null"
+            :edges-reconnectable="false"
+            :is-valid-connection="validEdge"
+            @init="flow = $event"
+            @connect="connect"
+            @connect-start="connecting = true"
+            @connect-end="
+              e => {
+                connecting = false;
+                if (e.connectionState.isValid === false) invalidEdge();
+              }
+            "
+            @node-double-click="e => inspect(e.node.id)"
+            @node-drag-start="startDrag"
+            @node-drag-stop="stopDrag"
+            @move-start="followMoveStart"
+          >
+            <template #node-workflow="{ id, data, selected: active }">
+              <WorkflowNode
+                :kind="data.kind"
+                :selected="active"
+                :title="labels.get(id) ?? data.kind"
+                :editable="editable"
+                :description="descriptions.get(id)"
+                :debug-disabled="nodeDebugDisabled"
+                :motion="nodeMotion(records[id], skipped.has(id))"
+                :duration="nodeDuration(records[id])"
+                :wide="wideCard(id, data.kind)"
+                :data-bind-node="id"
+                :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
+                @inspect="inspect(id)"
+                @select="selectNode(id)"
+                @debug="openNodeDebug(id)"
+                @duplicate="duplicate(id)"
+                @remove="removeNode(id)"
+                @rename="value => updateText(id, 'name', value)"
+                @edit-description="inspect(id, true)"
+                @copy-id="copyId(id)"
               >
-                <button
-                  type="button"
-                  class="group-header"
-                  :aria-expanded="expanded(group.key)"
-                  @click="!searching && toggleGroup(group.key)"
-                >
-                  <Icon :icon="group.icon" class="group-icon" />
-                  <span class="group-title">{{ group.title }}</span>
-                  <span class="group-count">{{ group.entries.length }}</span>
-                  <Icon icon="mdi:chevron-down" class="group-arrow" />
-                </button>
-                <div class="group-body">
-                  <div class="group-body-inner">
-                    <NTooltip v-for="item in group.entries" :key="item.kind + item.id" trigger="hover">
-                      <template #trigger>
-                        <NButton
-                          block
-                          quaternary
-                          size="small"
-                          draggable="true"
-                          class="palette-entry"
-                          :data-entry-id="item.id"
-                          @dragstart="drag($event, item.id, item.kind)"
-                          @click="add(item.kind, item.id)"
-                        >
-                          <span class="entry-label">
-                            <Icon :icon="entryIcon(group, item)" class="entry-icon" />
-                            <span class="entry-title">
-                              <template v-for="(part, index) in segments(item.title)" :key="index">
-                                <mark v-if="part.hit">{{ part.text }}</mark>
-                                <template v-else>{{ part.text }}</template>
-                              </template>
-                            </span>
-                            <Icon icon="mdi:drag-vertical" class="entry-grip" />
-                          </span>
-                        </NButton>
-                      </template>
-                      {{ item.hint ?? item.id }}
-                    </NTooltip>
-                  </div>
-                </div>
-              </section>
-            </aside>
-            <main ref="canvasEl" class="canvas" @dragover.prevent @drop.prevent="drop">
-              <VueFlow
-                v-model:nodes="nodes"
-                v-model:edges="edges"
-                fit-view
-                snap-to-grid
-                :snap-grid="[16, 16]"
-                :default-edge-options="{ type: 'workflow' }"
-                selection-on-drag
-                :pan-on-drag="[1, 2]"
-                :nodes-draggable="editable"
-                :nodes-connectable="editable"
-                :delete-key-code="editable ? ['Delete', 'Backspace'] : null"
-                :edges-reconnectable="false"
-                :is-valid-connection="validEdge"
-                @init="flow = $event"
-                @connect="connect"
-                @connect-end="
-                  e => {
-                    if (e.connectionState.isValid === false) invalidEdge();
-                  }
-                "
-                @node-click="
-                  e => {
-                    selectedId = e.node.id;
-                    inspectedId = '';
-                  }
-                "
-                @node-drag-start="startDrag"
-                @node-drag-stop="stopDrag"
-                @move-start="followMoveStart"
-              >
-                <template #node-workflow="{ id, data, selected: active }">
-                  <WorkflowNode
-                    :kind="data.kind"
-                    :selected="active"
+                <template v-if="renderers.card(data.kind)" #default>
+                  <component
+                    :is="renderers.card(data.kind)"
+                    :config="data.config"
                     :title="labels.get(id) ?? data.kind"
-                    :editable="editable"
-                    :summary="String(data.config.action_id ?? data.config.condition ?? id)"
-                    :motion="nodeMotion(records[id], skipped.has(id))"
-                    :duration="nodeDuration(records[id])"
-                    :wide="wideCard(id, data.kind)"
-                    :data-bind-node="id"
-                    :data-bind-key="['action', 'connector.call'].includes(data.kind) ? undefined : ''"
-                    @inspect="inspect(id)"
-                  >
-                    <template v-if="renderers.card(data.kind)" #default>
-                      <component
-                        :is="renderers.card(data.kind)"
-                        :config="data.config"
-                        :title="labels.get(id) ?? data.kind"
-                      />
-                    </template>
-                    <template v-else #fields>
-                      <NodeCardFields
-                        :node-id="id"
-                        :inputs="cards.get(id)?.inputs ?? []"
-                        :outputs="cards.get(id)?.outputs ?? []"
-                        :editable="editable"
-                        :drag-active="Boolean(bindDrag)"
-                        :drop-target="bindDrag?.target?.nodeId === id ? bindDrag.target : null"
-                        @locate="key => locateField(id, key)"
-                        @copy="copyPath"
-                        @bind="(key, event) => openBindingPicker(id, key, event)"
-                        @unbind="key => unbind(id, key)"
-                        @bind-start="(path, event) => startBindingDrag(path, event)"
-                      />
-                    </template>
-                  </WorkflowNode>
-                </template>
-                <template #edge-workflow="edgeProps">
-                  <WorkflowEdge
-                    :id="edgeProps.id"
-                    :source-x="edgeProps.sourceX"
-                    :source-y="edgeProps.sourceY"
-                    :target-x="edgeProps.targetX"
-                    :target-y="edgeProps.targetY"
-                    :source-position="edgeProps.sourcePosition"
-                    :target-position="edgeProps.targetPosition"
-                    :marker-end="edgeProps.markerEnd"
-                    :active="activeEdges.has(edgeProps.id)"
                   />
                 </template>
-                <Background />
-                <Controls :show-interactive="false" />
-                <MiniMap pannable zoomable />
-              </VueFlow>
-              <svg v-if="bindDrag" class="bind-preview">
-                <path :d="bindPreviewPath" :class="{ invalid: bindDrag.target && !bindDrag.target.valid }" />
-              </svg>
-              <NSpace class="tools">
-                <template v-if="editable">
-                  <NButton size="small" :disabled="!timeline.canUndo" @click="travel('undo')">
-                    {{ $t('workflow.undo') }}
-                  </NButton>
-                  <NButton size="small" :disabled="!timeline.canRedo" @click="travel('redo')">
-                    {{ $t('workflow.redo') }}
-                  </NButton>
+                <template v-else #fields>
+                  <NodeCardFields
+                    :node-id="id"
+                    :inputs="cards.get(id)?.inputs ?? []"
+                    :outputs="cards.get(id)?.outputs ?? []"
+                    :editable="editable"
+                    :drag-active="Boolean(bindDrag)"
+                    :drop-target="bindDrag?.target?.nodeId === id ? bindDrag.target : null"
+                    @locate="key => locateField(id, key)"
+                    @copy="copyPath"
+                    @bind="(key, event) => openBindingPicker(id, key, event)"
+                    @unbind="key => unbind(id, key)"
+                    @bind-start="(path, event) => startBindingDrag(path, event)"
+                  />
                 </template>
-                <NButton
-                  size="small"
-                  :type="followRun ? 'primary' : 'default'"
-                  data-testid="follow-run"
-                  @click="followRun = !followRun"
-                >
-                  {{ $t(followRun ? 'workflow.followRun' : 'workflow.followRunPaused') }}
-                </NButton>
-              </NSpace>
-            </main>
+              </WorkflowNode>
+            </template>
+            <template #edge-default="edgeProps">
+              <WorkflowEdge
+                v-bind="edgeProps"
+                :editable="editable"
+                :connecting="connecting"
+                :active-flow="activeEdges.has(edgeProps.id)"
+                @remove="removeEdge"
+              />
+            </template>
+            <Background :gap="18" :size="0.8" />
+            <Controls :show-interactive="false" />
+            <MiniMap pannable zoomable />
+          </VueFlow>
+          <svg v-if="bindDrag" class="bind-preview">
+            <path :d="bindPreviewPath" :class="{ invalid: bindDrag.target && !bindDrag.target.valid }" />
+          </svg>
+          <Transition name="wf-fade">
+            <div
+              v-if="alertKind && !alertDismissed"
+              class="canvas-alert"
+              :class="alertKind"
+              role="alert"
+              data-testid="canvas-alert"
+            >
+              <Icon
+                :icon="alertKind === 'error' ? 'mdi:alert-circle-outline' : 'mdi:alert-outline'"
+                class="alert-icon"
+              />
+              <span>{{ $t(saveFailed ? 'workflow.saveFailed' : (endIssue ?? 'workflow.invalid')) }}</span>
+              <NButton v-if="saveFailed" size="tiny" @click="guard() && load()">{{ $t('workflow.reload') }}</NButton>
+              <button
+                type="button"
+                class="alert-close"
+                :aria-label="$t('common.close')"
+                :title="$t('common.close')"
+                @click="alertDismissed = true"
+              >
+                <Icon icon="mdi:close" />
+              </button>
+            </div>
+          </Transition>
+          <div class="tools tool-buttons">
+            <template v-if="editable">
+              <NButton size="small" quaternary :disabled="!timeline.canUndo" @click="travel('undo')">
+                <template #icon><Icon icon="mdi:undo-variant" /></template>
+                {{ $t('workflow.undo') }}
+              </NButton>
+              <NButton size="small" quaternary :disabled="!timeline.canRedo" @click="travel('redo')">
+                <template #icon><Icon icon="mdi:redo-variant" /></template>
+                {{ $t('workflow.redo') }}
+              </NButton>
+            </template>
+            <NButton
+              size="small"
+              quaternary
+              :type="followRun ? 'primary' : 'default'"
+              data-testid="follow-run"
+              @click="followRun = !followRun"
+            >
+              <template #icon><Icon icon="mdi:crosshairs-gps" /></template>
+              {{ $t(followRun ? 'workflow.followRun' : 'workflow.followRunPaused') }}
+            </NButton>
           </div>
-        </NTabPane>
-        <NTabPane name="runs" :tab="$t('workflow.runs')" display-directive="show">
+          <template v-if="editable">
+            <Transition name="wf-panel">
+              <button
+                v-if="!paletteOpen"
+                key="rail"
+                type="button"
+                class="palette-rail"
+                data-testid="palette-expand"
+                :title="$t('workflow.paletteExpand')"
+                :aria-label="$t('workflow.paletteExpand')"
+                @click="paletteOpen = true"
+              >
+                <Icon icon="mdi:chevron-double-right" />
+              </button>
+              <aside v-else key="panel" class="palette" data-testid="palette-panel" @dragover.stop @drop.stop>
+                <div class="palette-head">
+                  <span>{{ $t('workflow.paletteTitle') }}</span>
+                  <button
+                    type="button"
+                    class="palette-collapse"
+                    data-testid="palette-collapse"
+                    :title="$t('workflow.paletteCollapse')"
+                    :aria-label="$t('workflow.paletteCollapse')"
+                    @click="paletteOpen = false"
+                  >
+                    <Icon icon="mdi:chevron-double-left" />
+                  </button>
+                </div>
+                <div class="palette-scroll">
+                  <div class="palette-search">
+                    <NInput v-model:value="search" clearable :placeholder="$t('workflow.search')" />
+                  </div>
+                  <section v-if="connectorRows.length || connectorTotal" class="palette-connectors">
+                    <h4>{{ $t('workflow.previewConnector') }}</h4>
+                    <NButton v-for="item in connectorRows" :key="item.code" size="small" @click="preview(item.code)">
+                      {{ item.name }}
+                    </NButton>
+                    <NPagination
+                      v-if="connectorTotal > 20"
+                      simple
+                      :page="connectorPage"
+                      :page-size="20"
+                      :item-count="connectorTotal"
+                      @update:page="listConnectors"
+                    />
+                  </section>
+                  <NEmpty
+                    v-if="searching && !palette.length"
+                    size="small"
+                    class="palette-empty"
+                    :description="$t('workflow.searchEmpty')"
+                  />
+                  <section
+                    v-for="group in palette"
+                    :key="group.key"
+                    class="palette-group"
+                    :class="{ open: expanded(group.key) }"
+                  >
+                    <button
+                      type="button"
+                      class="group-header"
+                      :aria-expanded="expanded(group.key)"
+                      @click="!searching && toggleGroup(group.key)"
+                    >
+                      <Icon :icon="group.icon" class="group-icon" />
+                      <span class="group-title">{{ group.title }}</span>
+                      <span class="group-count">{{ group.entries.length }}</span>
+                      <Icon icon="mdi:chevron-down" class="group-arrow" />
+                    </button>
+                    <div class="group-body">
+                      <div class="group-body-inner">
+                        <NTooltip v-for="item in group.entries" :key="item.kind + item.id" trigger="hover">
+                          <template #trigger>
+                            <NButton
+                              block
+                              quaternary
+                              size="small"
+                              draggable="true"
+                              class="palette-entry"
+                              :data-entry-id="item.id"
+                              @dragstart="drag($event, item.id, item.kind)"
+                              @click="add(item.kind, item.id)"
+                            >
+                              <span class="entry-label">
+                                <Icon :icon="entryIcon(group, item)" class="entry-icon" />
+                                <span class="entry-title">
+                                  <template v-for="(part, index) in segments(item.title)" :key="index">
+                                    <mark v-if="part.hit">{{ part.text }}</mark>
+                                    <template v-else>{{ part.text }}</template>
+                                  </template>
+                                </span>
+                                <Icon icon="mdi:drag-vertical" class="entry-grip" />
+                              </span>
+                            </NButton>
+                          </template>
+                          {{ item.hint ?? item.id }}
+                        </NTooltip>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              </aside>
+            </Transition>
+          </template>
+        </main>
+        <div v-show="tab === 'runs'" class="runs-pane">
           <RunPanel
             :detail="detail"
             :catalog="catalog"
@@ -1056,11 +1230,15 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :active="tab === 'runs'"
             @snapshot="applyRunSnapshot"
           />
-        </NTabPane>
-      </NTabs>
+        </div>
+      </div>
       <NDrawer
         :show="Boolean(selected)"
         :width="410"
+        :to="workspaceEl"
+        :show-mask="false"
+        :block-scroll="false"
+        :auto-focus="false"
         @update:show="
           v => {
             if (!v) selectedId = '';
@@ -1068,14 +1246,27 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         "
       >
         <NDrawerContent v-if="selected" closable :title="spec?.title ?? selected.type">
-          <small>{{ selected.id }}</small>
-          <NButton
-            data-testid="node-debug"
-            :disabled="!editable || !valid || (!dirty && detail?.version.status !== 'draft')"
-            @click="openNodeDebug(selected.id)"
-          >
-            {{ $t('workflow.nodeDebug') }}
-          </NButton>
+          <NFormItem :label="$t('workflow.name')">
+            <NInput
+              :value="selected.name ?? ''"
+              :placeholder="labels.get(selected.id)"
+              :disabled="!editable"
+              :maxlength="nodeNameLimit"
+              :count-graphemes="value => [...value].length"
+              @update:value="v => updateText(selected!.id, 'name', v)"
+            />
+          </NFormItem>
+          <NFormItem :label="$t('workflow.nodeDescription')">
+            <NInput
+              type="textarea"
+              :value="selected.description ?? ''"
+              :disabled="!editable"
+              :autofocus="focusDescription"
+              :maxlength="nodeDescriptionLimit"
+              :count-graphemes="value => [...value].length"
+              @update:value="v => updateText(selected!.id, 'description', v)"
+            />
+          </NFormItem>
           <NAlert v-if="spec?.recommendation" type="info" class="my-3">
             {{ $t(spec.recommendation) }}
           </NAlert>
@@ -1108,34 +1299,17 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @unbind="key => unbind(selected!.id, key)"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
-          <NodeSnapshot
-            v-if="records[selected.id]"
-            :record="records[selected.id]"
-            :input="spec?.input"
-            :output="spec?.output"
-          />
-        </NDrawerContent>
-      </NDrawer>
-      <NDrawer
-        :show="Boolean(inspected)"
-        :width="410"
-        @update:show="
-          v => {
-            if (!v) inspectedId = '';
-          }
-        "
-      >
-        <NDrawerContent v-if="inspected" closable :title="labels.get(inspectedId) ?? inspected.type">
           <NodeInspector
-            :key="code + inspected.id"
+            :key="code + selected.id"
             :code="code"
-            :node-id="inspected.id"
+            :node-id="selected.id"
             :graph="graph"
             :catalog="catalog"
-            :live="records[inspected.id] ?? null"
+            :live="records[selected.id] ?? null"
             :active-run="activeRun"
-            :debug-disabled="!editable || !valid || (!dirty && detail?.version.status !== 'draft')"
-            @debug="openNodeDebug(inspected!.id)"
+            :debug-disabled="nodeDebugDisabled"
+            @copy-id="copyId(selected!.id)"
+            @debug="openNodeDebug(selected!.id)"
           />
         </NDrawerContent>
       </NDrawer>
@@ -1178,22 +1352,76 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
 </template>
 
 <style scoped lang="scss">
+@use './editor-tokens.scss' as tokens;
+
 .editor {
   display: flex;
   flex-direction: column;
+  height: 100%;
   min-height: 0;
   padding: 0 16px;
+  --workflow-menu-bg: var(--wf-surface, rgb(var(--container-bg-color)));
+  --workflow-menu-text: rgb(var(--base-text-color));
+  --workflow-menu-border: var(--wf-border, #8993a560);
+  --workflow-menu-hover: #8993a528;
+  --workflow-danger: rgb(var(--error-color));
+
+  @include tokens.workflow-editor-tokens;
 }
 header {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
-  gap: 14px;
-  padding: 12px 0;
+  gap: 12px;
+  padding: 6px 0;
 }
 h2 {
   margin: 0;
-  font-size: 20px;
+  overflow: hidden;
+  font-size: 16px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  background: rgba(137, 147, 165, 0.14);
+}
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(137, 147, 165, 0.9);
+}
+.status-pill.info {
+  color: rgb(var(--info-color));
+  background: rgb(var(--info-color) / 12%);
+
+  .status-dot {
+    background: currentColor;
+  }
+}
+.status-pill.warning {
+  color: rgb(var(--warning-color));
+  background: rgb(var(--warning-color) / 14%);
+
+  .status-dot {
+    background: currentColor;
+  }
+}
+.status-pill.success {
+  color: rgb(var(--success-color));
+  background: rgb(var(--success-color) / 12%);
+
+  .status-dot {
+    background: currentColor;
+  }
 }
 .run-glance {
   display: flex;
@@ -1242,17 +1470,135 @@ h2 {
   background-color: rgba(137, 147, 165, 0.16);
   color: inherit;
 }
+.draft-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border: none;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  color: rgb(var(--warning-color));
+  background: rgb(var(--warning-color) / 14%);
+  cursor: pointer;
+  transition: background-color var(--wf-duration) ease;
+
+  .status-dot {
+    background: currentColor;
+  }
+}
+.draft-pill:hover {
+  background: rgb(var(--warning-color) / 24%);
+}
+.tab-segment {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(137, 147, 165, 0.14);
+}
+.tab-segment button {
+  padding: 3px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    background-color var(--wf-duration) ease,
+    color var(--wf-duration) ease,
+    box-shadow var(--wf-duration) ease;
+}
+.tab-segment button.active {
+  background: rgb(var(--container-bg-color));
+  color: rgb(var(--primary-color));
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
 .workspace {
+  position: relative;
   display: flex;
-  height: calc(100dvh - 155px);
+  flex: 1;
   min-height: 360px;
 }
-.palette {
-  flex-shrink: 0;
-  width: 240px;
+.workspace :deep(.n-drawer) {
+  top: var(--wf-edge-gap);
+  right: var(--wf-edge-gap);
+  bottom: var(--wf-edge-gap);
+  height: auto;
+  overflow: hidden;
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius);
+  background: var(--wf-surface);
+  backdrop-filter: blur(var(--wf-blur));
+  box-shadow: var(--wf-shadow-lift);
+}
+.runs-pane {
+  flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: 12px 12px 12px 0;
-  border-right: 1px solid #8993a540;
+  padding: 12px 0;
+  @include scrollbar();
+}
+.palette-rail {
+  position: absolute;
+  top: var(--wf-edge-gap);
+  bottom: var(--wf-edge-gap);
+  left: var(--wf-edge-gap);
+  z-index: 6;
+  display: flex;
+  justify-content: center;
+  width: 36px;
+  padding: 10px 0;
+  color: inherit;
+  cursor: pointer;
+  transition: box-shadow var(--wf-duration) ease;
+
+  @include tokens.workflow-floating-card;
+}
+.palette-rail:hover {
+  box-shadow: var(--wf-shadow-lift);
+}
+.palette {
+  position: absolute;
+  top: var(--wf-edge-gap);
+  bottom: var(--wf-edge-gap);
+  left: var(--wf-edge-gap);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+
+  @include tokens.workflow-floating-card;
+}
+.palette-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.palette-collapse {
+  display: flex;
+  padding: 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--wf-duration) ease;
+}
+.palette-collapse:hover {
+  background: rgba(137, 147, 165, 0.16);
+}
+.palette-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 12px 12px;
   @include scrollbar();
 
   .dark &::-webkit-scrollbar-thumb {
@@ -1266,10 +1612,11 @@ h2 {
 }
 .palette-search {
   position: sticky;
-  top: -12px;
+  top: 0;
   z-index: 2;
-  padding: 12px 0 8px;
-  background-color: rgb(var(--container-bg-color));
+  padding: 6px 0 8px;
+  background: var(--wf-surface);
+  backdrop-filter: blur(var(--wf-blur));
 }
 .palette-empty {
   margin: 24px 0;
@@ -1380,6 +1727,72 @@ h2 {
   position: relative;
   flex: 1;
   min-width: 0;
+  --workflow-edge-active-color: #4785cf;
+}
+.canvas :deep(.vue-flow__controls) {
+  left: 46px;
+  margin: var(--wf-edge-gap);
+  overflow: hidden;
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius-small);
+  backdrop-filter: blur(var(--wf-blur));
+}
+.canvas :deep(.vue-flow__controls-button) {
+  transition: background-color var(--wf-duration) ease;
+}
+.canvas :deep(.vue-flow__controls-button:last-child) {
+  border-bottom: none;
+}
+.canvas :deep(.vue-flow__minimap) {
+  margin: var(--wf-edge-gap);
+  overflow: hidden;
+  border: 1px solid var(--wf-border);
+  border-radius: var(--wf-radius-small);
+  box-shadow: var(--wf-shadow);
+  backdrop-filter: blur(var(--wf-blur));
+}
+.canvas-alert {
+  position: absolute;
+  top: var(--wf-edge-gap);
+  left: 50%;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100% - 140px));
+  padding: 6px 12px;
+  transform: translateX(-50%);
+  font-size: 13px;
+
+  @include tokens.workflow-floating-card;
+}
+.canvas-alert.error .alert-icon {
+  color: rgb(var(--error-color));
+}
+.canvas-alert.warning .alert-icon {
+  color: rgb(var(--warning-color));
+}
+.alert-icon {
+  flex-shrink: 0;
+  font-size: 16px;
+}
+.alert-close {
+  display: flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.65;
+  transition:
+    opacity var(--wf-duration) ease,
+    background-color var(--wf-duration) ease;
+}
+.alert-close:hover {
+  background: rgba(137, 147, 165, 0.16);
+  opacity: 1;
 }
 .bind-preview {
   position: absolute;
@@ -1409,8 +1822,35 @@ h2 {
 }
 .tools {
   position: absolute;
-  top: 12px;
-  left: 12px;
+  top: var(--wf-edge-gap);
+  right: var(--wf-edge-gap);
   z-index: 5;
+  padding: 4px;
+
+  @include tokens.workflow-floating-card;
+}
+.tool-buttons {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.wf-fade-enter-active,
+.wf-fade-leave-active {
+  transition: opacity var(--wf-duration) ease;
+}
+.wf-fade-enter-from,
+.wf-fade-leave-to {
+  opacity: 0;
+}
+.wf-panel-enter-active,
+.wf-panel-leave-active {
+  transition:
+    opacity var(--wf-duration) ease,
+    transform var(--wf-duration) ease;
+}
+.wf-panel-enter-from,
+.wf-panel-leave-to {
+  opacity: 0;
+  transform: translateX(-8px);
 }
 </style>

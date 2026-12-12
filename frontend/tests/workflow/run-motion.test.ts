@@ -6,6 +6,8 @@ import WorkflowEdge from '@/views/ai/workflow-editor/workflow-edge.vue';
 
 vi.mock('@xyflow/vue', () => ({
   Handle: { template: '<i />' },
+  NodeToolbar: { template: '<div><slot /></div>' },
+  EdgeLabelRenderer: { template: '<div><slot /></div>' },
   Position: { Left: 'left', Right: 'right', Top: 'top', Bottom: 'bottom' },
   BaseEdge: { props: ['id', 'path', 'markerEnd'], template: '<path class="base-edge" :d="path" />' },
   getBezierPath: () => ['M0,0 C10,0 10,10 20,10', 10, 5]
@@ -54,7 +56,7 @@ it('overlays an animated gradient dash only on active edges', () => {
     sourcePosition: Position.Right,
     targetPosition: Position.Left
   };
-  const active = mount(WorkflowEdge, { props: { ...props, active: true } });
+  const active = mount(WorkflowEdge, { props: { ...props, activeFlow: true } });
   expect(active.get('.wf-edge-flow').attributes('stroke')).toBe('url(#wf-edge-grad-e1)');
   expect(active.get('linearGradient').attributes('id')).toBe('wf-edge-grad-e1');
   expect(active.findAll('stop')).toHaveLength(2);
