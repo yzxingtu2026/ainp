@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { bindPlan, edgeDependents, pickerTree, unbindPlan } from '@/views/ai/workflow-editor/binding';
+import { describe, expect, it, vi } from 'vitest';
+import { bindPlan, edgeDependents, unbindPlan } from '@/views/ai/workflow-editor/binding';
+import { bindingDisplay, pickerLabel, pickerTree, searchPicker } from '@/views/ai/workflow-editor/labels';
 import { bindingIssue, validDraft } from '@/views/ai/workflow-editor/catalog';
 import type { Catalog } from '@/service/api/workflows';
 import type { Graph } from '@/utils/workflow/graph';
+
+vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 
 const catalog: Catalog = {
   node_types: [
@@ -184,20 +187,76 @@ describe('binding issue detection', () => {
 });
 
 describe('binding picker tree', () => {
-  it('builds $input plus upstream output trees with readable labels', () => {
+  it('builds run-input plus upstream output trees with user-language labels only', () => {
     const tree = pickerTree(graph, catalog, 'sink');
     expect(tree.map(item => item.key)).toEqual(['$input']);
+    expect(tree[0].label).toBe('workflow.runInput');
     const linkedTree = pickerTree(
       { ...graph, edges: [...graph.edges, { source: 'echo', target: 'sink' }] },
       catalog,
       'sink'
     );
-    expect(linkedTree.map(item => item.label)).toEqual(['$input', '回声']);
+    expect(linkedTree.map(item => item.label)).toEqual(['workflow.runInput', '回声']);
     expect(linkedTree[1].children?.map(item => item.key)).toEqual(['$nodes/echo/ok', '$nodes/echo/a~1b']);
     const deep = pickerTree(graph, catalog, 'echo');
     const data = deep
       .find(item => item.key === '$nodes/start')
       ?.children?.find(item => item.key === '$nodes/start/data');
     expect(data?.children?.map(item => item.key)).toEqual(['$nodes/start/data/name']);
+    const labels: string[] = [];
+    const walk = (items: ReturnType<typeof pickerTree>) => {
+      for (const item of items) {
+        labels.push(item.label);
+        if (item.children) walk(item.children);
+      }
+    };
+    walk(deep);
+    expect(labels.join('\n')).not.toMatch(/\$nodes|\$input|n-\d|start|echo/);
+  });
+  it('deduplicates branch handles and searches nodes or fields without exposing raw paths', () => {
+    const linked: Graph = {
+      ...graph,
+      edges: [
+        ...graph.edges,
+        { source: 'echo', target: 'sink' },
+        { source: 'echo', target: 'sink', source_handle: 'retry' }
+      ]
+    };
+    const tree = pickerTree(linked, catalog, 'sink');
+    expect(tree.map(item => item.key)).toEqual(['$input', '$nodes/echo']);
+    expect(searchPicker(tree, '回声').map(item => item.key)).toEqual([
+      '$nodes/echo',
+      '$nodes/echo/ok',
+      '$nodes/echo/a~1b'
+    ]);
+    expect(searchPicker(tree, 'ok').map(item => item.label)).toEqual(['回声 · ok']);
+    expect(searchPicker(tree, '不存在')).toEqual([]);
+    expect(searchPicker(tree, '  ')).toEqual([]);
+    expect(pickerLabel(tree, '$nodes/echo/a~1b')).toBe('回声 · a/b');
+    expect(pickerLabel(tree, '$input')).toBe('workflow.runInput');
+    expect(pickerLabel(tree, '$nodes/ghost')).toBeUndefined();
+  });
+  it('surfaces type mismatch as a display issue without blocking the draft', () => {
+    const linked: Graph = {
+      ...graph,
+      nodes: graph.nodes.map(n =>
+        n.id === 'sink' ? { ...n, config: { ...n.config, mapping: { text: '$nodes/echo' } } } : n
+      ),
+      edges: [...graph.edges, { source: 'echo', target: 'sink' }]
+    };
+    const display = bindingDisplay(linked, catalog, 'sink', '$nodes/echo', { type: 'string' });
+    expect(display).toEqual({
+      label: '回声',
+      path: '$nodes/echo',
+      type: 'object',
+      issue: 'workflow.bindingTypeMismatch'
+    });
+    expect(validDraft(linked, catalog)).toBe(true);
+    const ok = bindingDisplay(linked, catalog, 'sink', '$nodes/echo/ok', { type: 'boolean' });
+    expect(ok.issue).toBeUndefined();
+    expect(ok.type).toBe('boolean');
+    const missing = bindingDisplay(graph, catalog, 'sink', '$nodes/echo/ok', { type: 'string' });
+    expect(missing.issue).toBe('workflow.bindingEdgeMissing');
+    expect(missing.label).toBe('回声 · ok');
   });
 });

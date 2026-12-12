@@ -1,8 +1,6 @@
-import type { Catalog } from '@/service/api/workflows';
 import { isObject, validConnection } from '@/utils/workflow/graph';
 import type { Graph, GraphEdge, Values } from '@/utils/workflow/graph';
-import { bindingLabel, nodePath } from './card-fields';
-import { upstream } from './catalog';
+import { nodePath } from './card-fields';
 
 export interface BindTarget {
   nodeId: string;
@@ -57,22 +55,4 @@ export function edgeDependents(graph: Graph, edge: GraphEdge) {
         typeof entry[1] === 'string' && (entry[1] === base || entry[1].startsWith(base + '/'))
     )
     .map(([key, path]) => ({ nodeId: node.id, key, path }));
-}
-
-export interface PickerOption {
-  key: string;
-  label: string;
-  children?: PickerOption[];
-}
-export function pickerTree(graph: Graph, catalog: Catalog, nodeId: string): PickerOption[] {
-  const options = new Map<string, PickerOption>();
-  const roots: PickerOption[] = [];
-  for (const item of upstream(graph, nodeId, catalog)) {
-    const option: PickerOption = { key: item.value, label: bindingLabel(graph, catalog, item.value) };
-    options.set(option.key, option);
-    const parent = options.get(option.key.slice(0, option.key.lastIndexOf('/')));
-    if (parent) (parent.children ??= []).push(option);
-    else roots.push(option);
-  }
-  return roots;
 }

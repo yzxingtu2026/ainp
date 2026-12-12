@@ -1,14 +1,29 @@
 import { mount } from '@vue/test-utils';
-import { NButton, NForm, NFormItem, NInput, NInputNumber, NSwitch, NTag } from 'naive-ui';
+import { NButton, NForm, NFormItem, NInput, NInputNumber, NPopover, NSwitch, NTag, NTooltip } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
 import SchemaForm from '@/views/ai/workflow-editor/schema-form.vue';
 import EndPanel from '@/views/ai/workflow-editor/end-panel.vue';
-import AppSelect from '@/components/common/app-select.vue';
 import NodeSnapshot from '@/views/ai/workflow-editor/node-snapshot.vue';
+import SmartField from '@/views/ai/workflow-editor/smart-field.vue';
+import SourceCascade from '@/views/ai/workflow-editor/source-cascade.vue';
+import SourceSelect from '@/views/ai/workflow-editor/source-select.vue';
 
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
-const global = { components: { NButton, NForm, NFormItem, NInput, NInputNumber, NSwitch, NTag } };
+const global = { components: { NButton, NForm, NFormItem, NInput, NInputNumber, NPopover, NSwitch, NTag, NTooltip } };
+const sources = [
+  { key: '$input', label: '运行输入', type: 'object' },
+  {
+    key: '$nodes/a',
+    label: '采集',
+    type: 'object',
+    children: [{ key: '$nodes/a/output', label: '结果', type: 'string' }]
+  }
+];
+function tooltipContent(form: ReturnType<typeof mount>) {
+  const tooltip = form.findComponent(NTooltip);
+  return (tooltip.vm.$slots.default?.() ?? []).map(vnode => String(vnode.children)).join('');
+}
 describe('workflow schema rendering', () => {
   it('renders schema controls, Chinese titles, structured complex editors and emits exact integer input', async () => {
     const form = mount(SchemaForm, {
@@ -42,7 +57,7 @@ describe('workflow schema rendering', () => {
       props: {
         value: {},
         mapping: { payload: '$nodes/a/output' },
-        sources: [{ label: 'a.output', value: '$nodes/a/output' }],
+        sources,
         schema: {
           properties: { payload: { type: 'object' }, name: { type: 'string' } },
           required: ['name']
@@ -54,41 +69,109 @@ describe('workflow schema rendering', () => {
     expect(items.find(item => item.props('label') === 'name')?.props('validationStatus')).toBe('error');
     expect(items.find(item => item.props('label') === 'payload')?.props('validationStatus')).toBeUndefined();
   });
-  it('shows binding chips with issue state and emits bind/unbind while keeping the source select', async () => {
+  it('replaces the three-piece binding controls with one smart row per field', async () => {
     const form = mount(SchemaForm, {
       global,
       props: {
         value: {},
-        mapping: { payload: '$nodes/a/gone', name: '$input/name' },
-        bindings: {
-          payload: { label: 'A · gone', issue: 'workflow.bindingFieldMissing' },
-          name: { label: '$input · name' }
-        },
-        sources: [{ label: 'a.gone', value: '$nodes/a/gone' }],
-        schema: { properties: { payload: { type: 'object' }, name: { type: 'string' } } },
+        sources,
+        schema: { properties: { name: { type: 'string' } } },
         nodeId: 'sink'
       }
     });
-    const chips = form.findAllComponents(NTag);
-    expect(chips).toHaveLength(2);
-    expect(chips[0].props('type')).toBe('error');
-    expect(chips[0].text()).toBe('A · gone');
-    expect(chips[1].props('type')).toBe('info');
-    expect(form.findAll('.source-select')).toHaveLength(2);
-    expect(form.get('[data-field-key="payload"] [data-bind-node]').attributes('data-bind-node')).toBe('sink');
-    const buttons = form.findAllComponents(NButton);
-    const fix = buttons.find(button => button.text() === 'workflow.bindFix');
+    expect(form.findAll('.binding-line')).toHaveLength(0);
+    expect(form.findAll('.source-line')).toHaveLength(0);
+    expect(form.findAllComponents(SmartField)).toHaveLength(1);
+    expect(form.get('[data-field-key="name"] [data-bind-node]').attributes('data-bind-node')).toBe('sink');
+    await form.get('input').setValue('你好');
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '你好' }]);
+    await form.get('.smart-pick').trigger('click');
+    const cascade = form.findComponent(SourceCascade);
+    expect(cascade.exists()).toBe(true);
+    expect(cascade.props('options')).toEqual(sources);
+    cascade.vm.$emit('select', '$nodes/a/output');
+    expect(form.emitted('bind')?.at(-1)).toEqual(['name', '$nodes/a/output']);
+  });
+  it('opens the cascade at the caret when typing @ and strips it after selection', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+    });
+    const input = form.get('input');
+    const element = input.element as HTMLInputElement;
+    element.value = '你好@';
+    element.selectionStart = 3;
+    element.dispatchEvent(new InputEvent('input', { data: '@', bubbles: true }));
+    await input.trigger('input');
+    await form.setProps({ value: { name: '你好@' } });
+    const cascade = form.findComponent(SourceCascade);
+    expect(cascade.exists()).toBe(true);
+    cascade.vm.$emit('select', '$nodes/a/output');
+    await Promise.resolve();
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '你好' }]);
+    expect(form.emitted('bind')?.at(-1)).toEqual(['name', '$nodes/a/output']);
+  });
+  it('keeps the typed @ literal when the cascade closes with Esc', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+    });
+    const element = form.get('input').element as HTMLInputElement;
+    element.value = '@';
+    element.selectionStart = 1;
+    element.dispatchEvent(new InputEvent('input', { data: '@', bubbles: true }));
+    await form.get('input').trigger('input');
+    await form.setProps({ value: { name: '@' } });
+    const cascade = form.findComponent(SourceCascade);
+    expect(cascade.exists()).toBe(true);
+    await cascade.trigger('keydown.esc');
+    expect(form.findComponent(NPopover).props('show')).toBe(false);
+    expect(element.value).toBe('@');
+    expect(form.emitted('bind')).toBeUndefined();
+  });
+  it('shows a bound chip with type icon, raw-path tooltip and unbind restoring the literal', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: {
+        value: { name: '字面值' },
+        mapping: { name: '$nodes/a/output' },
+        bindings: { name: { label: '采集 · 结果', path: '$nodes/a/output', type: 'string' } },
+        sources,
+        schema: { properties: { name: { type: 'string' } } },
+        nodeId: 'sink'
+      }
+    });
+    expect(form.get('.smart-chip').text()).toBe('采集 · 结果');
+    expect(form.find('.smart-editor').exists()).toBe(false);
+    expect(tooltipContent(form)).toContain('$nodes/a/output');
+    await form.get('.smart-unbind').trigger('click');
+    expect(form.emitted('unbind')).toEqual([['name']]);
+    await form.setProps({ mapping: {}, bindings: {} });
+    expect((form.get('input').element as HTMLInputElement).value).toBe('字面值');
+  });
+  it('warns on binding issues with a localized reason and offers rebind', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: {
+        value: {},
+        mapping: { name: '$nodes/a/gone' },
+        bindings: {
+          name: { label: '采集 · gone', path: '$nodes/a/gone', type: 'any', issue: 'workflow.bindingFieldMissing' }
+        },
+        sources,
+        schema: { properties: { name: { type: 'string' } } },
+        nodeId: 'sink'
+      }
+    });
+    expect(form.get('.smart-bound').classes()).toContain('issue');
+    expect(tooltipContent(form)).toContain('workflow.bindingFieldMissing');
+    const fix = form.findAllComponents(NButton).find(button => button.text() === 'workflow.bindFix');
     expect(fix).toBeDefined();
     await fix!.trigger('click');
-    expect(form.emitted('bind')?.at(-1)?.[0]).toBe('payload');
-    const unbinds = buttons.filter(button => button.text() === 'workflow.unbind');
-    expect(unbinds).toHaveLength(2);
-    await unbinds[0].trigger('click');
-    expect(form.emitted('unbind')).toEqual([['payload']]);
-    const binds = buttons.filter(button => button.text() === 'workflow.bind');
-    expect(binds).toHaveLength(2);
-    await binds[1].trigger('click');
-    expect(form.emitted('bind')?.at(-1)?.[0]).toBe('name');
+    const cascade = form.findComponent(SourceCascade);
+    expect(cascade.exists()).toBe(true);
+    cascade.vm.$emit('select', '$nodes/a/output');
+    expect(form.emitted('bind')?.at(-1)).toEqual(['name', '$nodes/a/output']);
   });
   it('highlights drawer drop targets and disables binding actions in read-only mode', async () => {
     const form = mount(SchemaForm, {
@@ -96,8 +179,8 @@ describe('workflow schema rendering', () => {
       props: {
         value: {},
         mapping: { name: '$input/name' },
-        bindings: { name: { label: '$input · name' } },
-        sources: [{ label: '$input', value: '$input' }],
+        bindings: { name: { label: '运行输入 · name', path: '$input/name', type: 'any' } },
+        sources,
         schema: { properties: { name: { type: 'string' } } },
         nodeId: 'sink',
         dragActive: true,
@@ -113,16 +196,20 @@ describe('workflow schema rendering', () => {
   it('edits output field names and sources and disables changes in read-only mode', async () => {
     const props = {
       value: { mapping: { total: '$input/total' } },
-      sources: [{ label: 'Price', value: '$nodes/price' }]
+      sources: [{ key: '$nodes/price', label: '价格', type: 'object' }]
     };
     const panel = mount(EndPanel, { global, props });
     await panel.get('input').setValue('amount');
     expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: { amount: '$input/total' } }]);
     await panel.setProps({ value: { mapping: { amount: '$input/total' } } });
-    panel.getComponent(AppSelect).vm.$emit('update:value', '$nodes/price', null);
+    expect(panel.get('.source-text').text()).toBe('workflow.bindingPathInvalid');
+    panel.getComponent(SourceSelect).vm.$emit('update:value', '$nodes/price');
     expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: { amount: '$nodes/price' } }]);
+    await panel.setProps({ value: { mapping: { amount: '$nodes/price' } } });
+    expect(panel.get('.source-text').text()).toBe('价格');
     await panel.setProps({ disabled: true });
     expect(panel.get('input').element.disabled).toBe(true);
+    expect((panel.get('.source-trigger').element as HTMLButtonElement).disabled).toBe(true);
     expect(panel.findAllComponents(NButton).every(button => button.props('disabled'))).toBe(true);
   });
   it('renders output titles and falls back to the original field key', () => {

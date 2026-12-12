@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import AppSelect from '@/components/common/app-select.vue';
 import { $t } from '@/locales';
 import { isObject } from '@/utils/workflow/graph';
 import type { Values } from '@/utils/workflow/graph';
+import type { PickerOption } from './labels';
+import SourceSelect from './source-select.vue';
 
-const props = defineProps<{ value: Values; sources: { label: string; value: string }[]; disabled?: boolean }>();
+const props = defineProps<{ value: Values; sources: PickerOption[]; disabled?: boolean }>();
 const emit = defineEmits<{ change: [value: Values] }>();
 const rows = computed(() => Object.entries(isObject(props.value.mapping) ? props.value.mapping : {}));
 
@@ -37,10 +38,7 @@ function add() {
           :disabled="disabled"
           @update:value="name => rename(i, name)"
         />
-        <AppSelect
-          filterable
-          tag
-          clearable
+        <SourceSelect
           :value="typeof path === 'string' && path ? path : null"
           :options="sources"
           :disabled="disabled"

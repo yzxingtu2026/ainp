@@ -1,34 +1,30 @@
 <script setup lang="ts">
 import { fields, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
-import type { BindingIssue } from './catalog';
-import { $t } from '@/locales';
-import AppSelect from '@/components/common/app-select.vue';
-import SchemaValue from './schema-value.vue';
+import type { BindingDisplay, PickerOption } from './labels';
+import SmartField from './smart-field.vue';
 
 const props = defineProps<{
   schema: Schema;
   value: Values;
-  conditionSources?: { label: string; value: string }[];
-  sources?: { label: string; value: string }[];
+  conditionSources?: PickerOption[];
+  sources?: PickerOption[];
   mapping?: Values;
   disabled?: boolean;
   nodeId?: string;
-  bindings?: Record<string, { label: string; issue?: BindingIssue }>;
+  bindings?: Record<string, BindingDisplay>;
   dragActive?: boolean;
   dropTarget?: { key: string; valid: boolean } | null;
 }>();
 const emit = defineEmits<{
   change: [value: Values];
-  map: [value: Values];
-  bind: [key: string, event: MouseEvent];
+  bind: [key: string, path: string];
   unbind: [key: string];
 }>();
-function update(key: string, value: unknown, map = false) {
-  const next = { ...(map ? props.mapping : props.value), [key]: value };
+function update(key: string, value: unknown) {
+  const next = { ...props.value, [key]: value };
   if (value === null || value === undefined) Reflect.deleteProperty(next, key);
-  if (map) emit('map', next);
-  else emit('change', next);
+  emit('change', next);
 }
 function invalid(field: ReturnType<typeof fields>[number]) {
   if (props.mapping?.[field.key]) return false;
@@ -38,6 +34,10 @@ function invalid(field: ReturnType<typeof fields>[number]) {
 function dropClass(key: string) {
   if (!props.dragActive || props.dropTarget?.key !== key) return '';
   return props.dropTarget.valid ? 'drop-ok' : 'drop-bad';
+}
+function fieldOptions(field: ReturnType<typeof fields>[number]) {
+  if (field.key === 'condition' && !field.spec.enum && props.conditionSources) return props.conditionSources;
+  return props.sources;
 }
 </script>
 
@@ -57,63 +57,18 @@ function dropClass(key: string) {
         :data-bind-node="sources ? nodeId : undefined"
         :data-bind-key="sources ? field.key : undefined"
       >
-        <template v-if="!mapping?.[field.key]">
-          <AppSelect
-            v-if="conditionSources && field.key === 'condition' && !field.spec.enum"
-            tag
-            filterable
-            clearable
-            :options="conditionSources"
-            :disabled="disabled"
-            :value="typeof value[field.key] === 'string' ? String(value[field.key]) : null"
-            @update:value="v => update(field.key, v)"
-          />
-          <SchemaValue
-            v-else
-            :spec="field.spec"
-            :value="value[field.key]"
-            :disabled="disabled"
-            @change="item => update(field.key, item)"
-          />
-        </template>
-        <div v-if="mapping?.[field.key]" class="binding-line">
-          <NTag
-            size="small"
-            :type="bindings?.[field.key]?.issue ? 'error' : 'info'"
-            :title="bindings?.[field.key]?.issue ? $t(bindings[field.key].issue!) : String(mapping[field.key])"
-          >
-            {{ bindings?.[field.key]?.label ?? String(mapping[field.key]) }}
-          </NTag>
-          <NButton
-            v-if="bindings?.[field.key]?.issue"
-            size="tiny"
-            quaternary
-            :disabled="disabled"
-            @click="emit('bind', field.key, $event)"
-          >
-            {{ $t('workflow.bindFix') }}
-          </NButton>
-          <NButton size="tiny" quaternary :disabled="disabled" @click="emit('unbind', field.key)">
-            {{ $t('workflow.unbind') }}
-          </NButton>
-        </div>
+        <SmartField
+          :spec="field.spec"
+          :value="value[field.key]"
+          :path="mapping?.[field.key]"
+          :binding="bindings?.[field.key]"
+          :options="fieldOptions(field)"
+          :disabled="disabled"
+          @change="item => update(field.key, item)"
+          @bind="path => emit('bind', field.key, path)"
+          @unbind="emit('unbind', field.key)"
+        />
         <small v-if="field.help">{{ field.help }}</small>
-        <div v-if="sources" class="source-line">
-          <AppSelect
-            clearable
-            filterable
-            tag
-            class="source-select"
-            :disabled="disabled"
-            :placeholder="$t('workflow.source')"
-            :value="typeof mapping?.[field.key] === 'string' ? String(mapping[field.key]) : null"
-            :options="sources"
-            @update:value="v => update(field.key, v, true)"
-          />
-          <NButton size="small" quaternary :disabled="disabled" @click="emit('bind', field.key, $event)">
-            {{ $t('workflow.bind') }}
-          </NButton>
-        </div>
       </div>
     </NFormItem>
   </NForm>
@@ -134,21 +89,6 @@ function dropClass(key: string) {
 .field-drop.drop-bad {
   background-color: rgba(208, 48, 80, 0.12);
   outline: 1px dashed #d03050;
-}
-.binding-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.source-line {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.source-select {
-  flex: 1;
-  min-width: 0;
 }
 @keyframes workflow-field-anchor {
   0%,

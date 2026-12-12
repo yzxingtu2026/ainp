@@ -454,6 +454,13 @@ declare namespace App {
         bindingEdgeMissing: string;
         bindingFieldMissing: string;
         bindingEdgeRemoved: string;
+        bindingTypeMismatch: string;
+        runInput: string;
+        pickSource: string;
+        literalPlaceholder: string;
+        sourceSearch: string;
+        sourceEmpty: string;
+        sourceNoMatch: string;
       };
       system: {
         title: string;

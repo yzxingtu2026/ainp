@@ -149,9 +149,17 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 ### 点选与拖拽参数绑定
 
-画布支持字段级参数绑定，学 Langflow 交互、不学其图语义：所有点选操作编译为现有 edges + `config.mapping`，`schema_version=1`、compile 与 `validConnection` 语义零改动。从上游卡片输出字段行的端口点拖拽到下游卡片输入字段行或抽屉字段行，松手即绑定：两节点间无控制流边且 `validConnection` 允许时自动创建 default handle 边并与 mapping 同步骤写入；已有边仅写 mapping；非法目标（自连、触发器目标、branch 出口歧义、end 作为来源、不支持绑定的节点）拒绝并给出中文原因，不产生脏边或脏 mapping。拖拽过程有贝塞尔连线预览，合法目标行高亮、非法目标显示禁止态。输入字段行与抽屉字段旁的「绑定」入口弹出上游输出树选择器（复用 `upstream()`，含 `$input` 与字段级路径），点选与拖拽等价；抽屉来源下拉保留为兜底入口并与 chip 展示联动。
+画布支持字段级参数绑定，学 Langflow 交互、不学其图语义：所有点选操作编译为现有 edges + `config.mapping`，`schema_version=1`、compile 与 `validConnection` 语义零改动。从上游卡片输出字段行的端口点拖拽到下游卡片输入字段行或抽屉字段行，松手即绑定：两节点间无控制流边且 `validConnection` 允许时自动创建 default handle 边并与 mapping 同步骤写入；已有边仅写 mapping；非法目标（自连、触发器目标、branch 出口歧义、end 作为来源、不支持绑定的节点）拒绝并给出中文原因，不产生脏边或脏 mapping。拖拽过程有贝塞尔连线预览，合法目标行高亮、非法目标显示禁止态。卡片「绑定/修复」入口弹出与抽屉一致的来源级联（`source-cascade.vue`），点选与拖拽等价。
 
-绑定 chip 支持解绑（清除该字段 mapping、恢复手动输入）；上游节点删除、边删除或上游字段不存在时 chip 进入错误态并显示原因，提供「修复」（重选来源）与解绑入口，`validDraft` 阻止失效绑定的保存与发布。删除边时若下游存在依赖该边的 mapping，给出中文提示但不阻止删除。绑定、解绑与自动建边作为一步复合操作进入撤销/重做时间线；只读态（无 `workflow.update`）全部绑定操作禁用。纯逻辑沉淀在 `src/views/ai/workflow-editor/binding.ts`（bindPlan / unbindPlan / edgeDependents / pickerTree）与 `catalog.ts` 的 bindingIssue，由 vitest 与 tsx node 双 runner 覆盖（`tests/workflow/binding.test.ts`、`binding.node.test.ts`），组件交互见 `card-components.test.ts` 与 `form.test.ts`。
+绑定 chip 支持解绑（清除该字段 mapping、恢复手动输入，字面值暂存于 `arguments` 不丢失）；上游节点删除、边删除、上游字段不存在或来源类型与参数类型不匹配时 chip 进入警告态并显示中文原因（类型不匹配仅提示，不阻止保存），提供「修复」（重选来源）与解绑入口，`validDraft` 阻止失效绑定的保存与发布。删除边时若下游存在依赖该边的 mapping，给出中文提示但不阻止删除。绑定、解绑与自动建边作为一步复合操作进入撤销/重做时间线；只读态（无 `workflow.update`）全部绑定操作禁用。纯逻辑沉淀在 `src/views/ai/workflow-editor/binding.ts`（bindPlan / unbindPlan / edgeDependents）、`catalog.ts` 的 bindingIssue 与 `labels.ts`（bindingLabel / bindingDisplay / pickerTree / searchPicker / pickerLabel），由 vitest 与 tsx node 双 runner 覆盖（`tests/workflow/binding.test.ts`、`binding.node.test.ts`），组件交互见 `card-components.test.ts`、`form.test.ts` 与 `source-cascade.test.ts`。
+
+### 智能输入与来源级联
+
+抽屉参数每字段一行智能输入（`smart-field.vue`）取代「字面值 + 来源下拉 + 绑定按钮」三件套：直接打字即字面值（值编辑仍复用 `schema-value.vue`）；输入框尾部「引用上游」图标或在输入中键入 `@` 在光标处打开来源级联，选中即绑定并自动移除触发的 `@`，Esc 关闭保留已输入文本；绑定后行内显示「节点名 · 字段名」chip（带类型图标），hover tooltip 展示原始取值路径（排障用），× 解绑恢复字面值，绑定期间字面值不可编辑。
+
+来源级联（`source-cascade.vue`）一级为「运行输入」+ 已连边上游节点显示名，二级为输出字段中文 title + 类型图标，三级展开对象子字段；支持按节点名/字段名搜索（结果为「节点名 · 字段名」人读链），无上游时提示「请先连接上游节点」。任何一级不出现 `$nodes`/`$input`/raw ID，原始路径仅存在于 chip tooltip 与选中事件载荷。end 输出映射、branch 条件来源与 script 映射来源统一复用该级联与标签治理（`source-select.vue` / SmartField）。
+
+内部身份字段恒隐藏于配置面板（`catalog.ts` 的 `panelConfigSchema`）：action 的 `action_id`、connector.call 的 `connector_code/capability/fingerprint`（无论 capability 是否已解析）、agent 的 `agent_code/agent_version`；值保留在 config，compile 语义零改动，身份变更路径为重建节点。字段级 JSON 兜底不受影响（身份键不在 `arguments`）。测试见 `tests/workflow/panel-config.test.ts` 与 `panel-config.node.test.ts`。
 
 ### 动作事件节点面板
 
