@@ -237,9 +237,9 @@ watch(
       <Icon v-else icon="mdi:minus" />
     </button>
     <template v-if="kind === 'branch'">
-      <span class="port yes">true</span>
+      <span class="port yes">{{ $t('workflow.branchMatch') }}</span>
       <Handle id="true" type="source" :position="Position.Right" :style="{ top: '32%' }" :is-connectable="editable" />
-      <span class="port no">false</span>
+      <span class="port no">{{ $t('workflow.branchNoMatch') }}</span>
       <Handle id="false" type="source" :position="Position.Right" :style="{ top: '72%' }" :is-connectable="editable" />
     </template>
     <Handle

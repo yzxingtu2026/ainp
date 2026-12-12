@@ -55,7 +55,7 @@ const graph: Graph = {
     { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
     { id: 'echo', type: 'action', config: { action_id: 'demo.echo' }, position: { x: 200, y: 0 } },
     { id: 'sink', type: 'action', config: { action_id: 'demo.sink' }, position: { x: 400, y: 0 } },
-    { id: 'gate', type: 'branch', config: { condition: 'true' }, position: { x: 200, y: 200 } }
+    { id: 'gate', type: 'branch', config: { condition: '$input/ok' }, position: { x: 200, y: 200 } }
   ],
   edges: [{ source: 'start', target: 'echo' }]
 };
@@ -67,7 +67,7 @@ test('bindPlan compiles a cross-node binding into edge plus mapping and passes v
     mapping: { text: '$nodes/echo/ok' },
     edge: { source: 'echo', target: 'sink', source_handle: 'default' }
   });
-  assert.ok(plan.ok);
+  assert.ok(plan.ok && 'mapping' in plan);
   const next: Graph = {
     ...graph,
     nodes: graph.nodes.map(n => (n.id === 'sink' ? { ...n, config: { ...n.config, mapping: plan.mapping } } : n)),

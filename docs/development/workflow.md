@@ -58,7 +58,7 @@
 | end | 可选的唯一结束输出节点，通过 mapping 将字段名映射到运行输入或直接前驱 |
 | trigger.manual | 空对象 |
 | trigger.action_event | 必填 action_id，可配置 filters、mapping、allow_workflow |
-| branch | 必填 condition 条件字符串 |
+| branch | 1–16 条结构化条件，组合方式为全部满足或任一满足；兼容旧布尔路径 |
 
 执行内核支持 trigger.manual、trigger.action_event、action、branch、script 和 http。两种触发器节点都将本次 Run 的输入交给下游节点。
 
@@ -133,7 +133,15 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 }
 ```
 
-branch 的 condition 使用同样的路径语法，结果必须为布尔值。两条出边分别设置 source_handle 为 true、false 字符串，且目标必须不同。普通出边可以并行执行。汇合节点等待被选中路径的前驱完成，未选择的路径不产生 NodeRun。Run 的 output_json 以终点节点标识为键保存所有被选择的终点输出。
+branch 配置示例：
+
+```json
+{"match":"all","rules":[{"left":"$input/amount","operator":"gt","right":100},{"left":"$nodes/order/status","operator":"eq","right":{"path":"$input/expected"}}]}
+```
+
+`match` 缺省为 `all`（且），也可为 `any`（或）。左右变量均可引用运行输入或直接上游。`eq/ne` 按 JSON 类型深度比较，数字按值比较。数值运算为 `gt/gte/lt/lte`，文本运算为 `contains/not_contains/starts_with/ends_with`。`empty/not_empty` 将缺失、null、空字符串、空数组及空对象视为空，`is_true/is_false` 严格检查布尔类型。这四个运算符省略右值。其余运算符的右值为 JSON 标量或路径引用。逐条求值，类型不符时记录节点与条件序号。检查器的输入快照包含每条条件的左右值、运算符、结果和整体结果。
+
+历史配置 `{"condition":"$input/ok"}` 继续直接运行，等价于单条 `is_true`。编辑器保存草稿时写入结构化条件。端口显示「满足」和「不满足」，节点输出仍为 JSON 布尔值。两条出边分别设置 source_handle 为 true、false 字符串，且目标必须不同。普通出边可以并行执行。汇合节点等待被选中路径的前驱完成，未选择的路径不产生 NodeRun。Run 的 output_json 以终点节点标识为键保存所有被选择的终点输出。
 
 ## 调度、检查点与恢复
 

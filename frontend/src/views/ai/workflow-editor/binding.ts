@@ -1,3 +1,4 @@
+import { editableRules } from '@/utils/workflow/branch';
 import { isObject, validConnection } from '@/utils/workflow/graph';
 import type { Graph, GraphEdge, Values } from '@/utils/workflow/graph';
 import { nodePath } from './card-fields';
@@ -15,16 +16,28 @@ export type BindFailure =
   | 'workflow.bindEndSource'
   | 'workflow.bindBranchAmbiguous'
   | 'workflow.invalidEdge';
-export type BindPlan = { ok: true; mapping: Values; edge?: GraphEdge } | { ok: false; reason: BindFailure };
+export type BindPlan =
+  | { ok: true; mapping: Values; edge?: GraphEdge }
+  | { ok: true; config: Values; edge?: GraphEdge }
+  | { ok: false; reason: BindFailure };
 
 export function bindPlan(graph: Graph, path: string, target: BindTarget): BindPlan {
   const to = graph.nodes.find(n => n.id === target.nodeId);
   if (!to) return { ok: false, reason: 'workflow.bindingNodeMissing' };
   if (to.type.startsWith('trigger.')) return { ok: false, reason: 'workflow.bindTriggerTarget' };
-  if (to.type !== 'action' && to.type !== 'connector.call')
-    return { ok: false, reason: 'workflow.bindTargetUnsupported' };
-  const mapping = { ...(isObject(to.config.mapping) ? to.config.mapping : {}), [target.key]: path };
-  if (path === '$input' || path.startsWith('$input/')) return { ok: true, mapping };
+  let bound: Extract<BindPlan, { ok: true }>;
+  if (to.type === 'branch') {
+    const rules = editableRules(to.config);
+    const row = /^left:(\d+)$/.exec(target.key);
+    if (!row || !rules[Number(row[1])]) return { ok: false, reason: 'workflow.bindTargetUnsupported' };
+    rules[Number(row[1])] = { ...rules[Number(row[1])], left: path };
+    bound = { ok: true, config: { match: to.config.match ?? 'all', rules } };
+  } else {
+    if (to.type !== 'action' && to.type !== 'connector.call')
+      return { ok: false, reason: 'workflow.bindTargetUnsupported' };
+    bound = { ok: true, mapping: { ...(isObject(to.config.mapping) ? to.config.mapping : {}), [target.key]: path } };
+  }
+  if (path === '$input' || path.startsWith('$input/')) return bound;
   const segments = path.split('/');
   if (segments[0] !== '$nodes' || !segments[1]) return { ok: false, reason: 'workflow.bindingPathInvalid' };
   const sourceId = segments[1].replaceAll('~1', '/').replaceAll('~0', '~');
@@ -32,11 +45,11 @@ export function bindPlan(graph: Graph, path: string, target: BindTarget): BindPl
   if (!from) return { ok: false, reason: 'workflow.bindingNodeMissing' };
   if (from.id === to.id) return { ok: false, reason: 'workflow.bindSelf' };
   if (from.type === 'end') return { ok: false, reason: 'workflow.bindEndSource' };
-  if (graph.edges.some(e => e.source === from.id && e.target === to.id)) return { ok: true, mapping };
+  if (graph.edges.some(e => e.source === from.id && e.target === to.id)) return bound;
   if (from.type === 'branch') return { ok: false, reason: 'workflow.bindBranchAmbiguous' };
   const edge: GraphEdge = { source: from.id, target: to.id, source_handle: 'default' };
   if (!validConnection(graph.nodes, graph.edges, edge, 'input')) return { ok: false, reason: 'workflow.invalidEdge' };
-  return { ok: true, mapping, edge };
+  return { ...bound, edge };
 }
 
 export function unbindPlan(mapping: Values, key: string): Values {

@@ -203,6 +203,10 @@ func (r *Registry) ValidateConfig(id string, config map[string]any) error {
 	if err := d.config.Validate(config); err != nil {
 		return fmt.Errorf("节点 %s 配置不符合 Schema", id)
 	}
+	if id == "branch" {
+		// Condition operands are business values and paths, including literal URLs and UUIDs.
+		return ValidateBranchPaths(Node{ID: id, Config: config}, nil, "")
+	}
 	if id == "end" {
 		// End mapping keys are output field names, not physical references.
 		return nil

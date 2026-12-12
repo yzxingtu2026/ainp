@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/cloudwego/eino/compose"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
@@ -113,9 +114,8 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 	for _, n := range spec.Nodes {
 		edges := outgoing[n.ID]
 		if n.Type == "branch" {
-			condition, _ := n.Config["condition"].(string)
-			if !workflow.ValidPath(condition) {
-				return nil, fmt.Errorf("节点 %s 的分支条件路径无效", n.ID)
+			if err := workflow.ValidateBranchPaths(n, parents[n.ID], i18n.FromCtx(ctx)); err != nil {
+				return nil, err
 			}
 			targets := map[string]string{}
 			ends := map[string]bool{}
@@ -124,12 +124,12 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 				ends[nodeKey(e.Target)] = true
 			}
 			if len(edges) != 2 || len(ends) != 2 || targets["true"] == "" || targets["false"] == "" {
-				return nil, fmt.Errorf("分支 %s 需要 true 和 false 两条不同目标的连线", n.ID)
+				return nil, branchError(ctx, "edges", n.ID)
 			}
 			b := compose.NewGraphBranch(func(ctx context.Context, out workflow.Outputs) (string, error) {
 				target, ok := targets[out[n.ID]]
 				if !ok {
-					return "", fmt.Errorf("分支 %s 的条件值必须为布尔值", n.ID)
+					return "", branchError(ctx, "output", n.ID)
 				}
 				return target, nil
 			}, ends)
@@ -162,4 +162,13 @@ func Compile(ctx context.Context, spec workflow.Graph, types *workflow.Registry,
 		return nil, fmt.Errorf("工作流拓扑无效（检查环路与连线）：%w", err)
 	}
 	return &Program{r}, nil
+}
+
+func branchError(ctx context.Context, reason, node string) error {
+	key := "workflow.branch." + reason
+	format := i18n.T(i18n.FromCtx(ctx), key)
+	if format == key {
+		return fmt.Errorf("%s (%s)", key, node)
+	}
+	return fmt.Errorf(format, node)
 }

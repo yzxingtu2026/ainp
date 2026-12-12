@@ -221,6 +221,8 @@ describe('workflow node card', () => {
     expect(custom.get('.custom').text()).toBe('custom');
     expect(custom.get('article').classes()).not.toContain('wide');
     const branch = mount(WorkflowNode, { props: { ...props, kind: 'branch' } });
+    expect(branch.get('.port.yes').text()).toBe('workflow.branchMatch');
+    expect(branch.get('.port.no').text()).toBe('workflow.branchNoMatch');
     expect(branch.findAll('.handle').map(handle => handle.attributes('data-id'))).toEqual(['input', 'true', 'false']);
   });
   it('exposes the inspector entry on default and custom cards', async () => {

@@ -99,9 +99,9 @@ describe('card input rows', () => {
     expect(rows[5].badge).toBeUndefined();
     expect(rows[5].binding).toBeUndefined();
   });
-  it('renders config_schema rows for special nodes and keeps fieldless nodes empty', () => {
+  it('renders a named rule summary for branches and keeps fieldless nodes empty', () => {
     const branch = inputRows(node('gate'), catalog, graph);
-    expect(branch).toEqual([{ key: 'condition', label: '条件', required: false, preview: '$nodes/echo/ok' }]);
+    expect(branch).toEqual([{ key: 'left:0', label: '回声 · ok workflow.branchOps.is_true', required: false }]);
     expect(inputRows(node('start'), catalog, graph)).toEqual([]);
   });
   it('truncates long scalar previews and keeps the field limit at five', () => {

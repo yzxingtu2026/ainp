@@ -14,6 +14,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
@@ -34,23 +35,25 @@ func (x *nodeRunner) inputs(n workflow.Node, parents workflow.Outputs) (json.Raw
 		return json.Marshal(map[string]any{"connector_code": n.Config["connector_code"], "capability": n.Config["capability"]})
 	case "http":
 		return json.Marshal(map[string]any{"credential_name": n.Config["credential_name"]})
-	case "branch":
-		path, _ := n.Config["condition"].(string)
-		v, err := workflow.Resolve(path, x.run.InputJSON, parents)
-		if err != nil {
-			return nil, err
-		}
-		if _, ok := v.(bool); !ok {
-			return nil, fmt.Errorf("分支条件必须返回布尔值")
-		}
-		return json.Marshal(v)
 	default:
 		return workflow.Arguments(n, x.run.InputJSON, parents)
 	}
 }
 
 func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents workflow.Outputs) (json.RawMessage, error) {
-	args, mapErr := x.inputs(n, parents)
+	var args, out json.RawMessage
+	var mapErr error
+	if n.Type == "branch" {
+		var evaluation workflow.BranchEvaluation
+		evaluation, mapErr = workflow.EvaluateBranch(n, x.run.InputJSON, parents, i18n.FromCtx(ctx))
+		if mapErr == nil {
+			args, mapErr = json.Marshal(evaluation)
+			out = json.RawMessage(strconv.FormatBool(evaluation.Result))
+		}
+	} else {
+		args, mapErr = x.inputs(n, parents)
+		out = args
+	}
 	row := WorkflowNodeRun{ID: uuid.NewString(), RunID: x.run.ID, NodeID: n.ID, RunSnapshot: RunSnapshot{Status: Running, InputJSON: args, StartedAt: time.Now().UTC()}}
 	db := x.service.db.WithContext(ctx)
 	// Serialize node admission with cancellation. After admission only status=running
@@ -90,7 +93,6 @@ func (x *nodeRunner) ExecuteNode(ctx context.Context, n workflow.Node, parents w
 	}
 
 	extension, custom := x.service.nodes.Extension(n.Type)
-	out := args
 	failure := mapErr
 	if failure == nil && (custom || n.Type == "action") {
 		out, failure = x.invoke(ctx, n, row, extension)

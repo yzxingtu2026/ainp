@@ -168,6 +168,12 @@ export function validConnection(
   } else if (edge.source_handle && edge.source_handle !== 'default') return false;
   return !rest.some(e => e.source === from.id && e.target === to.id);
 }
+export function migrateBranch(config: Values): Values {
+  if (typeof config.condition === 'string' && Object.keys(config).length === 1)
+    return { match: 'all', rules: [{ left: config.condition, operator: 'is_true' }] };
+  return config;
+}
+
 export function toCanvas(graph: Graph) {
   if (graph.schema_version !== 1) throw new Error('schema_version');
   return {
@@ -177,7 +183,12 @@ export function toCanvas(graph: Graph) {
         id: n.id,
         type: 'workflow',
         position: { ...n.position },
-        data: { kind: n.type, config: n.config, name: n.name, description: n.description }
+        data: {
+          kind: n.type,
+          config: n.type === 'branch' ? migrateBranch(n.config) : n.config,
+          name: n.name,
+          description: n.description
+        }
       })
     ),
     edges: graph.edges.map(
@@ -208,6 +219,13 @@ export function duplicateNode(source: CanvasNode, title: string, suffix: string)
     }
   }
   if (source.data.kind === 'branch' && isNodePath(config.condition)) delete config.condition;
+  if (source.data.kind === 'branch' && Array.isArray(config.rules)) {
+    for (const rule of config.rules) {
+      if (!isObject(rule)) continue;
+      if (isNodePath(rule.left)) rule.left = '';
+      if (isObject(rule.right) && isNodePath(rule.right.path)) rule.right = { path: '' };
+    }
+  }
   return {
     id: 'n-' + crypto.randomUUID(),
     type: 'workflow',

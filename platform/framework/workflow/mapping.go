@@ -29,6 +29,10 @@ func PathSource(path string) (string, bool) {
 
 // Resolve selects a JSON value from run input or one selected predecessor.
 func Resolve(path string, input json.RawMessage, parents Outputs) (any, error) {
+	return resolvePath(path, input, parents, false)
+}
+
+func resolvePath(path string, input json.RawMessage, parents Outputs, missingAsNull bool) (any, error) {
 	if !ValidPath(path) {
 		return nil, fmt.Errorf("字段映射路径无效")
 	}
@@ -38,6 +42,9 @@ func Resolve(path string, input json.RawMessage, parents Outputs) (any, error) {
 	if source, mapped := PathSource(path); mapped {
 		v, ok := parents[source]
 		if !ok {
+			if missingAsNull {
+				return nil, nil
+			}
 			return nil, fmt.Errorf("找不到映射所需的上游节点")
 		}
 		raw = json.RawMessage(v)
@@ -56,15 +63,24 @@ func Resolve(path string, input json.RawMessage, parents Outputs) (any, error) {
 			var ok bool
 			value, ok = v[key]
 			if !ok {
+				if missingAsNull {
+					return nil, nil
+				}
 				return nil, fmt.Errorf("字段映射未找到目标字段")
 			}
 		case []any:
 			i, err := strconv.Atoi(key)
 			if err != nil || i < 0 || i >= len(v) {
+				if missingAsNull {
+					return nil, nil
+				}
 				return nil, fmt.Errorf("字段映射数组下标无效")
 			}
 			value = v[i]
 		default:
+			if missingAsNull {
+				return nil, nil
+			}
 			return nil, fmt.Errorf("字段映射无法继续读取")
 		}
 	}

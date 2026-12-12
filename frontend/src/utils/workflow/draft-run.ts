@@ -1,5 +1,5 @@
 import type { Graph } from './graph';
-import { isObject, validConnection, writeJson } from './graph';
+import { isObject, migrateBranch, validConnection, writeJson } from './graph';
 
 /** Executable topology in addition to the editor's field/schema validation. */
 export function draftTopologyValid(graph: Graph): boolean {
@@ -42,5 +42,11 @@ export function sameRunGraph(left: Graph, right: Graph): boolean {
       );
     return value;
   }
-  return writeJson(ordered(left)) === writeJson(ordered(right));
+  function comparable(graph: Graph) {
+    return ordered({
+      ...graph,
+      nodes: graph.nodes.map(node => (node.type === 'branch' ? { ...node, config: migrateBranch(node.config) } : node))
+    });
+  }
+  return writeJson(comparable(left)) === writeJson(comparable(right));
 }

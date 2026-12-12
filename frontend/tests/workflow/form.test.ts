@@ -293,20 +293,6 @@ describe('workflow schema rendering', () => {
     expect(view.findAll('.tree-name').map(x => x.text())).toEqual(['金额', 'other']);
     expect(view.findAll('.tree-label').map(el => el.attributes('title'))).toContain('Legacy output');
   });
-  it('writes a branch condition source selection into the condition value', async () => {
-    const form = mount(SchemaForm, {
-      global,
-      props: {
-        value: { condition: 'true' },
-        conditionSources: sources,
-        schema: { properties: { condition: { type: 'string' } }, required: ['condition'] }
-      }
-    });
-    await form.get('.smart-pick').trigger('click');
-    form.findComponent(SourceCascade).vm.$emit('select', '$nodes/a/output');
-    expect(form.emitted('change')?.at(-1)).toEqual([{ condition: '$nodes/a/output' }]);
-    expect(form.emitted('bind')).toBeUndefined();
-  });
   it('removes an end mapping row when its source is cleared', () => {
     const panel = mount(EndPanel, {
       global,
