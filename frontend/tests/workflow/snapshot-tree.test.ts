@@ -64,7 +64,7 @@ describe('node snapshot', () => {
     });
     expect(wrapper.text()).toContain('workflow.sourceSkipped');
     expect(wrapper.get('code').text()).toBe(path);
-    await wrapper.get('.mode-toggle').trigger('click');
+    await wrapper.get('.mode-json').trigger('click');
     expect(wrapper.get('code').text()).toBe(path);
     expect(wrapper.findAll('pre')[0].text()).toContain('null');
   });
@@ -81,17 +81,17 @@ describe('node snapshot', () => {
   });
   it('toggles structured and JSON views round-trip', async () => {
     const wrapper = mount(NodeSnapshot, { props: { record, output }, global });
-    await wrapper.get('.mode-toggle').trigger('click');
+    await wrapper.get('.mode-json').trigger('click');
     const blocks = wrapper.findAll('pre');
     expect(blocks).toHaveLength(2);
     expect(blocks[0].text()).toBe(writeJson(record.input_json, true));
     expect(blocks[1].text()).toBe(writeJson(record.output_json, true));
     expect(wrapper.find('.snapshot-tree').exists()).toBe(false);
-    await wrapper.get('.mode-toggle').trigger('click');
+    await wrapper.get('.mode-structured').trigger('click');
     expect(wrapper.find('pre').exists()).toBe(false);
     expect(wrapper.findAll('.snapshot-tree')).toHaveLength(2);
   });
-  it('uses run headings, hides absent run output and keeps the toggle without meta badges', () => {
+  it('uses run headings, hides absent run output and keeps the segmented switch without meta badges', () => {
     const wrapper = mount(NodeSnapshot, {
       props: { record: { ...record, output_json: null }, level: 'run', meta: false },
       global
@@ -100,7 +100,8 @@ describe('node snapshot', () => {
     expect(wrapper.text()).not.toContain('workflow.nodeInput');
     expect(wrapper.text()).not.toContain('workflow.runOutput');
     expect(wrapper.find('.code-tag').exists()).toBe(false);
-    expect(wrapper.find('.mode-toggle').exists()).toBe(true);
+    expect(wrapper.find('.mode-switch').exists()).toBe(true);
+    expect(wrapper.get('.mode-structured').attributes('aria-pressed')).toBe('true');
     expect(wrapper.findAll('.snapshot-tree')).toHaveLength(1);
   });
   it('hides an empty run output object while keeping the run input tree', () => {

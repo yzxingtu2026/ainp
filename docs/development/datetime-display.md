@@ -11,6 +11,7 @@
 ## 前端用法
 
 - 工具：`frontend/src/utils/datetime.ts` → `formatDateTime(value, format?)`
+- 运行历史类列表：`formatRelativeDayTime(value, { today, yesterday }, now?)`——当天/昨天显示「今天 HH:mm / 昨天 HH:mm」（标签由调用方经 i18n 传入），更早同年显示 `MM-DD HH:mm`，跨年补年份 `YYYY-MM-DD HH:mm`；空值/非法值同样展示 `-`
 - 组件：`DateTimeText`（`frontend/src/components/common/datetime-text.vue`），适合模板绑定
 - `format`：
   - `datetime`（默认）：`YYYY-MM-DD HH:mm`，列表/详情默认

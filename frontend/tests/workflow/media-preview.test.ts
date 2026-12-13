@@ -6,7 +6,10 @@ import type { Schema } from '@/utils/workflow/graph';
 
 vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
-vi.mock('@/service/api', () => ({ fetchAttachment: vi.fn(), prepareAttachmentDownload: vi.fn() }));
+vi.mock('@/service/api', () => ({
+  fetchAttachment: vi.fn(async () => ({ data: null })),
+  prepareAttachmentDownload: vi.fn()
+}));
 vi.mock('@/service/request', () => ({
   getRequestErrorMessage: (_error: unknown, fallback: string) => fallback,
   getStandaloneErrorMessage: (error: unknown, fallback: string) =>
@@ -70,6 +73,39 @@ describe('snapshot media thumbnails', () => {
       global: treeGlobal
     });
     expect(wrapper.find('.tree-thumb.image').exists()).toBe(true);
+  });
+
+  it('renders attachment-id media as a thumbnail placeholder and opens the viewer by id', async () => {
+    const id = '11111111-2222-3333-4444-555555555555';
+    const wrapper = mount(SnapshotTree, {
+      props: {
+        value: { cover: id },
+        schema: { type: 'object', properties: { cover: { type: 'string', title: '封面', 'x-ainp-media': 'image' } } }
+      },
+      global: treeGlobal
+    });
+    await flushPromises();
+    const thumb = wrapper.get('.tree-thumb.image');
+    expect(thumb.attributes('aria-label')).toBe('workflow.resultPanel.openViewer');
+    await thumb.trigger('click');
+    expect(wrapper.emitted('preview')?.[0]).toEqual([id]);
+    expect(wrapper.find('a.tree-media-link').exists()).toBe(false);
+  });
+
+  it('marks media node attachment_id outputs without a schema and keeps plain ids untouched', async () => {
+    const id = '11111111-2222-3333-4444-555555555555';
+    const wrapper = mount(SnapshotTree, {
+      props: { value: { attachment_id: id }, nodeType: 'video.generate' },
+      global: treeGlobal
+    });
+    await flushPromises();
+    const thumb = wrapper.get('.tree-thumb.video');
+    expect(thumb.text()).toContain('workflow.resultPanel.videoThumb');
+    await thumb.trigger('click');
+    expect(wrapper.emitted('preview')?.[0]).toEqual([id]);
+    const plain = mount(SnapshotTree, { props: { value: { reference: id } }, global: treeGlobal });
+    expect(plain.find('.tree-thumb').exists()).toBe(false);
+    expect(plain.text()).toContain('11111111-2222-3333');
   });
 });
 

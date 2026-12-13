@@ -6,6 +6,7 @@ import type { Capability, Catalog } from '@/service/api/workflows';
 import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
 import { isObject, matches, portable, bindingSources } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
+import { mediaNodeKind } from '@/utils/workflow/media';
 
 import { bodyOf, entryNode, placementIssue, terminal } from '@/utils/workflow/iteration';
 
@@ -49,6 +50,16 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
   const modelInput = ['agent', 'image.generate', 'video.generate'].includes(node.type)
     ? type?.config_schema.properties?.arguments
     : undefined;
+  const output =
+    node.type === 'aggregate' && graph
+      ? aggregateOutput(node, graph, catalog, cache)
+      : node.type === 'iteration'
+        ? iterationOutput(node, catalog)
+        : node.type === 'trigger.action_event'
+          ? deriveEventOutput(node.config, catalog)
+          : (action?.output_schema ?? type?.output_schema);
+  const mediaKind = mediaNodeKind(node.type);
+  const attachment = output?.properties?.attachment_id;
   return {
     type,
     capability,
@@ -66,13 +77,28 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
       '',
     title: node.name?.trim() || capability?.name || action?.name || type?.title || node.type,
     output:
-      node.type === 'aggregate' && graph
-        ? aggregateOutput(node, graph, catalog, cache)
-        : node.type === 'iteration'
-          ? iterationOutput(node, catalog)
-          : node.type === 'trigger.action_event'
-            ? deriveEventOutput(node.config, catalog)
-            : (action?.output_schema ?? type?.output_schema)
+      mediaKind && attachment
+        ? {
+            ...output,
+            properties: { ...output?.properties, attachment_id: { ...attachment, 'x-ainp-media': mediaKind } }
+          }
+        : output
+  };
+}
+
+/** Derive the run output schema from the end node mapping; undefined keeps the plain value tree. */
+export function endOutputSchema(graph: Graph, catalog: Catalog): Schema | undefined {
+  const end = graph.nodes.find(node => node.type === 'end');
+  if (!end || !isObject(end.config.mapping)) return undefined;
+  const entries = Object.entries(end.config.mapping).filter(
+    (entry): entry is [string, string] => Boolean(entry[0]) && typeof entry[1] === 'string'
+  );
+  if (!entries.length) return undefined;
+  return {
+    type: 'object',
+    properties: Object.fromEntries(
+      entries.map(([key, path]) => [key, { ...pathSchema(graph, catalog, path), title: key }])
+    )
   };
 }
 // Undefined signals a missing field. An empty schema means its type is unknown.

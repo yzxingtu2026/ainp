@@ -1,6 +1,6 @@
 import type { Schema } from '@/utils/workflow/graph';
 import { isObject } from '@/utils/workflow/graph';
-import type { MediaValue } from '@/utils/workflow/media';
+import type { SnapshotMedia } from '@/utils/workflow/media';
 import { rowMedia } from '@/utils/workflow/media';
 import { encodeSegment, schemaType, valuePreview } from './card-fields';
 
@@ -13,7 +13,7 @@ export interface SnapshotRow {
   preview?: string;
   badge?: string;
   help?: string;
-  media?: MediaValue;
+  media?: SnapshotMedia;
 }
 
 function valueType(value: unknown): string {
@@ -60,7 +60,7 @@ export function snapshotRows(
     for (const [segment, item, child, label] of entries) {
       const path = parent + '/' + segment;
       const expandable = (isObject(item) && Object.keys(item).length > 0) || (Array.isArray(item) && item.length > 0);
-      const media = rowMedia(item, segment, nodeType);
+      const media = rowMedia(item, segment, nodeType, child);
       rows.push({
         path,
         label,

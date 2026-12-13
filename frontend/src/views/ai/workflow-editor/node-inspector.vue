@@ -25,7 +25,7 @@ const emit = defineEmits<{
   debug: [];
   copyId: [];
   copy: [path: string];
-  preview: [source: AttachmentUrlSource];
+  preview: [source: string | AttachmentUrlSource];
 }>();
 const { hasAuth } = useAuth();
 const latest = ref<NodeRunLatest | null>(null);

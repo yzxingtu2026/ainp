@@ -5,6 +5,7 @@ import type { Schema } from '@/utils/workflow/graph';
 import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { isObject, writeJson } from '@/utils/workflow/graph';
 import { debugDuration } from '@/utils/workflow/node-debug';
+import { motionDuration } from '@/utils/workflow/run-motion';
 import { $t } from '@/locales';
 import { bodyOf } from '@/utils/workflow/iteration';
 import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
@@ -33,7 +34,7 @@ const props = withDefaults(
     children: undefined
   }
 );
-const emit = defineEmits<{ copy: [path: string]; preview: [source: AttachmentUrlSource] }>();
+const emit = defineEmits<{ copy: [path: string]; preview: [source: string | AttachmentUrlSource] }>();
 const inputSchema = computed(() =>
   props.nodeType === 'iteration'
     ? {
@@ -77,7 +78,7 @@ const aggregateNotes = computed(() => {
   return notes;
 });
 const json = ref(false);
-const duration = computed(() => debugDuration(props.record.started_at, props.record.finished_at));
+const duration = computed(() => motionDuration(debugDuration(props.record.started_at, props.record.finished_at)));
 const source = computed(() => ('trigger_source' in props.record ? String(props.record.trigger_source) : ''));
 function emptyOutput(value: unknown) {
   if (value === null || value === undefined) return true;
@@ -89,19 +90,30 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
 
 <template>
   <NAlert v-if="record.error" type="error" :title="$t('workflow.error')">{{ record.error }}</NAlert>
-  <NSpace align="center" size="small" class="snapshot-meta">
-    <template v-if="meta">
-      <CodeTag v-if="record.status" code-set="workflow.run_status" :value="record.status" />
-      <NTag v-if="source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>
-      <NTag v-else-if="source === 'draft_debug'" size="small" type="warning">{{ $t('workflow.draftRunBadge') }}</NTag>
-      <NTag v-else-if="source" size="small">{{ $t('workflow.published') }}</NTag>
-      <small v-if="duration !== null">{{ $t('workflow.nodeDebugDuration') }}: {{ duration }} ms</small>
-    </template>
-    <NButton size="tiny" quaternary class="mode-toggle" @click="json = !json">
-      {{ $t(json ? 'workflow.structured' : 'workflow.jsonMode') }}
-    </NButton>
+  <NSpace v-if="meta" align="center" size="small" class="snapshot-meta">
+    <CodeTag v-if="record.status" code-set="workflow.run_status" :value="record.status" />
+    <NTag v-if="source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>
+    <NTag v-else-if="source === 'draft_debug'" size="small" type="warning">{{ $t('workflow.draftRunBadge') }}</NTag>
+    <NTag v-else-if="source" size="small">{{ $t('workflow.published') }}</NTag>
+    <small v-if="duration">{{ $t('workflow.nodeDebugDuration') }}: {{ duration }}</small>
   </NSpace>
-  <h4>{{ $t(level === 'run' ? 'workflow.input' : 'workflow.nodeInput') }}</h4>
+  <div class="snapshot-head">
+    <h4>{{ $t(level === 'run' ? 'workflow.input' : 'workflow.nodeInput') }}</h4>
+    <div class="mode-switch" role="group" :aria-label="$t('workflow.structured')">
+      <button
+        type="button"
+        class="mode-structured"
+        :class="{ active: !json }"
+        :aria-pressed="!json"
+        @click="json = false"
+      >
+        {{ $t('workflow.structured') }}
+      </button>
+      <button type="button" class="mode-json" :class="{ active: json }" :aria-pressed="json" @click="json = true">
+        {{ $t('workflow.jsonMode') }}
+      </button>
+    </div>
+  </div>
   <p v-for="path in !json && aggregateNotes.size ? [] : record.skipped_sources" :key="path">
     {{ $t('workflow.sourceSkipped') }} ·
     <code>{{ path }}</code>
@@ -117,7 +129,23 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
     @preview="emit('preview', $event)"
   />
   <template v-if="showOutput">
-    <h4>{{ $t(level === 'run' ? 'workflow.runOutput' : 'workflow.output') }}</h4>
+    <div class="snapshot-head">
+      <h4>{{ $t(level === 'run' ? 'workflow.runOutput' : 'workflow.output') }}</h4>
+      <div class="mode-switch" role="group" :aria-label="$t('workflow.structured')">
+        <button
+          type="button"
+          class="mode-structured"
+          :class="{ active: !json }"
+          :aria-pressed="!json"
+          @click="json = false"
+        >
+          {{ $t('workflow.structured') }}
+        </button>
+        <button type="button" class="mode-json" :class="{ active: json }" :aria-pressed="json" @click="json = true">
+          {{ $t('workflow.jsonMode') }}
+        </button>
+      </div>
+    </div>
     <pre v-if="json">{{ writeJson(record.output_json, true) }}</pre>
     <SnapshotTree
       v-else
@@ -138,9 +166,49 @@ pre {
 }
 h4 {
   font-weight: 600;
-  margin-top: 8px;
+  margin: 0;
 }
 .snapshot-meta {
   margin-top: 8px;
+}
+.snapshot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+}
+.mode-switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--wf-border, rgba(137, 147, 165, 0.24));
+  border-radius: 999px;
+  background: rgba(137, 147, 165, 0.1);
+}
+.mode-switch button {
+  padding: 1px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+  opacity: 0.7;
+  transition:
+    background-color var(--wf-duration, 0.18s) ease,
+    opacity var(--wf-duration, 0.18s) ease;
+}
+.mode-switch button.active {
+  background: rgb(var(--container-bg-color, 255 255 255));
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+  font-weight: 600;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .mode-switch button {
+    transition: none;
+  }
 }
 </style>
