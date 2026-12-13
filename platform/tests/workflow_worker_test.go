@@ -31,6 +31,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/demo/showcase"
@@ -454,7 +455,65 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 		}
 		return result
 	}
-	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create"},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.doc_create","arguments":{"title":"事件工作流产物"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
+	beforePublish := time.Now().UTC().Add(-time.Second)
+	canvasGraph := func(filter string, triggerType string) json.RawMessage {
+		t.Helper()
+		if triggerType == "trigger.manual" {
+			return json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.doc_create","arguments":{"title":"同步测试"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
+		}
+		return json.RawMessage(fmt.Sprintf(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.action_event","config":{"action_id":"demo.doc_create","filters":{"$input/input/title":%q},"mapping":{"forward":"$input/input/title"}},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.doc_create","arguments":{"title":"同步测试"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`, filter))
+	}
+	call("workflow.create", map[string]any{"code": "canvas-sync", "name": "画布同步", "enabled": true, "graph_json": canvasGraph("first", "trigger.action_event")})
+	call("workflow.publish", map[string]any{"code": "canvas-sync", "revision": 1})
+	triggerQuery := func() *gorm.DB { return tenant.GuardedDB(db).WithContext(ctx) }
+	var synced studio.WorkflowTrigger
+	if err := triggerQuery().Where("workflow_id = ?", call("workflow.get", map[string]string{"code": "canvas-sync"}).(studio.Detail).ID).First(&synced).Error; err != nil {
+		t.Fatal("publish did not materialize canvas trigger:", err)
+	}
+	if synced.ActionID != "demo.doc_create" || !synced.Enabled || synced.Config.Filters["$input/input/title"] == nil || string(synced.Config.Filters["$input/input/title"]) != `"first"` || synced.Config.Mapping["forward"] != "$input/input/title" {
+		t.Fatalf("published binding does not match canvas: %+v", synced)
+	}
+	var prePublishMatches int64
+	if err := triggerQuery().Model(&studio.WorkflowTrigger{}).Where("id = ? AND updated_at <= ?", synced.ID, beforePublish).Count(&prePublishMatches).Error; err != nil || prePublishMatches != 0 {
+		t.Fatalf("event predating publication should not match its binding: count=%d err=%v", prePublishMatches, err)
+	}
+	firstUpdated := synced.UpdatedAt
+	call("workflow.update", map[string]any{"code": "canvas-sync", "revision": 2, "graph_json": canvasGraph("second", "trigger.action_event")})
+	if err := triggerQuery().First(&synced, "id = ?", synced.ID).Error; err != nil || string(synced.Config.Filters["$input/input/title"]) != `"first"` {
+		t.Fatalf("draft update changed active binding: %+v %v", synced, err)
+	}
+	call("workflow.publish", map[string]any{"code": "canvas-sync", "revision": 3})
+	if err := triggerQuery().First(&synced, "id = ?", synced.ID).Error; err != nil || string(synced.Config.Filters["$input/input/title"]) != `"second"` || !synced.UpdatedAt.After(firstUpdated) {
+		t.Fatalf("republish did not update and reactivate binding: %+v %v", synced, err)
+	}
+	call("workflow.update", map[string]any{"code": "canvas-sync", "revision": 4, "graph_json": canvasGraph("", "trigger.manual")})
+	call("workflow.publish", map[string]any{"code": "canvas-sync", "revision": 5})
+	if err := triggerQuery().First(&synced, "id = ?", synced.ID).Error; err == nil {
+		t.Fatal("manual workflow publication retained an action-event binding")
+	}
+	call("workflow.create", map[string]any{"code": "canvas-delete", "name": "删除级联", "enabled": true, "graph_json": canvasGraph("delete", "trigger.action_event")})
+	call("workflow.publish", map[string]any{"code": "canvas-delete", "revision": 1})
+	deleteDetail := call("workflow.get", map[string]string{"code": "canvas-delete"}).(studio.Detail)
+	call("workflow.delete", map[string]any{"code": "canvas-delete", "revision": deleteDetail.Revision})
+	var deletedBindings int64
+	if err := triggerQuery().Model(&studio.WorkflowTrigger{}).Where("workflow_id = ?", deleteDetail.ID).Count(&deletedBindings).Error; err != nil || deletedBindings != 0 {
+		t.Fatalf("workflow deletion left trigger bindings: count=%d err=%v", deletedBindings, err)
+	}
+	ctxRestricted := workflowActor("tenant-a", "workflow.run", "workflow.publish", "workflow.create")
+	auth.MustFromContext(ctxRestricted).PrincipalID = "restricted"
+	createRestricted, _ := json.Marshal(map[string]any{"code": "canvas-forbidden", "name": "无权来源", "enabled": true, "graph_json": canvasGraph("first", "trigger.action_event")})
+	if _, err := a.Actions.Invoke(ctxRestricted, "workflow.create", createRestricted); err != nil {
+		t.Fatal("create workflow for restricted owner:", err)
+	}
+	_, err := a.Actions.Invoke(ctxRestricted, "workflow.publish", json.RawMessage(`{"code":"canvas-forbidden","revision":1}`))
+	if appErr, ok := errs.AsAppError(err); !ok || appErr.Code != errs.CodeValidation || len(appErr.Fields) == 0 || appErr.Fields[0].Field != "graph_json" {
+		t.Fatalf("owner without source-action permission should get graph field validation: %v", err)
+	}
+	if got := call("workflow.get", map[string]string{"code": "canvas-forbidden"}).(studio.Detail); got.Revision != 1 || got.PublishedVersionID != nil {
+		t.Fatalf("failed publication was not rolled back: %+v", got)
+	}
+	// Exercise legacy multi-binding APIs independently of canvas publication.
+	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{},"position":{"x":0,"y":0}},{"id":"write","type":"action","config":{"action_id":"demo.doc_create","arguments":{"title":"事件工作流产物"}},"position":{"x":10,"y":0}}],"edges":[{"source":"start","target":"write"}]}`)
 	call("workflow.create", map[string]any{"code": "loop", "name": "循环", "enabled": true, "graph_json": graph})
 	call("workflow.publish", map[string]any{"code": "loop", "revision": 1})
 	bind := func(revision int, match string, enabled, allow bool) string {

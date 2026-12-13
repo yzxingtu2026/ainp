@@ -204,7 +204,11 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 ### 触发器绑定 API
 
-每个工作流可有多个独立绑定。图中触发器的 ConfigSchema 提供抽屉字段契约，实际订阅通过下表的 Action 保存。更新配置、启停或删除绑定即时生效。读取走对应 Action 权限，修改还要求调用者是工作流 owner。所有写操作使用工作流当前 revision，返回新 revision 和 trigger_id。
+画布中的 `trigger.action_event` 节点配置 + 发布是唯一用户入口，无需另行创建订阅。发布在工作流父行锁保护的同一事务内，将节点的 action_id、filters、mapping、allow_workflow 同步为唯一且启用的 action_event 绑定；已有绑定保留最早一行的 ID 并覆盖配置，清理其余历史手工绑定。发布不含事件节点的手动工作流时删除全部 action_event 绑定。校验复用绑定规则，按运行期相同的 owner 当前授权（账号、租户、主体、访问面）判断来源动作可执行性，失败返回 graph_json 字段级中文错误，版本、revision 和绑定均回滚。
+
+每次发布刷新绑定 updated_at（即使配置未变），发布前发生的事件不追溯触发。草稿保存不修改绑定，运行期始终使用发布版本。停用工作流保留绑定，匹配期检查工作流 enabled；重新启用恢复订阅。无运行记录的工作流删除时，绑定由租户复合外键级联清理；已有运行记录仍按原有规则禁止删除。
+
+下表管理 Action 为兼容 API（无独立管理 UI），手工增删、配置和启停即时生效，但会在下次发布时被画布同步覆盖。get/list 保留用于排查。读取走对应 Action 权限，修改还要求调用者是工作流 owner。所有写操作使用工作流当前 revision，返回新 revision 和 trigger_id。
 
 | Action | 参数 |
 | --- | --- |

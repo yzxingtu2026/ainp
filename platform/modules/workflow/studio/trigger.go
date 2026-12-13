@@ -93,6 +93,53 @@ func (s *Service) validateBinding(ctx context.Context, cfg workflow.ActionEventC
 	return nil
 }
 
+// syncPublishedTrigger runs under change's parent lock in the publish transaction.
+// The published canvas replaces all legacy action-event bindings with one binding.
+func (s *Service) syncPublishedTrigger(ctx context.Context, tx tenant.TenantDatabase, w Workflow, g workflow.Graph) error {
+	repo, err := tenant.NewTenantRepository[WorkflowTrigger](tx)
+	if err != nil {
+		return err
+	}
+	repo = repo.Where("workflow_id = ? AND kind = ?", w.ID, actionEvent)
+	for _, node := range g.Nodes {
+		if node.Type != "trigger.action_event" {
+			continue
+		}
+		invalid := func(message string) error {
+			return errs.ValidationKey("workflow.invalid_trigger", message, errs.FieldError{Field: "graph_json", Message: message})
+		}
+		raw, err := json.Marshal(node.Config)
+		if err != nil {
+			return invalid("事件触发器配置无效")
+		}
+		var cfg workflow.ActionEventConfig
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return invalid("事件触发器配置无效")
+		}
+		owner, err := s.eventOwner(ctx, &WorkflowRun{TriggeredBy: w.OwnerID, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience})
+		if err != nil {
+			return invalid("无法校验工作流创建者的当前授权，请确认账号可用后重试")
+		}
+		if err := s.validateBinding(auth.WithContext(ctx, owner), cfg); err != nil {
+			return invalid("工作流创建者的事件触发器配置无效：" + err.Error())
+		}
+		binding, err := repo.Order("created_at ASC, id ASC").First("kind = ?", actionEvent)
+		if tenant.IsNotFound(err) {
+			return repo.Create(&WorkflowTrigger{ID: uuid.NewString(), WorkflowID: w.ID, Kind: actionEvent, ActionID: cfg.ActionID, Config: cfg, Enabled: true})
+		}
+		if err != nil {
+			return err
+		}
+		// Keep a stable ID for delivery provenance, but refresh the activation
+		// time even when config is unchanged: earlier events must not replay.
+		if err := repo.Where("id = ?", binding.ID).Updates(map[string]any{"action_id": cfg.ActionID, "config": json.RawMessage(raw), "enabled": true, "updated_at": time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		return repo.DeleteWhere("id <> ?", binding.ID).Error
+	}
+	return repo.DeleteWhere("kind = ?", actionEvent).Error
+}
+
 // Serialize binding changes with publication, disable and deletion on the parent.
 func (s *Service) changeTrigger(ctx context.Context, req RevisionRequest, id string, change func(*tenant.Repository[WorkflowTrigger], Workflow) error) (any, error) {
 	v, err := s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow) error {
@@ -112,6 +159,8 @@ func (s *Service) changeTrigger(ctx context.Context, req RevisionRequest, id str
 	return TriggerResult{v.(RevisionResult), id}, nil
 }
 
+// TriggerCreate is a compatibility API. Users configure canvas nodes and publish;
+// the next publication overwrites manual binding changes (including extra rows).
 func (s *Service) TriggerCreate(ctx context.Context, req TriggerCreateRequest) (any, error) {
 	if err := s.validateBinding(ctx, req.Config); err != nil {
 		return nil, err
@@ -132,6 +181,7 @@ func changedBinding(res tenant.Result) error {
 	return nil
 }
 
+// TriggerUpdate is a compatibility API; publication replaces its configuration.
 func (s *Service) TriggerUpdate(ctx context.Context, req TriggerUpdateRequest) (any, error) {
 	if err := s.validateBinding(ctx, req.Config); err != nil {
 		return nil, err
@@ -145,6 +195,7 @@ func (s *Service) TriggerUpdate(ctx context.Context, req TriggerUpdateRequest) (
 	})
 }
 
+// TriggerEnable is a compatibility API; publication enables the canvas binding.
 func (s *Service) TriggerEnable(ctx context.Context, req TriggerEnableRequest) (any, error) {
 	return s.changeTrigger(ctx, req.RevisionRequest, req.TriggerID, func(repo *tenant.Repository[WorkflowTrigger], _ Workflow) error {
 		if *req.Enabled {
@@ -160,6 +211,7 @@ func (s *Service) TriggerEnable(ctx context.Context, req TriggerEnableRequest) (
 	})
 }
 
+// TriggerDelete is a compatibility API; publication restores the canvas binding.
 func (s *Service) TriggerDelete(ctx context.Context, req TriggerChangeRequest) (any, error) {
 	return s.changeTrigger(ctx, req.RevisionRequest, req.TriggerID, func(repo *tenant.Repository[WorkflowTrigger], _ Workflow) error {
 		return changedBinding(repo.DeleteWhere("id = ?", req.TriggerID))
