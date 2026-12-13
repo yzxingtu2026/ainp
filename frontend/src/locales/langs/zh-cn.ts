@@ -207,6 +207,7 @@ const local: App.I18n.Schema = {
     eventMappingPathRequired: '已填写字段名，请选择来源路径',
     eventKeyInvalid: '字段名须非空且不超过 128 字节',
     eventKeyForbidden: '字段名不能是物理主键或凭据类保留名，请改名',
+    eventNoDefaultMapping: '该动作暂无可用于默认映射的输出字段或资源引用',
     eventDefaultMappingNotice: '默认映射：{renamed} 个保留名字段已改名，{skipped} 个字段被跳过',
     eventAddMapping: '新增映射',
     eventAllowWorkflow: '允许工作流内动作触发',

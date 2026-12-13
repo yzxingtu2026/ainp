@@ -191,14 +191,14 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 ### 动作事件节点面板
 
-`trigger.action_event` 使用专用配置面板 `action-event-panel.vue`，经 `node-renderers.ts` 的内置面板表注册（`trigger.*` 为引擎保留，下游组合不可注册）；其余节点仍走通用 SchemaForm。来源动作下拉候选 = catalog 中 `event_trigger_candidate=true` 的动作（服务端已按权限过滤），显示名称 + action_id 并支持搜索；存量配置动作失效时显示错误态与重选入口。选中后展示事件字段树（`event_fields.input/output` + resource_id/resource_type），条件行与映射行的路径选择器由此生成合法 `$input/...` 路径（含 `~0`/`~1` 转义），也允许手写路径。
+`trigger.action_event` 使用专用配置面板 `action-event-panel.vue`，经 `node-renderers.ts` 的内置面板表注册（`trigger.*` 为引擎保留，下游组合不可注册）；其余节点仍走通用 SchemaForm。来源动作下拉候选 = catalog 中 `event_trigger_candidate=true` 的动作（服务端已按权限过滤），显示名称 + action_id 并支持搜索；存量配置动作失效时显示错误态与重选入口。选中后展示 `event_fields.input/output` 字段树；动作声明 `event_fields.resource=true` 时，树中同时显示 `resource_id`、`resource_type`，条件行与映射行的路径选择器由此生成合法 `$input/...` 路径（含 `~0`/`~1` 转义），也允许手写路径。
 
-条件行按字段类型给比较值控件（JSON 兜底），增删行，空条件 = 不过滤；路径切换到不同类型字段时重置比较值，非法 JSON 或类型不符的比较值行内标红并阻止保存（保留最后一个可解析值）。映射行为「运行输入字段名 + 来源路径」，填写字段名后来源路径必填；「一键默认映射」将来源动作 output 字段同名全映射（显式操作，不自动执行），保留名字段按 `id→record`、`*_id→*_ref`、`*token→*token_value` 改名，无法安全改名的跳过并提示数量；空映射时抽屉警告运行输入为空。切换来源动作会清空条件与映射。客户端校验与服务端 validateBinding 对齐（路径 ≤512 字节、键 ≤128 字节、比较值 ≤1024 字节、filters ≤32、mapping ≤64，UI 同步限制行数）。
+条件行按字段类型给比较值控件（JSON 兜底），增删行，空条件 = 不过滤；路径切换到不同类型字段时重置比较值，非法 JSON 或类型不符的比较值行内标红并阻止保存（保留最后一个可解析值）。映射行为「运行输入字段名 + 来源路径」，填写字段名后来源路径必填；「一键默认映射」将来源动作 output 字段同名全映射（显式操作，不自动执行），保留名字段按 `id→record`、`*_id→*_ref`、`*token→*token_value` 改名，无法安全改名的跳过并提示数量；有资源声明时默认映射加入 `resource_id ← $input/resource_id` 和 `resource_type ← $input/resource_type`。没有可用默认项时面板提示原因并保留手工映射。切换来源动作会清空条件与映射。客户端校验与服务端 validateBinding 对齐（路径 ≤512 字节、键 ≤128 字节、比较值 ≤1024 字节、filters ≤32、mapping ≤64，UI 同步限制行数）。
 
-图可移植性扫描对 `trigger.action_event` 的 filters/mapping 豁免：事件条件的键是事件路径、值是比较值，按 `validEventPath` 与字段类型校验，不套用配置保留名或环境地址规则（后端 `ValidateConfig` 走 `portableActionEvent`，前端 `validDraft` 仅扫描其余配置键）；映射键会成为触发器输出字段名，前后端均仍按物理主键/凭据类保留名规则标红。`describe()` 按 `config.mapping` 键派生触发器输出 Schema（类型尽力从事件字段推断，未知为通用值），下游绑定选择器实时枚举映射键；后端 OutputSchema、compile、schema_version 与事件匹配/validateBinding 语义不变。纯逻辑沉淀于 `utils/workflow/action-event.ts`，测试见 `tests/workflow/action-event.test.ts` 与后端 `TestWorkflowActionEventPortableConfig`。
+图可移植性扫描对 `trigger.action_event` 的 filters/mapping 豁免：事件条件的键是事件路径、值是比较值，按 `validEventPath` 与字段类型校验，不套用配置保留名或环境地址规则（后端 `ValidateConfig` 走 `portableActionEvent`，前端 `validDraft` 仅扫描其余配置键）；映射键成为触发器输出字段名，只要来源是合法事件引用路径，就可以使用 `resource_id` 等键名。`describe()` 按 `config.mapping` 键派生触发器输出 Schema（类型尽力从事件字段推断，未知为通用值），下游绑定选择器实时枚举映射键；后端 OutputSchema、compile、schema_version 与事件匹配/validateBinding 语义不变。纯逻辑沉淀于 `utils/workflow/action-event.ts`，测试见 `tests/workflow/action-event.test.ts` 与后端 `TestWorkflowActionEventPortableConfig`。
 ## Action 完成事件
 
-启用工作流调度时，租户内成功执行的 write、destructive 动作在审计后写入 `action.completed`。幂等回放沿用首次执行的事件。Envelope 的 aggregate_id 是规范 Action ID，tenant_id 和 actor_id 来自执行身份。输入摘要和输出引用来自 Action Metadata 的 CompletionFields 白名单，每个字段保留最多 1024 字节的 JSON 标量。目录的 event_trigger_candidate 和 event_fields 给出可绑定动作及其字段。资源审计提供 resource_id、resource_type 时可一并映射。示例动作 demo.doc_create 提供输入 title 和输出 id、revision。
+启用工作流调度时，租户内成功执行的 write、destructive 动作在审计后写入 `action.completed`。幂等回放沿用首次执行的事件。Envelope 的 aggregate_id 是规范 Action ID，tenant_id 和 actor_id 来自执行身份。输入摘要和输出引用来自 Action Metadata 的 CompletionFields 白名单，每个字段保留最多 1024 字节的 JSON 标量。目录的 event_trigger_candidate 和 event_fields 给出可绑定动作及其字段。新注册的字段应选择实际请求或成功响应中的安全业务标量。只有每次成功都能提供审计资源 ID 与类型的动作才声明 `CompletionFields.Resource`。例如 `ai.agent_create` 提供 code、name、status、revision 输出以及新智能体的资源引用。已有工作流和示例动作保留原有的投影字段，以便已保存的映射继续解析。
 
 源业务提交与完成事件追加分属两个事务。追加失败会记录告警，成功响应和审计仍有效；此窗口可能遗漏事件。已入库事件按 Outbox 策略重试。独立 worker 从已提交事件恢复租户，按 action_id 匹配事发时已存在、消费时仍启用且配置未变的绑定。工作流须已启用并有发布版本。
 
@@ -230,7 +230,7 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 }
 ```
 
-事件的 `$input` 指向摘要对象。filters 中每个键是已有字段映射语法的路径，所有路径存在且值与声明的 JSON 值相等时才启动。mapping 的键是 Run 输入的顶层字段；缺失映射来源会写入失败记录。消费时固定发布版本、owner 当前授权版本、source_event_id 和 trigger_id。逐节点鉴权复用工作流执行内核。运行记录与入队请求在一个事务提交，租户、事件、绑定的数据库唯一约束保证重复或并发投递只启动一次。删除绑定后运行记录仍保留原始标识。
+事件的 `$input` 指向摘要对象。filters 中每个键是已有字段映射语法的路径，所有路径存在且值与声明的 JSON 值相等时才启动。mapping 的键是 Run 输入的顶层字段；缺失映射来源时，绑定处理返回包含路径的错误，由 Outbox 重试并记录失败；本次绑定不会创建运行。消费时固定发布版本、owner 当前授权版本、source_event_id 和 trigger_id。逐节点鉴权复用工作流执行内核。运行记录与入队请求在一个事务提交，租户、事件、绑定的数据库唯一约束保证重复或并发投递只启动一次。删除绑定后运行记录仍保留原始标识。
 
 来自工作流节点的事件默认跳过。绑定设置 `allow_workflow: true` 时从源事件继承深度并加一。外层从 1 开始，第 4 层写入中文失败原因和来源引用，调度到此终止。可用 workflow.run_list / run_get 查看记录。
 

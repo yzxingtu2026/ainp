@@ -162,6 +162,9 @@ func TestWorkflowActionEventPortableConfig(t *testing.T) {
 		{"action_id": "demo.doc_create", "filters": map[string]any{"$input/output/title": "https://example.org/doc"}},
 		{"action_id": "demo.doc_create", "filters": map[string]any{"$input/output/id": "dd81ca63-e48a-4127-b0d1-802286214e36"}},
 		{"action_id": "demo.doc_create", "mapping": map[string]any{"record": "$input/output/id", "ref": "$input/resource_id"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"id": "$input/output/id"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"access_token": "$input/output/id"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"resource_id": "$input/resource_id"}},
 	}
 	for _, config := range valid {
 		if err := r.ValidateConfig("trigger.action_event", config); err != nil {
@@ -172,8 +175,7 @@ func TestWorkflowActionEventPortableConfig(t *testing.T) {
 		{"action_id": "demo.doc_create", "filters": map[string]any{"$nodes/start/id": "x"}},
 		{"action_id": "demo.doc_create", "filters": map[string]any{"$input//title": "x"}},
 		{"action_id": "demo.doc_create", "filters": map[string]any{"$input/output/title": strings.Repeat("x", 1025)}},
-		{"action_id": "demo.doc_create", "mapping": map[string]any{"id": "$input/output/id"}},
-		{"action_id": "demo.doc_create", "mapping": map[string]any{"access_token": "$input/output/id"}},
+		{"action_id": "demo.doc_create", "mapping": map[string]any{"resource_id": "literal"}},
 		{"action_id": "demo.doc_create", "mapping": map[string]any{"record": "$nodes/start/id"}},
 		{"action_id": "demo.doc_create", "mapping": map[string]any{"record": "$input/output/id", "credential_name": "plain"}},
 		{"action_id": "dd81ca63-e48a-4127-b0d1-802286214e36"},

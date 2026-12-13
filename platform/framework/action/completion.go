@@ -9,8 +9,10 @@ import (
 )
 
 type CompletionFields struct {
-	Input  []string `json:"input,omitempty" title:"输入摘要字段"`
-	Output []string `json:"output,omitempty" title:"输出引用字段"`
+	// Resource promises a top-level audit resource ID and type on every successful invocation.
+	Resource bool     `json:"resource" title:"产出资源引用"`
+	Input    []string `json:"input,omitempty" title:"输入摘要字段"`
+	Output   []string `json:"output,omitempty" title:"输出引用字段"`
 }
 
 type Completion struct {

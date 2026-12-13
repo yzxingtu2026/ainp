@@ -211,6 +211,7 @@ const local: App.I18n.Schema = {
     eventMappingPathRequired: 'Select a source path for this field name',
     eventKeyInvalid: 'Field name must be non-empty and at most 128 bytes',
     eventKeyForbidden: 'Field name must not be a physical-key or credential-like reserved name; rename it',
+    eventNoDefaultMapping: 'This action has no output fields or resource references available for default mapping',
     eventDefaultMappingNotice: 'Default mapping renamed {renamed} reserved-name fields and skipped {skipped} fields',
     eventAddMapping: 'Add mapping',
     eventAllowWorkflow: 'Allow triggering by workflow actions',

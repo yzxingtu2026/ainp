@@ -510,6 +510,7 @@ declare namespace App {
         eventMappingPathRequired: string;
         eventKeyInvalid: string;
         eventKeyForbidden: string;
+        eventNoDefaultMapping: string;
         eventDefaultMappingNotice: string;
         eventAddMapping: string;
         eventAllowWorkflow: string;

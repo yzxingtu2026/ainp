@@ -83,6 +83,7 @@ func (s *RevisionDocService) Create(ctx context.Context, input json.RawMessage) 
 	if err := repo.Create(&doc); err != nil {
 		return nil, errs.Wrap(errs.CodeInternal, "create doc failed", err)
 	}
+	ac.SetAuditResource("demo.doc", doc.ID)
 	return doc, nil
 }
 
@@ -141,6 +142,7 @@ func (s *RevisionDocService) Update(ctx context.Context, input json.RawMessage) 
 	if result.RowsAffected != 1 {
 		return nil, errs.NewKey(errs.CodeRevisionConflict, "common.revision_conflict", "data was updated by another operation")
 	}
+	auth.MustFromContext(ctx).SetAuditResource("demo.doc", req.ID)
 	doc, _ := repo.GetByID(req.ID)
 	return doc, nil
 }
@@ -191,10 +193,10 @@ func RegisterRevisionDocActions(a *app.App, svc *RevisionDocService) error {
 		switch d.id {
 		case "demo.doc_create":
 			ai = &action.AIMeta{ExclusionReason: action.AIExcludePendingSafetyReview, Risk: "medium", SideEffect: "write", RequiresConfirmation: true}
-			fields = action.CompletionFields{Input: []string{"title"}, Output: []string{"id", "revision"}}
+			fields = action.CompletionFields{Input: []string{"title"}, Output: []string{"id", "revision"}, Resource: true}
 		case "demo.doc_update":
 			ai = &action.AIMeta{ExclusionReason: action.AIExcludePendingSafetyReview, Risk: "medium", SideEffect: "write", RequiresConfirmation: true}
-			fields = action.CompletionFields{Input: []string{"id", "title", "revision"}, Output: []string{"id", "revision"}}
+			fields = action.CompletionFields{Input: []string{"id", "title", "revision"}, Output: []string{"id", "revision"}, Resource: true}
 		}
 		if err := a.RegisterAction(action.Action{
 			ID:      d.id,

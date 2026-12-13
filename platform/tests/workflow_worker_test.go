@@ -590,6 +590,18 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 	if got := call("workflow.run_list", map[string]string{"code": "loop"}).(pagination.Result[studio.WorkflowRun]); got.Total != 5 {
 		t.Fatal("duplicate delivery started another run")
 	}
+
+	// The binding matches the title, but its mapped output/id is absent.
+	event.ID = uuid.NewString()
+	event.Payload = json.RawMessage(`{"input":{"title":"match"},"output":{}}`)
+	for range 2 {
+		if err := h.Handle(source, event); err == nil || !strings.Contains(err.Error(), "$input/output/id") {
+			t.Fatalf("expected missing mapping error on delivery, got %v", err)
+		}
+		if got := call("workflow.run_list", map[string]string{"code": "loop"}).(pagination.Result[studio.WorkflowRun]); got.Total != 5 {
+			t.Fatalf("invalid event changed run count to %d", got.Total)
+		}
+	}
 }
 
 type unavailableCompletionWriter struct{ outbox.Writer }

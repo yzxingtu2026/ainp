@@ -108,6 +108,7 @@ func (s *Service) changeTrigger(ctx context.Context, req RevisionRequest, id str
 	if err != nil {
 		return nil, err
 	}
+	auth.MustFromContext(ctx).SetAuditResource("workflow_trigger", id)
 	return TriggerResult{v.(RevisionResult), id}, nil
 }
 

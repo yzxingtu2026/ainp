@@ -42,6 +42,12 @@ func RegisterActions(a *app.App, svc *AttachmentService) error {
 		{ActionAttachmentContentInspect, "/api/v1/system/attachments/content/inspect", "查看附件内容", "action.system.attachment_content_inspect.name", "按需查看有权访问的图片或文档内容", "action.system.attachment_content_inspect.description", "", &auditOff, action.JSON(svc.ContentInspect), readAIMeta("重新校验附件权限和 revision，并按需返回有界的不可信内容观察", "查看附件内容", "安全查看指定图片或文档的内容", "已返回附件内容观察", action.InputSchemaFor[AttachmentContentInspectRequest](), action.SchemaFor[AttachmentContentInspectResult](), "附件", "内容", "图片", "文档")},
 		{ActionAttachmentPolicyGet, "/api/v1/system/attachments/policy", "附件上传策略", "action.system.attachment_policy_get.name", "返回当前租户有效上传策略", "action.system.attachment_policy_get.description", ActionAttachmentUploadPrepare, &auditOff, svc.PolicyGet, readAIMeta("查询当前租户生效的附件类型、大小和传输限制", "查询附件上传策略", "查询当前租户生效的附件类型、大小和传输限制", "已返回附件上传策略", action.InputSchemaFor[struct{}](), nil, "附件", "上传策略", "查询")},
 	}
+	completion := map[string]action.CompletionFields{
+		ActionAttachmentUploadPrepare: {Input: []string{"size", "content_type"}, Output: []string{"method"}, Resource: true},
+		ActionAttachmentBind:          {Input: []string{"resource_type", "field"}, Resource: true},
+		ActionAttachmentUnbind:        {Input: []string{"resource_type", "field"}, Output: []string{"unbound"}, Resource: true},
+		ActionAttachmentDelete:        {Output: []string{"deleted", "object_pending"}, Resource: true},
+	}
 	for _, item := range actions {
 		item := item
 		access := action.AccessMode("")
@@ -60,6 +66,7 @@ func RegisterActions(a *app.App, svc *AttachmentService) error {
 				PermissionGroup: "system.attachment_management", PermissionGroupName: "附件管理",
 				PermissionGroupNameKey: "permission_group.system.attachment_management",
 				Permission:             permission,
+				CompletionFields:       completion[item.ID],
 				AI:                     item.AI,
 				Audit:                  item.Audit,
 				HTTP:                   &action.HTTPMeta{Method: "POST", Path: item.Path},

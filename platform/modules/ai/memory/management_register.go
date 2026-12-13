@@ -37,6 +37,12 @@ func RegisterMemoryManagement(a *app.App, s *MemoryManagementService) error {
 		{ID: ActionMemoryClear, Handler: action.JSON(s.Clear), Meta: memoryMeta("清空记忆", "/api/v1/ai/memories/clear", &auditOn, required, mutationAIMeta("按范围清空当前用户记忆", "清空记忆", "按范围清空当前用户记忆", "指定范围的记忆已清空", "critical", "destructive", action.InputSchemaFor[MemoryClearRequest](), nil, "AI", "记忆", "清空"))},
 	}
 	for _, item := range actions {
+		switch item.ID {
+		case ActionMemoryConfirm, ActionMemoryReject, ActionMemoryDelete, ActionMemoryCorrect:
+			item.Meta.CompletionFields = action.CompletionFields{Input: []string{"revision"}, Output: []string{"status"}, Resource: true}
+		case ActionMemoryClear:
+			item.Meta.CompletionFields = action.CompletionFields{Input: []string{"scope"}, Output: []string{"deleted_count"}}
+		}
 		if err := a.RegisterAction(item); err != nil {
 			return err
 		}

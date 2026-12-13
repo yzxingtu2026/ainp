@@ -26,6 +26,11 @@ func RegisterAccountActions(a *app.App, svc *AccountService) error {
 		{ActionAccountRolesUpdate, legacyActionUserRolesUpdate, "/api/v1/system/accounts/roles/update", "/api/v1/system/users/roles/update", "更新账号角色", "事务化替换后台账号角色并使旧 Token 失效", typedAction[accountRolesRequest](svc.UpdateRoles), writeAIMeta("替换当前租户中指定后台账号的角色集合，权限变化会使其旧会话失效", "更新后台账号角色", "替换当前租户中指定后台账号的角色集合，权限变化会使其旧会话失效", "账号角色已更新", "high", action.InputSchemaFor[accountRolesRequest](), action.SchemaFor[AccountView](), "账号", "角色", "权限")},
 		{ActionAccountPasswordReset, legacyActionUserPasswordReset, "/api/v1/system/accounts/password/reset", "/api/v1/system/users/password/reset", "重置账号密码", "重置后台账号密码并使旧 Token 失效", typedAction[accountPasswordRequest](svc.ResetPassword), action.ExcludeFromAI(action.AIExcludeSensitiveCredential)},
 	}
+	completion := map[string]action.CompletionFields{
+		ActionAccountUpdate:       {Input: []string{"display_name"}, Output: []string{"display_name", "status"}, Resource: true},
+		ActionAccountStatusUpdate: {Input: []string{"status"}, Output: []string{"status"}, Resource: true},
+		ActionAccountRolesUpdate:  {Resource: true},
+	}
 	for _, definition := range definitions {
 		definition := definition
 		if definition.id == ActionAccountRolesUpdate {
@@ -37,7 +42,7 @@ func RegisterAccountActions(a *app.App, svc *AccountService) error {
 				Capability: "system", Name: definition.name, NameKey: "action." + definition.id + ".name",
 				PermissionGroup: "system.account_management", PermissionGroupName: "账号管理", PermissionGroupNameKey: "permission_group.system.account_management",
 				Description: definition.description, DescriptionKey: "action." + definition.id + ".description",
-				Audit: &auditOn, AI: definition.ai, HTTP: &action.HTTPMeta{Method: "POST", Path: definition.path},
+				Audit: &auditOn, CompletionFields: completion[definition.id], AI: definition.ai, HTTP: &action.HTTPMeta{Method: "POST", Path: definition.path},
 			},
 		}); err != nil {
 			return err

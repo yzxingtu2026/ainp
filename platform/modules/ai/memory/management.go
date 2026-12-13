@@ -203,6 +203,7 @@ func (s *MemoryManagementService) Decision(ctx context.Context, r MemoryMutation
 	if err = s.governance.Decide(ctx, MemoryDecisionRequest{ItemID: item.ID, Revision: r.Revision, Action: action, IdempotencyKey: key}); err != nil {
 		return nil, err
 	}
+	ac.SetAuditResource("ai_memory_item", item.ID)
 	return map[string]any{"id": item.ID, "status": action}, nil
 }
 func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRequest) (any, error) {
@@ -266,6 +267,9 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 		}
 		return nil
 	})
+	if err == nil {
+		ac.SetAuditResource("ai_memory_item", created.ID)
+	}
 	return created, err
 }
 func (s *MemoryManagementService) Clear(ctx context.Context, r MemoryClearRequest) (any, error) {

@@ -706,6 +706,14 @@ func RegisterActions(a *app.App) error {
 		{ActionNotificationArchive, "/api/v1/notifications/archive", "归档通知", "action.system.notification_archive.name", "归档单条通知", "action.system.notification_archive.description", &auditOff, inAppSvc.Archive, writeAIMeta("归档当前用户的一条站内通知", "归档通知", "归档当前用户的一条站内通知", "通知已归档", "medium", action.InputSchemaFor[inAppNotificationIDRequest](), nil, "通知", "归档")},
 		{ActionNotificationUnarchive, "/api/v1/notifications/unarchive", "取消归档", "action.system.notification_unarchive.name", "取消归档单条通知", "action.system.notification_unarchive.description", &auditOff, inAppSvc.Unarchive, writeAIMeta("取消归档当前用户的一条站内通知", "取消归档通知", "取消归档当前用户的一条站内通知", "通知已取消归档", "medium", action.InputSchemaFor[inAppNotificationIDRequest](), nil, "通知", "取消归档")},
 	}
+	completion := map[string]action.CompletionFields{
+		ActionNotificationMarkRead:       {Output: []string{"read_at"}},
+		ActionNotificationMarkAllRead:    {Output: []string{"affected"}},
+		ActionNotificationArchive:        {Output: []string{"archived"}},
+		ActionNotificationUnarchive:      {Output: []string{"archived"}},
+		ActionNotificationTemplateUpdate: {Input: []string{"definition_key", "channel", "locale"}, Output: []string{"updated"}, Resource: true},
+		ActionNotificationTemplateReset:  {Input: []string{"definition_key", "channel", "locale"}, Output: []string{"reset"}, Resource: true},
+	}
 	for _, spec := range userSpecs {
 		if err := a.RegisterAction(action.Action{
 			ID:      spec.id,
@@ -721,6 +729,7 @@ func RegisterActions(a *app.App) error {
 				PermissionGroupName:    "通知操作",
 				PermissionGroupNameKey: "permission_group.system.notification_user",
 				Audit:                  spec.audit,
+				CompletionFields:       completion[spec.id],
 				AI:                     spec.ai,
 				HTTP:                   &action.HTTPMeta{Method: "POST", Path: spec.path},
 			},
@@ -755,6 +764,7 @@ func RegisterActions(a *app.App) error {
 				PermissionGroupName:    "通知配置",
 				PermissionGroupNameKey: "permission_group.system.notification_configuration",
 				Audit:                  spec.audit,
+				CompletionFields:       completion[spec.id],
 				AI:                     spec.ai,
 				HTTP:                   &action.HTTPMeta{Method: "POST", Path: spec.path},
 			},

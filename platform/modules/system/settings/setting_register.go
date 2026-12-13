@@ -34,6 +34,9 @@ func RegisterSettingActions(a *app.App, svc *SettingService) error {
 			AI:    definition.ai,
 			Audit: &auditOn, HTTP: &action.HTTPMeta{Method: "POST", Path: definition.path},
 		}
+		if meta.EmitsCompletion() {
+			meta.CompletionFields = action.CompletionFields{Input: []string{"key", "revision"}, Output: []string{"key", "revision"}, Resource: true}
+		}
 		if definition.id == ActionSettingSecretUpdate {
 			meta.Permission = ActionSettingUpdate
 		}

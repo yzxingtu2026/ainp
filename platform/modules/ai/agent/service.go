@@ -403,6 +403,7 @@ func (s *AgentService) Create(ctx context.Context, r AgentCreateRequest) (any, e
 	if err != nil {
 		return nil, err
 	}
+	ac.SetAuditResource(AgentAvatarResourceType, row.ID)
 	return row, nil
 }
 
@@ -447,6 +448,7 @@ func (s *AgentService) Duplicate(ctx context.Context, r AgentDuplicateRequest) (
 			_, _ = s.BindTool(ctx, AgentBindRequest{AgentID: target.ID, ToolID: binding.ToolID})
 		}
 	}
+	ac.SetAuditResource(AgentAvatarResourceType, target.ID)
 	return target, nil
 }
 
@@ -498,10 +500,11 @@ func (s *AgentService) Update(ctx context.Context, r AgentUpdateRequest) (any, e
 	if result.RowsAffected != 1 {
 		return nil, errs.New(errs.CodeConflict, "agent revision conflict")
 	}
+	ac.SetAuditResource(AgentAvatarResourceType, row.ID)
 	return s.Get(ctx, IDRequest{ID: r.ID})
 }
 func (s *AgentService) Status(ctx context.Context, r AgentStatusRequest) (any, error) {
-	row, _, e := s.get(ctx, r.ID, true)
+	row, ac, e := s.get(ctx, r.ID, true)
 	if e != nil {
 		return nil, e
 	}
@@ -528,6 +531,7 @@ func (s *AgentService) Status(ctx context.Context, r AgentStatusRequest) (any, e
 	if result.RowsAffected != 1 {
 		return nil, errs.New(errs.CodeConflict, "agent revision conflict")
 	}
+	ac.SetAuditResource(AgentAvatarResourceType, row.ID)
 	return s.Get(ctx, IDRequest{ID: r.ID})
 }
 
@@ -582,6 +586,9 @@ func (s *AgentService) CreateVersion(ctx context.Context, r AgentVersionCreateRe
 		}
 		return nil
 	})
+	if e == nil {
+		ac.SetAuditResource("ai_agent_version", version.ID)
+	}
 	return version, e
 }
 
@@ -849,6 +856,7 @@ func (s *AgentService) BindTool(ctx context.Context, r AgentBindRequest) (any, e
 	if e != nil {
 		return nil, dbError(e, "bind tool")
 	}
+	ac.SetAuditResource("ai_agent_tool_binding", binding.ID)
 	return binding, nil
 }
 func (s *AgentService) UnbindTool(ctx context.Context, r AgentUnbindRequest) (any, error) {

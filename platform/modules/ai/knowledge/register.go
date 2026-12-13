@@ -83,6 +83,17 @@ func RegisterKnowledge(a *app.App, service *KnowledgeService) error {
 		{ActionAgentKnowledgeBind, "/api/v1/ai/agent-knowledge/bind", "绑定智能体知识", "为智能体绑定可见知识库", &auditOn, action.JSON(service.BindAgentKnowledge), mutationAIMeta("将可见知识库绑定为智能体知识候选", "绑定智能体知识库", "将可见知识库绑定为智能体知识候选", "知识库已绑定到智能体", "high", "write", action.InputSchemaFor[AgentKnowledgeBindRequest](), nil, "AI", "智能体", "知识绑定")},
 		{ActionAgentKnowledgeUnbind, "/api/v1/ai/agent-knowledge/unbind", "解绑智能体知识", "移除智能体知识库绑定", &auditOn, action.JSON(service.UnbindAgentKnowledge), mutationAIMeta("移除智能体与知识库的绑定", "解绑智能体知识库", "移除智能体与知识库的绑定", "智能体知识库已解绑", "high", "write", action.InputSchemaFor[AgentKnowledgeUnbindRequest](), nil, "AI", "智能体", "知识解绑")},
 	}
+	completion := map[string]action.CompletionFields{
+		ActionKnowledgeBaseCreate:     {Input: []string{"name", "visibility"}, Output: []string{"code", "name", "status", "revision"}, Resource: true},
+		ActionKnowledgeBaseUpdate:     {Input: []string{"name", "revision"}, Output: []string{"code", "name", "status", "revision"}, Resource: true},
+		ActionKnowledgeBaseStatus:     {Input: []string{"status", "revision"}, Output: []string{"code", "name", "status", "revision"}, Resource: true},
+		ActionKnowledgeBaseDelete:     {Input: []string{"revision"}, Output: []string{"deleted"}, Resource: true},
+		ActionKnowledgeDocumentCreate: {Output: []string{"ingestion_status", "revision"}, Resource: true},
+		ActionKnowledgeDocumentUpdate: {Input: []string{"revision"}, Output: []string{"ingestion_status", "revision"}, Resource: true},
+		ActionKnowledgeDocumentDelete: {Input: []string{"revision"}, Output: []string{"deleted"}, Resource: true},
+		ActionAgentKnowledgeBind:      {Resource: true},
+		ActionAgentKnowledgeUnbind:    {Output: []string{"deleted"}, Resource: true},
+	}
 	for _, definition := range definitions {
 		if err := a.RegisterAction(action.Action{
 			ID:      definition.id,
@@ -97,6 +108,7 @@ func RegisterKnowledge(a *app.App, service *KnowledgeService) error {
 				PermissionGroupName:    "Knowledge management",
 				PermissionGroupNameKey: "permission_group.ai.knowledge_management",
 				Audit:                  definition.audit,
+				CompletionFields:       completion[definition.id],
 				AI:                     definition.ai,
 				HTTP: &action.HTTPMeta{
 					Method: "POST",

@@ -54,6 +54,11 @@ type Context struct {
 	AuditSummary      string
 }
 
+// SetAuditResource identifies the business resource handled by this invocation.
+func (c *Context) SetAuditResource(resourceType, id string) {
+	c.AuditResourceType, c.AuditResourceID = resourceType, id
+}
+
 func WithContext(ctx context.Context, ac *Context) context.Context {
 	return context.WithValue(ctx, contextKey{}, ac)
 }

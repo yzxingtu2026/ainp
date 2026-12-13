@@ -193,6 +193,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 	if err != nil {
 		return nil, translateDB(err)
 	}
+	auth.MustFromContext(ctx).SetAuditResource("workflow_run", r.ID)
 	return r, nil
 }
 
@@ -217,6 +218,7 @@ func (s *Service) RunCancel(ctx context.Context, req RunRequest) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	auth.MustFromContext(ctx).SetAuditResource("workflow_run", req.RunID)
 	return s.getRun(ctx, req.RunID)
 }
 

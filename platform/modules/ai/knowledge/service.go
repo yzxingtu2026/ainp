@@ -577,6 +577,8 @@ func (s *KnowledgeService) CreateDocument(ctx context.Context, request Knowledge
 	}
 	if created {
 		setKnowledgeAudit(ctx, "ai_knowledge_document", row.ID, auditKnowledgeDocumentCreated)
+	} else {
+		ac.SetAuditResource("ai_knowledge_document", row.ID)
 	}
 	return row, nil
 }

@@ -106,7 +106,7 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 			return nil
 		}
 		input, match, mapErr := t.Config.EventInput(e.Payload)
-		if !match {
+		if mapErr != nil || !match {
 			return mapErr
 		}
 
@@ -128,8 +128,6 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 			r.Error = "工作流触发深度超过上限，已停止触发"
 		case err != nil || !ok || !source.Meta.EmitsCompletion() || !action.AllowsActor(owner, source.Meta, source.ID) || !action.AllowsActor(owner, start.Meta, start.ID):
 			r.Error = "工作流创建者身份或动作授权已失效"
-		case mapErr != nil:
-			r.Error = "动作事件输入映射失败"
 		}
 		if r.Error == "" {
 			var version WorkflowVersion
