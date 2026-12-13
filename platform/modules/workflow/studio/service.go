@@ -241,6 +241,9 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 			}
 			return errs.ValidationKey(key, err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
 		}
+		if err := s.syncPublishedTrigger(ctx, tx, w, v.GraphJSON); err != nil {
+			return err
+		}
 		vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
 		if err != nil {
 			return err
