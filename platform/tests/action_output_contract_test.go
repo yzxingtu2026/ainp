@@ -109,6 +109,10 @@ func testAssistantAgentDetailOutput(t *testing.T, application *app.App, want jso
 	if err := db.Create(&tenant.Tenant{ID: ac.TenantID, Name: "Output contract"}).Error; err != nil {
 		t.Fatal(err)
 	}
+	db, err = tenant.MigrationDB(application.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
 	scope := tooling.ToolScope{
 		ID: "assistant-output-contract", TenantID: ac.TenantID, PrincipalID: ac.PrincipalID,
 		SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Realm: string(ac.Realm), ClientSurface: ac.ClientSurface,
