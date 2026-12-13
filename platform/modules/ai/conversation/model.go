@@ -13,38 +13,38 @@ const (
 )
 
 type Conversation struct {
-	ID             string     `gorm:"primaryKey;size:64" json:"id"`
+	ID             string     `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID       string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:1" json:"-"`
-	OwnerUserID    string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:2" json:"owner_user_id"`
-	Title          string     `gorm:"size:256;not null" json:"title"`
-	AgentID        string     `gorm:"size:64;not null;index" json:"agent_id"`
-	AgentVersionID string     `gorm:"size:64;not null;index" json:"agent_version_id"`
-	Purpose        string     `gorm:"size:32;not null;default:workspace;index" json:"purpose"`
-	Visibility     string     `gorm:"size:16;not null;index;check:ck_ai_conversations_visibility,visibility IN ('private','tenant')" json:"visibility"`
-	Status         string     `gorm:"size:16;not null;index:idx_ai_conversation_list,priority:3;check:ck_ai_conversations_status,status IN ('active','archived')" json:"status"`
-	LastMessageAt  *time.Time `gorm:"index:idx_ai_conversation_list,priority:4" json:"last_message_at,omitempty"`
-	Revision       uint64     `gorm:"not null;default:1" json:"revision"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	OwnerUserID    string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:2" json:"owner_user_id" title:"所有者标识"`
+	Title          string     `gorm:"size:256;not null" json:"title" title:"标题"`
+	AgentID        string     `gorm:"size:64;not null;index" json:"agent_id" title:"智能体标识"`
+	AgentVersionID string     `gorm:"size:64;not null;index" json:"agent_version_id" title:"智能体版本标识"`
+	Purpose        string     `gorm:"size:32;not null;default:workspace;index" json:"purpose" title:"用途"`
+	Visibility     string     `gorm:"size:16;not null;index;check:ck_ai_conversations_visibility,visibility IN ('private','tenant')" json:"visibility" title:"可见范围"`
+	Status         string     `gorm:"size:16;not null;index:idx_ai_conversation_list,priority:3;check:ck_ai_conversations_status,status IN ('active','archived')" json:"status" title:"状态"`
+	LastMessageAt  *time.Time `gorm:"index:idx_ai_conversation_list,priority:4" json:"last_message_at,omitempty" title:"最近消息时间"`
+	Revision       uint64     `gorm:"not null;default:1" json:"revision" title:"修订号"`
+	CreatedAt      time.Time  `json:"created_at" title:"创建时间"`
+	UpdatedAt      time.Time  `json:"updated_at" title:"更新时间"`
 }
 
 func (Conversation) TableName() string { return "ai_conversations" }
 
 type ConversationMessage struct {
-	ID               string          `gorm:"primaryKey;size:64" json:"id"`
+	ID               string          `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:1;uniqueIndex:ux_ai_message_idem,priority:1" json:"-"`
-	ConversationID   string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:2;uniqueIndex:ux_ai_message_idem,priority:2;index;index:idx_ai_messages_conversation_status,priority:1" json:"conversation_id"`
-	Role             string          `gorm:"size:16;not null;check:ck_ai_messages_role,role IN ('user','assistant','system','tool')" json:"role"`
-	Status           string          `gorm:"size:16;not null;index;index:idx_ai_messages_conversation_status,priority:2;check:ck_ai_messages_status,status IN ('queued','pending','committed','failed','cancelled')" json:"status"`
-	Sequence         uint64          `gorm:"not null;uniqueIndex:ux_ai_message_sequence,priority:3" json:"sequence"`
-	ReplyToMessageID *string         `gorm:"size:64;index" json:"reply_to_message_id,omitempty"`
-	RunID            *string         `gorm:"size:64;index" json:"run_id,omitempty"`
-	AuthorUserID     *string         `gorm:"size:64" json:"author_user_id,omitempty"`
-	Content          json.RawMessage `gorm:"type:jsonb;not null" json:"content"`
+	ConversationID   string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:2;uniqueIndex:ux_ai_message_idem,priority:2;index;index:idx_ai_messages_conversation_status,priority:1" json:"conversation_id" title:"会话标识"`
+	Role             string          `gorm:"size:16;not null;check:ck_ai_messages_role,role IN ('user','assistant','system','tool')" json:"role" title:"消息角色"`
+	Status           string          `gorm:"size:16;not null;index;index:idx_ai_messages_conversation_status,priority:2;check:ck_ai_messages_status,status IN ('queued','pending','committed','failed','cancelled')" json:"status" title:"状态"`
+	Sequence         uint64          `gorm:"not null;uniqueIndex:ux_ai_message_sequence,priority:3" json:"sequence" title:"消息序号"`
+	ReplyToMessageID *string         `gorm:"size:64;index" json:"reply_to_message_id,omitempty" title:"被回复消息标识"`
+	RunID            *string         `gorm:"size:64;index" json:"run_id,omitempty" title:"运行标识"`
+	AuthorUserID     *string         `gorm:"size:64" json:"author_user_id,omitempty" title:"作者标识"`
+	Content          json.RawMessage `gorm:"type:jsonb;not null" json:"content" title:"内容"`
 	IdempotencyKey   string          `gorm:"size:191;not null;uniqueIndex:ux_ai_message_idem,priority:3" json:"-"`
-	CreatedAt        time.Time       `json:"created_at"`
-	CommittedAt      *time.Time      `json:"committed_at,omitempty"`
-	Interject        bool            `gorm:"not null;default:false" json:"interject"`
+	CreatedAt        time.Time       `json:"created_at" title:"创建时间"`
+	CommittedAt      *time.Time      `json:"committed_at,omitempty" title:"提交时间"`
+	Interject        bool            `gorm:"not null;default:false" json:"interject" title:"插话消息"`
 
 	ToolPermissionMode aitool.PermissionMode `gorm:"size:16;not null;default:'ask';check:ck_ai_messages_tool_permission_mode,tool_permission_mode IN ('ask','auto','full')" json:"-"`
 }

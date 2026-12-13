@@ -52,6 +52,10 @@ type roleIDRequest struct {
 	ID string `json:"id" validate:"required"`
 }
 
+type roleDeleteResult struct {
+	ID string `json:"id" title:"角色标识"`
+}
+
 type roleCreateRequest struct {
 	Code        string                  `json:"code" validate:"required,min=2,max=64"`
 	Name        string                  `json:"name" validate:"required,max=128"`

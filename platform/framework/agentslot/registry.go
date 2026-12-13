@@ -21,20 +21,20 @@ const (
 )
 
 type Slot struct {
-	Key                    string               `json:"key"`
-	Version                string               `json:"version"`
-	Module                 string               `json:"module"`
-	Title                  string               `json:"title"`
-	Description            string               `json:"description"`
-	DefaultContractKey     string               `json:"default_contract_key"`
-	DefaultContractVersion string               `json:"default_contract_version"`
-	RequiredCapabilities   []string             `json:"required_capabilities"`
-	TenantOverride         bool                 `json:"tenant_override"`
-	UserOverride           bool                 `json:"user_override"`
-	FallbackPolicy         FallbackPolicy       `json:"fallback_policy"`
-	UpgradePolicy          UpgradePolicy        `json:"upgrade_policy"`
-	PrincipalKinds         []auth.PrincipalKind `json:"principal_kinds,omitempty"`
-	ClientSurfaces         []string             `json:"client_surfaces,omitempty"`
+	Key                    string               `json:"key" title:"键"`
+	Version                string               `json:"version" title:"版本"`
+	Module                 string               `json:"module" title:"模块"`
+	Title                  string               `json:"title" title:"标题"`
+	Description            string               `json:"description" title:"说明"`
+	DefaultContractKey     string               `json:"default_contract_key" title:"默认契约键"`
+	DefaultContractVersion string               `json:"default_contract_version" title:"默认契约版本"`
+	RequiredCapabilities   []string             `json:"required_capabilities" title:"必需能力" nullable:"true"`
+	TenantOverride         bool                 `json:"tenant_override" title:"允许租户覆盖"`
+	UserOverride           bool                 `json:"user_override" title:"允许用户覆盖"`
+	FallbackPolicy         FallbackPolicy       `json:"fallback_policy" title:"回退策略"`
+	UpgradePolicy          UpgradePolicy        `json:"upgrade_policy" title:"升级策略"`
+	PrincipalKinds         []auth.PrincipalKind `json:"principal_kinds,omitempty" title:"主体类型"`
+	ClientSurfaces         []string             `json:"client_surfaces,omitempty" title:"客户端访问面"`
 }
 
 var keyPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(\.[a-z][a-z0-9_-]*)+$`)

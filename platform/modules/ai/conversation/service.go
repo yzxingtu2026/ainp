@@ -239,6 +239,12 @@ type MessageListRequest struct {
 	AfterSequence  uint64 `json:"after_sequence" validate:"omitempty"`
 	Limit          int    `json:"limit" validate:"omitempty,min=1,max=100"`
 }
+type MessageListResult struct {
+	Items        []ConversationMessage `json:"items" title:"消息列表"`
+	NextSequence uint64                `json:"next_sequence" title:"下一条消息序号"`
+	HasMore      bool                  `json:"has_more" title:"还有更多消息"`
+}
+
 type MessageGetRequest struct {
 	ID string `json:"id" validate:"required"`
 }

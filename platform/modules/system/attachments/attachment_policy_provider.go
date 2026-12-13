@@ -104,13 +104,13 @@ func normalizeStringList(items []string) []string {
 
 // UploadPolicyView is the API/DTO shape for frontend precheck.
 type UploadPolicyView struct {
-	MaxVideoSizeBytes int64    `json:"max_video_size_bytes,omitempty"`
-	MaxSizeBytes      int64    `json:"max_size_bytes"`
-	AllowedExt        []string `json:"allowed_ext"`
-	AllowedMIME       []string `json:"allowed_mime"`
-	TempRetainSec     int64    `json:"temp_retain_sec"`
-	TransferTTLSec    int64    `json:"transfer_ttl_sec"`
-	MaxUploadsOnce    int      `json:"max_uploads_once"`
+	MaxVideoSizeBytes int64    `json:"max_video_size_bytes,omitempty" title:"视频大小上限（字节）"`
+	MaxSizeBytes      int64    `json:"max_size_bytes" title:"文件大小上限（字节）"`
+	AllowedExt        []string `json:"allowed_ext" title:"允许的扩展名" nullable:"true"`
+	AllowedMIME       []string `json:"allowed_mime" title:"允许的媒体类型" nullable:"true"`
+	TempRetainSec     int64    `json:"temp_retain_sec" title:"临时保留时间（秒）"`
+	TransferTTLSec    int64    `json:"transfer_ttl_sec" title:"传输令牌有效期（秒）"`
+	MaxUploadsOnce    int      `json:"max_uploads_once" title:"单次上传数量上限"`
 }
 
 func toUploadPolicyView(pol attachment.UploadPolicy) UploadPolicyView {

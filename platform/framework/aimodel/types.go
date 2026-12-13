@@ -64,29 +64,29 @@ func (v StructuredOutputStrategy) Valid() bool {
 }
 
 type Capabilities struct {
-	InputModalities            []Modality                 `json:"input_modalities"`
-	OutputModalities           []Modality                 `json:"output_modalities"`
-	Features                   []Feature                  `json:"features"`
-	StructuredOutputStrategies []StructuredOutputStrategy `json:"structured_output_strategies,omitempty"`
+	InputModalities            []Modality                 `json:"input_modalities" title:"输入模态"`
+	OutputModalities           []Modality                 `json:"output_modalities" title:"输出模态"`
+	Features                   []Feature                  `json:"features" title:"支持的功能"`
+	StructuredOutputStrategies []StructuredOutputStrategy `json:"structured_output_strategies,omitempty" title:"结构化输出策略"`
 }
 
 type Limits struct {
-	ContextWindow   int64 `json:"context_window,omitempty"`
-	MaxOutputTokens int64 `json:"max_output_tokens,omitempty"`
+	ContextWindow   int64 `json:"context_window,omitempty" title:"上下文窗口"`
+	MaxOutputTokens int64 `json:"max_output_tokens,omitempty" title:"最大输出词元数"`
 	// Dimensions is the declared default/native embedding output size.
-	Dimensions int64 `json:"dimensions,omitempty"`
+	Dimensions int64 `json:"dimensions,omitempty" title:"向量维度"`
 	// MaxDimensions caps optional request-time dimensions overrides.
-	MaxDimensions  int64 `json:"max_dimensions,omitempty"`
-	MaxInputImages int64 `json:"max_input_images,omitempty"`
+	MaxDimensions  int64 `json:"max_dimensions,omitempty" title:"最大向量维度"`
+	MaxInputImages int64 `json:"max_input_images,omitempty" title:"最大输入图片数"`
 	// ImageParameters is the model-specific OpenRouter Image API contract.
-	ImageParameters map[string]ImageParameter `json:"image_parameters,omitempty"`
+	ImageParameters map[string]ImageParameter `json:"image_parameters,omitempty" title:"图像参数"`
 }
 
 type ImageParameter struct {
-	Type   string   `json:"type"`
-	Values []string `json:"values,omitempty"`
-	Min    *int64   `json:"min,omitempty"`
-	Max    *int64   `json:"max,omitempty"`
+	Type   string   `json:"type" title:"类型"`
+	Values []string `json:"values,omitempty" title:"可选值"`
+	Min    *int64   `json:"min,omitempty" title:"最小值"`
+	Max    *int64   `json:"max,omitempty" title:"最大值"`
 }
 
 const ContextBudgetInvalid = "model.context_budget_invalid"

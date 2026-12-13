@@ -78,15 +78,15 @@ type AgentSlotResetRequest struct {
 	Revision uint64 `json:"revision" validate:"required"`
 }
 type AgentSlotResolution struct {
-	Slot               agentslot.Slot         `json:"slot"`
-	Agent              *Agent                 `json:"agent,omitempty"`
-	AgentVersion       *AgentVersion          `json:"agent_version,omitempty"`
-	Source             string                 `json:"source"`
-	Healthy            bool                   `json:"healthy"`
-	Diagnostics        []AgentDiagnosticIssue `json:"diagnostics"`
-	Warnings           []AgentDiagnosticIssue `json:"warnings,omitempty"`
-	BindingRevision    uint64                 `json:"binding_revision,omitempty"`
-	PreferenceRevision uint64                 `json:"preference_revision,omitempty"`
+	Slot               agentslot.Slot         `json:"slot" title:"业务功能槽"`
+	Agent              *Agent                 `json:"agent,omitempty" title:"智能体"`
+	AgentVersion       *AgentVersion          `json:"agent_version,omitempty" title:"智能体版本"`
+	Source             string                 `json:"source" title:"来源"`
+	Healthy            bool                   `json:"healthy" title:"运行正常"`
+	Diagnostics        []AgentDiagnosticIssue `json:"diagnostics" title:"诊断结果"`
+	Warnings           []AgentDiagnosticIssue `json:"warnings,omitempty" title:"警告"`
+	BindingRevision    uint64                 `json:"binding_revision,omitempty" title:"绑定修订号"`
+	PreferenceRevision uint64                 `json:"preference_revision,omitempty" title:"偏好修订号"`
 }
 
 func slotActor(ctx context.Context) (*auth.Context, error) {

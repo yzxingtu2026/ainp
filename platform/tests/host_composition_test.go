@@ -95,24 +95,6 @@ func TestHostCompositionExcludesDemoByDefaultAndRequiresExplicitOptIn(t *testing
 }
 
 func TestHostDemoSelectionControlsRegistriesAndSeedData(t *testing.T) {
-	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
-	if dsn == "" {
-		t.Skip("AINP_TEST_DATABASE_DSN is not set")
-	}
-	root, err := database.Open(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	previousDir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(".."); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chdir(previousDir) })
-
 	for _, test := range []struct {
 		name        string
 		options     []host.Option
@@ -122,21 +104,7 @@ func TestHostDemoSelectionControlsRegistriesAndSeedData(t *testing.T) {
 		{name: "explicit showcase", options: []host.Option{host.WithDemo()}, demoEnabled: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			schema := "ainp_host_demo_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
-			if err := root.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = root.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
-
-			cfg := hostTestConfig(dsn+" search_path="+schema, t.TempDir())
-			platform, err := host.OpenInstalled(context.Background(), cfg, test.options...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				platform.App.Outbox = nil
-				_ = platform.Close()
-			})
+			platform := openRegisteredTestHost(t, test.options...)
 
 			_, capabilityExists := platform.App.Capabilities.Get("demo")
 			_, actionExists := platform.App.Actions.Get("demo.hello")
@@ -169,6 +137,40 @@ func TestHostDemoSelectionControlsRegistriesAndSeedData(t *testing.T) {
 			}
 		})
 	}
+}
+
+func openRegisteredTestHost(t *testing.T, options ...host.Option) *host.Platform {
+	t.Helper()
+	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
+	if dsn == "" {
+		t.Skip("AINP_TEST_DATABASE_DSN is not set")
+	}
+	root, err := database.Open(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := root.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	t.Chdir("..")
+	schema := "ainp_host_test_" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
+	if err := root.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
+
+	cfg := hostTestConfig(dsn+" search_path="+schema, t.TempDir())
+	platform, err := host.OpenInstalled(context.Background(), cfg, options...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		platform.App.Outbox = nil
+		_ = platform.Close()
+	})
+	return platform
 }
 
 func hostTestConfig(dsn, storageRoot string) *config.Config {

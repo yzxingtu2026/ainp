@@ -181,7 +181,9 @@ purchase_order_create    # 禁止缺少 capability 点分前缀（除非 capabil
 | `tags` | []string | 用于检索的稳定业务词 |
 | `result_summary` | string | 不含参数与正文的安全结果摘要 |
 | `input_schema` | JSON Schema | 由 `action.InputSchemaFor[Request]()` 生成；字段 required/optional 必须显式声明 |
-| `output_schema` | JSON Schema | 由 `action.SchemaFor[Response]()` 生成 |
+| `output_schema` | JSON Schema | 暴露为工具的动作必填，使用 `action.SchemaFor[Response]()` 描述 handler 成功时返回的 JSON，标量和数组也按实际类型声明 |
+
+工作流目录和助手工具共享动作的输出契约。响应字段通过 `title:"中文名称"` 标注，嵌套对象与列表项也可标注。始终输出且允许 JSON null 的字段可用 `nullable:"true"` 声明，例如通知的已读时间。分页结果复用 `pagination.Result[T]`；返回游标或自定义对象的动作使用与其 JSON 字段一致的响应类型。
 
 #### AI 创建与批量契约
 
