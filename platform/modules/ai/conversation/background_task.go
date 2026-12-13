@@ -340,6 +340,7 @@ func (s *AgentRuntimeService) CancelBackgroundTask(ctx context.Context, r Backgr
 	if err != nil {
 		return nil, err
 	}
+	ac.SetAuditResource("ai_background_task", row.ID)
 	return s.GetBackgroundTask(ctx, r)
 }
 

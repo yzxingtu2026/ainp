@@ -260,6 +260,7 @@ func (s *Service) UpdateProviderStatus(ctx context.Context, r StatusRequest) (an
 	if res.RowsAffected == 0 {
 		return nil, errs.New(errs.CodeNotFound, "provider not found")
 	}
+	auth.MustFromContext(ctx).SetAuditResource("ai_provider", r.ID)
 	return s.GetProvider(ctx, IDRequest{ID: r.ID})
 }
 func (s *Service) Discover(ctx context.Context, r DiscoverRequest) (any, error) {
@@ -437,7 +438,11 @@ func (s *Service) CreateDeployment(ctx context.Context, r DeploymentCreateReques
 	if e != nil {
 		return nil, e
 	}
-	return s.createDeployment(ctx, tid, r)
+	deployment, err := s.createDeployment(ctx, tid, r)
+	if err == nil {
+		auth.MustFromContext(ctx).SetAuditResource("ai_model_deployment", deployment.ID)
+	}
+	return deployment, err
 }
 func (s *Service) ImportDeployments(ctx context.Context, r ImportRequest) (any, error) {
 	tid, e := tenant(ctx)
@@ -509,6 +514,7 @@ func (s *Service) UpdateDeployment(ctx context.Context, r DeploymentUpdateReques
 	if res.RowsAffected == 0 {
 		return nil, errs.New(errs.CodeNotFound, "deployment not found")
 	}
+	auth.MustFromContext(ctx).SetAuditResource("ai_model_deployment", r.ID)
 	return s.GetDeployment(ctx, IDRequest{ID: r.ID})
 }
 func (s *Service) UpdateDeploymentStatus(ctx context.Context, r StatusRequest) (any, error) {
@@ -542,6 +548,7 @@ func (s *Service) UpdateDeploymentStatus(ctx context.Context, r StatusRequest) (
 	if res.RowsAffected == 0 {
 		return nil, errs.New(errs.CodeNotFound, "deployment not found")
 	}
+	auth.MustFromContext(ctx).SetAuditResource("ai_model_deployment", r.ID)
 	return s.GetDeployment(ctx, IDRequest{ID: r.ID})
 }
 func (s *Service) DeleteDeployment(ctx context.Context, r IDRequest) (any, error) {
@@ -690,6 +697,9 @@ func (s *Service) UpsertAlias(ctx context.Context, r AliasUpsertRequest) (any, e
 		e = s.db.WithContext(ctx).Create(&v).Error
 	} else if e == nil {
 		e = s.db.WithContext(ctx).Model(&v).Update("deployment_id", r.DeploymentID).Error
+	}
+	if e == nil {
+		auth.MustFromContext(ctx).SetAuditResource("ai_model_alias", v.ID)
 	}
 	return v, dbError(e, "alias")
 }

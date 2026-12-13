@@ -498,6 +498,30 @@ func Register(a *app.App) error {
 	if err := a.RegisterAction(action.Action{ID: ActionMessageCreate, Handler: action.JSON(conversations.CreateMessage), Meta: action.Metadata{Capability: "ai", Access: action.AccessAuthenticated, Name: "提交用户消息", NameKey: "action." + ActionMessageCreate + ".name", Description: "向会话幂等追加用户消息", DescriptionKey: "action." + ActionMessageCreate + ".description", PermissionGroup: "ai.conversation", PermissionGroupName: "AI 会话", PermissionGroupNameKey: "permission_group.ai.conversation", Audit: &auditOn, AI: action.ExcludeFromAI(action.AIExcludeInternalRuntime), Idempotency: &action.IdempotencyMeta{Mode: "required"}, HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/ai/messages/create"}}}); err != nil {
 		return err
 	}
+	completion := map[string]action.CompletionFields{
+		ActionProviderStatus:            {Input: []string{"status"}, Output: []string{"code", "status"}, Resource: true},
+		ActionDeploymentCreate:          {Input: []string{"code", "model_type"}, Output: []string{"code", "model_type", "status"}, Resource: true},
+		ActionDeploymentUpdate:          {Input: []string{"model_type"}, Output: []string{"code", "model_type", "status"}, Resource: true},
+		ActionDeploymentStatus:          {Input: []string{"status"}, Output: []string{"code", "status"}, Resource: true},
+		ActionDeploymentDelete:          {Output: []string{"deleted"}},
+		ActionAliasUpsert:               {Input: []string{"code"}, Output: []string{"code"}, Resource: true},
+		ActionAliasDelete:               {Input: []string{"code"}, Output: []string{"deleted"}},
+		ActionAgentCreate:               {Input: []string{"code", "name"}, Output: []string{"code", "name", "status", "revision"}, Resource: true},
+		ActionAgentDuplicate:            {Input: []string{"code", "name"}, Output: []string{"code", "name", "status", "revision"}, Resource: true},
+		ActionAgentUpdate:               {Input: []string{"name", "revision"}, Output: []string{"code", "name", "status", "revision"}, Resource: true},
+		ActionAgentStatus:               {Input: []string{"status", "revision"}, Output: []string{"code", "name", "status", "revision"}, Resource: true},
+		ActionAgentVersionCreate:        {Input: []string{"revision"}, Output: []string{"version", "kind"}, Resource: true},
+		ActionAgentVersionPublish:       {Input: []string{"revision"}, Output: []string{"version", "kind"}, Resource: true},
+		ActionAgentToolBind:             {Output: []string{"source", "status"}, Resource: true},
+		ActionAgentToolUnbind:           {Output: []string{"deleted"}},
+		ActionAgentSlotUpdate:           {Input: []string{"slot_key", "revision"}, Output: []string{"source", "healthy"}},
+		ActionAgentSlotReset:            {Input: []string{"slot_key", "revision"}, Output: []string{"source", "healthy"}},
+		ActionAgentSlotPreferenceUpdate: {Input: []string{"slot_key", "revision"}, Output: []string{"source", "healthy"}},
+		ActionAgentSlotPreferenceReset:  {Input: []string{"slot_key", "revision"}, Output: []string{"source", "healthy"}},
+		ActionConversationUpdate:        {Input: []string{"revision"}, Output: []string{"status", "revision"}, Resource: true},
+		ActionConversationArchive:       {Input: []string{"revision"}, Output: []string{"status", "revision"}, Resource: true},
+		ActionConversationRestore:       {Input: []string{"revision"}, Output: []string{"status", "revision"}, Resource: true},
+	}
 	for _, d := range defs {
 		access := action.AccessMode("")
 		if strings.HasPrefix(d.id, "ai.tool_") || strings.HasPrefix(d.id, "ai.navigation_index_") {
@@ -519,7 +543,7 @@ func Register(a *app.App) error {
 			ActionConversationUpdate, ActionConversationArchive, ActionConversationRestore:
 			workflowExcluded = true
 		}
-		if err := a.RegisterAction(action.Action{ID: d.id, Handler: d.handler, Meta: action.Metadata{Capability: "ai", Access: access, Name: d.name, NameKey: "action." + d.id + ".name", Description: d.name, DescriptionKey: "action." + d.id + ".description", PermissionGroup: d.group, PermissionGroupName: d.groupName, PermissionGroupNameKey: "permission_group." + d.group, Audit: &auditOn, AI: aiMeta, WorkflowExcluded: workflowExcluded, HTTP: &action.HTTPMeta{Method: "POST", Path: d.path}}}); err != nil {
+		if err := a.RegisterAction(action.Action{ID: d.id, Handler: d.handler, Meta: action.Metadata{Capability: "ai", Access: access, Name: d.name, NameKey: "action." + d.id + ".name", Description: d.name, DescriptionKey: "action." + d.id + ".description", PermissionGroup: d.group, PermissionGroupName: d.groupName, PermissionGroupNameKey: "permission_group." + d.group, Audit: &auditOn, AI: aiMeta, CompletionFields: completion[d.id], WorkflowExcluded: workflowExcluded, HTTP: &action.HTTPMeta{Method: "POST", Path: d.path}}}); err != nil {
 			return err
 		}
 	}

@@ -9,6 +9,7 @@ export type EventPath = {
   spec?: Schema;
 };
 
+export const maxMapping = 64;
 const encoder = new TextEncoder();
 export function byteLength(text: string) {
   return encoder.encode(text).length;
@@ -74,6 +75,7 @@ export function eventPathSpec(action: CatalogAction | undefined, path: string): 
   const schema = root === 'input' ? action?.input_schema : action?.output_schema;
   return scalarSpec(schema?.properties?.[field]);
 }
+export const resourceFields = ['resource_id', 'resource_type'] as const;
 export function eventPaths(action: CatalogAction | undefined): EventPath[] {
   const options: EventPath[] = [{ label: '$input', value: '$input', spec: { type: 'object' } }];
   for (const root of ['input', 'output'] as const) {
@@ -85,7 +87,7 @@ export function eventPaths(action: CatalogAction | undefined): EventPath[] {
       options.push({ label: (spec?.title || field) + ' · ' + value, value, spec });
     }
   }
-  for (const key of ['resource_id', 'resource_type']) {
+  for (const key of action?.event_fields?.resource ? resourceFields : []) {
     const value = '$input/' + key;
     options.push({ label: value, value, spec: { type: 'string' } });
   }
@@ -102,10 +104,17 @@ function normalizedMappingKey(key: string): string | undefined {
   return undefined;
 }
 export function defaultMapping(action: CatalogAction): { mapping: Values; renamed: number; skipped: number } {
-  const mapping: Values = {};
+  const mapping: Values = Object.fromEntries(
+    (action.event_fields?.resource ? resourceFields : []).map(key => [key, '$input/' + key])
+  );
+  let count = Object.keys(mapping).length;
   let renamed = 0;
   let skipped = 0;
   for (const field of action.event_fields?.output ?? []) {
+    if (count >= maxMapping) {
+      skipped += 1;
+      continue;
+    }
     let key = field;
     if (!validMappingKey(key) || !portable({ [key]: '' })) {
       const candidate = normalizedMappingKey(key);
@@ -121,6 +130,7 @@ export function defaultMapping(action: CatalogAction): { mapping: Values; rename
       continue;
     }
     mapping[key] = '$input/output/' + escapeSegment(field);
+    count += 1;
   }
   return { mapping, renamed, skipped };
 }
@@ -152,10 +162,10 @@ export function validEventConfig(config: Values, catalog: Catalog): boolean {
       return false;
   }
   if (mapping !== undefined) {
-    if (!isObject(mapping) || Object.keys(mapping).length > 64) return false;
+    if (!isObject(mapping) || Object.keys(mapping).length > maxMapping) return false;
     if (
       !Object.entries(mapping).every(
-        ([key, path]) => validMappingKey(key) && portable({ [key]: '' }) && validEventPath(path)
+        ([key, path]) => validMappingKey(key) && validEventPath(path) && portable({ mapping: { [key]: path } })
       )
     )
       return false;

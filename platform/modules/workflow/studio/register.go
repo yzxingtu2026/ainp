@@ -54,21 +54,23 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 func completionFields(verb string) action.CompletionFields {
 	switch verb {
 	case "trigger_create":
-		return action.CompletionFields{Input: []string{"code", "revision", "kind", "enabled"}, Output: []string{"revision", "trigger_id"}}
+		return action.CompletionFields{Resource: true, Input: []string{"code", "revision", "kind", "enabled"}, Output: []string{"revision", "trigger_id"}}
 	case "trigger_update":
-		return action.CompletionFields{Input: []string{"code", "revision", "trigger_id"}, Output: []string{"revision", "trigger_id"}}
+		return action.CompletionFields{Resource: true, Input: []string{"code", "revision", "trigger_id"}, Output: []string{"revision", "trigger_id"}}
 	case "trigger_set_enabled":
-		return action.CompletionFields{Input: []string{"code", "revision", "trigger_id", "enabled"}, Output: []string{"revision", "trigger_id"}}
+		return action.CompletionFields{Resource: true, Input: []string{"code", "revision", "trigger_id", "enabled"}, Output: []string{"revision", "trigger_id"}}
 	case "trigger_delete":
-		return action.CompletionFields{Input: []string{"code", "revision", "trigger_id"}, Output: []string{"revision", "trigger_id"}}
+		return action.CompletionFields{Resource: true, Input: []string{"code", "revision", "trigger_id"}, Output: []string{"revision", "trigger_id"}}
 	case "create":
-		return action.CompletionFields{Input: []string{"code"}, Output: []string{"id", "revision"}}
+		return action.CompletionFields{Resource: true, Input: []string{"code"}, Output: []string{"id", "revision"}}
 	case "update", "delete", "publish":
-		return action.CompletionFields{Input: []string{"code", "revision"}, Output: []string{"revision"}}
+		return action.CompletionFields{Resource: true, Input: []string{"code", "revision"}, Output: []string{"revision"}}
 	case "run":
-		return action.CompletionFields{Input: []string{"code"}, Output: []string{"id", "status", "trigger_source", "version_id", "workflow_id"}}
+		return action.CompletionFields{Resource: true, Input: []string{"code"}, Output: []string{"id", "status", "trigger_source", "version_id", "workflow_id"}}
+	case "credential_create", "credential_delete":
+		return action.CompletionFields{Input: []string{"name"}, Output: []string{"name"}}
 	case "run_cancel":
-		return action.CompletionFields{Input: []string{"run_id"}, Output: []string{"id", "status"}}
+		return action.CompletionFields{Resource: true, Input: []string{"run_id"}, Output: []string{"id", "status"}}
 	}
 	return action.CompletionFields{}
 }

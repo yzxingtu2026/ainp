@@ -435,6 +435,7 @@ func (s *ConversationService) Update(ctx context.Context, r ConversationUpdateRe
 	if res.RowsAffected != 1 {
 		return nil, errs.New(errs.CodeConflict, "conversation revision conflict")
 	}
+	auth.MustFromContext(ctx).SetAuditResource("ai_conversation", row.ID)
 	return s.Get(ctx, ConversationGetRequest{ID: r.ID})
 }
 
@@ -453,6 +454,7 @@ func (s *ConversationService) setStatus(ctx context.Context, r ConversationState
 	if res.RowsAffected != 1 {
 		return nil, errs.New(errs.CodeConflict, "conversation revision conflict")
 	}
+	auth.MustFromContext(ctx).SetAuditResource("ai_conversation", row.ID)
 	return s.Get(ctx, ConversationGetRequest{ID: r.ID})
 }
 func (s *ConversationService) Archive(ctx context.Context, r ConversationStateRequest) (any, error) {

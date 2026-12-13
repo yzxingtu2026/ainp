@@ -241,6 +241,9 @@ func registerOutboxActions(a *app.App) error {
 		{ActionOutboxListDeliveries, "/api/v1/operations/outbox/deliveries", "Outbox 投递记录", "action.operations.outbox_list_deliveries.name", "查看事件 Handler 投递状态", "action.operations.outbox_list_deliveries.description", &auditOff, action.JSON(svc.listDeliveries), readAIMeta("按事件 ID 查询当前租户 Outbox Handler 投递状态", "查询 Outbox 事件投递详情", "按事件 ID 查询当前租户 Outbox Handler 投递状态", "已返回指定 Outbox 事件及其 Handler 投递状态", action.InputSchemaFor[outboxEventIDRequest](), action.SchemaFor[outboxDeliveriesResponse](), "运维", "Outbox", "投递")},
 		{ActionOutboxRetry, "/api/v1/operations/outbox/retry", "重试 Outbox 事件", "action.operations.outbox_retry.name", "将 failed/dead 事件重置为 pending（不可改 payload）", "action.operations.outbox_retry.description", &auditOn, action.JSON(svc.retry), mutationAIMeta("将失败或终止的 Outbox 事件重置为待处理，仅接受事件 ID 且不可修改原始载荷", "重试 Outbox 事件", "将失败或终止的 Outbox 事件重置为待处理，仅接受事件 ID 且不可修改原始载荷", "已将指定 Outbox 事件重置为待处理", "high", "write", action.InputSchemaFor[outboxEventIDRequest](), action.SchemaFor[outboxRetryResponse](), "运维", "Outbox", "重试")},
 	}
+	completion := map[string]action.CompletionFields{
+		ActionOutboxRetry: {Output: []string{"status"}, Resource: true},
+	}
 	for _, spec := range specs {
 		if err := a.RegisterAction(action.Action{
 			ID:      spec.id,
@@ -255,6 +258,7 @@ func registerOutboxActions(a *app.App) error {
 				PermissionGroupName:    "Outbox 运维",
 				PermissionGroupNameKey: "permission_group.operations.outbox",
 				Audit:                  spec.audit,
+				CompletionFields:       completion[spec.id],
 				AI:                     spec.ai,
 				HTTP: &action.HTTPMeta{
 					Method: "POST",

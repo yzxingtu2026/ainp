@@ -174,6 +174,10 @@ func registerJobActions(a *app.App) error {
 		{ActionJobCancel, "/api/v1/operations/jobs/cancel", "取消任务", "action.operations.job_cancel.name", "协作式请求取消", "action.operations.job_cancel.description", &auditOn, action.JSON(svc.cancel), mutationAIMeta("请求取消当前租户中仍可取消的后台任务，不修改任务载荷", "取消后台任务", "请求取消当前租户中仍可取消的后台任务，不修改任务载荷", "已提交后台任务取消请求", "medium", "write", action.InputSchemaFor[jobIDRequest](), action.SchemaFor[jobCancelResponse](), "运维", "任务", "取消")},
 		{ActionJobRetry, "/api/v1/operations/jobs/retry", "重试任务", "action.operations.job_retry.name", "对 failed/dead 新建重试 JobRun", "action.operations.job_retry.description", &auditOn, action.JSON(svc.retry), mutationAIMeta("基于失败或终止任务的原始载荷创建重试任务，不接受载荷修改", "重试后台任务", "基于失败或终止任务的原始载荷创建重试任务，不接受载荷修改", "已基于原任务创建新的重试任务", "medium", "write", action.InputSchemaFor[jobIDRequest](), action.SchemaFor[jobGetResponse](), "运维", "任务", "重试")},
 	}
+	completion := map[string]action.CompletionFields{
+		ActionJobCancel: {Output: []string{"cancel_requested"}, Resource: true},
+		ActionJobRetry:  {Resource: true},
+	}
 	for _, spec := range specs {
 		if err := a.RegisterAction(action.Action{
 			ID:      spec.id,
@@ -188,6 +192,7 @@ func registerJobActions(a *app.App) error {
 				PermissionGroupName:    "任务运维",
 				PermissionGroupNameKey: "permission_group.operations.jobs",
 				Audit:                  spec.audit,
+				CompletionFields:       completion[spec.id],
 				AI:                     spec.ai,
 				HTTP:                   &action.HTTPMeta{Method: "POST", Path: spec.path},
 			},

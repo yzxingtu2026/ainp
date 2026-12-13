@@ -6,17 +6,20 @@ import (
 	"errors"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
@@ -61,6 +64,61 @@ func workflowOwnerToken(t *testing.T, f *sandboxExecFixture) string {
 		t.Fatal(err)
 	}
 	return token
+}
+
+func TestWorkflowAgentCreateCompletion(t *testing.T) {
+	f := workflowModelFixture(t)
+	const token = "dev:tenant-a:user-a:*"
+	catalog := f.post("/api/v1/workflows/node_catalog", token, struct{}{})
+	f.expect(catalog, "")
+	var nodes studio.Catalog
+	if err := json.Unmarshal(catalog.Data, &nodes); err != nil {
+		t.Fatal(err)
+	}
+	index := slices.IndexFunc(nodes.Actions, func(a studio.ActionNode) bool { return a.ActionID == ai.ActionAgentCreate })
+	if index < 0 {
+		t.Fatal("agent_create missing from catalog")
+	}
+	source := nodes.Actions[index]
+	if !source.EventTriggerCandidate || !source.EventFields.Resource || !slices.Equal(source.EventFields.Input, []string{"code", "name"}) || !slices.Equal(source.EventFields.Output, []string{"code", "name", "status", "revision"}) {
+		t.Fatalf("unexpected agent event contract: %+v", source.EventFields)
+	}
+
+	models := f.platform.App.ModelResolver.(*ai.Service)
+	provider, err := models.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "event-model", Name: "Event fixture", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://example.org/v1", Credential: "fixture", Status: "enabled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment, err := models.CreateDeployment(f.ownerCtx, ai.DeploymentCreateRequest{
+		Code: "event-chat", DisplayName: "Chat", RemoteModelID: "chat", ProviderID: provider.(ai.Provider).ID, ModelType: aimodel.ModelTypeChat, Status: "enabled",
+		Capabilities: aimodel.Capabilities{InputModalities: []aimodel.Modality{aimodel.ModalityText}, OutputModalities: []aimodel.Modality{aimodel.ModalityText}, Features: []aimodel.Feature{aimodel.FeatureStreaming, aimodel.FeatureToolCalling}},
+		Limits:       aimodel.Limits{ContextWindow: 32000, MaxOutputTokens: 4096},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = models.UpsertAlias(f.ownerCtx, ai.AliasUpsertRequest{Code: "event-chat", DeploymentID: deployment.(ai.Deployment).ID}); err != nil {
+		t.Fatal(err)
+	}
+	reply := f.post("/api/v1/ai/agents/create", token, map[string]string{"code": "event-agent", "name": "Event agent", "model_alias": "event-chat", "tenant_instructions": "private fixture prompt"})
+	f.expect(reply, "")
+	var created agentpkg.Agent
+	if err := json.Unmarshal(reply.Data, &created); err != nil || created.ID == "" {
+		t.Fatalf("agent creation: %v", err)
+	}
+	var row outbox.Event
+	if err := f.fresh().Where("event_type = ? AND aggregate_id = ? AND tenant_id = ?", "action.completed", ai.ActionAgentCreate, "tenant-a").First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	var event action.Completion
+	if err := json.Unmarshal(row.PayloadJSON, &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.ResourceID != created.ID || event.ResourceType != agentpkg.AgentAvatarResourceType ||
+		len(event.Input) != 2 || string(event.Input["code"]) != `"event-agent"` || string(event.Input["name"]) != `"Event agent"` ||
+		len(event.Output) != 4 || string(event.Output["code"]) != `"event-agent"` || string(event.Output["name"]) != `"Event agent"` || string(event.Output["status"]) != `"draft"` || string(event.Output["revision"]) != "1" {
+		t.Fatalf("unexpected agent completion: %+v", event)
+	}
 }
 
 func TestWorkflowAgentPublishConfirmationGate(t *testing.T) {

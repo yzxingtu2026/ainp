@@ -180,6 +180,7 @@ func (s *Service) change(ctx context.Context, req RevisionRequest, fields map[st
 	if err != nil {
 		return nil, translateDB(err)
 	}
+	auth.MustFromContext(ctx).SetAuditResource("workflow", w.ID)
 	return RevisionResult{Revision: w.Revision}, nil
 }
 func (s *Service) Update(ctx context.Context, req UpdateRequest) (any, error) {

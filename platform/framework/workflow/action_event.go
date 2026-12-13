@@ -25,12 +25,12 @@ func validEventPath(path string) bool {
 	return true
 }
 
-// 事件条件的键是事件路径、值是比较值，均不是配置键或环境引用，
-// 不适用图可移植性扫描；映射键会成为触发器输出字段名，仍按保留名规则校验。
+// 事件条件的键是事件路径、值是比较值，单独校验。
+// 映射使用图的引用路径规则，再校验事件来源和字段名长度。
 func portableActionEvent(cfg map[string]any) error {
 	rest := make(map[string]any, len(cfg))
 	for key, value := range cfg {
-		if key != "filters" && key != "mapping" {
+		if key != "filters" {
 			rest[key] = value
 		}
 	}
@@ -66,9 +66,6 @@ func portableActionEvent(cfg map[string]any) error {
 		for name, path := range mapping {
 			if name == "" || len(name) > 128 {
 				return fmt.Errorf("事件输入映射的字段名无效")
-			}
-			if err := portable(map[string]any{name: ""}); err != nil {
-				return err
 			}
 			if text, ok := path.(string); !ok || !validEventPath(text) {
 				return fmt.Errorf("事件输入映射的路径无效")

@@ -11,6 +11,8 @@ import {
   eventPathSpec,
   eventPaths,
   findEventAction,
+  maxMapping,
+  resourceFields,
   validFilterValue,
   validEventPath,
   validMappingKey
@@ -42,18 +44,15 @@ const fieldTree = computed(() => {
       label: field
     }))
   });
-  return [
-    group('input', $t('workflow.eventInputFields')),
-    group('output', $t('workflow.eventOutputFields')),
-    {
+  const groups = [group('input', $t('workflow.eventInputFields')), group('output', $t('workflow.eventOutputFields'))];
+  if (item.event_fields?.resource) {
+    groups.push({
       key: 'resource',
       label: $t('workflow.eventResourceFields'),
-      children: [
-        { key: '$input/resource_id', label: 'resource_id' },
-        { key: '$input/resource_type', label: 'resource_type' }
-      ]
-    }
-  ];
+      children: resourceFields.map(field => ({ key: '$input/' + field, label: field }))
+    });
+  }
+  return groups;
 });
 
 function commit(patch: Values) {
@@ -86,7 +85,6 @@ const filterRows = ref<FilterRow[]>([]);
 const mappingRows = ref<MappingRow[]>([]);
 const defaultMappingNotice = ref('');
 const maxFilters = 32;
-const maxMapping = 64;
 const filtersObject = (rows: FilterRow[]) =>
   Object.fromEntries(rows.filter(row => row.path !== '').map(row => [row.path, row.textError ? row.text : row.value]));
 const mappingObject = (rows: MappingRow[]) =>
@@ -135,7 +133,7 @@ function filterError(row: FilterRow) {
 function mappingError(row: MappingRow) {
   if (row.key === '') return '';
   if (!validMappingKey(row.key)) return $t('workflow.eventKeyInvalid');
-  if (!portable({ [row.key]: '' })) return $t('workflow.eventKeyForbidden');
+  if (row.path && !portable({ mapping: { [row.key]: row.path } })) return $t('workflow.eventKeyForbidden');
   if (mappingRows.value.some(other => other !== row && other.key === row.key)) return $t('workflow.eventKeyDuplicate');
   return '';
 }
@@ -214,6 +212,10 @@ function applyDefaultMapping() {
     result.renamed + result.skipped > 0
       ? $t('workflow.eventDefaultMappingNotice', { renamed: result.renamed, skipped: result.skipped })
       : '';
+  if (!Object.keys(result.mapping).length) {
+    window.$message?.info($t('workflow.eventNoDefaultMapping'));
+    return;
+  }
   commit({ mapping: result.mapping });
 }
 function setSource(value: string | null) {

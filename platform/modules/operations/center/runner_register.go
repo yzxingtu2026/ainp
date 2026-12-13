@@ -130,6 +130,7 @@ func registerRunnerActions(a *app.App) error {
 		m := action.Metadata{Capability: "operations", Name: spec.title, NameKey: "action." + id + ".name", Description: spec.description, DescriptionKey: "action." + id + ".description", PermissionGroup: group, PermissionGroupName: groupName, PermissionGroupNameKey: "permission_group." + group, Audit: &spec.write, AI: ai, HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/operations/runners/" + spec.path}}
 		switch spec.id {
 		case "runner_token_create":
+			m.CompletionFields.Input = []string{"name"}
 			ai.Operation = action.AIOperationCreate
 			ai.Batch = &action.AIBatchMeta{Mode: action.AIBatchSingleOnly, Reason: action.AIBatchReasonDomainSingleItem}
 			m.Idempotency = &action.IdempotencyMeta{Mode: "required"}
@@ -137,6 +138,7 @@ func registerRunnerActions(a *app.App) error {
 			m.Permission = "operations.runner_token_create"
 			m.AI = action.ExcludeFromAI(action.AIExcludeSensitiveCredential)
 		}
+		m.CompletionFields.Resource = m.EmitsCompletion()
 		if err := a.RegisterAction(action.Action{ID: id, Meta: m, Handler: spec.handler}); err != nil {
 			return err
 		}

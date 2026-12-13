@@ -25,6 +25,12 @@ func RegisterRoleActions(a *app.App, svc *RoleService) error {
 		{ActionRolePermissionsUpdate, "/api/v1/system/roles/permissions/update", "更新角色权限", "事务化替换角色权限并使旧 Token 失效", typedAction[rolePermissionsRequest](svc.UpdatePermissions), writeAIMeta("替换当前租户指定角色的权限集合，相关用户旧会话会失效", "更新系统角色权限", "替换当前租户指定角色的权限集合，相关用户旧会话会失效", "角色权限已更新", "high", action.InputSchemaFor[rolePermissionsRequest](), action.SchemaFor[RoleView](), "角色", "权限", "更新")},
 		{ActionPermissionCatalog, "/api/v1/system/permissions/catalog", "权限目录", "从 Action Registry 返回可分配权限目录", action.JSON(svc.permissionCatalog), readAIMeta("按关键词、Capability 或权限组查询当前租户可分配权限；结果有界时根据 available_capabilities、available_groups 和 hint 继续收窄", "查询系统权限目录", "按关键词或稳定分组查询当前租户可分配的权限目录", "已返回当前用户有权查看的系统权限目录", action.InputSchemaFor[permissionCatalogRequest](), action.SchemaFor[permissionCatalogResponse](), "权限", "权限目录", "功能", "查询", "搜索")},
 	}
+	completion := map[string]action.CompletionFields{
+		ActionRoleCreate:            {Input: []string{"code", "name"}, Output: []string{"code", "name", "status"}, Resource: true},
+		ActionRoleUpdate:            {Input: []string{"name", "status"}, Output: []string{"code", "name", "status"}, Resource: true},
+		ActionRoleDelete:            {Resource: true},
+		ActionRolePermissionsUpdate: {Resource: true},
+	}
 	for _, definition := range definitions {
 		definition := definition
 		if definition.id == ActionRoleCreate || definition.id == ActionRolePermissionsUpdate {
@@ -42,7 +48,7 @@ func RegisterRoleActions(a *app.App, svc *RoleService) error {
 				PrincipalKinds: kinds, ClientSurfaces: surfaces, Capability: "system", Name: definition.name, NameKey: "action." + definition.id + ".name",
 				PermissionGroup: "system.role_management", PermissionGroupName: "权限管理", PermissionGroupNameKey: "permission_group.system.role_management",
 				Description: definition.description, DescriptionKey: "action." + definition.id + ".description",
-				Audit: &auditOn, AI: definition.ai, HTTP: &action.HTTPMeta{Method: "POST", Path: definition.path},
+				Audit: &auditOn, CompletionFields: completion[definition.id], AI: definition.ai, HTTP: &action.HTTPMeta{Method: "POST", Path: definition.path},
 			},
 		}); err != nil {
 			return err
