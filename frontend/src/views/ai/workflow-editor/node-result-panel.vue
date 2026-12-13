@@ -34,7 +34,7 @@ const emit = defineEmits<{
   started: [run: Run];
   finished: [record: NodeRun | null, status: string];
   copy: [path: string];
-  preview: [source: AttachmentUrlSource];
+  preview: [source: string | AttachmentUrlSource];
 }>();
 const { hasAuth } = useAuth();
 const latest = ref<NodeRunLatest | null>(null);

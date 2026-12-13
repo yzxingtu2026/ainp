@@ -414,6 +414,17 @@ declare namespace App {
         source_workflow: string;
         source_assistant: string;
         source_action_event: string;
+        source_draft_debug: string;
+        source_node_debug: string;
+        today: string;
+        yesterday: string;
+        runSubtitle: string;
+        runDetail: string;
+        selectRunHint: string;
+        noRunHint: string;
+        copyRunId: string;
+        runIdCopied: string;
+        publishedVersion: string;
 
         canvas: string;
         runs: string;

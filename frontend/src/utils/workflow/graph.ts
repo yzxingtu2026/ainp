@@ -15,6 +15,8 @@ export interface Schema {
   maxLength?: number;
   minimum?: number;
   maximum?: number;
+  /** 前端派生 schema 的媒体标记：值为附件 ID 的字段按图片/视频缩略渲染。 */
+  'x-ainp-media'?: 'image' | 'video';
 }
 export interface GraphNode {
   name?: string;

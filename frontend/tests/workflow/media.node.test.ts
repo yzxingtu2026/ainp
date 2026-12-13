@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mediaNodeKind, mediaPreviewSource, mediaUrl, rowMedia } from '../../src/utils/workflow/media';
+import {
+  isMediaAttachment,
+  mediaNodeKind,
+  mediaPreviewSource,
+  mediaUrl,
+  rowMedia
+} from '../../src/utils/workflow/media';
 
 test('extension whitelist covers images and videos on http(s) URLs only', () => {
   for (const ext of ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'])
@@ -36,7 +42,7 @@ test('schema markers render media url fields without a whitelisted extension', (
 
 test('url adapter builds a viewer descriptor with the field title and whitelisted kind', () => {
   const media = rowMedia('https://cdn.example.com/a.mp4', 'clip');
-  assert.ok(media);
+  assert.ok(media && !isMediaAttachment(media));
   assert.deepEqual(mediaPreviewSource(media, '演示视频'), {
     url: 'https://cdn.example.com/a.mp4',
     name: '演示视频',

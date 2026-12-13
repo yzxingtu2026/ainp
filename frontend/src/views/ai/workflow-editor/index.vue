@@ -341,9 +341,9 @@ function inspectHistory(id: string) {
   inspectorNodeId.value = id;
   inspectorOpen.value = true;
 }
-const mediaPreview = shallowRef<AttachmentUrlSource | null>(null);
+const mediaPreview = shallowRef<string | AttachmentUrlSource | null>(null);
 const mediaPreviewOpen = ref(false);
-function openMediaPreview(source: AttachmentUrlSource) {
+function openMediaPreview(source: string | AttachmentUrlSource) {
   mediaPreview.value = source;
   mediaPreviewOpen.value = true;
 }
@@ -1599,6 +1599,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :started="historyRun ?? debugRun"
             :active="tab === 'runs'"
             @snapshot="applyRunSnapshot"
+            @copy="copyPath"
+            @preview="openMediaPreview"
           />
         </div>
       </div>
@@ -1641,7 +1643,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             {{ $t(spec.recommendation) }}
           </NAlert>
           <IterationPanel
-            v-if="selected.type === 'iteration'" :issue="loopIssues.get(selected.id)"
+            v-if="selected.type === 'iteration'"
+            :issue="loopIssues.get(selected.id)"
             :graph="graph"
             :node="selected"
             :catalog="catalog"

@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import type { Schema } from '@/utils/workflow/graph';
 import type { AttachmentUrlSource } from '@/hooks/business/attachment';
-import { mediaPreviewSource } from '@/utils/workflow/media';
+import { useAttachmentGridThumbs } from '@/hooks/business/attachment';
+import { isMediaAttachment, mediaPreviewSource } from '@/utils/workflow/media';
+import type { SnapshotMedia } from '@/utils/workflow/media';
+import { fetchAttachment } from '@/service/api';
 import { $t } from '@/locales';
 import { outputTypeIcon } from './card-fields';
 import { snapshotRows } from './snapshot-tree';
@@ -16,7 +19,7 @@ const props = defineProps<{
   annotations?: Map<string, string>;
   placeholders?: Map<number, string>;
 }>();
-const emit = defineEmits<{ copy: [path: string]; preview: [source: AttachmentUrlSource] }>();
+const emit = defineEmits<{ copy: [path: string]; preview: [source: string | AttachmentUrlSource] }>();
 const expanded = ref(new Set<string>());
 const failed = ref(new Set<string>());
 const rows = computed(() => snapshotRows(props.value, props.schema, expanded.value, props.nodeType));
@@ -30,7 +33,41 @@ function markFailed(path: string) {
   failed.value = new Set(failed.value).add(path);
 }
 function openViewer(row: SnapshotRow) {
-  if (row.media) emit('preview', mediaPreviewSource(row.media, row.label || row.path));
+  if (!row.media) return;
+  if (isMediaAttachment(row.media)) emit('preview', row.media.attachmentId);
+  else emit('preview', mediaPreviewSource(row.media, row.label || row.path));
+}
+
+const attachmentItems = ref<Api.Attachment.Item[]>([]);
+const pendingIds = new Set<string>();
+let disposed = false;
+const attachmentIds = computed(() =>
+  rows.value.flatMap(row => (row.media && isMediaAttachment(row.media) ? [row.media.attachmentId] : []))
+);
+const thumbs = useAttachmentGridThumbs(attachmentItems, {
+  enabled: computed(() => attachmentIds.value.length > 0)
+});
+watch(
+  attachmentIds,
+  ids => {
+    attachmentItems.value = attachmentItems.value.filter(item => ids.includes(item.id));
+    for (const id of ids) {
+      if (pendingIds.has(id) || attachmentItems.value.some(item => item.id === id)) continue;
+      pendingIds.add(id);
+      void fetchAttachment(id, { errorMode: 'custom' }).then(({ data }) => {
+        pendingIds.delete(id);
+        if (disposed || !data || !attachmentIds.value.includes(id)) return;
+        attachmentItems.value = [...attachmentItems.value.filter(item => item.id !== id), data];
+      });
+    }
+  },
+  { immediate: true }
+);
+onScopeDispose(() => {
+  disposed = true;
+});
+function thumbUrl(media: SnapshotMedia): string | undefined {
+  return isMediaAttachment(media) ? thumbs.urls[media.attachmentId] : media.url;
 }
 </script>
 
@@ -56,26 +93,26 @@ function openViewer(row: SnapshotRow) {
           <button
             type="button"
             class="tree-thumb"
-            :class="row.media.kind"
+            :class="[row.media.kind, { placeholder: row.media.kind === 'image' && !thumbUrl(row.media) }]"
             :title="$t('workflow.resultPanel.openViewer')"
             :aria-label="$t('workflow.resultPanel.openViewer')"
             @click="openViewer(row)"
           >
             <img
-              v-if="row.media.kind === 'image'"
-              :src="row.media.url"
+              v-if="row.media.kind === 'image' && thumbUrl(row.media)"
+              :src="thumbUrl(row.media)"
               :alt="row.label || row.path"
               loading="lazy"
               @error="markFailed(row.path)"
             />
             <template v-else>
-              <Icon icon="mdi:film-open-play-outline" />
-              <small>{{ $t('workflow.resultPanel.videoThumb') }}</small>
+              <Icon :icon="row.media.kind === 'image' ? 'mdi:image-outline' : 'mdi:film-open-play-outline'" />
+              <small v-if="row.media.kind === 'video'">{{ $t('workflow.resultPanel.videoThumb') }}</small>
             </template>
           </button>
         </template>
         <a
-          v-else-if="row.media"
+          v-else-if="row.media && !isMediaAttachment(row.media)"
           class="tree-value tree-media-link"
           :href="row.media.url"
           target="_blank"
@@ -208,6 +245,11 @@ function openViewer(row: SnapshotRow) {
   object-fit: cover;
 }
 .tree-thumb.video {
+  padding: 6px 8px;
+  font-size: 16px;
+  cursor: pointer;
+}
+.tree-thumb.placeholder {
   padding: 6px 8px;
   font-size: 16px;
   cursor: pointer;
