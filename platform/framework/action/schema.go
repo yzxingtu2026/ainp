@@ -10,7 +10,7 @@ import (
 
 const inputContractMarker = "explicit-v1"
 
-// SchemaFor derives the AI input contract from the same Go DTO used by action.JSON.
+// SchemaFor derives the JSON Schema for an Action response from its wire DTO.
 func SchemaFor[T any]() json.RawMessage {
 	t := reflect.TypeOf((*T)(nil)).Elem()
 	schema := schemaForType(t)
@@ -98,6 +98,8 @@ func schemaForType(t reflect.Type) map[string]any {
 		return map[string]any{"type": "string", "format": "date-time"}
 	case reflect.TypeOf(json.RawMessage{}):
 		return map[string]any{}
+	case reflect.TypeOf([]byte{}):
+		return map[string]any{"type": "string", "contentEncoding": "base64"}
 	}
 	switch t.Kind() {
 	case reflect.Struct:
@@ -128,6 +130,11 @@ func schemaForType(t reflect.Type) map[string]any {
 				name = f.Name
 			}
 			fieldSchema := schemaForType(f.Type)
+			if f.Tag.Get("nullable") == "true" {
+				if kind, ok := fieldSchema["type"].(string); ok {
+					fieldSchema["type"] = []string{kind, "null"}
+				}
+			}
 			if title := strings.TrimSpace(f.Tag.Get("title")); title != "" {
 				fieldSchema["title"] = title
 			}

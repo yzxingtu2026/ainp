@@ -95,19 +95,19 @@ type Definition struct {
 }
 
 type DynamicReference struct {
-	Field               string                    `json:"field"`
-	ResolverID          string                    `json:"resolver_id"`
-	DiscoveryToolID     string                    `json:"discovery_tool_id"`
-	DiscoveryValueField string                    `json:"discovery_value_field,omitempty"`
-	AdditionalEvidence  []ReferenceEvidenceSource `json:"additional_evidence,omitempty"`
-	RequireEvidence     bool                      `json:"require_evidence"`
-	MaxInvalidValues    int                       `json:"max_invalid_values,omitempty"`
-	MaxInvalidBytes     int                       `json:"max_invalid_bytes,omitempty"`
+	Field               string                    `json:"field" title:"字段"`
+	ResolverID          string                    `json:"resolver_id" title:"解析器标识"`
+	DiscoveryToolID     string                    `json:"discovery_tool_id" title:"候选查询工具标识"`
+	DiscoveryValueField string                    `json:"discovery_value_field,omitempty" title:"候选值字段"`
+	AdditionalEvidence  []ReferenceEvidenceSource `json:"additional_evidence,omitempty" title:"补充证据"`
+	RequireEvidence     bool                      `json:"require_evidence" title:"需要证据"`
+	MaxInvalidValues    int                       `json:"max_invalid_values,omitempty" title:"无效值数量上限"`
+	MaxInvalidBytes     int                       `json:"max_invalid_bytes,omitempty" title:"无效值字节上限"`
 }
 
 type ReferenceEvidenceSource struct {
-	ToolID     string `json:"tool_id"`
-	ValueField string `json:"value_field"`
+	ToolID     string `json:"tool_id" title:"工具标识"`
+	ValueField string `json:"value_field" title:"值字段"`
 }
 
 func (d Definition) Validate() error {
@@ -188,20 +188,20 @@ func (d Definition) VisibleToActor(ac *auth.Context) bool {
 }
 
 type Candidate struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name"`
-	Summary       string             `json:"summary"`
-	Source        Source             `json:"source"`
-	Capability    string             `json:"capability"`
-	Risk          Risk               `json:"risk"`
-	SideEffect    SideEffect         `json:"side_effect"`
-	InputHints    []string           `json:"input_hints"`
-	InputSchema   json.RawMessage    `json:"input_schema,omitempty"`
-	BindingMode   BindingMode        `json:"binding_mode"`
-	LoadingMode   LoadingMode        `json:"loading_mode"`
-	BindingGroup  string             `json:"binding_group,omitempty"`
-	Prerequisites []DynamicReference `json:"prerequisites,omitempty"`
-	Score         float64            `json:"score"`
+	ID            string             `json:"id" title:"标识"`
+	Name          string             `json:"name" title:"名称"`
+	Summary       string             `json:"summary" title:"摘要"`
+	Source        Source             `json:"source" title:"来源"`
+	Capability    string             `json:"capability" title:"能力"`
+	Risk          Risk               `json:"risk" title:"风险等级"`
+	SideEffect    SideEffect         `json:"side_effect" title:"副作用"`
+	InputHints    []string           `json:"input_hints" title:"输入提示"`
+	InputSchema   json.RawMessage    `json:"input_schema,omitempty" title:"输入参数"`
+	BindingMode   BindingMode        `json:"binding_mode" title:"绑定模式"`
+	LoadingMode   LoadingMode        `json:"loading_mode" title:"加载模式"`
+	BindingGroup  string             `json:"binding_group,omitempty" title:"绑定组"`
+	Prerequisites []DynamicReference `json:"prerequisites,omitempty" title:"前置条件"`
+	Score         float64            `json:"score" title:"得分"`
 }
 type LoadedTool struct {
 	Definition Definition `json:"definition"`

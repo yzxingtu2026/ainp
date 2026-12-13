@@ -6,47 +6,47 @@ import (
 )
 
 type Provider struct {
-	ID                   string          `gorm:"primaryKey;size:64" json:"id"`
+	ID                   string          `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID             string          `gorm:"size:64;not null;uniqueIndex:ux_ai_providers_tenant_code" json:"-"`
-	Code                 string          `gorm:"size:64;not null;uniqueIndex:ux_ai_providers_tenant_code" json:"code"`
-	Name                 string          `gorm:"size:128;not null" json:"name"`
-	Protocol             string          `gorm:"size:64;not null" json:"protocol"`
-	BaseURL              string          `gorm:"size:512" json:"base_url"`
+	Code                 string          `gorm:"size:64;not null;uniqueIndex:ux_ai_providers_tenant_code" json:"code" title:"编码"`
+	Name                 string          `gorm:"size:128;not null" json:"name" title:"名称"`
+	Protocol             string          `gorm:"size:64;not null" json:"protocol" title:"协议"`
+	BaseURL              string          `gorm:"size:512" json:"base_url" title:"服务地址"`
 	CredentialCiphertext string          `gorm:"type:text;not null" json:"-"`
-	CredentialConfigured bool            `gorm:"-" json:"credential_configured"`
-	Status               string          `gorm:"size:32;not null;default:enabled" json:"status"`
-	ConfigJSON           json.RawMessage `gorm:"type:jsonb;not null;default:'{}'" json:"config_json"`
-	CreatedAt            time.Time       `json:"created_at"`
-	UpdatedAt            time.Time       `json:"updated_at"`
+	CredentialConfigured bool            `gorm:"-" json:"credential_configured" title:"已配置凭据"`
+	Status               string          `gorm:"size:32;not null;default:enabled" json:"status" title:"状态"`
+	ConfigJSON           json.RawMessage `gorm:"type:jsonb;not null;default:'{}'" json:"config_json" title:"配置"`
+	CreatedAt            time.Time       `json:"created_at" title:"创建时间"`
+	UpdatedAt            time.Time       `json:"updated_at" title:"更新时间"`
 }
 
 func (Provider) TableName() string { return "ai_providers" }
 
 type Deployment struct {
-	ID               string          `gorm:"primaryKey;size:64" json:"id"`
+	ID               string          `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_tenant_code" json:"-"`
-	ProviderID       string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_provider_remote;index" json:"provider_id"`
-	Code             string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_tenant_code" json:"code"`
-	RemoteModelID    string          `gorm:"size:255;not null;uniqueIndex:ux_ai_deployments_provider_remote" json:"remote_model_id"`
-	DisplayName      string          `gorm:"size:128;not null" json:"display_name"`
-	ModelType        string          `gorm:"size:32;not null" json:"model_type"`
-	CapabilitiesJSON json.RawMessage `gorm:"type:jsonb;not null" json:"capabilities_json"`
-	LimitsJSON       json.RawMessage `gorm:"type:jsonb;not null" json:"limits_json"`
-	Status           string          `gorm:"size:32;not null;default:enabled" json:"status"`
-	ConfigJSON       json.RawMessage `gorm:"type:jsonb;not null;default:'{}'" json:"config_json"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	ProviderID       string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_provider_remote;index" json:"provider_id" title:"供应商标识"`
+	Code             string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_tenant_code" json:"code" title:"编码"`
+	RemoteModelID    string          `gorm:"size:255;not null;uniqueIndex:ux_ai_deployments_provider_remote" json:"remote_model_id" title:"远端模型标识"`
+	DisplayName      string          `gorm:"size:128;not null" json:"display_name" title:"显示名称"`
+	ModelType        string          `gorm:"size:32;not null" json:"model_type" title:"模型类型"`
+	CapabilitiesJSON json.RawMessage `gorm:"type:jsonb;not null" json:"capabilities_json" title:"能力配置"`
+	LimitsJSON       json.RawMessage `gorm:"type:jsonb;not null" json:"limits_json" title:"模型限制"`
+	Status           string          `gorm:"size:32;not null;default:enabled" json:"status" title:"状态"`
+	ConfigJSON       json.RawMessage `gorm:"type:jsonb;not null;default:'{}'" json:"config_json" title:"配置"`
+	CreatedAt        time.Time       `json:"created_at" title:"创建时间"`
+	UpdatedAt        time.Time       `json:"updated_at" title:"更新时间"`
 }
 
 func (Deployment) TableName() string { return "ai_model_deployments" }
 
 type Alias struct {
-	ID           string    `gorm:"primaryKey;size:64" json:"id"`
+	ID           string    `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID     string    `gorm:"size:64;not null;uniqueIndex:ux_ai_aliases_tenant_code" json:"-"`
-	Code         string    `gorm:"size:64;not null;uniqueIndex:ux_ai_aliases_tenant_code" json:"code"`
-	DeploymentID string    `gorm:"size:64;not null;index" json:"deployment_id"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	Code         string    `gorm:"size:64;not null;uniqueIndex:ux_ai_aliases_tenant_code" json:"code" title:"编码"`
+	DeploymentID string    `gorm:"size:64;not null;index" json:"deployment_id" title:"部署标识"`
+	CreatedAt    time.Time `json:"created_at" title:"创建时间"`
+	UpdatedAt    time.Time `json:"updated_at" title:"更新时间"`
 }
 
 func (Alias) TableName() string { return "ai_model_aliases" }

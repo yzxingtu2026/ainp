@@ -62,17 +62,39 @@ type MemoryClearRequest struct {
 }
 type MemoryItemView struct {
 	MemoryItem
-	Evidence []MemoryEvidence `json:"evidence"`
-	Current  bool             `json:"is_current"`
-	Stale    bool             `json:"stale"`
+	Evidence []MemoryEvidence `json:"evidence" title:"证据" nullable:"true"`
+	Current  bool             `json:"is_current" title:"当前有效"`
+	Stale    bool             `json:"stale" title:"已失效"`
+}
+
+type memoryProfileResult struct {
+	Profile        memoryProfileView `json:"profile" title:"记忆画像"`
+	SourceItems    []memorySourceRef `json:"source_items" title:"来源记忆"`
+	SourceRevision uint64            `json:"source_revision,omitempty" title:"来源修订号"`
+	UpdatedAt      time.Time         `json:"updated_at,omitempty" title:"更新时间"`
+}
+
+type memoryProfileView struct {
+	PreferredAddress string            `json:"preferred_address,omitempty" title:"偏好称呼"`
+	Preferences      map[string]string `json:"preferences,omitempty" title:"偏好"`
+	Facts            map[string]string `json:"facts,omitempty" title:"事实"`
+}
+
+type memoryDecisionResult struct {
+	ID     string `json:"id" title:"记忆标识"`
+	Status string `json:"status" title:"处理状态"`
+}
+
+type memoryClearResult struct {
+	DeletedCount int64 `json:"deleted_count" title:"删除数量"`
 }
 
 type MemoryListResult struct {
-	Items         []MemoryItemView `json:"items"`
-	Total         int64            `json:"total"`
-	Page          int              `json:"page"`
-	PageSize      int              `json:"page_size"`
-	RevisionToken string           `json:"revision_token"`
+	Items         []MemoryItemView `json:"items" title:"数据项"`
+	Total         int64            `json:"total" title:"总数"`
+	Page          int              `json:"page" title:"页码"`
+	PageSize      int              `json:"page_size" title:"每页数量"`
+	RevisionToken string           `json:"revision_token" title:"修订令牌"`
 }
 
 func memoryRevisionToken(tx *gorm.DB, userID string) (string, error) {

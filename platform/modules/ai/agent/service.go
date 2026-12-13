@@ -146,9 +146,9 @@ type AgentStatusRequest struct {
 	Revision uint64 `json:"revision" validate:"required"`
 }
 type AgentDiagnosticIssue struct {
-	Code     string `json:"code"`
-	Resource string `json:"resource,omitempty"`
-	Message  string `json:"message"`
+	Code     string `json:"code" title:"编码"`
+	Resource string `json:"resource,omitempty" title:"资源"`
+	Message  string `json:"message" title:"诊断信息"`
 }
 type AgentDiagnostics struct {
 	Healthy  bool                   `json:"healthy"`
@@ -286,9 +286,9 @@ func (s *AgentService) GetVisible(ctx context.Context, id string, edit bool) (*A
 // AgentDetail is the builder-facing agent payload. Contract fields are read-only overlays.
 type AgentDetail struct {
 	Agent
-	BaseInstructions      string   `json:"base_instructions,omitempty"`
-	ManagedFields         []string `json:"managed_fields,omitempty"`
-	RequiredToolSelectors []string `json:"required_tool_selectors,omitempty"`
+	BaseInstructions      string   `json:"base_instructions,omitempty" title:"基础指令"`
+	ManagedFields         []string `json:"managed_fields,omitempty" title:"受管字段"`
+	RequiredToolSelectors []string `json:"required_tool_selectors,omitempty" title:"必需工具选择器"`
 }
 
 func (s *AgentService) Get(ctx context.Context, r IDRequest) (any, error) {

@@ -20,16 +20,16 @@ const (
 var protocolPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
 
 type ConfigField struct {
-	Key      string `json:"key"`
-	Type     string `json:"type"`
-	Required bool   `json:"required"`
+	Key      string `json:"key" title:"键"`
+	Type     string `json:"type" title:"类型"`
+	Required bool   `json:"required" title:"必需"`
 }
 type ProviderType struct {
-	Protocol       string        `json:"protocol"`
-	Name           string        `json:"name"`
-	ConfigSchema   []ConfigField `json:"config_schema"`
-	ModelDiscovery bool          `json:"model_discovery"`
-	Capabilities   Capabilities  `json:"capabilities"`
+	Protocol       string        `json:"protocol" title:"协议"`
+	Name           string        `json:"name" title:"名称"`
+	ConfigSchema   []ConfigField `json:"config_schema" title:"配置字段" nullable:"true"`
+	ModelDiscovery bool          `json:"model_discovery" title:"支持模型发现"`
+	Capabilities   Capabilities  `json:"capabilities" title:"能力"`
 }
 type ProviderTypeRegistry struct {
 	mu     sync.RWMutex

@@ -36,9 +36,9 @@ const (
 
 // ChunkingConfig is deliberately closed and versionable; arbitrary JSON is not accepted.
 type ChunkingConfig struct {
-	Strategy     string `json:"strategy"`
-	ChunkSize    int    `json:"chunk_size"`
-	ChunkOverlap int    `json:"chunk_overlap"`
+	Strategy     string `json:"strategy" title:"策略"`
+	ChunkSize    int    `json:"chunk_size" title:"分块大小"`
+	ChunkOverlap int    `json:"chunk_overlap" title:"分块重叠长度"`
 }
 
 func (c *ChunkingConfig) Normalize() {
@@ -68,9 +68,9 @@ func (c ChunkingConfig) Validate() error {
 
 // RetrievalConfig is the bounded retrieval policy persisted with a knowledge base.
 type RetrievalConfig struct {
-	TopK             int     `json:"top_k"`
-	MinScore         float64 `json:"min_score"`
-	MaxContextTokens int     `json:"max_context_tokens"`
+	TopK             int     `json:"top_k" title:"召回数量"`
+	MinScore         float64 `json:"min_score" title:"最低得分"`
+	MaxContextTokens int     `json:"max_context_tokens" title:"最大上下文词元数"`
 }
 
 func (c *RetrievalConfig) Normalize() {
@@ -118,19 +118,19 @@ type DocumentRef struct {
 
 // Citation contains stable identifiers only. It intentionally excludes storage locations.
 type Citation struct {
-	KnowledgeBaseID string `json:"knowledge_base_id"`
-	DocumentID      string `json:"document_id"`
-	ChunkID         string `json:"chunk_id"`
-	IndexVersionID  string `json:"index_version_id"`
-	Ordinal         int    `json:"ordinal"`
-	SourceRevision  string `json:"source_revision"`
-	PageNumber      *int   `json:"page_number,omitempty"`
-	PositionStart   *int   `json:"position_start,omitempty"`
-	PositionEnd     *int   `json:"position_end,omitempty"`
-	HeadingPath     string `json:"heading_path,omitempty"`
-	Title           string `json:"title"`
-	AttachmentID    string `json:"attachment_id"`
-	Stale           bool   `json:"stale"`
+	KnowledgeBaseID string `json:"knowledge_base_id" title:"知识库标识"`
+	DocumentID      string `json:"document_id" title:"文档标识"`
+	ChunkID         string `json:"chunk_id" title:"分块标识"`
+	IndexVersionID  string `json:"index_version_id" title:"索引版本标识"`
+	Ordinal         int    `json:"ordinal" title:"序号"`
+	SourceRevision  string `json:"source_revision" title:"来源修订号"`
+	PageNumber      *int   `json:"page_number,omitempty" title:"页号"`
+	PositionStart   *int   `json:"position_start,omitempty" title:"起始位置"`
+	PositionEnd     *int   `json:"position_end,omitempty" title:"结束位置"`
+	HeadingPath     string `json:"heading_path,omitempty" title:"标题路径"`
+	Title           string `json:"title" title:"标题"`
+	AttachmentID    string `json:"attachment_id" title:"附件标识"`
+	Stale           bool   `json:"stale" title:"已失效"`
 }
 
 type AccessPolicy interface {
@@ -210,9 +210,9 @@ type RetrievalRequest struct {
 }
 
 type CitationLookup struct {
-	Citation  Citation `json:"citation"`
-	Available bool     `json:"available"`
-	Stale     bool     `json:"stale"`
+	Citation  Citation `json:"citation" title:"引用"`
+	Available bool     `json:"available" title:"可用"`
+	Stale     bool     `json:"stale" title:"已失效"`
 }
 
 type CitationResolver interface {

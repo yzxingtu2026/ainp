@@ -99,18 +99,36 @@ type attachmentListRequest struct {
 	Field        string `json:"field,omitempty" validate:"omitempty"`
 }
 
+type attachmentBindResult struct {
+	LinkID     string         `json:"link_id" title:"绑定标识"`
+	Attachment AttachmentView `json:"attachment" title:"附件"`
+}
+
+type attachmentUnbindResult struct {
+	Unbound bool `json:"unbound" title:"已解绑"`
+}
+
+type attachmentResourceListResult struct {
+	Items []AttachmentView `json:"items" title:"附件列表"`
+}
+
+type attachmentDeleteResult struct {
+	Deleted       bool `json:"deleted" title:"已删除"`
+	ObjectPending bool `json:"object_pending" title:"存储对象待清理"`
+}
+
 type AttachmentView struct {
-	ID           string `json:"id"`
-	OriginalName string `json:"original_name"`
-	ContentType  string `json:"content_type"`
-	Size         int64  `json:"size"`
-	SHA256       string `json:"sha256,omitempty"`
-	Status       string `json:"status"`
-	ThumbStatus  string `json:"thumb_status,omitempty"`
-	UploaderID   string `json:"uploader_id"`
-	UploaderName string `json:"uploader_name,omitempty"`
-	CreatedAt    string `json:"created_at"`
-	UpdatedAt    string `json:"updated_at"`
+	ID           string `json:"id" title:"标识"`
+	OriginalName string `json:"original_name" title:"原始文件名"`
+	ContentType  string `json:"content_type" title:"内容类型"`
+	Size         int64  `json:"size" title:"文件大小（字节）"`
+	SHA256       string `json:"sha256,omitempty" title:"文件摘要"`
+	Status       string `json:"status" title:"状态"`
+	ThumbStatus  string `json:"thumb_status,omitempty" title:"缩略图状态"`
+	UploaderID   string `json:"uploader_id" title:"上传者标识"`
+	UploaderName string `json:"uploader_name,omitempty" title:"上传者名称"`
+	CreatedAt    string `json:"created_at" title:"创建时间"`
+	UpdatedAt    string `json:"updated_at" title:"更新时间"`
 }
 
 type TransferPrepareView struct {

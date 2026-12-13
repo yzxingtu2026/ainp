@@ -19,18 +19,18 @@ import (
 const MaxDiscoveryBody = 2 << 20
 
 type RemoteModel struct {
-	ID                    string       `json:"id"`
-	DisplayName           string       `json:"display_name"`
-	SuggestedType         ModelType    `json:"suggested_type,omitempty"`
-	SuggestedCapabilities Capabilities `json:"suggested_capabilities"`
-	SuggestedLimits       Limits       `json:"suggested_limits"`
-	MetadataSource        string       `json:"metadata_source"`
-	MetadataConfirmed     bool         `json:"metadata_confirmed"`
-	Imported              bool         `json:"imported"`
+	ID                    string       `json:"id" title:"标识"`
+	DisplayName           string       `json:"display_name" title:"显示名称"`
+	SuggestedType         ModelType    `json:"suggested_type,omitempty" title:"建议模型类型"`
+	SuggestedCapabilities Capabilities `json:"suggested_capabilities" title:"建议能力"`
+	SuggestedLimits       Limits       `json:"suggested_limits" title:"建议限制"`
+	MetadataSource        string       `json:"metadata_source" title:"元数据来源"`
+	MetadataConfirmed     bool         `json:"metadata_confirmed" title:"元数据已确认"`
+	Imported              bool         `json:"imported" title:"已导入"`
 }
 type RemoteModelPage struct {
-	Items      []RemoteModel `json:"items"`
-	NextCursor string        `json:"next_cursor,omitempty"`
+	Items      []RemoteModel `json:"items" title:"数据项"`
+	NextCursor string        `json:"next_cursor,omitempty" title:"下一页游标"`
 }
 type DiscoveryRequest struct {
 	BaseURL, APIKey, Cursor, ProviderCode string

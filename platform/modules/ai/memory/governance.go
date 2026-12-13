@@ -249,8 +249,8 @@ func findConflict(active []MemoryItem, item MemoryItem) *MemoryItem {
 }
 
 type memorySourceRef struct {
-	ID       string `json:"id"`
-	Revision uint64 `json:"revision"`
+	ID       string `json:"id" title:"标识"`
+	Revision uint64 `json:"revision" title:"修订号"`
 }
 type MemoryProjectionService struct {
 	db         tenantdata.GuardedDatabase

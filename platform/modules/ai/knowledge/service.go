@@ -187,11 +187,15 @@ type KnowledgeCitationResolveRequest struct {
 	Citation aiknowledge.Citation `json:"citation" validate:"required"`
 }
 
+type knowledgeRetrievalResult struct {
+	Items []KnowledgeRetrievalTestItem `json:"items" title:"检索结果"`
+}
+
 type KnowledgeRetrievalTestItem struct {
-	Citation  aiknowledge.Citation `json:"citation"`
-	Score     float64              `json:"score"`
-	Text      string               `json:"text"`
-	Untrusted bool                 `json:"untrusted"`
+	Citation  aiknowledge.Citation `json:"citation" title:"引用"`
+	Score     float64              `json:"score" title:"得分"`
+	Text      string               `json:"text" title:"文本"`
+	Untrusted bool                 `json:"untrusted" title:"不可信内容"`
 }
 
 type AgentKnowledgeListRequest struct {

@@ -6,42 +6,42 @@ import (
 )
 
 type MemoryItem struct {
-	ID                 string                 `gorm:"primaryKey;size:64" json:"id"`
+	ID                 string                 `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID           string                 `gorm:"size:64;not null;index:idx_ai_memory_scope,priority:1;index:idx_ai_memory_current,priority:1" json:"-"`
-	UserID             string                 `gorm:"size:64;not null;index:idx_ai_memory_scope,priority:2;index:idx_ai_memory_current,priority:2" json:"user_id"`
-	AgentID            *string                `gorm:"size:64;index:idx_ai_memory_scope,priority:3" json:"agent_id,omitempty"`
-	Type               aimemory.ItemType      `gorm:"size:24;not null;index:idx_ai_memory_current,priority:3" json:"type"`
-	Status             aimemory.ItemStatus    `gorm:"size:24;not null;index:idx_ai_memory_current,priority:4" json:"status"`
-	Summary            string                 `gorm:"size:512;not null" json:"summary"`
-	Content            string                 `gorm:"type:text;not null" json:"content"`
-	Confidence         float64                `gorm:"not null" json:"confidence"`
-	Sensitivity        aimemory.Sensitivity   `gorm:"size:16;not null" json:"sensitivity"`
-	Importance         int                    `gorm:"not null" json:"importance"`
-	Revision           uint64                 `gorm:"not null;default:1" json:"revision"`
-	OccurredAt         *time.Time             `json:"occurred_at,omitempty"`
-	OccurredEndAt      *time.Time             `json:"occurred_end_at,omitempty"`
-	OccurredTimezone   string                 `gorm:"size:64;not null;default:''" json:"occurred_timezone"`
-	LocalDate          *time.Time             `gorm:"type:date;index" json:"local_date,omitempty"`
-	DatePrecision      aimemory.DatePrecision `gorm:"size:16;not null" json:"date_precision"`
-	ObservedAt         time.Time              `gorm:"not null" json:"observed_at"`
-	RecordedAt         time.Time              `gorm:"not null" json:"recorded_at"`
-	ValidFrom          *time.Time             `json:"valid_from,omitempty"`
-	ValidTo            *time.Time             `json:"valid_to,omitempty"`
-	ExpiresAt          *time.Time             `gorm:"index" json:"expires_at,omitempty"`
-	LastRecalledAt     *time.Time             `json:"last_recalled_at,omitempty"`
-	RecallCount        uint64                 `gorm:"not null;default:0" json:"recall_count"`
-	SupersedesItemID   *string                `gorm:"size:64;index" json:"supersedes_item_id,omitempty"`
-	EvaluationID       *string                `gorm:"size:64;index" json:"evaluation_id,omitempty"`
-	AgentVersionID     *string                `gorm:"size:64" json:"agent_version_id,omitempty"`
-	PolicyJSON         []byte                 `gorm:"type:jsonb" json:"policy,omitempty"`
-	PromptVersion      string                 `gorm:"size:32;not null;default:''" json:"prompt_version,omitempty"`
-	SchemaVersion      string                 `gorm:"size:32;not null;default:''" json:"schema_version,omitempty"`
-	ArgumentsHash      string                 `gorm:"size:64;not null;default:''" json:"arguments_hash,omitempty"`
-	ExplicitUserIntent bool                   `gorm:"not null;default:false" json:"explicit_user_intent"`
-	AttributeKey       string                 `gorm:"size:64;not null;default:''" json:"attribute_key,omitempty"`
-	AttributeValue     string                 `gorm:"size:512;not null;default:''" json:"attribute_value,omitempty"`
-	CreatedAt          time.Time              `json:"created_at"`
-	UpdatedAt          time.Time              `json:"updated_at"`
+	UserID             string                 `gorm:"size:64;not null;index:idx_ai_memory_scope,priority:2;index:idx_ai_memory_current,priority:2" json:"user_id" title:"用户标识"`
+	AgentID            *string                `gorm:"size:64;index:idx_ai_memory_scope,priority:3" json:"agent_id,omitempty" title:"智能体标识"`
+	Type               aimemory.ItemType      `gorm:"size:24;not null;index:idx_ai_memory_current,priority:3" json:"type" title:"类型"`
+	Status             aimemory.ItemStatus    `gorm:"size:24;not null;index:idx_ai_memory_current,priority:4" json:"status" title:"状态"`
+	Summary            string                 `gorm:"size:512;not null" json:"summary" title:"摘要"`
+	Content            string                 `gorm:"type:text;not null" json:"content" title:"内容"`
+	Confidence         float64                `gorm:"not null" json:"confidence" title:"置信度"`
+	Sensitivity        aimemory.Sensitivity   `gorm:"size:16;not null" json:"sensitivity" title:"敏感等级"`
+	Importance         int                    `gorm:"not null" json:"importance" title:"重要程度"`
+	Revision           uint64                 `gorm:"not null;default:1" json:"revision" title:"修订号"`
+	OccurredAt         *time.Time             `json:"occurred_at,omitempty" title:"发生时间"`
+	OccurredEndAt      *time.Time             `json:"occurred_end_at,omitempty" title:"发生结束时间"`
+	OccurredTimezone   string                 `gorm:"size:64;not null;default:''" json:"occurred_timezone" title:"发生地时区"`
+	LocalDate          *time.Time             `gorm:"type:date;index" json:"local_date,omitempty" title:"本地日期"`
+	DatePrecision      aimemory.DatePrecision `gorm:"size:16;not null" json:"date_precision" title:"日期精度"`
+	ObservedAt         time.Time              `gorm:"not null" json:"observed_at" title:"观测时间"`
+	RecordedAt         time.Time              `gorm:"not null" json:"recorded_at" title:"记录时间"`
+	ValidFrom          *time.Time             `json:"valid_from,omitempty" title:"生效时间"`
+	ValidTo            *time.Time             `json:"valid_to,omitempty" title:"失效时间"`
+	ExpiresAt          *time.Time             `gorm:"index" json:"expires_at,omitempty" title:"过期时间"`
+	LastRecalledAt     *time.Time             `json:"last_recalled_at,omitempty" title:"最近召回时间"`
+	RecallCount        uint64                 `gorm:"not null;default:0" json:"recall_count" title:"召回次数"`
+	SupersedesItemID   *string                `gorm:"size:64;index" json:"supersedes_item_id,omitempty" title:"被替代的记忆标识"`
+	EvaluationID       *string                `gorm:"size:64;index" json:"evaluation_id,omitempty" title:"评估标识"`
+	AgentVersionID     *string                `gorm:"size:64" json:"agent_version_id,omitempty" title:"智能体版本标识"`
+	PolicyJSON         []byte                 `gorm:"type:jsonb" json:"policy,omitempty" title:"策略"`
+	PromptVersion      string                 `gorm:"size:32;not null;default:''" json:"prompt_version,omitempty" title:"提示词版本"`
+	SchemaVersion      string                 `gorm:"size:32;not null;default:''" json:"schema_version,omitempty" title:"结构版本"`
+	ArgumentsHash      string                 `gorm:"size:64;not null;default:''" json:"arguments_hash,omitempty" title:"参数摘要"`
+	ExplicitUserIntent bool                   `gorm:"not null;default:false" json:"explicit_user_intent" title:"用户已明确表达意图"`
+	AttributeKey       string                 `gorm:"size:64;not null;default:''" json:"attribute_key,omitempty" title:"属性键"`
+	AttributeValue     string                 `gorm:"size:512;not null;default:''" json:"attribute_value,omitempty" title:"属性值"`
+	CreatedAt          time.Time              `json:"created_at" title:"创建时间"`
+	UpdatedAt          time.Time              `json:"updated_at" title:"更新时间"`
 }
 
 func (MemoryItem) TableName() string { return "ai_memory_items" }
@@ -61,17 +61,23 @@ type MemoryItemVersion struct {
 func (MemoryItemVersion) TableName() string { return "ai_memory_item_versions" }
 
 type MemoryEvidence struct {
-	ID                                                                                             string              `gorm:"primaryKey;size:64"`
-	TenantID                                                                                       string              `gorm:"size:64;not null"`
-	UserID                                                                                         string              `gorm:"size:64;not null"`
-	ItemID                                                                                         string              `gorm:"size:64;not null"`
-	SourceKind                                                                                     aimemory.SourceKind `gorm:"size:24;not null"`
-	ConversationID, MessageID, RunID, AgentID, AgentVersionID, ActorUserID, ExtractionInvocationID *string             `gorm:"size:64"`
-	Citation                                                                                       string              `gorm:"size:512;not null;default:''"`
-	ContentHash                                                                                    string              `gorm:"size:64;not null"`
-	SourceRevision                                                                                 uint64              `gorm:"not null;default:1"`
-	RevokedAt                                                                                      *time.Time
-	CreatedAt                                                                                      time.Time
+	ID                     string              `gorm:"primaryKey;size:64" title:"证据标识"`
+	TenantID               string              `gorm:"size:64;not null" title:"租户标识"`
+	UserID                 string              `gorm:"size:64;not null" title:"用户标识"`
+	ItemID                 string              `gorm:"size:64;not null" title:"记忆标识"`
+	SourceKind             aimemory.SourceKind `gorm:"size:24;not null" title:"来源类型"`
+	ConversationID         *string             `gorm:"size:64" title:"会话标识" nullable:"true"`
+	MessageID              *string             `gorm:"size:64" title:"消息标识" nullable:"true"`
+	RunID                  *string             `gorm:"size:64" title:"运行标识" nullable:"true"`
+	AgentID                *string             `gorm:"size:64" title:"智能体标识" nullable:"true"`
+	AgentVersionID         *string             `gorm:"size:64" title:"智能体版本标识" nullable:"true"`
+	ActorUserID            *string             `gorm:"size:64" title:"操作者标识" nullable:"true"`
+	ExtractionInvocationID *string             `gorm:"size:64" title:"提取调用标识" nullable:"true"`
+	Citation               string              `gorm:"size:512;not null;default:''" title:"引文"`
+	ContentHash            string              `gorm:"size:64;not null" title:"内容摘要"`
+	SourceRevision         uint64              `gorm:"not null;default:1" title:"来源修订号"`
+	RevokedAt              *time.Time          `title:"撤销时间" nullable:"true"`
+	CreatedAt              time.Time           `title:"创建时间"`
 }
 
 func (MemoryEvidence) TableName() string { return "ai_memory_evidence" }

@@ -10,40 +10,40 @@ import (
 )
 
 type KnowledgeBase struct {
-	ID                    string                      `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_knowledge_bases_tenant_id,priority:2" json:"id"`
+	ID                    string                      `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_knowledge_bases_tenant_id,priority:2" json:"id" title:"标识"`
 	TenantID              string                      `gorm:"size:64;not null;uniqueIndex:ux_ai_knowledge_bases_tenant_id,priority:1;uniqueIndex:ux_ai_knowledge_bases_tenant_code,where:deleted_at IS NULL,priority:1" json:"-"`
-	AccountID             string                      `gorm:"size:64;not null;index" json:"account_id"`
-	Code                  string                      `gorm:"size:64;not null;uniqueIndex:ux_ai_knowledge_bases_tenant_code,where:deleted_at IS NULL,priority:2" json:"code"`
-	Name                  string                      `gorm:"size:128;not null" json:"name"`
-	Description           string                      `gorm:"size:1024;not null;default:''" json:"description"`
-	Visibility            string                      `gorm:"size:16;not null;index;check:ck_ai_knowledge_base_visibility,visibility IN ('private','tenant')" json:"visibility"`
-	Status                string                      `gorm:"size:16;not null;default:'draft';index;check:ck_ai_knowledge_base_status,status IN ('draft','enabled','disabled')" json:"status"`
-	EmbeddingAlias        string                      `gorm:"size:64;not null;default:'';check:ck_ai_knowledge_base_enabled_embedding,status <> 'enabled' OR embedding_alias <> ''" json:"embedding_alias,omitempty"`
-	ChunkingConfig        aiknowledge.ChunkingConfig  `gorm:"column:chunking_config;serializer:json;type:jsonb;not null" json:"chunking_config"`
-	RetrievalConfig       aiknowledge.RetrievalConfig `gorm:"column:retrieval_config;serializer:json;type:jsonb;not null" json:"retrieval_config"`
-	CurrentIndexVersionID *string                     `gorm:"size:64" json:"current_index_version_id,omitempty"`
-	Revision              uint64                      `gorm:"not null;default:1;check:ck_ai_knowledge_base_revision,revision > 0" json:"revision"`
-	CreatedAt             time.Time                   `json:"created_at"`
-	UpdatedAt             time.Time                   `json:"updated_at"`
+	AccountID             string                      `gorm:"size:64;not null;index" json:"account_id" title:"账号标识"`
+	Code                  string                      `gorm:"size:64;not null;uniqueIndex:ux_ai_knowledge_bases_tenant_code,where:deleted_at IS NULL,priority:2" json:"code" title:"编码"`
+	Name                  string                      `gorm:"size:128;not null" json:"name" title:"名称"`
+	Description           string                      `gorm:"size:1024;not null;default:''" json:"description" title:"说明"`
+	Visibility            string                      `gorm:"size:16;not null;index;check:ck_ai_knowledge_base_visibility,visibility IN ('private','tenant')" json:"visibility" title:"可见范围"`
+	Status                string                      `gorm:"size:16;not null;default:'draft';index;check:ck_ai_knowledge_base_status,status IN ('draft','enabled','disabled')" json:"status" title:"状态"`
+	EmbeddingAlias        string                      `gorm:"size:64;not null;default:'';check:ck_ai_knowledge_base_enabled_embedding,status <> 'enabled' OR embedding_alias <> ''" json:"embedding_alias,omitempty" title:"向量模型别名"`
+	ChunkingConfig        aiknowledge.ChunkingConfig  `gorm:"column:chunking_config;serializer:json;type:jsonb;not null" json:"chunking_config" title:"分块配置"`
+	RetrievalConfig       aiknowledge.RetrievalConfig `gorm:"column:retrieval_config;serializer:json;type:jsonb;not null" json:"retrieval_config" title:"检索配置"`
+	CurrentIndexVersionID *string                     `gorm:"size:64" json:"current_index_version_id,omitempty" title:"当前索引版本标识"`
+	Revision              uint64                      `gorm:"not null;default:1;check:ck_ai_knowledge_base_revision,revision > 0" json:"revision" title:"修订号"`
+	CreatedAt             time.Time                   `json:"created_at" title:"创建时间"`
+	UpdatedAt             time.Time                   `json:"updated_at" title:"更新时间"`
 	DeletedAt             gorm.DeletedAt              `gorm:"index" json:"-"`
 }
 
 func (KnowledgeBase) TableName() string { return "ai_knowledge_bases" }
 
 type KnowledgeDocument struct {
-	ID                     string         `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_knowledge_documents_tenant_id,priority:2;uniqueIndex:ux_ai_knowledge_documents_base_id,priority:3" json:"id"`
+	ID                     string         `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_knowledge_documents_tenant_id,priority:2;uniqueIndex:ux_ai_knowledge_documents_base_id,priority:3" json:"id" title:"标识"`
 	TenantID               string         `gorm:"size:64;not null;index;uniqueIndex:ux_ai_knowledge_documents_tenant_id,priority:1;uniqueIndex:ux_ai_knowledge_documents_base_id,priority:1;uniqueIndex:ux_ai_knowledge_documents_attachment,where:deleted_at IS NULL,priority:1" json:"-"`
-	KnowledgeBaseID        string         `gorm:"size:64;not null;index;uniqueIndex:ux_ai_knowledge_documents_base_id,priority:2;uniqueIndex:ux_ai_knowledge_documents_attachment,where:deleted_at IS NULL,priority:2" json:"knowledge_base_id"`
-	AttachmentID           string         `gorm:"size:64;not null;index;uniqueIndex:ux_ai_knowledge_documents_attachment,where:deleted_at IS NULL,priority:3" json:"attachment_id"`
-	SourceRevision         string         `gorm:"size:64;not null;check:ck_ai_knowledge_document_source_revision,source_revision ~ '^[a-f0-9]{64}$'" json:"source_revision"`
-	ContentType            string         `gorm:"size:128;not null" json:"content_type"`
-	OriginalName           string         `gorm:"size:512;not null" json:"original_name"`
-	IngestionStatus        string         `gorm:"size:24;not null;default:'pending';index;check:ck_ai_knowledge_document_status,ingestion_status IN ('pending','processing','ready','failed')" json:"ingestion_status"`
-	IngestionErrorCategory string         `gorm:"size:64;not null;default:'';check:ck_ai_knowledge_document_error_category,ingestion_error_category = '' OR ingestion_error_category ~ '^[a-z][a-z0-9_.-]{0,63}$'" json:"ingestion_error_category,omitempty"`
-	CurrentIndexVersionID  *string        `gorm:"size:64" json:"current_index_version_id,omitempty"`
-	Revision               uint64         `gorm:"not null;default:1;check:ck_ai_knowledge_document_revision,revision > 0" json:"revision"`
-	CreatedAt              time.Time      `json:"created_at"`
-	UpdatedAt              time.Time      `json:"updated_at"`
+	KnowledgeBaseID        string         `gorm:"size:64;not null;index;uniqueIndex:ux_ai_knowledge_documents_base_id,priority:2;uniqueIndex:ux_ai_knowledge_documents_attachment,where:deleted_at IS NULL,priority:2" json:"knowledge_base_id" title:"知识库标识"`
+	AttachmentID           string         `gorm:"size:64;not null;index;uniqueIndex:ux_ai_knowledge_documents_attachment,where:deleted_at IS NULL,priority:3" json:"attachment_id" title:"附件标识"`
+	SourceRevision         string         `gorm:"size:64;not null;check:ck_ai_knowledge_document_source_revision,source_revision ~ '^[a-f0-9]{64}$'" json:"source_revision" title:"来源修订号"`
+	ContentType            string         `gorm:"size:128;not null" json:"content_type" title:"内容类型"`
+	OriginalName           string         `gorm:"size:512;not null" json:"original_name" title:"原始文件名"`
+	IngestionStatus        string         `gorm:"size:24;not null;default:'pending';index;check:ck_ai_knowledge_document_status,ingestion_status IN ('pending','processing','ready','failed')" json:"ingestion_status" title:"索引处理状态"`
+	IngestionErrorCategory string         `gorm:"size:64;not null;default:'';check:ck_ai_knowledge_document_error_category,ingestion_error_category = '' OR ingestion_error_category ~ '^[a-z][a-z0-9_.-]{0,63}$'" json:"ingestion_error_category,omitempty" title:"索引错误类别"`
+	CurrentIndexVersionID  *string        `gorm:"size:64" json:"current_index_version_id,omitempty" title:"当前索引版本标识"`
+	Revision               uint64         `gorm:"not null;default:1;check:ck_ai_knowledge_document_revision,revision > 0" json:"revision" title:"修订号"`
+	CreatedAt              time.Time      `json:"created_at" title:"创建时间"`
+	UpdatedAt              time.Time      `json:"updated_at" title:"更新时间"`
 	DeletedAt              gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
@@ -107,12 +107,12 @@ func (KnowledgeChunkPayload) TableName() string { return "ai_knowledge_chunk_pay
 type PGVector = database.PGVector
 
 type AgentKnowledgeBinding struct {
-	ID              string    `gorm:"primaryKey;size:64" json:"id"`
+	ID              string    `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID        string    `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_knowledge_binding" json:"-"`
-	AgentID         string    `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_knowledge_binding;index" json:"agent_id"`
-	KnowledgeBaseID string    `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_knowledge_binding;index" json:"knowledge_base_id"`
-	CreatedBy       string    `gorm:"size:64;not null" json:"created_by"`
-	CreatedAt       time.Time `json:"created_at"`
+	AgentID         string    `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_knowledge_binding;index" json:"agent_id" title:"智能体标识"`
+	KnowledgeBaseID string    `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_knowledge_binding;index" json:"knowledge_base_id" title:"知识库标识"`
+	CreatedBy       string    `gorm:"size:64;not null" json:"created_by" title:"创建人"`
+	CreatedAt       time.Time `json:"created_at" title:"创建时间"`
 }
 
 func (AgentKnowledgeBinding) TableName() string { return "ai_agent_knowledge_bindings" }
