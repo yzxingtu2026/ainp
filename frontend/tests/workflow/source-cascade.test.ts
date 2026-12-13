@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils';
 import { NInput, NInputNumber } from 'naive-ui';
+import { nextTick } from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import SourceCascade from '@/views/ai/workflow-editor/source-cascade.vue';
 import type { PickerOption } from '@/views/ai/workflow-editor/labels';
@@ -122,5 +123,36 @@ describe('source cascade', () => {
     expect(results.map(el => el.text())).toEqual(['账号列表 · 数据项 · 第 5 项 · ID']);
     await results[0].trigger('click');
     expect(cascade.emitted('select')?.at(-1)).toEqual(['$nodes/n-list/data_items/4/id']);
+  });
+  it('titles rows with readable label chains and smooth-scrolls new columns into view', async () => {
+    const scrollTo = vi.fn();
+    const original = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = scrollTo;
+    try {
+      const cascade = mount(SourceCascade, { global, props: { options } });
+      expect(cascade.findAll('.cascade-label').map(el => el.attributes('title'))).toEqual(['运行输入', '附件列表']);
+      await cascade.findAll('.cascade-expand')[0].trigger('click');
+      await nextTick();
+      await nextTick();
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+      expect(
+        cascade
+          .findAll('.cascade-column')[1]
+          .findAll('.cascade-label')
+          .map(el => el.attributes('title'))
+      ).toEqual(['附件列表 · 数据', '附件列表 · 总数']);
+      await cascade.findAll('.cascade-expand')[1].trigger('click');
+      await nextTick();
+      await nextTick();
+      expect(cascade.findAll('.cascade-column')[2].get('.cascade-label').attributes('title')).toBe(
+        '附件列表 · 数据 · 名称'
+      );
+      expect(scrollTo).toHaveBeenCalledTimes(2);
+      await cascade.get('.cascade-search input').setValue('名称');
+      expect(cascade.get('.cascade-results .cascade-label').attributes('title')).toBe('附件列表 · 数据 · 名称');
+      expect(cascade.html()).not.toMatch(/\$nodes|\$input|n-54f39989/);
+    } finally {
+      Element.prototype.scrollTo = original;
+    }
   });
 });

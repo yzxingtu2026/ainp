@@ -608,7 +608,14 @@ it('saves inspector text on a legacy graph and reloads it on the node card', asy
         NInput: searchInput,
         SchemaForm: true,
         NodeCardFields: true,
-        NodeInspector: true
+        NodeInspector: true,
+        NDrawerContent: { template: '<section><header><slot name="header" /></header><slot /></section>' },
+        NodeMetaEditor: {
+          props: ['nodeId', 'name', 'description', 'fallback'],
+          emits: ['update:name', 'update:description'],
+          template:
+            '<div class="meta-stub"><input class="meta-name" :value="name" @input="$emit(\'update:name\', $event.target.value)" /><input class="meta-description" :value="description" @input="$emit(\'update:description\', $event.target.value)" /></div>'
+        }
       }
     }
   };
@@ -621,8 +628,8 @@ it('saves inspector text on a legacy graph and reloads it on the node card', asy
     expect(card.text()).not.toContain('ai.agent_update');
     wrapper.getComponent(canvasStub).vm.$emit('node-double-click', { node: { id: 'n1' } });
     await nextTick();
-    await wrapper.get('input[maxlength="80"]').setValue('审批');
-    await wrapper.get('input[maxlength="500"]').setValue('提交经理审批');
+    await wrapper.get('.meta-name').setValue('审批');
+    await wrapper.get('.meta-description').setValue('提交经理审批');
     await vi.advanceTimersByTimeAsync(700);
     expect(api.update).toHaveBeenCalledWith('orders', 1, {
       graph_json: expect.objectContaining({
@@ -711,6 +718,89 @@ it('keeps the drawer pure config, opens the history inspector from the panel and
     expect(wrapper.get('.result-stub').attributes('data-expanded')).toBe('false');
   } finally {
     wrapper.unmount();
+  }
+});
+
+it('shows custom names with a type badge in the drawer header and routes description edits to the meta popover', async () => {
+  const openDescription = vi.fn();
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      {
+        id: 'n2',
+        type: 'trigger.manual',
+        config: {},
+        position: { x: 300, y: 0 },
+        name: '接单节点',
+        description: '接收订单并校验'
+      }
+    ],
+    edges: []
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', name: 'Orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({
+    data: {
+      actions: [],
+      node_types: [{ id: 'trigger.manual', title: 'Start', category: 'trigger', config_schema: { type: 'object' } }]
+    }
+  });
+  const canvas = defineComponent({
+    name: 'MetaCanvas',
+    props: ['nodes'],
+    setup: (props, ctx) => () =>
+      h(
+        'div',
+        (props.nodes as CanvasNode[]).map(n => ctx.slots['node-workflow']?.({ ...n, selected: true }))
+      )
+  });
+  const metaStub = defineComponent({
+    props: ['nodeId', 'name', 'description', 'fallback'],
+    setup(_, { expose }) {
+      expose({ openDescription });
+      return () => h('button', { class: 'meta-stub' });
+    }
+  });
+  const drawerStubs = {
+    ...stubs,
+    VueFlow: canvas,
+    Handle: true,
+    CodeTag: true,
+    NodeResultPanel: true,
+    AttachmentPreview: true,
+    NDrawerContent: { template: '<section><header><slot name="header" /></header><slot /></section>' },
+    NodeMetaEditor: metaStub
+  };
+  const wrapper = mount(Editor, { global: { stubs: drawerStubs } });
+  try {
+    await flushPromises();
+    const cards = wrapper.findAllComponents({ name: 'WorkflowNode' });
+    await cards[0].find('.inspect').trigger('click');
+    expect(wrapper.get('.drawer-title-text').text()).toBe('Start');
+    expect(wrapper.get('.drawer-type-badge').text()).toBe('Start');
+    expect(wrapper.find('.drawer-description').exists()).toBe(false);
+    expect(wrapper.find('.meta-stub').exists()).toBe(true);
+    await cards[1].find('.inspect').trigger('click');
+    expect(wrapper.get('.drawer-title-text').text()).toBe('接单节点');
+    expect(wrapper.get('.drawer-type-badge').text()).toBe('Start');
+    expect(wrapper.get('.drawer-description').text()).toBe('接收订单并校验');
+    cards[1].vm.$emit('edit-description');
+    await nextTick();
+    expect(openDescription).toHaveBeenCalledTimes(1);
+  } finally {
+    wrapper.unmount();
+  }
+  api.denied.push('workflow.update');
+  const readonly = mount(Editor, { global: { stubs: drawerStubs } });
+  try {
+    await flushPromises();
+    await readonly.findAllComponents({ name: 'WorkflowNode' })[0].find('.inspect').trigger('click');
+    expect(readonly.get('.drawer-title-text').text()).toBe('Start');
+    expect(readonly.find('.meta-stub').exists()).toBe(false);
+  } finally {
+    readonly.unmount();
   }
 });
 

@@ -59,6 +59,8 @@ const local: App.I18n.Schema = {
     nodeDescription: '描述',
     renameNode: '重命名',
     editDescription: '编辑描述',
+    editNodeMeta: '编辑名称与描述',
+    fieldReference: '引用',
     duplicateNode: '创建副本',
     copySuffix: ' 副本',
     deleteNode: '删除节点',

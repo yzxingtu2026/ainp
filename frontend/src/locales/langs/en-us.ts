@@ -60,6 +60,8 @@ const local: App.I18n.Schema = {
     nodeDescription: 'Description',
     renameNode: 'Rename',
     editDescription: 'Edit description',
+    editNodeMeta: 'Edit name and description',
+    fieldReference: 'Reference',
     duplicateNode: 'Duplicate',
     copySuffix: ' copy',
     deleteNode: 'Delete node',

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import { $t } from '@/locales';
 import { outputTypeIcon } from './card-fields';
@@ -14,14 +14,17 @@ const searchInput = ref<{ focus?: () => void }>();
 const trail = ref<string[]>([]);
 const indexes = ref<Record<string, number>>({});
 const resolved = computed(() => resolveArrayIndexes(props.options, indexes.value));
+const columnsEl = ref<HTMLElement>();
 const columns = computed(() => {
-  const result = [resolved.value];
+  const result = [{ options: resolved.value, prefix: '' }];
   let level = resolved.value;
+  let prefix = '';
   for (const key of trail.value) {
     const option = level.find(item => item.key === key);
     if (!option?.children?.length) break;
+    prefix = prefix ? prefix + ' · ' + option.label : option.label;
     level = option.children;
-    result.push(level);
+    result.push({ options: level, prefix });
   }
   return result;
 });
@@ -33,6 +36,14 @@ const noUpstream = computed(
 function expand(depth: number, option: PickerOption) {
   trail.value = [...trail.value.slice(0, depth), option.key];
 }
+watch(
+  () => columns.value.length,
+  async (count, previous) => {
+    if (count <= (previous ?? 0)) return;
+    await nextTick();
+    columnsEl.value?.scrollTo?.({ left: columnsEl.value.scrollWidth, behavior: 'smooth' });
+  }
+);
 function setIndex(option: PickerOption, index: number) {
   if (option.arrayBase === undefined) return;
   const next = Math.max(0, Math.floor(index));
@@ -61,21 +72,27 @@ onMounted(() => searchInput.value?.focus?.());
         :key="item.key"
         type="button"
         class="cascade-label"
+        :title="item.label"
         @click="emit('select', item.key)"
       >
         <Icon :icon="outputTypeIcon(item.type ?? 'any')" class="cascade-icon" />
         <span class="cascade-text">{{ item.label }}</span>
       </button>
     </div>
-    <div v-else class="cascade-columns">
+    <div v-else ref="columnsEl" class="cascade-columns">
       <div v-for="(column, depth) in columns" :key="depth" class="cascade-column">
         <div
-          v-for="option in column"
+          v-for="option in column.options"
           :key="option.key"
           class="cascade-row"
           :class="{ active: trail[depth] === option.key }"
         >
-          <button type="button" class="cascade-label" @click="emit('select', option.key)">
+          <button
+            type="button"
+            class="cascade-label"
+            :title="column.prefix ? column.prefix + ' · ' + option.label : option.label"
+            @click="emit('select', option.key)"
+          >
             <Icon :icon="outputTypeIcon(option.type ?? 'any')" class="cascade-icon" />
             <span class="cascade-text">{{ option.label }}</span>
           </button>
@@ -105,7 +122,7 @@ onMounted(() => searchInput.value?.focus?.());
   </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
 .source-cascade {
   display: flex;
   flex-direction: column;
@@ -120,10 +137,14 @@ onMounted(() => searchInput.value?.focus?.());
   display: flex;
   gap: 4px;
   max-height: 280px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+
+  @include scrollbar(6px, rgba(71, 133, 207, 0.45), rgba(110, 163, 224, 0.5));
 }
 .cascade-column {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 170px;
+  min-width: 170px;
   overflow-y: auto;
   border-right: 1px solid rgba(137, 147, 165, 0.2);
 }
