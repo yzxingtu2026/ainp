@@ -61,3 +61,8 @@ it('keeps duplicate names from replacing fields and clears the contract when the
   await panel.get('button[aria-label="common.delete"]').trigger('click');
   expect(panel.emitted('change')?.at(-1)).toEqual([{}]);
 });
+
+it('disables the field name input in readonly mode', () => {
+  const panel = mount(ManualPanel, { global, props: { value: { input_schema: contract }, disabled: true } });
+  expect((panel.get('.field-head input').element as HTMLInputElement).disabled).toBe(true);
+});

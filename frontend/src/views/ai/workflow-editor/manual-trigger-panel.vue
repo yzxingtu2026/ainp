@@ -62,6 +62,7 @@ function add() {
       <div class="field-head">
         <NInput
           :value="row.key"
+          :disabled="disabled"
           :aria-label="$t('workflow.endFieldName')"
           :placeholder="$t('workflow.endFieldName')"
           @update:value="name => rename(i, name)"
