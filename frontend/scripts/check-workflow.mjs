@@ -39,9 +39,20 @@ const contracts = [
       'connect-on-click',
       'NodeResultPanel',
       'AttachmentPreview',
-      'expansionTransition'
+      'expansionTransition',
+      'NodeMetaEditor',
+      'drawer-type-badge'
     ]
   ],
+  [
+    'src/views/ai/workflow-editor/node-meta-editor.vue',
+    ['nodeNameLimit', 'nodeDescriptionLimit', 'count-graphemes', 'openDescription', 'workflow.editNodeMeta']
+  ],
+  [
+    'src/views/ai/workflow-editor/end-panel.vue',
+    ['field-card', 'invalidFields', 'eventKeyDuplicate', 'mdi:trash-can-outline']
+  ],
+  ['src/views/ai/workflow-editor/source-cascade.vue', ['overflow-x: auto', 'scrollTo', 'cascade-columns']],
   [
     'src/views/ai/workflow-editor/palette-groups.vue',
     ['toggleGroup', 'expandedGroups', 'palette-group', 'data-entry-id']

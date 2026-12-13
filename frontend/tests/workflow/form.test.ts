@@ -304,4 +304,32 @@ describe('workflow schema rendering', () => {
     panel.getComponent(SourceSelect).vm.$emit('update:value', null);
     expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: {} }]);
   });
+  it('groups output fields into cards with icon delete and inline validation', async () => {
+    const panel = mount(EndPanel, {
+      global,
+      props: {
+        value: { mapping: { total: '$input/total', amount: '' } },
+        sources: [{ key: '$input', label: '运行输入', type: 'object' }],
+        invalidFields: ['amount']
+      }
+    });
+    const cards = panel.findAll('.field-card');
+    expect(cards).toHaveLength(2);
+    expect(cards[0].text()).toContain('workflow.fieldReference');
+    expect(cards[0].classes()).not.toContain('invalid');
+    expect(cards[1].classes()).toContain('invalid');
+    expect(cards[1].get('[role="alert"]').text()).toBe('workflow.iterationOutputInvalid');
+    await cards[0].get('input').setValue('amount');
+    expect(panel.emitted('change')).toBeUndefined();
+    expect(panel.findAll('.field-card')[0].classes()).toContain('invalid');
+    expect(panel.findAll('.field-card')[0].get('[role="alert"]').text()).toBe('workflow.eventKeyDuplicate');
+    await panel.findAll('.field-card')[0].get('input').setValue('sum');
+    expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: { sum: '$input/total', amount: '' } }]);
+    expect(panel.findAll('.field-card')[0].classes()).not.toContain('invalid');
+    const remove = panel.findAll('.field-card-head button')[0];
+    expect(remove.attributes('aria-label')).toBe('common.delete');
+    expect(remove.attributes('title')).toBe('common.delete');
+    await remove.trigger('click');
+    expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: { amount: '' } }]);
+  });
 });

@@ -71,6 +71,7 @@ import SourceCascade from './source-cascade.vue';
 import RunPanel from './run-panel.vue';
 import RunInput from './run-input.vue';
 import NodeInspector from './node-inspector.vue';
+import NodeMetaEditor from './node-meta-editor.vue';
 import NodeResultPanel from './node-result-panel.vue';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import type { AttachmentUrlSource } from '@/hooks/business/attachment';
@@ -196,7 +197,7 @@ const draftIssue = computed(
     (graph.value.nodes.some(node => branchDraftIssue(graph.value, node)) ? 'workflow.branchInvalid' : undefined)
 );
 const valid = computed(() => !loopIssues.value.size && validDraft(graph.value, catalog.value));
-const focusDescription = ref(false);
+const metaEditor = ref<{ openDescription?: () => void }>();
 const canvasEl = ref<HTMLElement>();
 const followRun = ref(true);
 const now = ref(Date.now());
@@ -365,8 +366,8 @@ watch(panelNodeId, id => {
 });
 function inspect(id: string, description = false) {
   setContext(id);
-  focusDescription.value = description;
   selectedId.value = id;
+  if (description) void nextTick(() => metaEditor.value?.openDescription?.());
 }
 async function prepareNodeDebug() {
   const current = generation;
@@ -433,6 +434,11 @@ const spec = computed(() => selected.value && describe(selected.value, catalog.v
 const configSchema = computed(() => (selected.value ? panelConfigSchema(selected.value, catalog.value) : {}));
 const sourceTree = computed(() => sourcesFor(selectedId.value));
 const labels = computed(() => new Map([...contexts.value].map(([id, c]) => [id, nodeTitle(c.node, catalog.value)])));
+const drawerTitle = computed(() => (selected.value ? (labels.value.get(selectedId.value) ?? selected.value.type) : ''));
+const drawerTypeBadge = computed(
+  () =>
+    spec.value?.capability?.name ?? spec.value?.action?.name ?? spec.value?.type?.title ?? selected.value?.type ?? ''
+);
 const descriptions = computed(
   () => new Map([...contexts.value].map(([id, c]) => [id, describe(c.node, catalog.value).description]))
 );
@@ -1615,28 +1621,26 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           }
         "
       >
-        <NDrawerContent v-if="selected" closable :title="spec?.title ?? selected.type">
-          <NFormItem :label="$t('workflow.name')">
-            <NInput
-              :value="selected.name ?? ''"
-              :placeholder="labels.get(selectedId)"
-              :disabled="!editable"
-              :maxlength="nodeNameLimit"
-              :count-graphemes="value => [...value].length"
-              @update:value="v => updateText(selectedId, 'name', v)"
-            />
-          </NFormItem>
-          <NFormItem :label="$t('workflow.nodeDescription')">
-            <NInput
-              type="textarea"
-              :value="selected.description ?? ''"
-              :disabled="!editable"
-              :autofocus="focusDescription"
-              :maxlength="nodeDescriptionLimit"
-              :count-graphemes="value => [...value].length"
-              @update:value="v => updateText(selectedId, 'description', v)"
-            />
-          </NFormItem>
+        <NDrawerContent v-if="selected" closable>
+          <template #header>
+            <div class="drawer-title">
+              <div class="drawer-title-row">
+                <span class="drawer-title-text" :title="drawerTitle">{{ drawerTitle }}</span>
+                <span class="drawer-type-badge">{{ drawerTypeBadge }}</span>
+                <NodeMetaEditor
+                  v-if="editable"
+                  ref="metaEditor"
+                  :node-id="selectedId"
+                  :name="selected.name ?? ''"
+                  :description="selected.description ?? ''"
+                  :fallback="labels.get(selectedId) ?? selected.type"
+                  @update:name="v => updateText(selectedId, 'name', v)"
+                  @update:description="v => updateText(selectedId, 'description', v)"
+                />
+              </div>
+              <p v-if="selected.description?.trim()" class="drawer-description">{{ selected.description }}</p>
+            </div>
+          </template>
           <NAlert v-if="spec?.recommendation" type="info" class="my-3">
             {{ $t(spec.recommendation) }}
           </NAlert>
@@ -1965,6 +1969,47 @@ h2 {
   background: var(--wf-surface);
   backdrop-filter: blur(var(--wf-blur));
   box-shadow: var(--wf-shadow-lift);
+}
+.drawer-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.drawer-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.drawer-title-text {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer-type-badge {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(137, 147, 165, 0.14);
+  font-size: 11px;
+  line-height: 18px;
+  opacity: 0.75;
+}
+.drawer-title-row :deep(.meta-edit) {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.drawer-description {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: rgb(var(--base-text-color) / 65%);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .runs-pane {
   flex: 1;

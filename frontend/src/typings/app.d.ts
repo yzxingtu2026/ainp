@@ -363,6 +363,8 @@ declare namespace App {
         nodeDescription: string;
         renameNode: string;
         editDescription: string;
+        editNodeMeta: string;
+        fieldReference: string;
         duplicateNode: string;
         copySuffix: string;
         deleteNode: string;
