@@ -225,6 +225,11 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 		// Output names are user-defined. Graph validation visits each body config separately.
 		return nil
 	}
+	if id == "trigger.manual" {
+		if _, err := manualSchema(n); err != nil {
+			return err
+		}
+	}
 	if id == "http" {
 		return portableHTTP(config)
 	}

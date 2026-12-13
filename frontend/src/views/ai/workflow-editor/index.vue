@@ -69,6 +69,7 @@ import type { QuickHandle } from '@/utils/workflow/quick-connect';
 import SchemaForm from './schema-form.vue';
 import SourceCascade from './source-cascade.vue';
 import RunPanel from './run-panel.vue';
+import { manualInput } from '@/utils/workflow/manual-input';
 import RunInput from './run-input.vue';
 import NodeInspector from './node-inspector.vue';
 import NodeMetaEditor from './node-meta-editor.vue';
@@ -1309,6 +1310,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
       <NModal v-model:show="debugOpen" preset="card" :title="$t('workflow.draftRun')" style="width: min(640px, 90vw)">
         <NAlert type="warning">{{ $t('workflow.draftRunWarning') }}</NAlert>
         <RunInput
+          :contract="manualInput(graph)"
           :catalog="catalog"
           :value="debugInput"
           @change="debugInput = $event"
@@ -1680,7 +1682,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @change="updateConfig"
           />
           <SchemaForm
-            v-if="spec?.input?.properties"
+            v-if="selected.type !== 'trigger.manual' && spec?.input?.properties"
             :schema="spec.input"
             :value="isObject(selected.config.arguments) ? selected.config.arguments : {}"
             :mapping="isObject(selected.config.mapping) ? selected.config.mapping : {}"

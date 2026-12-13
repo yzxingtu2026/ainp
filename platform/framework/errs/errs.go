@@ -69,6 +69,7 @@ var codeDefaultKey = map[int]string{
 }
 
 type AppError struct {
+	BadRequest bool // An explicit request-contract violation is reported as HTTP 400.
 	Code       int
 	MessageKey string
 	Message    string

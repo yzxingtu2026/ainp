@@ -14,17 +14,18 @@ const (
 )
 
 type Workflow struct {
-	ID                 string    `gorm:"primaryKey" json:"id" title:"工作流标识"`
-	TenantID           string    `gorm:"not null" json:"-"`
-	OwnerID            string    `json:"owner_id" title:"创建主体"`
-	Code               string    `json:"code" title:"工作流编码"`
-	Name               string    `json:"name" title:"名称"`
-	Description        string    `json:"description" title:"说明"`
-	Enabled            bool      `json:"enabled" title:"启用"`
-	PublishedVersionID *string   `json:"published_version_id" title:"已发布版本标识"`
-	Revision           int64     `json:"revision" title:"修订号"`
-	CreatedAt          time.Time `json:"created_at" title:"创建时间"`
-	UpdatedAt          time.Time `json:"updated_at" title:"更新时间"`
+	InputSchema        *workflow.ManualInputSchema `gorm:"-" json:"input_schema" title:"已发布版本的输入结构"`
+	ID                 string                      `gorm:"primaryKey" json:"id" title:"工作流标识"`
+	TenantID           string                      `gorm:"not null" json:"-"`
+	OwnerID            string                      `json:"owner_id" title:"创建主体"`
+	Code               string                      `json:"code" title:"工作流编码"`
+	Name               string                      `json:"name" title:"名称"`
+	Description        string                      `json:"description" title:"说明"`
+	Enabled            bool                        `json:"enabled" title:"启用"`
+	PublishedVersionID *string                     `json:"published_version_id" title:"已发布版本标识"`
+	Revision           int64                       `json:"revision" title:"修订号"`
+	CreatedAt          time.Time                   `json:"created_at" title:"创建时间"`
+	UpdatedAt          time.Time                   `json:"updated_at" title:"更新时间"`
 }
 
 func (Workflow) TableName() string { return "workflows" }

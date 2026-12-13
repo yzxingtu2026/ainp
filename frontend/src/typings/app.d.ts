@@ -519,6 +519,16 @@ declare namespace App {
         jsonInvalid: string;
         schemaUnsupported: string;
         addItem: string;
+        manualFields: string;
+        manualTypes: Record<'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array', string>;
+        manualType: string;
+        manualTitle: string;
+        manualRequired: string;
+        manualDefault: string;
+        manualDescription: string;
+        manualKeyInvalid: string;
+        manualTitleInvalid: string;
+        manualMissing: string;
         addField: string;
         emptyArray: string;
         emptyObject: string;

@@ -12,6 +12,7 @@ common.resource_locked: "resource is locked by another operation, please retry l
 common.too_many_requests: "too many requests, please retry later"
 
 # ── Request Validation ──
+validation.workflow_input_type: "Input field has an incorrect type"
 validation.required: "this field is required"
 validation.min: "the value is below the allowed minimum"
 validation.max: "the value exceeds the allowed maximum"

@@ -71,7 +71,7 @@ func RegisterBuiltins(r *Registry) error {
 		{ID: "video.generate", Title: "生成视频", Category: "action", ConfigSchema: action.SchemaFor[mediaConfig](), OutputSchema: action.SchemaFor[MediaOutput]()},
 		{ID: "script", Title: "沙箱脚本", Category: "action", ConfigSchema: action.SchemaFor[scriptConfig]()},
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
-		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[struct{}]()},
+		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[manualConfig]()},
 		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[ActionEventConfig]()},
 		{ID: "aggregate", Title: "变量聚合", Category: "control", ConfigSchema: json.RawMessage(aggregateSchema)},
 		{ID: "iteration", Title: "逐项迭代", Category: "control", ConfigSchema: json.RawMessage(iterationSchema)},

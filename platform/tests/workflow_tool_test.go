@@ -29,6 +29,15 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(def.DescriptionForLLM, "workflow.get") || !strings.Contains(def.DescriptionForLLM, "input_schema") {
+		t.Fatal("run tool does not describe input discovery")
+	}
+	for _, verb := range []string{"get", "list"} {
+		discovery, err := provider.Get(context.Background(), "action:workflow."+verb)
+		if err != nil || discovery.SideEffect != aitool.SideEffectRead || !slices.Contains(discovery.PermissionRefs, "workflow."+verb) || !strings.Contains(string(discovery.OutputSchema), `"input_schema"`) {
+			t.Fatalf("invalid discovery tool %s: %+v %v", verb, discovery, err)
+		}
+	}
 	var schema struct{ Properties map[string]json.RawMessage }
 	if err := json.Unmarshal(def.OutputSchema, &schema); err != nil {
 		t.Fatal(err)

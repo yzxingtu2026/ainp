@@ -26,7 +26,14 @@ import AppSelect from '@/components/common/app-select.vue';
 defineOptions({ name: 'SchemaValue' });
 
 const props = withDefaults(
-  defineProps<{ spec: Schema; value: unknown; disabled?: boolean; depth?: number; placeholder?: string }>(),
+  defineProps<{
+    spec: Schema;
+    value: unknown;
+    disabled?: boolean;
+    depth?: number;
+    jsonOnly?: boolean;
+    placeholder?: string;
+  }>(),
   {
     disabled: false,
     depth: 0,
@@ -38,7 +45,8 @@ const emit = defineEmits<{ change: [value: unknown]; valid: [valid: boolean] }>(
 const complex = computed(() => isComplex(props.spec));
 const forcedJson = computed(() => unsupported(props.spec));
 const kind = computed(() => complexKind(props.spec));
-const initialMode = () => (forcedJson.value || !shapeMatches(props.spec, props.value) ? 'json' : 'structured');
+const initialMode = () =>
+  props.jsonOnly || forcedJson.value || !shapeMatches(props.spec, props.value) ? 'json' : 'structured';
 const mode = ref<'structured' | 'json'>(initialMode());
 const expanded = ref(props.depth < 1);
 const jsonText = ref(props.value === undefined ? '' : writeJson(props.value, true));
@@ -237,7 +245,7 @@ function empty() {
         secondary
         class="mode-structured"
         :type="mode === 'structured' ? 'primary' : 'default'"
-        :disabled="forcedJson || !canStructured"
+        :disabled="jsonOnly || forcedJson || !canStructured"
         :title="forcedJson ? $t('workflow.schemaUnsupported') : canStructured ? undefined : $t('workflow.jsonInvalid')"
         @click="setMode('structured')"
       >
@@ -266,7 +274,7 @@ function empty() {
         />
         <small v-if="json.status === 'invalid'" class="error">{{ $t('workflow.jsonInvalid') }}</small>
         <small v-else-if="!shapeMatches(spec, json.value)" class="error">{{ $t('workflow.typeMismatch') }}</small>
-        <small v-if="forcedJson" class="help">{{ $t('workflow.schemaUnsupported') }}</small>
+        <small v-if="forcedJson && !jsonOnly" class="help">{{ $t('workflow.schemaUnsupported') }}</small>
       </template>
       <template v-else-if="kind === 'object' && spec.properties">
         <NFormItem

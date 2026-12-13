@@ -97,6 +97,10 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 发布、节点的每次执行尝试和实际调用均校验策略。写入或删除读取本租户已提交的设置。管理员关闭开关后，后续对应节点失败并在快照中记录设置项，已经完成的动作保留结果。节点无人值守执行，历史 `waive_confirmation` 可继续载入。连接器的外部调用声明见[连接器契约](./workflow-connectors.md)。
 
+手动触发节点可在 `config.input_schema` 声明工作流输入。根类型为 `object`，`properties` 最多 32 个顶层字段，`required` 按字段名列出。字段名须符合可移植逻辑标识规则，每个字段提供中文 `title`，可选 `description`、同类型的 `default`。支持 string、number、integer、boolean、object 和 array，后两类接受 JSON 值。图格式仍为 v1。
+
+编辑器从同一结构派生手动运行表单、`$input` 与触发节点的输出字段。已发布运行与助手读取发布版本，草稿试运行和节点调试读取对应草稿。入队前按字段校验必填项与类型，缺失的可选字段使用默认值，实际生效的输入保存在 Run 快照中。未声明结构时使用自由对象。`workflow.get` 和 `workflow.list` 返回发布版本的 `input_schema`，未发布或未定义时返回 null。助手调用 `workflow.run` 前可先用 `workflow.get` 读取契约。
+
 手动触发时，worker 从持久化 Run 恢复触发账号、会话、授权版本和客户端，再加载 owner 当前权限。每个 Action 节点只获得发布版本中该节点声明的 Action ID 与对应权限。事件触发使用 owner 的身份和授权版本。助手调用 `action:workflow.run` 的确认仍由 Tool Runtime 执行。
 
 ### 沙箱运行身份

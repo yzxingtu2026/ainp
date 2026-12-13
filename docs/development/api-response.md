@@ -113,6 +113,8 @@ greeting := i18n.T(lang, "demo.hello_greeting")
 - 前端：先看 HTTP 处理登录过期/网络；再看 `code` 处理业务分支。
 - 禁止「同一类业务错误有时 200 有时 4xx」的混用。
 
+工作流的版本化运行输入契约在入队前校验。缺少必填字段或字段类型不符时，服务端通过 `AppError.BadRequest` 显式返回 HTTP 400，信封沿用 `10001`、`common.validation_failed` 和字段级错误。
+
 ## 分页（在 `data` 内）
 
 列表请求统一使用 `page` / `page_size`；缺省值和上限由 `framework/pagination.Request.Normalize` 维护。

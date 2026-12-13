@@ -146,6 +146,22 @@ func (s *Service) Get(ctx context.Context, req CodeRequest) (any, error) {
 			return err
 		}
 		detail.Version, err = latest(tx, detail.ID)
+		if err != nil || detail.PublishedVersionID == nil {
+			return err
+		}
+		if detail.Version.ID == *detail.PublishedVersionID {
+			detail.InputSchema, err = detail.Version.GraphJSON.ManualInputSchema()
+			return err
+		}
+		versions, err := tenant.NewTenantRepository[WorkflowVersion](tx)
+		if err != nil {
+			return err
+		}
+		published, err := versions.First("id = ? AND workflow_id = ?", *detail.PublishedVersionID, detail.ID)
+		if err != nil {
+			return err
+		}
+		detail.InputSchema, err = published.GraphJSON.ManualInputSchema()
 		return err
 	})
 	return detail, translateDB(err)
@@ -321,7 +337,41 @@ func (s *Service) List(ctx context.Context, req pagination.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	return page(ws, req, workflowSort, "code ASC", "id")
+	result, err := page(ws, req, workflowSort, "code ASC", "id")
+	if err != nil {
+		return nil, err
+	}
+	rows := result.(pagination.Result[Workflow])
+	ids := make([]string, 0, len(rows.Items))
+	for _, w := range rows.Items {
+		if w.PublishedVersionID != nil {
+			ids = append(ids, *w.PublishedVersionID)
+		}
+	}
+	if len(ids) == 0 {
+		return rows, nil
+	}
+	versions, err := tenant.NewTenantRepository[WorkflowVersion](db)
+	if err != nil {
+		return nil, err
+	}
+	published, err := versions.Find("id IN ? AND status = ?", ids, Published)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*workflow.ManualInputSchema, len(published))
+	for _, v := range published {
+		byID[v.ID], err = v.GraphJSON.ManualInputSchema()
+		if err != nil {
+			return nil, err
+		}
+	}
+	for i, w := range rows.Items {
+		if w.PublishedVersionID != nil {
+			rows.Items[i].InputSchema = byID[*w.PublishedVersionID]
+		}
+	}
+	return rows, nil
 }
 func workflowByCode(db tenant.TenantDatabase, code string) (Workflow, error) {
 	ws, err := tenant.NewTenantRepository[Workflow](db)

@@ -54,6 +54,9 @@ func Fail(c *gin.Context, err error) {
 	}
 
 	httpStatus := http.StatusOK
+	if ae.Code == errs.CodeValidation && ae.BadRequest {
+		httpStatus = http.StatusBadRequest
+	}
 	switch ae.Code {
 	case errs.CodeUnauthorized:
 		httpStatus = http.StatusUnauthorized

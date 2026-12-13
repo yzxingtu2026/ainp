@@ -12,6 +12,7 @@ common.resource_locked: "资源正在被其他操作占用，请稍后重试"
 common.too_many_requests: "请求过于频繁，请稍后重试"
 
 # ── 请求验证 ──
+validation.workflow_input_type: "输入字段类型不符"
 validation.required: "此字段为必填项"
 validation.min: "字段值低于允许的最小值"
 validation.max: "字段值超过允许的最大值"
