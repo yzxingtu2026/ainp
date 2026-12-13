@@ -16,6 +16,7 @@ const props = defineProps<{
   dropTarget?: { key: string; valid: boolean } | null;
 }>();
 const emit = defineEmits<{
+  fieldValid: [key: string, valid: boolean];
   change: [value: Values];
   bind: [key: string, path: string];
   convert: [key: string, path: string];
@@ -60,6 +61,7 @@ function dropClass(key: string) {
           :binding="bindings?.[field.key]"
           :options="sources"
           :disabled="disabled"
+          @valid="valid => emit('fieldValid', field.key, valid)"
           @change="item => update(field.key, item)"
           @bind="path => emit('bind', field.key, path)"
           @convert="path => emit('convert', field.key, path)"

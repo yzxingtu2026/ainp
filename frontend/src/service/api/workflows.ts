@@ -5,6 +5,7 @@ import { readJson, writeJson } from '@/utils/workflow/graph';
 import { request } from '../request';
 
 export interface Workflow {
+  input_schema?: Schema | null;
   code: string;
   name: string;
   description: string;

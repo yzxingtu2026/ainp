@@ -268,7 +268,13 @@ onScopeDispose(() => {
       <NAlert v-if="!detail.enabled || !detail.published_version_id" type="warning">
         {{ $t('workflow.runUnavailable') }}
       </NAlert>
-      <RunInput :catalog="catalog" :value="form" @change="form = $event" @valid="validInput = $event" />
+      <RunInput
+        :contract="detail.input_schema"
+        :catalog="catalog"
+        :value="form"
+        @change="form = $event"
+        @valid="validInput = $event"
+      />
       <footer class="manual-foot">
         <NButton
           type="primary"

@@ -7,6 +7,7 @@ const builtinPanels: Record<string, ReturnType<typeof defineAsyncComponent>> = {
   branch: defineAsyncComponent(() => import('./branch-panel.vue')),
   script: defineAsyncComponent(() => import('./script-panel.vue')),
   end: defineAsyncComponent(() => import('./end-panel.vue')),
+  'trigger.manual': defineAsyncComponent(() => import('./manual-trigger-panel.vue')),
   'trigger.action_event': defineAsyncComponent(() => import('./action-event-panel.vue'))
 };
 

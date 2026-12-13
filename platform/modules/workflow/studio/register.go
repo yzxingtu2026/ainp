@@ -38,6 +38,14 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 		ai.Risk = "high"
 	}
 	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".description", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
+	if verb == "get" || verb == "list" {
+		ai.ExposeTool = true
+		ai.ExclusionReason = ""
+		ai.ToolTitle = name
+		ai.Summary = name + "，读取已发布版本的 input_schema 以准备 workflow.run 的参数"
+		ai.HumanDescription = "按当前账号权限查看工作流及其已发布的输入字段"
+		ai.ResultSummary = "返回工作流信息和已发布版本的 input_schema，未定义输入字段时为 null"
+	}
 	if verb == "list" {
 		meta.PrincipalKinds = []auth.PrincipalKind{auth.PrincipalKindAccount, auth.PrincipalKindRun}
 		meta.ClientSurfaces = []string{auth.TenantConsoleSurface, auth.RunSurface}

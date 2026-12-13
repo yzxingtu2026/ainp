@@ -18,7 +18,13 @@ const props = defineProps<{
   options?: PickerOption[];
   disabled?: boolean;
 }>();
-const emit = defineEmits<{ change: [value: unknown]; bind: [path: string]; convert: [path: string]; unbind: [] }>();
+const emit = defineEmits<{
+  valid: [valid: boolean];
+  change: [value: unknown];
+  bind: [path: string];
+  convert: [path: string];
+  unbind: [];
+}>();
 
 const open = ref(false);
 const anchor = ref<{ x: number; y: number } | null>(null);
@@ -150,6 +156,7 @@ function select(path: string) {
         :placeholder="
           referenceOnly ? $t('workflow.pickSource') : bindable ? $t('workflow.literalPlaceholder') : undefined
         "
+        @valid="emit('valid', $event)"
         @change="onChange"
       />
       <small v-if="hint" class="smart-hint">{{ $t('workflow.pathGuidance') }}</small>

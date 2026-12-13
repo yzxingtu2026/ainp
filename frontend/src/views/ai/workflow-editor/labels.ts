@@ -1,3 +1,4 @@
+import { manualInput } from '@/utils/workflow/manual-input';
 import { aggregateGroups } from '@/utils/workflow/aggregate';
 import { editableRules, summarizeRule } from '@/utils/workflow/branch';
 import type { BranchRule } from '@/utils/workflow/branch';
@@ -32,18 +33,24 @@ export function bindingLabel(graph: Graph, catalog: Catalog, path: string): stri
     }
     return parts.join(' · ');
   }
-  if (path === '$input') return $t('workflow.runInput');
-  if (path.startsWith('$input/'))
-    return $t('workflow.runInput') + ' · ' + path.slice('$input/'.length).split('/').map(decodeSegment).join('.');
   const segments = path.split('/');
-  if (segments[0] !== '$nodes' || !segments[1]) return $t('workflow.bindingPathInvalid');
-  const source = graph.nodes.find(node => node.id === decodeSegment(segments[1]));
-  if (!source) return $t('workflow.bindingNodeMissing');
-  const title = nodeTitle(source, catalog);
-  if (segments.length === 2) return title;
-  let schema = describe(source, catalog, graph).output;
+  let title: string;
+  let schema: Schema | undefined;
+  if (segments[0] === '$input') {
+    title = $t('workflow.runInput');
+    schema = manualInput(graph);
+    segments.shift();
+  } else {
+    if (segments[0] !== '$nodes' || !segments[1]) return $t('workflow.bindingPathInvalid');
+    const source = graph.nodes.find(node => node.id === decodeSegment(segments[1]));
+    if (!source) return $t('workflow.bindingNodeMissing');
+    title = nodeTitle(source, catalog);
+    schema = describe(source, catalog, graph).output ?? undefined;
+    segments.splice(0, 2);
+  }
+  if (!segments.length) return title;
   const names: string[] = [];
-  for (const segment of segments.slice(2)) {
+  for (const segment of segments) {
     if (arraySpec(schema)) {
       names.push($t('workflow.arrayItem', { index: Number(segment) + 1 }));
       schema = schema?.items;
@@ -75,18 +82,13 @@ export function bindingDisplay(
   target?: Schema
 ): BindingDisplay {
   const text = typeof path === 'string' ? path : String(path);
-  const issue = bindingIssue(graph, catalog, nodeId, path);
+  const issue = bindingIssue(graph, catalog, nodeId, path, target);
   const type = typeof path === 'string' ? bindingType(graph, catalog, path) : 'any';
-  const targetType = schemaType(target);
   return {
     label: typeof path === 'string' ? bindingLabel(graph, catalog, path) : text,
     path: text,
     type,
-    issue:
-      issue ??
-      (target && type !== 'any' && targetType !== 'any' && type !== targetType
-        ? 'workflow.bindingTypeMismatch'
-        : undefined)
+    issue
   };
 }
 
@@ -178,7 +180,14 @@ export function pickerTree(graph: Graph, catalog: Catalog, nodeId: string | null
         },
         { key: '$index', label: $t('workflow.iterationIndex'), type: 'number' }
       ]
-    : [{ key: '$input', label: $t('workflow.runInput'), type: 'object' }];
+    : [
+        {
+          key: '$input',
+          label: $t('workflow.runInput'),
+          type: 'object',
+          children: fieldOptions('$input', manualInput(graph))
+        }
+      ];
   const upstream = nodeId === null ? new Set(graph.nodes.map(n => n.id)) : bindingSources(graph, nodeId);
   for (const node of graph.nodes) {
     if (!upstream.has(node.id)) continue;

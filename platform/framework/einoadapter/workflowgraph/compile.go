@@ -118,7 +118,7 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 				if field == "" || !ok || !workflow.ValidPath(path, scope) {
 					return nil, workflow.MappingPathError(lang, n.ID, fmt.Sprint(value))
 				}
-				if source, mapped := workflow.PathSource(path); mapped && (!upstream[n.ID][source] || (scope == nil && !types.ValidOutputPath(spec, path, actions))) {
+				if source, mapped := workflow.PathSource(path); (mapped && !upstream[n.ID][source]) || (scope == nil && !types.ValidOutputPath(spec, path, actions)) {
 					return nil, workflow.MappingPathError(lang, n.ID, path)
 				}
 			}

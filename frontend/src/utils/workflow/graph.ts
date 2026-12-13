@@ -4,6 +4,7 @@ import type { Edge, Node } from '@xyflow/vue';
 
 export type Values = Record<string, unknown>;
 export interface Schema {
+  default?: unknown;
   title?: string;
   description?: string;
   type?: string;

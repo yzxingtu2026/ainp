@@ -64,9 +64,9 @@ func runAction(s *Service) action.Action {
 	ai.Operation = action.AIOperationCreate
 	ai.Batch = &action.AIBatchMeta{Mode: action.AIBatchAsyncJob}
 	ai.ToolTitle = "运行工作流"
-	ai.Summary = "按编码启动已发布的工作流"
-	ai.HumanDescription = "使用当前账号执行已启用的工作流，可能修改业务数据"
-	ai.ResultSummary = "返回运行标识及排队状态。按运行标识查询成功记录的 output_json：有结束节点时读取映射字段（分支跳过时为空对象），否则按节点标识读取输出"
+	ai.Summary = "先调用 workflow.get 读取已发布版本的 input_schema，按必填字段和类型组装 input，再启动工作流"
+	ai.HumanDescription = "根据 workflow.get 返回的输入字段，使用当前账号执行已启用的工作流，可能修改业务数据"
+	ai.ResultSummary = "输入按 workflow.get 的 input_schema 校验，通过后返回运行标识及排队状态。按运行标识查询成功记录的 output_json：有结束节点时读取映射字段（分支跳过时为空对象），否则按节点标识读取输出"
 	return a
 }
 
@@ -170,6 +170,10 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if err := tx.Select("graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 				return err
 			}
+		}
+		r.InputJSON, err = v.GraphJSON.PrepareInput(input)
+		if err != nil {
+			return err
 		}
 		executionGraph := nodeDebugGraph(v.GraphJSON, debug)
 		if err := checkConnectors(scoped, executionGraph); err != nil {

@@ -12,6 +12,11 @@ type ActionSchema func(actionID string) json.RawMessage
 // OutputSchema describes a standalone node. Aggregate field types are resolved
 // by pathSchema when the enclosing graph is available.
 func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, error) {
+	if n.Type == "trigger.manual" {
+		if schema, ok := n.Config["input_schema"].(map[string]any); ok {
+			return schema, nil
+		}
+	}
 	if n.Type == "aggregate" {
 		lookup := newOutputLookup(r, Graph{}, actions)
 		schema, ok := lookup.node(n)
@@ -116,6 +121,14 @@ func (l *outputLookup) node(n Node) (map[string]any, bool) {
 }
 
 func (l *outputLookup) path(path string) (map[string]any, bool) {
+	if path == "$input" || strings.HasPrefix(path, "$input/") {
+		for _, n := range l.graph.Nodes {
+			if n.Type == "trigger.manual" && n.Config["input_schema"] != nil {
+				path = "$nodes/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(n.ID) + strings.TrimPrefix(path, "$input")
+				break
+			}
+		}
+	}
 	source, mapped := PathSource(path)
 	if !mapped {
 		return map[string]any{}, true
@@ -142,7 +155,7 @@ func (l *outputLookup) path(path string) (map[string]any, bool) {
 				props, _ := schema["properties"].(map[string]any)
 				child, ok := props[key].(map[string]any)
 				if !ok {
-					if schema["additionalProperties"] == false {
+					if schema["additionalProperties"] == false || (n.Type == "trigger.manual" && props != nil) {
 						return nil, false
 					}
 					child, _ = schema["additionalProperties"].(map[string]any)

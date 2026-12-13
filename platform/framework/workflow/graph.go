@@ -51,6 +51,14 @@ func (g *Graph) UnmarshalJSON(raw []byte) error {
 	if err := decoder.Decode(&decoded); err != nil {
 		return err
 	}
+	for _, node := range decoded.Nodes {
+		if node.Type == "trigger.manual" && node.Config["input_schema"] != nil {
+			if err := checkManualFieldNames(raw); err != nil {
+				return err
+			}
+			break
+		}
+	}
 	*g = Graph(decoded)
 	return nil
 }

@@ -1,3 +1,4 @@
+import { manualInput, validManualInput } from '@/utils/workflow/manual-input';
 import { aggregateGroups, aggregateShape, validGroupName } from '@/utils/workflow/aggregate';
 import type { AggregateGroup } from '@/utils/workflow/aggregate';
 import { connectedDag } from '@/utils/workflow/draft-run';
@@ -50,6 +51,10 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
   const modelInput = ['agent', 'image.generate', 'video.generate'].includes(node.type)
     ? type?.config_schema.properties?.arguments
     : undefined;
+  const manual =
+    node.type === 'trigger.manual' && isObject(node.config.input_schema)
+      ? (node.config.input_schema as Schema)
+      : undefined;
   const output =
     node.type === 'aggregate' && graph
       ? aggregateOutput(node, graph, catalog, cache)
@@ -57,13 +62,14 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
         ? iterationOutput(node, catalog)
         : node.type === 'trigger.action_event'
           ? deriveEventOutput(node.config, catalog)
-          : (action?.output_schema ?? type?.output_schema);
+          : (manual ?? action?.output_schema ?? type?.output_schema);
   const mediaKind = mediaNodeKind(node.type);
   const attachment = output?.properties?.attachment_id;
   return {
     type,
     capability,
     input:
+      manual ??
       capability?.input_schema ??
       action?.input_schema ??
       (modelInput ? { ...modelInput, required: [node.type === 'agent' ? 'message' : 'prompt'] } : undefined),
@@ -113,7 +119,7 @@ export function pathSchema(
   let schema: Schema;
   if (root === '$item' && graph.itemSchema) schema = graph.itemSchema;
   else if (root === '$index' && graph.itemSchema && !segments.length) return { type: 'integer' };
-  else if (root === '$input' && !graph.itemSchema) return segments.length ? {} : { type: 'object' };
+  else if (root === '$input' && !graph.itemSchema) schema = manualInput(graph) ?? { type: 'object' };
   else if (root === '$nodes') {
     const id = segments.shift()?.replaceAll('~1', '/').replaceAll('~0', '~');
     const source = graph.nodes.find(n => n.id === id);
@@ -217,18 +223,38 @@ export function arraySpec(schema?: Schema | null): boolean {
       ? schema.type === 'array'
       : Boolean(!schema.properties && schema.items);
 }
-export function bindingIssue(graph: Graph, catalog: Catalog, target: string, path: unknown): BindingIssue | undefined {
+export function bindingIssue(
+  graph: Graph,
+  catalog: Catalog,
+  target: string,
+  path: unknown,
+  targetSpec?: Schema
+): BindingIssue | undefined {
+  const issue = bindingPathIssue(graph, catalog, target, path);
+  if (issue || !targetSpec) return issue;
+  const sourceType = candidateType(pathSchema(graph, catalog, path));
+  const targetType = candidateType(targetSpec);
+  if (sourceType && targetType && sourceType !== targetType && !(sourceType === 'integer' && targetType === 'number'))
+    return 'workflow.bindingTypeMismatch';
+}
+
+function bindingPathIssue(graph: Graph, catalog: Catalog, target: string, path: unknown): BindingIssue | undefined {
   if (typeof path !== 'string' || !path) return 'workflow.bindingPathInvalid';
   if (graph.itemSchema && (path === '$index' || path === '$item' || path.startsWith('$item/')))
     return pathSchema(graph, catalog, path) ? undefined : 'workflow.bindingFieldMissing';
   if (path === '$input' || path.startsWith('$input/'))
-    return graph.itemSchema ? 'workflow.bindingPathInvalid' : undefined;
+    return graph.itemSchema
+      ? 'workflow.bindingPathInvalid'
+      : pathSchema(graph, catalog, path)
+        ? undefined
+        : 'workflow.bindingFieldMissing';
   const segments = path.split('/');
   if (segments[0] !== '$nodes' || !segments[1]) return 'workflow.bindingPathInvalid';
   const sourceId = segments[1].replaceAll('~1', '/').replaceAll('~0', '~');
   const source = graph.nodes.find(n => n.id === sourceId);
   if (!source) return 'workflow.bindingNodeMissing';
   if (!bindingSources(graph, target).has(sourceId)) return 'workflow.bindingEdgeMissing';
+  if (source.type === 'trigger.manual' && !pathSchema(graph, catalog, path)) return 'workflow.bindingFieldMissing';
   let schema = describe(source, catalog, graph).output;
   for (const segment of segments.slice(2)) {
     if (arraySpec(schema)) {
@@ -358,6 +384,7 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
       !matches(type.config_schema, node.config)
     )
       return false;
+    if (node.type === 'trigger.manual') return validManualInput(node.config.input_schema);
     if (branchDraftIssue(graph, node)) return false;
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
@@ -391,6 +418,7 @@ export function upstream(graph: Graph, id: string, catalog: Catalog) {
   const ids = bindingSources(graph, id);
   return [
     { value: '$input', label: '$input' },
+    ...childPaths('$input', manualInput(graph)),
     ...graph.nodes
       .filter(node => ids.has(node.id))
       .flatMap(node => {

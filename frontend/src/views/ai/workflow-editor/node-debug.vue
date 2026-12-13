@@ -8,6 +8,7 @@ import { debugParents, debugPrefill } from '@/utils/workflow/node-debug';
 import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { describe } from './catalog';
+import { manualInput } from '@/utils/workflow/manual-input';
 import RunInput from './run-input.vue';
 import SchemaValue from './schema-value.vue';
 
@@ -116,7 +117,13 @@ onScopeDispose(() => {
     </NButton>
     <NAlert v-if="noHistory" type="info">{{ $t('workflow.nodeDebugNoHistory') }}</NAlert>
     <NForm :disabled="busy || filling || disabled">
-      <RunInput :catalog="catalog" :value="form" @change="form = $event" @valid="inputValid = $event" />
+      <RunInput
+        :contract="manualInput(graph)"
+        :catalog="catalog"
+        :value="form"
+        @change="form = $event"
+        @valid="inputValid = $event"
+      />
       <section v-for="parent in parents" :key="parent.id">
         <h4>{{ describe(parent, catalog).title }} · {{ parent.id }}</h4>
         <SchemaValue
