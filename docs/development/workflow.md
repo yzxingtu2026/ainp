@@ -86,7 +86,7 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 迁移 `0091_workflow_execution.sql` 增加必填 owner_id，清理首次发布前无创建者的开发样例。创建时从认证上下文写入 owner，创建审计的资源标识指向工作流。owner 固定为创建者。发布者需要 workflow.publish 权限，服务还逐个校验创建者当前对动作的访问面与执行权限。草稿可暂存不完整的拓扑，发布要求唯一的无入边触发器、可达的无环图、已注册的可执行类型和有效连线。
 
-原生 Action 节点和绑定 Action 的扩展节点只接受已鉴权、AI 风险已分为 `low` 或 `medium` 的动作。商户管理员在「系统设置 → 工作流 → 节点执行策略」管理本租户的执行范围。
+原生 Action 节点和绑定 Action 的扩展节点只接受已鉴权、AI 风险已分为 `low` 或 `medium` 的动作。草稿试运行和发布时，公开动作、风险过高或未分级、不支持的副作用分别返回 `workflow.node_public_denied`、`workflow.node_risk_denied`、`workflow.node_side_effect_denied`，`graph_json` 字段明细包含节点标识和原因。商户管理员在「系统设置 → 工作流 → 节点执行策略」管理本租户的执行范围。
 
 | 动作副作用 | 发布与执行条件 |
 | --- | --- |
@@ -169,7 +169,7 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 连线在目标端显示方向箭头：`workflow-edge-markers.vue` 按状态（默认灰蓝 / hover 与选中主题色 / 运行渐变流主题色）共享定义三个 SVG marker，全部边经 `marker-end` 复用，不逐边重复 defs；边 path 目标端沿进入方向回缩 `edgeArrowGap`（`src/utils/workflow/edge-geometry.ts` 的 `arrowTarget` 纯函数），箭头尖端落在连接点圆点外侧不遮盖圆点，中点删除按钮仍按未回缩几何取中点。只读模式仍显示箭头；拖拽预览连接线不带箭头。连接点为 14px 圆点，可编辑且未在连线拖拽中时 hover morph 为 18px 主题色描边 + 加号（150ms 过渡，reduced-motion 降级），点击（非拖拽位移，位移阈值 4px）在 handle 旁弹出 280px 紧凑节点选择 popover（搜索 + 分组列表，Esc/点击外部关闭，aria-label 双语）。选中条目按 `add` 同源逻辑建节点并自动连线：source handle 点击新节点建于右侧 +240px 且保留所点 handle（branch true/false 语义不丢），target handle 点击新节点建于左侧 -240px 连向本节点 input（上游 branch 默认走 true 出口）；合法性统一走 `validConnection`（`src/utils/workflow/quick-connect.ts` 的 `quickConnectEdge`），不合法条目置灰（如 trigger 不能作为下游、end 不能作为上游、branch 出口已占用、end 重复）。新节点创建后选中、offscreen 时 `setCenter` 平移保持缩放（`offscreenCenter`），不自动开抽屉。画布关闭 vue-flow 的 click-to-connect（`connect-on-click=false`），点击 handle 语义统一为快捷建节点，拖拽连线交互不变；只读模式无加号、无 popover。纯函数由 `tests/workflow/edge-geometry.node.test.ts`、`quick-connect.node.test.ts` 覆盖，组件交互见 `edge.test.ts`、`node-handle.test.ts`、`quick-add.test.ts`。
 
-动作面板只展示 `workflow_candidate=true` 的动作，搜索与计数共用此候选集合，空能力组不显示。候选计算为 AI 工具暴露底线加 `Metadata.WorkflowExcluded` opt-out，详见[动作元数据](./action-metadata.md#工作流面板候选)。完整 catalog 不裁剪非候选动作；存量草稿、发布版本与节点快照继续据其 Schema 解析，选中非候选动作时抽屉提示「该动作不在推荐目录」，仍可编辑。发布与执行继续遵循各自原有的权限、风险和执行策略，不受候选标记改变。
+动作面板只展示 `workflow_candidate=true` 的动作，搜索与计数共用此候选集合，空能力组不显示。候选动作须暴露为 AI 工具、风险为 `low` 或 `medium` 且未设置 `Metadata.WorkflowExcluded`，详见[动作元数据](./action-metadata.md#工作流面板候选)。完整 catalog 不裁剪非候选动作；存量草稿、发布版本与节点快照继续据其 Schema 解析，选中非候选动作时抽屉提示「该动作不在推荐目录」，仍可编辑。发布与执行继续遵循各自原有的权限、风险和执行策略，不受候选标记改变。
 
 草稿按 revision 串行保存。冲突时可重新载入服务端版本；离开未发布草稿会提示。运行面板通过 run_get 和分页的 node_run_list 轮询，以运行的 version_id 查询历史输出对应的字段标题。当前运行接口接受开放对象 input，表单使用目录中 workflow.run 的输入属性定义。工作流 API 的 JSON 读写保留超过 JavaScript 安全整数范围的整数；前后端共用 `platform/tests/testdata/workflow/v1.json` 验证。前端执行 `pnpm test:workflow`，后端在 platform 目录执行 `go test ./tests -run TestWorkflowPortableGraph`。
 

@@ -41,24 +41,23 @@ func ReadExecutionPolicy(ctx context.Context, provider *setting.Provider) (Execu
 // NodeAllowed checks the native node contract. Account and scope authorization are checked separately.
 func NodeAllowed(meta action.Metadata, policy ExecutionPolicy) error {
 	if meta.AccessMode() == action.AccessPublic {
-		return errors.New("工作流节点不能执行公开动作")
+		return errs.ValidationKey("workflow.node_public_denied", "工作流节点不能执行公开动作")
 	}
-	ai := meta.AI
-	if ai == nil || (ai.Risk != "low" && ai.Risk != "medium") {
-		return errors.New("动作风险过高或未分级")
+	if !meta.WorkflowRiskAllowed() {
+		return errs.ValidationKey("workflow.node_risk_denied", "动作风险过高或未分级，不能放入工作流节点；工作流仅支持低/中风险动作")
 	}
-	switch ai.SideEffect {
+	switch meta.AI.SideEffect {
 	case "read", "none":
 		return nil
 	case "write", "destructive":
 		if !policy.AllowWrite {
 			return errs.ValidationKey("workflow.write_disabled", "请在系统设置中开启「允许工作流执行写入/更新动作」")
 		}
-		if ai.SideEffect == "destructive" && !policy.AllowDestructive {
+		if meta.AI.SideEffect == "destructive" && !policy.AllowDestructive {
 			return errs.ValidationKey("workflow.destructive_disabled", "请在系统设置中开启「允许工作流执行删除类动作」")
 		}
 		return nil
 	default:
-		return errors.New("工作流节点不支持此动作的副作用类型")
+		return errs.ValidationKey("workflow.node_side_effect_denied", "工作流节点不支持此动作的副作用类型")
 	}
 }

@@ -1,17 +1,20 @@
 package tests
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/access"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
@@ -34,6 +37,66 @@ func TestWorkflowDraftRunPermissionContract(t *testing.T) {
 	_, err = a.Actions.Invoke(workflowActor("a", "workflow.update"), act.ID, json.RawMessage(`{"code":"draft","revision":1}`))
 	if err == nil || !strings.Contains(err.Error(), "调度未启用") {
 		t.Fatalf("update permission did not reach scheduler: %v", err)
+	}
+}
+
+func TestWorkflowDraftRunAndPublishNodeDenials(t *testing.T) {
+	a, db, _ := newWorkflowWorkerFixture(t)
+	ctx := workflowActor("tenant-a", "*")
+	if err := access.RegisterRoleActions(a, access.NewRoleService(db, nil, a.Actions, a.Capabilities)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id     string
+		access action.AccessMode
+		effect string
+	}{
+		{"demo.public", action.AccessPublic, "read"},
+		{"demo.external", action.AccessPermission, "external"},
+	} {
+		ai := action.ExcludeFromAI(action.AIExcludePendingSafetyReview)
+		ai.Risk, ai.SideEffect, ai.RequiresConfirmation = "medium", tc.effect, tc.effect == "external"
+		if err := a.RegisterAction(action.Action{
+			ID: tc.id, Meta: action.Metadata{Capability: "demo", Access: tc.access, AI: ai},
+			Handler: func(context.Context, json.RawMessage) (any, error) {
+				t.Fatal("denied node executed")
+				return nil, nil
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		id, key, reason string
+	}{
+		{access.ActionRoleUpdate, "workflow.node_risk_denied", "风险过高或未分级"},
+		{"demo.public", "workflow.node_public_denied", "公开动作"},
+		{"demo.external", "workflow.node_side_effect_denied", "副作用类型"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			// Keep the rejected action inside the iteration, as in a saved role update workflow.
+			graph := strings.NewReplacer("system.account_list", access.ActionRoleList, "username", "name",
+				"system.account_get", tc.id, `"id":"$item/id"`, `"id":"$item/id","name":"$item/name","status":"$item/status"`).Replace(string(iterationFixture))
+			create := `{"code":"` + tc.id + `","name":"节点拒绝"}`
+			if _, err := a.Actions.Invoke(ctx, "workflow.create", json.RawMessage(create)); err != nil {
+				t.Fatal(err)
+			}
+			update := `{"code":"` + tc.id + `","revision":1,"graph_json":` + graph + `}`
+			if _, err := a.Actions.Invoke(ctx, "workflow.update", json.RawMessage(update)); err != nil {
+				t.Fatalf("save draft: %v", err)
+			}
+			for _, verb := range []string{"workflow.draft_run", "workflow.publish"} {
+				_, err := a.Actions.Invoke(ctx, verb, json.RawMessage(`{"code":"`+tc.id+`","revision":2}`))
+				e, ok := errs.AsAppError(err)
+				if !ok || e.Code != errs.CodeValidation || e.Key() != tc.key {
+					t.Fatalf("%s: expected %s, got %+v", verb, tc.key, e)
+				}
+				if len(e.Fields) != 1 || e.Fields[0].Field != "graph_json" ||
+					!strings.Contains(e.Fields[0].Message, "detail") || !strings.Contains(e.Fields[0].Message, tc.reason) {
+					t.Fatalf("%s: missing node or reason in %+v", verb, e.Fields)
+				}
+			}
+		})
 	}
 }
 
