@@ -214,7 +214,7 @@ function select(path: string) {
 .smart-bound.issue .smart-chip.appendable {
   cursor: pointer;
 }
-.smart-chip {
+.smart-bound.issue .smart-chip {
   background-color: rgba(208, 48, 80, 0.14);
   color: #d03050;
 }
