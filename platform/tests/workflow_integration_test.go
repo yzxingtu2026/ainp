@@ -11,10 +11,15 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
@@ -80,6 +85,18 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := app.New(nil, db, recorder, nil)
+	if err := outbox.AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+	a.Outbox, err = outbox.NewRuntime(db, config.OutboxConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Jobs, err = job.NewRuntime(db, job.RuntimeOptions{Enabled: true, Transport: &fakeJobTransport{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Jobs.Close() })
 	if err := workflow.Register(a); err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +121,7 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 		}
 	}
 	const code = `{"code":"orders"}`
-	const create = `{"code":"orders","name":"订单流程"}`
+	const create = `{"code":"orders","name":"订单流程","enabled":true}`
 	created := invoke(owner, "create", create).(studio.Detail)
 	if created.Revision != 1 || created.Version.Status != studio.Draft {
 		t.Fatalf("initial draft: %+v", created)
@@ -206,14 +223,120 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 			t.Fatalf("sorted node runs: %+v", got)
 		}
 	}
-	rejected(owner, "delete", `{"code":"orders","revision":4}`, errs.CodeConflict)
-	if got := invoke(owner, "get", code).(studio.Detail); got.Revision != 4 {
-		t.Fatal("failed delete advanced revision")
+	rejected(owner, "delete", `{"code":"orders","revision":3}`, errs.CodeRevisionConflict)
+	const binding = `{"code":"orders","revision":4,"kind":"action_event","enabled":true,"config":{"action_id":"workflow.update"}}`
+	trigger := invoke(owner, "trigger_create", binding).(studio.TriggerResult)
+	const deletion = `{"code":"orders","revision":5}`
+	for _, status := range []string{studio.Failed, studio.Queued, studio.Running} {
+		history := run
+		history.ID, history.Status = status, status
+		if err := runs.Create(&history); err != nil {
+			t.Fatal(err)
+		}
+		if status == studio.Failed {
+			continue
+		}
+		_, err := a.Actions.Invoke(owner, "workflow.delete", json.RawMessage(deletion))
+		if e, ok := errs.AsAppError(err); !ok || e.Code != errs.CodeConflict || e.Key() != "workflow.has_active_runs" || e.Message != "工作流存在在途运行，请先取消后再删除" {
+			t.Fatalf("delete with %s run: %v", status, err)
+		}
+		if got := invoke(owner, "get", code).(studio.Detail); got.Revision != 5 || !got.Enabled {
+			t.Fatal("failed delete changed the workflow")
+		}
+		if got := invoke(owner, "run_cancel", `{"run_id":"`+history.ID+`"}`).(studio.WorkflowRun); got.Status != studio.Cancelled {
+			t.Fatalf("cancel %s: %+v", status, got)
+		}
+	}
+	if got := invoke(owner, "delete", deletion).(studio.RevisionResult); got.Revision != 6 {
+		t.Fatalf("delete revision: %+v", got)
+	}
+	query := func() *gorm.DB { return tenant.GuardedDB(db).WithContext(owner) }
+	var deleted studio.Workflow
+	if err := query().Unscoped().First(&deleted, "id = ?", created.ID).Error; err != nil || !deleted.DeletedAt.Valid || deleted.Enabled || deleted.Revision != 6 {
+		t.Fatalf("soft-deleted parent: %+v err=%v", deleted, err)
+	}
+	var retained studio.WorkflowTrigger
+	if err := query().First(&retained, "id = ?", trigger.TriggerID).Error; err != nil || retained.Enabled || retained.WorkflowID != created.ID {
+		t.Fatalf("retained binding: %+v err=%v", retained, err)
+	}
+	if got := invoke(owner, "list", "{}").(pagination.Result[studio.Workflow]); got.Total != 0 || len(got.Items) != 0 {
+		t.Fatalf("deleted workflow listed: %+v", got)
+	}
+	for _, verb := range []string{"get", "run", "run_list", "version_list", "trigger_list"} {
+		rejected(owner, verb, code, errs.CodeNotFound)
+	}
+	rejected(owner, "draft_run", deletion, errs.CodeNotFound)
+	rejected(owner, "delete", deletion, errs.CodeNotFound)
+	rejected(owner, "trigger_create", binding, errs.CodeNotFound)
+	rejected(owner, "trigger_get", `{"code":"orders","trigger_id":"`+trigger.TriggerID+`"}`, errs.CodeNotFound)
+	change := `{"code":"orders","revision":5,"trigger_id":"` + trigger.TriggerID + `"`
+	rejected(owner, "trigger_update", change+`,"config":{"action_id":"workflow.update"}}`, errs.CodeNotFound)
+	rejected(owner, "trigger_set_enabled", change+`,"enabled":true}`, errs.CodeNotFound)
+	rejected(owner, "trigger_delete", change+`}`, errs.CodeNotFound)
+
+	provider := aitool.ActionProvider{Actions: a.Actions}
+	executor := aitool.ActionExecutor{Actions: a.Actions}
+	for verb, body := range map[string]string{"get": code, "list": "{}"} {
+		def, err := provider.Get(owner, "action:workflow."+verb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := executor.Execute(owner, aitool.LoadedTool{Definition: *def}, json.RawMessage(body))
+		if verb == "get" {
+			if e, ok := errs.AsAppError(err); !ok || e.Code != errs.CodeNotFound {
+				t.Fatalf("assistant get: %v", err)
+			}
+		} else if err != nil || result.Data.(pagination.Result[studio.Workflow]).Total != 0 {
+			t.Fatalf("assistant list: %+v err=%v", result, err)
+		}
+	}
+
+	replacement := invoke(owner, "create", create).(studio.Detail)
+	if replacement.ID == created.ID || invoke(owner, "get", code).(studio.Detail).ID != replacement.ID ||
+		invoke(owner, "run_list", code).(pagination.Result[studio.WorkflowRun]).Total != 0 ||
+		invoke(owner, "trigger_list", code).(pagination.Result[studio.WorkflowTrigger]).Total != 0 {
+		t.Fatal("reused code exposed the deleted workflow or its history")
+	}
+	rejected(owner, "create", create, errs.CodeConflict)
+	handler, ok := a.Outbox.Handlers.Get("workflow.match_action_event")
+	if !ok {
+		t.Fatal("missing action event handler")
+	}
+	for _, race := range []bool{false, true} {
+		if race {
+			// Simulate an in-flight match that still sees an enabled binding.
+			res := query().Model(&studio.WorkflowTrigger{}).Where("id = ?", retained.ID).Update("enabled", true)
+			if res.Error != nil || res.RowsAffected != 1 {
+				t.Fatalf("enable stale binding: %v", res.Error)
+			}
+		}
+		e := outbox.Envelope{ID: uuid.NewString(), Realm: auth.RealmTenant, TenantID: "tenant-a", EventType: "action.completed", AggregateID: retained.ActionID, OccurredAt: time.Now().UTC().Add(time.Second), Payload: json.RawMessage(`{"input":{"code":"orders"}}`)}
+		if err := handler.Handle(owner, e); err != nil {
+			t.Fatalf("event for deleted workflow (race=%v): %v", race, err)
+		}
+	}
+	for _, tc := range []struct {
+		model     any
+		field, id string
+		want      int64
+	}{
+		{&studio.WorkflowVersion{}, "workflow_id", created.ID, 2},
+		{&studio.WorkflowRun{}, "workflow_id", created.ID, 4},
+		{&studio.WorkflowNodeRun{}, "run_id", run.ID, 1},
+		{&studio.WorkflowRun{}, "workflow_id", replacement.ID, 0},
+	} {
+		var got int64
+		if err := query().Model(tc.model).Where(tc.field+" = ?", tc.id).Count(&got).Error; err != nil || got != tc.want {
+			t.Fatalf("%T history: %d, want %d: %v", tc.model, got, tc.want, err)
+		}
 	}
 	rejected(other, "publish", `{"code":"orders","revision":1}`, errs.CodeValidation)
 	invoke(other, "delete", `{"code":"orders","revision":1}`)
 	rejected(other, "get", code, errs.CodeNotFound)
 	var count int64
+	if err := db.Model(&audit.Record{}).Where("tenant_id = ? AND action_id = ? AND result = ? AND resource_type = ? AND resource_id = ?", "tenant-a", "workflow.delete", "success", "workflow", created.ID).Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("delete audit count %d: %v", count, err)
+	}
 	if err := db.Model(&audit.Record{}).Where("tenant_id = ? AND actor_id = ? AND action_id = ? AND result = ?", "tenant-a", "tester", "workflow.publish", "success").Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("publish audit count %d: %v", count, err)
 	}
@@ -229,5 +352,43 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	run.TenantID = ""
 	if err := foreignRuns.Create(&run); err == nil {
 		t.Fatalf("accepted foreign workflow/version %s", run.VersionID)
+	}
+}
+
+// Exercise the tenant repository with the production callbacks even without a PostgreSQL fixture.
+func TestWorkflowSoftDeleteRepository(t *testing.T) {
+	db := tenantDryDB(t, tenant.DefaultRegistry)
+	var readSQL, deleteSQL string
+	if err := db.Callback().Query().After("gorm:query").Register("test:workflow_read", func(tx *gorm.DB) {
+		readSQL = tx.Statement.SQL.String()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Callback().Delete().After("gorm:delete").Register("test:workflow_delete", func(tx *gorm.DB) {
+		deleteSQL = tx.Statement.SQL.String()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tdb, err := tenant.TenantDB(workflowActor("tenant-a", "*"), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := tenant.NewTenantRepository[studio.Workflow](tdb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ws.First("code = ?", "orders"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ws.Delete(&studio.Workflow{ID: "orders-id"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{readSQL, deleteSQL} {
+		if !strings.Contains(sql, `"workflows"."tenant_id" =`) || !strings.Contains(sql, `"workflows"."deleted_at" IS NULL`) {
+			t.Fatalf("missing tenant or soft-delete scope: %s", sql)
+		}
+	}
+	if !strings.HasPrefix(deleteSQL, `UPDATE "workflows" SET "deleted_at"=`) || !strings.Contains(deleteSQL, `"workflows"."id" =`) {
+		t.Fatalf("expected soft delete by ID: %s", deleteSQL)
 	}
 }

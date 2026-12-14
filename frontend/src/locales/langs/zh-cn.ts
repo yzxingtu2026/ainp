@@ -150,6 +150,7 @@ const local: App.I18n.Schema = {
     latest: '最近运行',
     edit: '进入编辑器',
     create: '创建工作流',
+    confirmDelete: '确认删除工作流「{name}」吗？运行历史将保留，但工作流将不再可访问且不可恢复。',
     search: '搜索节点或动作',
     searchEmpty: '未找到匹配的节点或动作',
     actionNotRecommended: '该动作不在推荐目录，已有节点仍可编辑和运行。',

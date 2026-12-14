@@ -6,6 +6,7 @@ import { workflows } from '@/service/api/workflows';
 import type { Run, Workflow } from '@/service/api/workflows';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
+import { useIdempotentAction } from '@/utils/idempotency';
 import { formatDateTime } from '@/utils/datetime';
 import Connectors from './connectors.vue';
 import CodeTag from '@/components/common/code-tag.vue';
@@ -21,6 +22,7 @@ const modal = ref(false),
   name = ref(''),
   busy = ref(false),
   loading = ref(false);
+const { execute: deleteOnce, isSubmitting: deleting } = useIdempotentAction('workflow.delete');
 let generation = 0,
   key = crypto.randomUUID();
 watch([code, name], () => {
@@ -65,6 +67,18 @@ async function create() {
   } finally {
     busy.value = false;
   }
+}
+async function remove(item: Workflow) {
+  if (deleting.value || !hasAuth('workflow.delete') || !items.value.includes(item)) return;
+  const current = generation;
+  const itemCode = item.code;
+  const { revision } = item;
+  const { data } = await deleteOnce({ code: itemCode, revision, intent: crypto.randomUUID() }, idempotencyKey =>
+    workflows.delete(itemCode, revision, idempotencyKey)
+  );
+  if (!data || current !== generation) return;
+  if (page.value > 1 && items.value.length === 1) page.value--;
+  else await load();
 }
 async function toggle(item: Workflow, enabled: boolean) {
   const { data } = await workflows.update(item.code, item.revision, { enabled });
@@ -131,11 +145,25 @@ onScopeDispose(() => {
                   <span v-else>—</span>
                 </td>
                 <td>
-                  <NSpace v-if="hasAuth('workflow.get')">
-                    <NButton size="small" @click="edit(item)">{{ $t('workflow.edit') }}</NButton>
-                    <NButton v-if="hasAuth('workflow.run_list')" size="small" @click="edit(item, true)">
-                      {{ $t('workflow.runs') }}
-                    </NButton>
+                  <NSpace>
+                    <template v-if="hasAuth('workflow.get')">
+                      <NButton size="small" @click="edit(item)">{{ $t('workflow.edit') }}</NButton>
+                      <NButton v-if="hasAuth('workflow.run_list')" size="small" @click="edit(item, true)">
+                        {{ $t('workflow.runs') }}
+                      </NButton>
+                    </template>
+                    <NPopconfirm
+                      v-if="hasAuth('workflow.delete')"
+                      :positive-text="$t('common.delete')"
+                      :negative-text="$t('common.cancel')"
+                      :positive-button-props="{ type: 'error', loading: deleting }"
+                      @positive-click="remove(item)"
+                    >
+                      <template #trigger>
+                        <NButton size="small" type="error" :disabled="deleting">{{ $t('common.delete') }}</NButton>
+                      </template>
+                      {{ $t('workflow.confirmDelete', { name: item.name }) }}
+                    </NPopconfirm>
                   </NSpace>
                 </td>
               </tr>

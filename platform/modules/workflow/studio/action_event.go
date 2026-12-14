@@ -99,7 +99,11 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 			return nil
 		}
 		var w Workflow
-		if err := tx.First(&w, "id = ?", t.WorkflowID).Error; err != nil {
+		err = tx.First(&w, "id = ?", t.WorkflowID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
 		if !w.Enabled || w.PublishedVersionID == nil {

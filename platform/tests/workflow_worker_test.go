@@ -392,7 +392,7 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 	check(db.Exec("ALTER TABLE workflow_runs ADD COLUMN owner_auth_version bigint NOT NULL DEFAULT 0").Error)
 	// Other sandbox tables from 0095 are outside the worker fixture.
 	check(db.Exec("CREATE UNIQUE INDEX ux_workflow_node_run_binding ON workflow_node_runs (tenant_id, run_id, id)").Error)
-	for _, version := range []int{99, 100} {
+	for _, version := range []int{99, 100, 101} {
 		m, e := migrations.Find(version)
 		check(e)
 		check(db.Exec(m.SQL).Error)
@@ -491,13 +491,13 @@ func TestWorkflowActionEventWorker(t *testing.T) {
 	if err := triggerQuery().First(&synced, "id = ?", synced.ID).Error; err == nil {
 		t.Fatal("manual workflow publication retained an action-event binding")
 	}
-	call("workflow.create", map[string]any{"code": "canvas-delete", "name": "删除级联", "enabled": true, "graph_json": canvasGraph("delete", "trigger.action_event")})
+	call("workflow.create", map[string]any{"code": "canvas-delete", "name": "删除保留绑定", "enabled": true, "graph_json": canvasGraph("delete", "trigger.action_event")})
 	call("workflow.publish", map[string]any{"code": "canvas-delete", "revision": 1})
 	deleteDetail := call("workflow.get", map[string]string{"code": "canvas-delete"}).(studio.Detail)
 	call("workflow.delete", map[string]any{"code": "canvas-delete", "revision": deleteDetail.Revision})
-	var deletedBindings int64
-	if err := triggerQuery().Model(&studio.WorkflowTrigger{}).Where("workflow_id = ?", deleteDetail.ID).Count(&deletedBindings).Error; err != nil || deletedBindings != 0 {
-		t.Fatalf("workflow deletion left trigger bindings: count=%d err=%v", deletedBindings, err)
+	var retained studio.WorkflowTrigger
+	if err := triggerQuery().First(&retained, "workflow_id = ?", deleteDetail.ID).Error; err != nil || retained.Enabled {
+		t.Fatalf("deleted workflow must retain its disabled binding: %+v err=%v", retained, err)
 	}
 	ctxRestricted := workflowActor("tenant-a", "workflow.run", "workflow.publish", "workflow.create")
 	auth.MustFromContext(ctxRestricted).PrincipalID = "restricted"

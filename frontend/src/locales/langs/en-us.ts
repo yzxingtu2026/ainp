@@ -153,6 +153,8 @@ const local: App.I18n.Schema = {
     latest: 'Latest run',
     edit: 'Open editor',
     create: 'Create workflow',
+    confirmDelete:
+      'Delete workflow “{name}”? Run history will be kept, but you will no longer be able to access or restore the workflow.',
     search: 'Search nodes or actions',
     searchEmpty: 'No matching nodes or actions',
     actionNotRecommended: 'This action is outside the recommended catalog. Existing nodes can still be edited and run.',
