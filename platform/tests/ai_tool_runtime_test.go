@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +57,7 @@ func (p *fakeToolProvider) Get(_ context.Context, id string) (*aitool.Definition
 type fakeToolExecutor struct {
 	calls atomic.Int32
 	err   error
+	data  any
 }
 
 func (e *fakeToolExecutor) Execute(_ context.Context, _ aitool.LoadedTool, _ json.RawMessage) (*aitool.Result, error) {
@@ -63,7 +65,7 @@ func (e *fakeToolExecutor) Execute(_ context.Context, _ aitool.LoadedTool, _ jso
 	if e.err != nil {
 		return nil, e.err
 	}
-	return &aitool.Result{Status: "completed"}, nil
+	return &aitool.Result{Status: "completed", Data: e.data}, nil
 }
 
 func isAppErrorCode(err error, code int) bool {
@@ -798,6 +800,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if err != nil || len(projected) != 1 || projected[0].Name != "meta__tool_search" {
 		t.Fatalf("loaded tools must stay out of the native projection: %#v %v", projected, err)
 	}
+	executor.data = map[string]any{"succeeded": []string{"item-1"}, "failed": 0, "api_key": "raw-secret"}
 	if _, err = service.Execute(ctx, ai.ToolExecuteRequest{Handle: handle, ToolCallID: "call-1", Arguments: json.RawMessage(`{"supplier_id":"s1"}`)}); err != nil {
 		t.Fatal(err)
 	}
@@ -816,6 +819,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	inv = invocations[0]
 	if inv.Status != "completed" {
 		t.Fatalf("unexpected invocation: %#v %v", inv, err)
+	}
+	var directResult aitool.Result
+	if err = json.Unmarshal(inv.ResultJSON, &directResult); err != nil || directResult.Data == nil || strings.Contains(string(inv.ResultJSON), "raw-secret") {
+		t.Fatalf("direct result must persist sanitized data: %#v %v", directResult, err)
 	}
 	if err = guarded.WithContext(ctx).Where("id=?", workingSet.ID).First(&workingSet).Error; err != nil || workingSet.UseCount != 1 || workingSet.LastUsedAt == nil {
 		t.Fatalf("completed invocation must count exactly once: %#v %v", workingSet, err)
@@ -869,7 +876,44 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if err = guarded.WithContext(ctx).Where("id=?", confirmation.InvocationID).First(&confirmedInvocation).Error; err != nil || confirmedInvocation.Status != "completed" || confirmedInvocation.ToolPermissionMode != aitool.PermissionAsk || confirmedInvocation.AutoApproved {
 		t.Fatalf("confirmed invocation was not completed: %#v %v", confirmedInvocation, err)
 	}
-	if err = guarded.WithContext(ctx).Where("id=?", workingSet.ID).First(&workingSet).Error; err != nil || workingSet.UseCount != 2 {
+	var storedResult aitool.Result
+	if err = json.Unmarshal(confirmedInvocation.ResultJSON, &storedResult); err != nil || storedResult.Data == nil || strings.Contains(string(confirmedInvocation.ResultJSON), "raw-secret") {
+		t.Fatalf("confirmed result must persist sanitized data: %#v %v", storedResult, err)
+	}
+	if !reflect.DeepEqual(directResult.Data, storedResult.Data) || storedResult.Data.(map[string]any)["api_key"] != "[REDACTED]" {
+		t.Fatalf("confirmed data differs from direct execution: direct=%#v confirmed=%#v", directResult.Data, storedResult.Data)
+	}
+	einoTool, err := tooling.NewEinoActionTool(ctx, service, scopeID, actionTool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, ready, err := einoTool.Gateway.ResolveConfirmation(ctx, confirmation.ID)
+	if err != nil || !ready || resolved == nil || !reflect.DeepEqual(storedResult, *resolved) {
+		t.Fatalf("confirmation recovery lost result: stored=%#v resolved=%#v ready=%v err=%v", storedResult, resolved, ready, err)
+	}
+	executor.data = map[string]any{"succeeded": []string{"item-2"}, "details": strings.Repeat("x", aitool.DefaultResultBudgetBytes*2)}
+	truncatedValue, err := service.Execute(ctx, ai.ToolExecuteRequest{Handle: confirmationHandle, ToolCallID: "call-confirm-truncated", Arguments: json.RawMessage(`{"supplier_id":"s1"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	truncatedConfirmation := truncatedValue.(*aitool.Result).Data.(ai.ToolConfirmation)
+	if _, err = service.Approve(ctx, ai.ToolConfirmationRequest{ID: truncatedConfirmation.ID}); err != nil {
+		t.Fatal(err)
+	}
+	var truncatedInvocation ai.ToolInvocation
+	if err = guarded.WithContext(ctx).Where("id=?", truncatedConfirmation.InvocationID).First(&truncatedInvocation).Error; err != nil {
+		t.Fatal(err)
+	}
+	var truncatedResult aitool.Result
+	if err = json.Unmarshal(truncatedInvocation.ResultJSON, &truncatedResult); err != nil || !truncatedResult.Truncated || truncatedResult.Truncation == nil || len(truncatedInvocation.ResultJSON) > aitool.DefaultResultBudgetBytes {
+		t.Fatalf("confirmed result escaped budget or lost truncation: size=%d result=%#v err=%v", len(truncatedInvocation.ResultJSON), truncatedResult, err)
+	}
+	resolved, ready, err = einoTool.Gateway.ResolveConfirmation(ctx, truncatedConfirmation.ID)
+	if err != nil || !ready || resolved == nil || !reflect.DeepEqual(truncatedResult, *resolved) {
+		t.Fatalf("truncated confirmation recovery mismatch: stored=%#v resolved=%#v ready=%v err=%v", truncatedResult, resolved, ready, err)
+	}
+	executor.data = nil
+	if err = guarded.WithContext(ctx).Where("id=?", workingSet.ID).First(&workingSet).Error; err != nil || workingSet.UseCount != 3 {
 		t.Fatalf("confirmed completion must count exactly once: %#v %v", workingSet, err)
 	}
 	validationErr := errs.WithSafeDetails(errs.Validation("supplier is invalid"), errs.SafeDetails{Field: "supplier_id", Reason: "invalid_supplier"})
@@ -901,7 +945,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 		t.Fatalf("failed invocation was not finalized: %#v %v", failedInvocation, err)
 	}
 	var persistedFailure aitool.Result
-	if err = json.Unmarshal(failedInvocation.ResultJSON, &persistedFailure); err != nil || persistedFailure.CallID != failureConfirmation.ToolCallID || persistedFailure.Status != "failed" || persistedFailure.ErrorCategory != "invalid_arguments" {
+	if err = json.Unmarshal(failedInvocation.ResultJSON, &persistedFailure); err != nil || persistedFailure.CallID != failureConfirmation.ToolCallID || persistedFailure.Status != "failed" || persistedFailure.ErrorCategory != "invalid_arguments" || persistedFailure.Data != nil {
 		t.Fatalf("failed result was not safely persisted: %#v %v", persistedFailure, err)
 	}
 	if _, err = service.Approve(ctx, ai.ToolConfirmationRequest{ID: failureConfirmation.ID}); !isAppErrorCode(err, errs.CodeConflict) {
@@ -988,6 +1032,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	var rejectedInvocation ai.ToolInvocation
 	if err = guarded.WithContext(ctx).Where("id=?", rejectedConfirmation.InvocationID).First(&rejectedInvocation).Error; err != nil || rejectedInvocation.Status != "failed" || rejectedInvocation.ErrorCategory != "confirmation_rejected" {
 		t.Fatalf("rejected invocation was not finalized: %#v %v", rejectedInvocation, err)
+	}
+	var rejectedResult aitool.Result
+	if err = json.Unmarshal(rejectedInvocation.ResultJSON, &rejectedResult); err != nil || rejectedResult.Data != nil || rejectedResult.Status != aitool.ResultStatusFailed || rejectedResult.ErrorCategory != "confirmation_rejected" {
+		t.Fatalf("rejected result changed semantics: %#v %v", rejectedResult, err)
 	}
 	if _, err = service.Reject(ctx, ai.ToolConfirmationRequest{ID: rejectedConfirmation.ID}); !isAppErrorCode(err, errs.CodeConflict) {
 		t.Fatalf("repeat rejection error = %v, want conflict", err)
