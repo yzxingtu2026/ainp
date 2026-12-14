@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Icon } from '@iconify/vue';
 import type { Schema } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
+import { barePath, templateReference } from '@/utils/workflow/template';
 import { outputTypeIcon } from './card-fields';
 import { resolveTypedPath } from './labels';
 import type { BindingDisplay, PickerOption } from './labels';
@@ -12,6 +13,8 @@ import SourceCascade from './source-cascade.vue';
 const props = defineProps<{
   spec: Schema;
   referenceOnly?: boolean;
+  templateOnly?: boolean;
+  display?: (path: string) => BindingDisplay;
   value: unknown;
   path?: unknown;
   binding?: BindingDisplay;
@@ -24,32 +27,23 @@ const emit = defineEmits<{
   bind: [path: string];
   convert: [path: string];
   unbind: [];
+  toTemplate: [value: string];
 }>();
 
 const open = ref(false);
-const anchor = ref<{ x: number; y: number } | null>(null);
+const append = ref(false);
 const bound = computed(() => Boolean(props.path));
-const bindable = computed(() => Boolean(props.options));
+const bindable = computed(() => Boolean(props.options) && !props.templateOnly);
+const canAppend = computed(
+  () => !props.referenceOnly && props.options?.length && props.spec.type === 'string' && !props.spec.enum
+);
 const draft = ref<string | null>(null);
 const hint = ref(false);
-let atEdit: { element: HTMLInputElement | HTMLTextAreaElement; index: number } | null = null;
-
-function pathLike(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const text = value.trim();
-  return (
-    text === '$item' ||
-    text.startsWith('$item/') ||
-    text === '$index' ||
-    text === '$input' ||
-    text.startsWith('$input/') ||
-    text.startsWith('$nodes/')
-  );
-}
 function onChange(value: unknown) {
-  if (bindable.value && !props.disabled && typeof value === 'string' && (props.referenceOnly || pathLike(value))) {
+  if (bindable.value && !props.disabled && typeof value === 'string' && (props.referenceOnly || barePath(value))) {
     if (draft.value !== value) hint.value = false;
     draft.value = value;
+    if (props.referenceOnly && value.endsWith('@')) open.value = true;
     return;
   }
   draft.value = null;
@@ -77,61 +71,52 @@ watch(bound, () => {
   hint.value = false;
 });
 
-function caretPoint(element: HTMLInputElement | HTMLTextAreaElement) {
-  const rect = element.getBoundingClientRect();
-  const context = document.createElement('canvas').getContext('2d');
-  if (!context || element instanceof HTMLTextAreaElement) return { x: rect.left, y: rect.bottom };
-  const style = window.getComputedStyle(element);
-  context.font = `${style.fontSize} ${style.fontFamily}`;
-  const index = Math.max((element.selectionStart ?? element.value.length) - 1, 0);
-  const width = context.measureText(element.value.slice(0, index)).width;
-  return { x: rect.left + Math.min(width, rect.width), y: rect.bottom };
-}
 function toggle() {
   if (props.disabled) return;
-  atEdit = null;
-  anchor.value = null;
+  append.value = false;
   open.value = !open.value;
 }
-function onInput(event: Event) {
-  if (!bindable.value || props.disabled || bound.value) return;
-  const target = event.target;
-  if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
-  if ((event as InputEvent).data !== '@') return;
-  atEdit = { element: target, index: target.selectionStart ?? target.value.length };
-  anchor.value = caretPoint(target);
+function insertAfterBinding() {
+  if (props.disabled || !canAppend.value) return;
+  append.value = true;
   open.value = true;
 }
 function close() {
   open.value = false;
-  atEdit = null;
+  append.value = false;
 }
 function select(path: string) {
-  open.value = false;
+  if (props.disabled) return;
   draft.value = null;
   hint.value = false;
-  if (atEdit) {
-    const { element, index } = atEdit;
-    atEdit = null;
-    element.value = element.value.slice(0, index - 1) + element.value.slice(index);
-    element.dispatchEvent(new Event('input', { bubbles: true }));
-  }
-  emit('bind', path);
+  if (append.value) emit('toTemplate', templateReference(String(props.path)) + templateReference(path));
+  else emit('bind', path);
+  close();
 }
 </script>
 
 <template>
-  <div class="smart-field" @input="onInput" @keydown.esc="close" @keydown.enter="settle" @focusout="onFocusOut">
+  <div class="smart-field" @keydown.esc="close" @keydown.enter="settle" @focusout="onFocusOut">
     <div v-if="bound" class="smart-bound" :class="{ issue: binding?.issue }">
       <NTooltip trigger="hover">
         <template #trigger>
-          <span class="smart-chip">
+          <span
+            class="smart-chip"
+            :class="{ appendable: canAppend && !disabled }"
+            :role="canAppend ? 'button' : undefined"
+            :tabindex="canAppend && !disabled ? 0 : undefined"
+            :aria-label="canAppend ? $t('workflow.appendVariable') : undefined"
+            @click="insertAfterBinding"
+            @keydown.enter.prevent="insertAfterBinding"
+            @keydown="event => event.key === '@' && insertAfterBinding()"
+          >
             <Icon :icon="outputTypeIcon(binding?.type ?? 'any')" class="chip-type" />
             <span class="chip-text">{{ binding?.label ?? String(path) }}</span>
             <Icon v-if="binding?.issue" icon="mdi:alert-circle-outline" class="chip-warn" />
           </span>
         </template>
         {{ binding?.issue ? $t(binding.issue) : String(path) }}
+        <div v-if="canAppend">{{ $t('workflow.appendVariable') }}</div>
       </NTooltip>
       <span class="smart-spacer" />
       <NButton v-if="binding?.issue" size="tiny" quaternary :disabled="disabled" @click="toggle">
@@ -152,6 +137,8 @@ function select(path: string) {
       <SchemaValue
         :spec="spec"
         :value="draft ?? value"
+        :template-options="referenceOnly ? undefined : options"
+        :display="display"
         :disabled="disabled"
         :placeholder="
           referenceOnly ? $t('workflow.pickSource') : bindable ? $t('workflow.literalPlaceholder') : undefined
@@ -161,16 +148,7 @@ function select(path: string) {
       />
       <small v-if="hint" class="smart-hint">{{ $t('workflow.pathGuidance') }}</small>
     </div>
-    <NPopover
-      v-if="bindable"
-      :show="open"
-      trigger="manual"
-      placement="bottom-start"
-      :x="anchor?.x"
-      :y="anchor?.y"
-      :width="360"
-      @clickoutside="close"
-    >
+    <NPopover v-if="bindable" :show="open" trigger="manual" placement="bottom-start" :width="360" @clickoutside="close">
       <template #trigger>
         <NButton
           size="small"
@@ -220,6 +198,9 @@ function select(path: string) {
   border-color: #d03050;
   background-color: rgba(208, 48, 80, 0.08);
 }
+.smart-chip.appendable {
+  cursor: pointer;
+}
 .smart-chip {
   display: inline-flex;
   align-items: center;
@@ -229,6 +210,9 @@ function select(path: string) {
   border-radius: 999px;
   background-color: rgba(71, 133, 207, 0.14);
   font-size: 12px;
+}
+.smart-bound.issue .smart-chip.appendable {
+  cursor: pointer;
 }
 .smart-bound.issue .smart-chip {
   background-color: rgba(208, 48, 80, 0.14);

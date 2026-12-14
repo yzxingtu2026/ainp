@@ -123,10 +123,8 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 				}
 			}
 		}
-		if n.Type == "http" {
-			if err := workflow.ValidateHTTPPaths(n, upstream[n.ID], scope, true, lang); err != nil {
-				return nil, err
-			}
+		if err := workflow.ValidateTemplatePaths(n, upstream[n.ID], scope, true, lang); err != nil {
+			return nil, err
 		}
 		var loop workflow.IterationFunc
 		if n.Type == "iteration" {

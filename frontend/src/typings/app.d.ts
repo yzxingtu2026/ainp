@@ -607,6 +607,8 @@ declare namespace App {
         bindingTypeMismatch: string;
         runInput: string;
         pickSource: string;
+        insertVariable: string;
+        appendVariable: string;
         literalPlaceholder: string;
         pathGuidance: string;
         arrayItem: string;

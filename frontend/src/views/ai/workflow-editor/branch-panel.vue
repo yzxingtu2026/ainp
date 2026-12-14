@@ -10,7 +10,6 @@ import AppSelect from '@/components/common/app-select.vue';
 import { bindingDisplay, branchSummary } from './labels';
 import type { PickerOption } from './labels';
 import SmartField from './smart-field.vue';
-import SchemaValue from './schema-value.vue';
 
 const props = defineProps<{
   graph: Graph;
@@ -173,8 +172,11 @@ function display(path: unknown) {
             :options="Object.entries(literalKinds).map(([value, key]) => ({ value, label: $t(`workflow.${key}`) }))"
             @update:value="v => setRight(index, initial(v as Kind))"
           />
-          <SchemaValue
+          <SmartField
             v-if="rule.right !== null"
+            template-only
+            :options="sources"
+            :display="display"
             :spec="{ type: fixedKind(rule.operator) ?? kind(rule.right) }"
             :value="rule.right"
             :disabled="disabled"

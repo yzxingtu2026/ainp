@@ -21,6 +21,8 @@ import {
 } from '@/utils/workflow/schema-value';
 import type { ValueKind } from '@/utils/workflow/schema-value';
 import { $t } from '@/locales';
+import TemplateInput from './template-input.vue';
+import type { BindingDisplay, PickerOption } from './labels';
 import AppSelect from '@/components/common/app-select.vue';
 
 defineOptions({ name: 'SchemaValue' });
@@ -33,6 +35,8 @@ const props = withDefaults(
     depth?: number;
     jsonOnly?: boolean;
     placeholder?: string;
+    templateOptions?: PickerOption[];
+    display?: (path: string) => BindingDisplay;
   }>(),
   {
     disabled: false,
@@ -216,6 +220,17 @@ function empty() {
       :max="spec.maximum"
       @update:value="num => commit(num ?? undefined)"
     />
+    <TemplateInput
+      v-else-if="
+        templateOptions?.length &&
+        (spec.type === 'string' || (!spec.type && (value == null || typeof value === 'string')))
+      "
+      :options="templateOptions"
+      :display="display"
+      :value="String(value ?? '')"
+      :disabled="disabled"
+      @change="text => (spec.type ? commit(text) : scalarInput(text))"
+    />
     <NInput
       v-else-if="spec.type === 'string'"
       :value="String(value ?? '')"
@@ -289,6 +304,8 @@ function empty() {
               :spec="field.spec"
               :value="objectValue[field.key]"
               :depth="depth + 1"
+              :template-options="templateOptions"
+              :display="display"
               :disabled="disabled"
               @change="item => updateKey(field.key, item)"
               @valid="
@@ -332,6 +349,8 @@ function empty() {
               :spec="kindSpec(kindOf(row.value))"
               :value="row.value"
               :depth="depth + 1"
+              :template-options="templateOptions"
+              :display="display"
               :disabled="disabled"
               @valid="
                 valid => {
@@ -384,6 +403,8 @@ function empty() {
               :spec="spec.items ?? kindSpec(kindOf(item))"
               :value="item"
               :depth="depth + 1"
+              :template-options="templateOptions"
+              :display="display"
               :disabled="disabled"
               @change="next => setItem(index, next)"
               @valid="

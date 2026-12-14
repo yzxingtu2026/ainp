@@ -50,6 +50,10 @@ func ValidateBranchPaths(n Node, parents map[string]bool, lang string, scope ...
 	if err != nil {
 		return err
 	}
+	if expression.MatchString(config.Condition) {
+		// The template validator checks the embedded path, not the wrapper.
+		return nil
+	}
 	for _, r := range config.Rules {
 		paths := []string{r.Left}
 		if ref, ok := r.Right.(map[string]any); ok {
@@ -99,11 +103,19 @@ func (b *NodeBindings) EvaluateBranch(n Node, input json.RawMessage, parents Out
 	if err != nil {
 		return BranchEvaluation{}, err
 	}
+	n.Type = "branch"
+	fields, err := b.resolveTemplateFields(n, input, parents, scope...)
+	if err != nil {
+		return BranchEvaluation{}, err
+	}
 	trace := BranchEvaluation{Match: config.Match, Result: config.Match == "all"}
 	for i, r := range config.Rules {
-		left, err := b.resolvePath(r.Left, input, parents, true, scope...)
-		if err != nil {
-			return trace, err
+		left, template := fields["condition"]
+		if !template {
+			left, err = b.resolvePath(r.Left, input, parents, true, scope...)
+			if err != nil {
+				return trace, err
+			}
 		}
 		right := r.Right
 		if ref, ok := right.(map[string]any); ok {
@@ -112,6 +124,9 @@ func (b *NodeBindings) EvaluateBranch(n Node, input json.RawMessage, parents Out
 			if err != nil {
 				return trace, err
 			}
+		}
+		if value, ok := fields[rightField(i)]; ok {
+			right = value
 		}
 		matched, reason := compareCondition(r.Operator, left, right)
 		if reason != "" {

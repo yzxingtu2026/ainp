@@ -1,0 +1,190 @@
+package workflow
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
+)
+
+var expression = regexp.MustCompile(`\$\{([^{}]+)\}`)
+
+type TemplateNullPolicy int
+
+const (
+	TemplateNullStrict TemplateNullPolicy = iota
+	TemplateNullEmpty
+)
+
+// templateFields is the allowlist shared by compilation and execution.
+// Agent messages and media prompts live inside arguments. A branch is
+// decoded separately because only literal operands are template fields.
+func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
+	fields := make(map[string]any)
+	var keys []string
+	policy := TemplateNullEmpty
+	switch n.Type {
+	case "action", "connector.call", "agent", "image.generate", "video.generate":
+		keys = []string{"arguments"}
+	case "http":
+		keys = []string{"url", "body", "headers", "query"}
+		policy = TemplateNullStrict
+	case "branch":
+		if legacy, ok := n.Config["condition"].(string); ok && expression.MatchString(legacy) {
+			fields["condition"] = legacy
+		}
+		rules, _ := n.Config["rules"].([]any)
+		for i, raw := range rules {
+			rule, _ := raw.(map[string]any)
+			if text, ok := rule["right"].(string); ok {
+				fields[rightField(i)] = text
+			}
+		}
+	}
+	for _, key := range keys {
+		if value, ok := n.Config[key]; ok {
+			fields[key] = value
+		}
+	}
+	return fields, policy
+}
+
+func rightField(index int) string { return fmt.Sprintf("rules[%d].right", index) }
+
+func (b *NodeBindings) resolveTemplateFields(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) (map[string]any, error) {
+	fields, policy := templateFields(n)
+	for key, value := range fields {
+		resolved, err := b.ResolveTemplateValue(value, input, parents, policy, scope...)
+		if err != nil {
+			return nil, err
+		}
+		fields[key] = resolved
+	}
+	return fields, nil
+}
+
+// ResolveTemplateValue makes a fresh tree and never expands substituted data.
+// A sole expression preserves its original JSON type, including null.
+func (b *NodeBindings) ResolveTemplateValue(value any, input json.RawMessage, parents Outputs, policy TemplateNullPolicy, scope ...*ItemScope) (any, error) {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			x, err := b.ResolveTemplateValue(item, input, parents, policy, scope...)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = x
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			x, err := b.ResolveTemplateValue(item, input, parents, policy, scope...)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = x
+		}
+		return out, nil
+	case string:
+		matches := expression.FindAllStringSubmatchIndex(v, -1)
+		if len(matches) == 0 {
+			return v, nil
+		}
+		var text strings.Builder
+		last := 0
+		for _, m := range matches {
+			path := v[m[2]:m[3]]
+			// In a compiled body only direct predecessors are permitted. A
+			// missing predecessor was skipped; a missing field still fails.
+			source, mapped := PathSource(path)
+			_, present := parents[source]
+			skipped := policy == TemplateNullEmpty && len(scope) > 0 && scope[0] != nil && mapped && !present
+			x, err := b.resolvePath(path, input, parents, skipped, scope...)
+			if err != nil {
+				return nil, err
+			}
+			if m[0] == 0 && m[1] == len(v) {
+				return x, nil
+			}
+			if x == nil && policy == TemplateNullEmpty {
+				x = ""
+			}
+			switch x.(type) {
+			case string, bool, json.Number:
+			default:
+				if policy == TemplateNullStrict {
+					return nil, fmt.Errorf("HTTP 文本插值须为标量")
+				}
+				const key = "workflow.template.scalar"
+				lang := "zh-CN"
+				if b != nil {
+					lang = b.lang
+				}
+				message := i18n.T(lang, key)
+				if message == key {
+					message = "文本插值须为标量"
+				}
+				return nil, fmt.Errorf("%s", message)
+			}
+			text.WriteString(v[last:m[0]])
+			fmt.Fprint(&text, x)
+			last = m[1]
+		}
+		text.WriteString(v[last:])
+		return text.String(), nil
+	}
+	return value, nil
+}
+
+// ValidateTemplatePaths checks references against the same scope as mapping.
+// HTTP retains its original diagnostics and optional offline scope check.
+func ValidateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, scopedBindings bool, lang string) error {
+	var visit func(string, any) error
+	visit = func(field string, value any) error {
+		switch v := value.(type) {
+		case string:
+			for _, m := range expression.FindAllStringSubmatch(v, -1) {
+				path := m[1]
+				source, mapped := PathSource(path)
+				if !scopedBindings && !(path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/")) {
+					continue
+				}
+				if !ValidPath(path, scope) || mapped && !parents[source] {
+					if n.Type == "http" {
+						return IterationError(lang, "path", n.ID, path)
+					}
+					const key = "workflow.template.path"
+					format := i18n.T(lang, key)
+					if format == key {
+						format = "节点 %s 的字段 %s 中模板路径 %s 无效或来源不可达"
+					}
+					return fmt.Errorf(format, n.ID, field, path)
+				}
+			}
+		case map[string]any:
+			for key, item := range v {
+				if err := visit(field+"."+key, item); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for i, item := range v {
+				if err := visit(fmt.Sprintf("%s[%d]", field, i), item); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	fields, _ := templateFields(n)
+	for field, value := range fields {
+		if err := visit(field, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}

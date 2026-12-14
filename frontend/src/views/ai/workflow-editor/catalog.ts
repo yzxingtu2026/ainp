@@ -1,3 +1,4 @@
+import { templateFields, templateParts } from '@/utils/workflow/template';
 import { manualInput, validManualInput } from '@/utils/workflow/manual-input';
 import { aggregateGroups, aggregateShape, validGroupName } from '@/utils/workflow/aggregate';
 import type { AggregateGroup } from '@/utils/workflow/aggregate';
@@ -366,16 +367,14 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
       );
     }
     if (node.type === 'iteration') return Boolean(type) && !iterationIssue(graph, node, catalog);
-    if (graph.itemSchema && node.type === 'http') {
-      if (!validTemplates([node.config.url, node.config.headers, node.config.query, node.config.body])) return false;
-      function validTemplates(value: unknown): boolean {
-        if (Array.isArray(value)) return value.every(validTemplates);
-        if (isObject(value)) return Object.values(value).every(validTemplates);
-        if (typeof value !== 'string') return true;
-        return [...value.matchAll(/\$\{(\$[^{}]+)\}/g)].every(
-          ([, path]) => !bindingIssue(graph, catalog, node.id, path)
-        );
-      }
+    function validTemplates(value: unknown): boolean {
+      if (Array.isArray(value)) return value.every(validTemplates);
+      if (isObject(value)) return Object.values(value).every(validTemplates);
+      if (typeof value !== 'string') return true;
+      return templateParts(value).every(part => !part.path || !bindingIssue(graph, catalog, node.id, part.path));
+    }
+    for (const [owner, key] of templateFields(node.type, node.config)) {
+      if (!validTemplates(owner[key])) return false;
     }
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
     if (

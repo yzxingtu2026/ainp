@@ -1,3 +1,4 @@
+import { templateParts } from '@/utils/workflow/template';
 import { manualInput } from '@/utils/workflow/manual-input';
 import { aggregateGroups } from '@/utils/workflow/aggregate';
 import { editableRules, summarizeRule } from '@/utils/workflow/branch';
@@ -233,9 +234,16 @@ export function pickerLabel(options: PickerOption[], key: string): string | unde
   return undefined;
 }
 
+function templateLabel(value: unknown, graph: Graph, catalog: Catalog) {
+  if (typeof value !== 'string') return value;
+  return templateParts(value)
+    .map(part => (part.path ? bindingLabel(graph, catalog, part.path) : part.text))
+    .join('');
+}
+
 export function branchSummary(rule: BranchRule, graph: Graph, catalog: Catalog) {
   return summarizeRule(
-    rule,
+    { ...rule, right: templateLabel(rule.right, graph, catalog) },
     path => (path ? bindingLabel(graph, catalog, path) : $t('workflow.pickSource')),
     op => $t(`workflow.branchOps.${op}`)
   );
@@ -293,7 +301,7 @@ export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): Card
         label: field.label,
         required: field.required,
         bindable: true,
-        ...(Object.hasOwn(args, field.key) ? valuePreview(args[field.key]) : {})
+        ...(Object.hasOwn(args, field.key) ? valuePreview(templateLabel(args[field.key], graph, catalog)) : {})
       };
     });
   }
@@ -301,7 +309,11 @@ export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): Card
     key: field.key,
     label: field.label,
     required: field.required,
-    ...(Object.hasOwn(node.config, field.key) ? valuePreview(node.config[field.key]) : {})
+    ...(Object.hasOwn(node.config, field.key)
+      ? valuePreview(
+          node.type === 'http' ? templateLabel(node.config[field.key], graph, catalog) : node.config[field.key]
+        )
+      : {})
   }));
 }
 export function cardFields(node: GraphNode, catalog: Catalog, graph: Graph) {

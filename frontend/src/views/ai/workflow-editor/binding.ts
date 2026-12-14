@@ -35,8 +35,8 @@ export function bindPlan(graph: Graph, path: string, target: BindTarget): BindPl
     rules[Number(row[1])] = { ...rules[Number(row[1])], left: path };
     bound = { ok: true, config: { match: to.config.match ?? 'all', rules } };
   } else {
-    const scopedModel = graph.itemSchema && ['agent', 'image.generate', 'video.generate'].includes(to.type);
-    if (to.type !== 'action' && to.type !== 'connector.call' && !scopedModel)
+    const model = ['agent', 'image.generate', 'video.generate'].includes(to.type);
+    if (to.type !== 'action' && to.type !== 'connector.call' && !model)
       return { ok: false, reason: 'workflow.bindTargetUnsupported' };
     bound = { ok: true, mapping: { ...(isObject(to.config.mapping) ? to.config.mapping : {}), [target.key]: path } };
   }
