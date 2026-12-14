@@ -693,6 +693,10 @@ function applyBinding(
   const node = context.node;
   if (!node) return;
   setNodeConfig(target.nodeId, 'config' in plan ? plan.config : { ...node.config, mapping: plan.mapping });
+  if (node.type === 'iteration' && !context.parent && path.startsWith('$nodes/')) {
+    const source = (path.split('/')[1] ?? '').replaceAll('~1', '/').replaceAll('~0', '~');
+    edges.value = edges.value.filter(edge => edge.target !== target.nodeId || edge.source === source);
+  }
   if (plan.edge)
     edges.value = addEdge(
       {

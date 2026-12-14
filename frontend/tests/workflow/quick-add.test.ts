@@ -421,3 +421,89 @@ describe('body entry quick-add popover', () => {
     }
   });
 });
+
+describe('iteration input binding replacement', () => {
+  const rebindCatalog: Catalog = {
+    node_types: [
+      ...catalog.node_types,
+      {
+        id: 'iteration',
+        title: '迭代',
+        category: 'control',
+        config_schema: { type: 'object', properties: { input: { title: '输入', type: 'string' } } },
+        output_schema: {}
+      }
+    ],
+    actions: [
+      ...catalog.actions,
+      {
+        action_id: 'demo.feed',
+        name: 'Feed',
+        capability: 'demo',
+        workflow_candidate: true,
+        input_schema: { type: 'object' },
+        output_schema: {
+          type: 'object',
+          properties: { items: { title: 'Items', type: 'array', items: { type: 'string' } } }
+        }
+      }
+    ]
+  };
+  const rebindGraph: Graph = {
+    schema_version: 1,
+    nodes: [
+      {
+        id: 'start',
+        type: 'trigger.manual',
+        config: {
+          input_schema: {
+            type: 'object',
+            properties: { items: { title: 'Items', type: 'array', items: { type: 'string' } } }
+          }
+        },
+        position: { x: 0, y: 0 }
+      },
+      { id: 'feed', type: 'action', config: { action_id: 'demo.feed' }, position: { x: 240, y: 120 } },
+      {
+        id: 'loop',
+        type: 'iteration',
+        config: {
+          input: '$nodes/start/items',
+          output: {},
+          graph: {
+            nodes: [{ id: 'step', type: 'action', config: { action_id: 'demo.echo' }, position: { x: 0, y: 0 } }],
+            edges: []
+          }
+        },
+        position: { x: 480, y: 0 }
+      }
+    ],
+    edges: [{ source: 'start', target: 'loop' }]
+  };
+
+  it('replaces the previous incoming edge when binding another output to the iteration input', async () => {
+    const wrapper = await mountEditor(rebindGraph, rebindCatalog);
+    const original = document.elementFromPoint;
+    try {
+      expect(wrapper.find('.loop-warning').exists()).toBe(false);
+      const target = wrapper.get('[data-node-id="loop"] [data-bind-key="input"]');
+      Object.defineProperty(document, 'elementFromPoint', {
+        configurable: true,
+        value: () => target.element
+      });
+      await wrapper.get('[data-node-id="feed"] .port-dot').trigger('pointerdown', { clientX: 0, clientY: 0 });
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 20, clientY: 20 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 20, clientY: 20 }));
+      await flushPromises();
+      const edges = wrapper.getComponent(flow).props('edges') as Edge[];
+      expect(edges.filter(edge => edge.target === 'loop')).toEqual([
+        expect.objectContaining({ source: 'feed', target: 'loop' })
+      ]);
+      expect(wrapper.find('.loop-warning').exists()).toBe(false);
+    } finally {
+      if (original) Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: original });
+      else Reflect.deleteProperty(document, 'elementFromPoint');
+      wrapper.unmount();
+    }
+  });
+});
