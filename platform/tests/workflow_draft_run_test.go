@@ -69,12 +69,12 @@ func TestWorkflowDraftRunAndPublishNodeDenials(t *testing.T) {
 	for _, tc := range []struct {
 		id, key, reason string
 	}{
-		{access.ActionRoleUpdate, "workflow.node_risk_denied", "风险过高或未分级"},
+		{access.ActionRoleCreate, "workflow.node_risk_denied", "风险过高或未分级"},
 		{"demo.public", "workflow.node_public_denied", "公开动作"},
 		{"demo.external", "workflow.node_side_effect_denied", "副作用类型"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			// Keep the rejected action inside the iteration, as in a saved role update workflow.
+			// Keep the rejected action inside the iteration, as in a saved high-risk write workflow.
 			graph := strings.NewReplacer("system.account_list", access.ActionRoleList, "username", "name",
 				"system.account_get", tc.id, `"id":"$item/id"`, `"id":"$item/id","name":"$item/name","status":"$item/status"`).Replace(string(iterationFixture))
 			create := `{"code":"` + tc.id + `","name":"节点拒绝"}`
