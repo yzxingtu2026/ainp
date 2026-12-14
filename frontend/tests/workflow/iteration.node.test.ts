@@ -1,7 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { duplicateNode, fromCanvas, toCanvas } from '@/utils/workflow/graph';
-import { bodyOf, containerAt, entryHandle, placementIssue, withinBody, bodyInset } from '@/utils/workflow/iteration';
+import {
+  bodyOf,
+  bodyHeaderHeight,
+  containerAt,
+  containerSize,
+  entryHandle,
+  placementIssue,
+  withinBody,
+  bodyInset
+} from '@/utils/workflow/iteration';
 import { iterationProgress, iterationRounds } from '@/utils/workflow/iteration-runs';
 import { describe, iterationIssue, validDraft } from '@/views/ai/workflow-editor/catalog';
 import { catalog, child, example, record } from './iteration-fixture';
@@ -87,9 +96,11 @@ test('copy remaps child IDs, edges, HTTP templates, branch operands and outputs 
 test('drag hit testing and placement agree with the child bounds and permitted scope', () => {
   const nodes = toCanvas(example()).nodes,
     loop = nodes.find(n => n.id === 'loop')!;
-  assert.equal(containerAt(nodes, { x: loop.position.x + 400, y: 200 })?.id, 'loop');
+  assert.equal(containerAt(nodes, { x: loop.position.x + 350, y: 200 })?.id, 'loop');
   assert.equal(containerAt(nodes, { x: -200, y: -200 }), undefined);
   assert.deepEqual(withinBody({ x: -10, y: 0 }), bodyInset);
+  assert.deepEqual(containerSize([]), { width: 360, height: 220 });
+  assert.equal(bodyInset.y, bodyHeaderHeight);
   for (const kind of ['iteration', 'trigger.manual', 'end']) assert.ok(placementIssue(kind, true));
   for (const kind of ['iteration.continue', 'iteration.break']) assert.ok(placementIssue(kind, false));
   assert.equal(placementIssue('action', true), undefined);

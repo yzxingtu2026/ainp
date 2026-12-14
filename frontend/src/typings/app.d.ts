@@ -315,6 +315,8 @@ declare namespace App {
         iterationFocus: string;
         iterationControl: string;
         iterationEntry: string;
+        iterationEmptyTitle: string;
+        iterationEmptyHint: string;
         iterationNested: string;
         iterationTerminalOnly: string;
         iterationPlacement: string;

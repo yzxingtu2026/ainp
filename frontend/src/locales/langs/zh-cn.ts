@@ -7,9 +7,11 @@ const local: App.I18n.Schema = {
     updateCancel: '稍后再说'
   },
   workflow: {
-    iterationFocus: '进入循环体',
+    iterationFocus: '聚焦循环体',
     iterationControl: '循环控制',
     iterationEntry: '循环体入口',
+    iterationEmptyTitle: '双击容器编排循环体',
+    iterationEmptyHint: '或从入口 + 添加第一个节点',
     iterationNested: '暂不支持循环套循环',
     iterationTerminalOnly: '请在循环体内添加循环控制节点',
     iterationPlacement: '触发和结束节点只能放在循环体外',

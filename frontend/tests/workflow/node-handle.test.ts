@@ -93,3 +93,28 @@ it('gives the container a separate body entry and renders loop controls without 
     expect(wrapper.find('[data-handleid="input"]').exists()).toBe(true);
   }
 });
+
+it('gives the body entry the same plus affordance and quick-add payload as other handles', async () => {
+  const loop = mount(WorkflowNode, { props: { ...base, kind: 'iteration' } });
+  const entry = loop.get('[data-handleid="body-entry"]');
+  expect(entry.attributes('aria-label')).toBe('workflow.handleQuickAdd');
+  expect(entry.get('.handle-plus').attributes('data-icon')).toBe('mdi:plus');
+  await entry.trigger('pointerdown', { clientX: 5, clientY: 5 });
+  await entry.trigger('click', { clientX: 6, clientY: 6 });
+  expect(loop.emitted('quickAdd')?.[0][0]).toMatchObject({ handle: 'body-entry', type: 'source' });
+  const readonly = mount(WorkflowNode, { props: { ...base, kind: 'iteration', editable: false } });
+  expect(readonly.get('[data-handleid="body-entry"]').find('.handle-plus').exists()).toBe(false);
+  await readonly.get('[data-handleid="body-entry"]').trigger('click', { clientX: 0, clientY: 0 });
+  expect(readonly.emitted('quickAdd')).toBeUndefined();
+});
+
+it('shows the focus toolbar action only on iteration containers and emits focusBody', async () => {
+  const loop = mount(WorkflowNode, { props: { ...base, kind: 'iteration', selected: true } });
+  const focus = loop.get('.node-tools .focusBody');
+  expect(focus.attributes('aria-label')).toBe('workflow.iterationFocus');
+  expect(focus.get('.icon-stub').attributes('data-icon')).toBe('mdi:arrow-expand-all');
+  await focus.trigger('click');
+  expect(loop.emitted('focusBody')).toHaveLength(1);
+  const plain = mount(WorkflowNode, { props: { ...base, selected: true } });
+  expect(plain.find('.node-tools .focusBody').exists()).toBe(false);
+});

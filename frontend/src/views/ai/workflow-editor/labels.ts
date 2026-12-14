@@ -258,6 +258,20 @@ export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): Card
       label: branchSummary(rule, graph, catalog),
       required: false
     }));
+  if (node.type === 'iteration') {
+    const field = fields(info.type?.config_schema).find(item => item.key === 'input');
+    const path = typeof node.config.input === 'string' ? node.config.input : '';
+    const display = path ? bindingDisplay(graph, catalog, node.id, path, { type: 'array' }) : undefined;
+    return [
+      {
+        key: 'input',
+        label: field?.label ?? $t('workflow.iterationInput'),
+        required: field?.required ?? true,
+        bindable: true,
+        ...(display ? { binding: { path, label: display.label, type: display.type, issue: display.issue } } : {})
+      }
+    ];
+  }
   if (node.type === 'action' || node.type === 'connector.call') {
     if (!info.input) return [];
     const args = isObject(node.config.arguments) ? node.config.arguments : {};

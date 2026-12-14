@@ -142,11 +142,11 @@ const graph: Graph = {
   edges: [{ source: 'start', target: 'gate' }]
 };
 
-async function mountEditor(fixture: Graph = graph) {
+async function mountEditor(fixture: Graph = graph, catalogFixture: Catalog = catalog) {
   api.get.mockResolvedValue({
     data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: fixture } }
   });
-  api.catalog.mockResolvedValue({ data: catalog });
+  api.catalog.mockResolvedValue({ data: catalogFixture });
   const wrapper = mount(Editor, { global: { stubs } });
   await flushPromises();
   return wrapper;
@@ -319,6 +319,190 @@ describe('handle quick-add popover', () => {
       await handle(wrapper, 'gate', 'true').trigger('click', { clientX: 0, clientY: 0 });
       expect(wrapper.find('.quick-palette').exists()).toBe(false);
     } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
+describe('body entry quick-add popover', () => {
+  const loopCatalog: Catalog = {
+    node_types: [
+      ...catalog.node_types,
+      { id: 'iteration', title: '迭代', category: 'control', config_schema: { type: 'object' }, output_schema: {} },
+      {
+        id: 'iteration.break',
+        title: '终止循环',
+        category: 'control',
+        config_schema: { type: 'object' },
+        output_schema: {}
+      },
+      {
+        id: 'iteration.continue',
+        title: '继续下一轮',
+        category: 'control',
+        config_schema: { type: 'object' },
+        output_schema: {}
+      }
+    ],
+    actions: catalog.actions
+  };
+  const loopGraph: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      {
+        id: 'loop',
+        type: 'iteration',
+        config: { input: '', output: {}, graph: { nodes: [], edges: [] } },
+        position: { x: 240, y: 0 }
+      }
+    ],
+    edges: [{ source: 'start', target: 'loop' }]
+  };
+
+  it('scopes the palette to the loop body and builds the first child from the entry plus', async () => {
+    const wrapper = await mountEditor(loopGraph, loopCatalog);
+    try {
+      expect(wrapper.find('.loop-empty').exists()).toBe(true);
+      expect(wrapper.find('.loop-warning').exists()).toBe(true);
+      expect(wrapper.find('.loop-fields').exists()).toBe(false);
+      await handle(wrapper, 'loop', 'body-entry').trigger('click', { clientX: 0, clientY: 0 });
+      expect(entry(wrapper, 'iteration.break').attributes('disabled')).toBeUndefined();
+      expect(entry(wrapper, 'iteration.continue').attributes('disabled')).toBeUndefined();
+      expect(wrapper.find('.quick-palette [data-entry-id="iteration"]').exists()).toBe(false);
+      expect(wrapper.find('.quick-palette [data-entry-id="trigger.manual"]').exists()).toBe(false);
+      expect(wrapper.find('.quick-palette [data-entry-id="end"]').exists()).toBe(false);
+      await entry(wrapper, 'demo.echo').trigger('click');
+      const canvas = wrapper.getComponent(flow);
+      const nodes = canvas.props('nodes') as CanvasNode[];
+      const child = nodes.find(node => node.parentId === 'loop');
+      expect(child?.data.kind).toBe('action');
+      expect(child?.position).toEqual({ x: 56, y: 160 });
+      expect(child?.selected).toBe(true);
+      const edges = canvas.props('edges') as Edge[];
+      expect(edges.at(-1)).toMatchObject({
+        source: 'loop',
+        target: child?.id,
+        sourceHandle: 'body-entry',
+        targetHandle: 'input'
+      });
+      expect(wrapper.find('.loop-empty').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('greys out every entry once the body entry edge is connected', async () => {
+    const fixture = structuredClone(loopGraph);
+    fixture.nodes[1].config.graph = {
+      nodes: [{ id: 'step', type: 'action', config: { action_id: 'demo.echo' }, position: { x: 0, y: 0 } }],
+      edges: []
+    };
+    const wrapper = await mountEditor(fixture, loopCatalog);
+    try {
+      await handle(wrapper, 'loop', 'body-entry').trigger('click', { clientX: 0, clientY: 0 });
+      const buttons = wrapper.findAll('.quick-palette [data-entry-id]');
+      expect(buttons.length).toBeGreaterThan(0);
+      for (const button of buttons) expect(button.attributes('disabled')).toBeDefined();
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
+  it('offers no entry plus and no popover in read-only mode', async () => {
+    api.denied = ['workflow.update'];
+    const wrapper = await mountEditor(loopGraph, loopCatalog);
+    try {
+      expect(handle(wrapper, 'loop', 'body-entry').find('.handle-plus').exists()).toBe(false);
+      await handle(wrapper, 'loop', 'body-entry').trigger('click', { clientX: 0, clientY: 0 });
+      expect(wrapper.find('.quick-palette').exists()).toBe(false);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+});
+
+describe('iteration input binding replacement', () => {
+  const rebindCatalog: Catalog = {
+    node_types: [
+      ...catalog.node_types,
+      {
+        id: 'iteration',
+        title: '迭代',
+        category: 'control',
+        config_schema: { type: 'object', properties: { input: { title: '输入', type: 'string' } } },
+        output_schema: {}
+      }
+    ],
+    actions: [
+      ...catalog.actions,
+      {
+        action_id: 'demo.feed',
+        name: 'Feed',
+        capability: 'demo',
+        workflow_candidate: true,
+        input_schema: { type: 'object' },
+        output_schema: {
+          type: 'object',
+          properties: { items: { title: 'Items', type: 'array', items: { type: 'string' } } }
+        }
+      }
+    ]
+  };
+  const rebindGraph: Graph = {
+    schema_version: 1,
+    nodes: [
+      {
+        id: 'start',
+        type: 'trigger.manual',
+        config: {
+          input_schema: {
+            type: 'object',
+            properties: { items: { title: 'Items', type: 'array', items: { type: 'string' } } }
+          }
+        },
+        position: { x: 0, y: 0 }
+      },
+      { id: 'feed', type: 'action', config: { action_id: 'demo.feed' }, position: { x: 240, y: 120 } },
+      {
+        id: 'loop',
+        type: 'iteration',
+        config: {
+          input: '$nodes/start/items',
+          output: {},
+          graph: {
+            nodes: [{ id: 'step', type: 'action', config: { action_id: 'demo.echo' }, position: { x: 0, y: 0 } }],
+            edges: []
+          }
+        },
+        position: { x: 480, y: 0 }
+      }
+    ],
+    edges: [{ source: 'start', target: 'loop' }]
+  };
+
+  it('replaces the previous incoming edge when binding another output to the iteration input', async () => {
+    const wrapper = await mountEditor(rebindGraph, rebindCatalog);
+    const original = document.elementFromPoint;
+    try {
+      expect(wrapper.find('.loop-warning').exists()).toBe(false);
+      const target = wrapper.get('[data-node-id="loop"] [data-bind-key="input"]');
+      Object.defineProperty(document, 'elementFromPoint', {
+        configurable: true,
+        value: () => target.element
+      });
+      await wrapper.get('[data-node-id="feed"] .port-dot').trigger('pointerdown', { clientX: 0, clientY: 0 });
+      window.dispatchEvent(new MouseEvent('pointermove', { clientX: 20, clientY: 20 }));
+      window.dispatchEvent(new MouseEvent('pointerup', { clientX: 20, clientY: 20 }));
+      await flushPromises();
+      const edges = wrapper.getComponent(flow).props('edges') as Edge[];
+      expect(edges.filter(edge => edge.target === 'loop')).toEqual([
+        expect.objectContaining({ source: 'feed', target: 'loop' })
+      ]);
+      expect(wrapper.find('.loop-warning').exists()).toBe(false);
+    } finally {
+      if (original) Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: original });
+      else Reflect.deleteProperty(document, 'elementFromPoint');
       wrapper.unmount();
     }
   });

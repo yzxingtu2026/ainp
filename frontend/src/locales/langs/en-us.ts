@@ -10,6 +10,8 @@ const local: App.I18n.Schema = {
     iterationFocus: 'Focus loop body',
     iterationControl: 'Loop controls',
     iterationEntry: 'Loop body entry',
+    iterationEmptyTitle: 'Double-click the container to edit the loop body',
+    iterationEmptyHint: 'Or add the first node from the entry +',
     iterationNested: 'Nested loops are not supported',
     iterationTerminalOnly: 'Add loop controls inside a loop body',
     iterationPlacement: 'Place triggers and end nodes outside the loop',

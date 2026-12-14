@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { Handle, NodeToolbar, Position } from '@xyflow/vue';
 import { Icon } from '@iconify/vue';
-import { entryHandle, terminal } from '@/utils/workflow/iteration';
+import { bodyHeaderHeight, entryHandle, terminal } from '@/utils/workflow/iteration';
 import { nodeNameLimit } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
 import { motionDuration } from '@/utils/workflow/run-motion';
@@ -30,6 +30,7 @@ const emit = defineEmits<{
   select: [];
   rename: [value: string];
   quickAdd: [payload: { handle: string; type: 'source' | 'target'; x: number; y: number }];
+  focusBody: [];
 }>();
 const statusKeys = {
   running: 'workflow.statusRunning',
@@ -60,6 +61,13 @@ interface NodeCommand {
 }
 const actions = computed<NodeCommand[]>(() => [
   { key: 'inspect', run: () => emit('inspect'), label: $t('workflow.inspector'), icon: 'mdi:magnify' },
+  {
+    key: 'focusBody',
+    run: () => emit('focusBody'),
+    label: $t('workflow.iterationFocus'),
+    icon: 'mdi:arrow-expand-all',
+    hidden: props.kind !== 'iteration'
+  },
   {
     key: 'debug',
     run: () => emit('debug'),
@@ -152,6 +160,7 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
     y: rect.top + rect.height / 2
   });
 }
+const entryTop = `${bodyHeaderHeight + 4}px`;
 </script>
 
 <template>
@@ -254,6 +263,7 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
           <Icon :icon="nodeIcon(kind)" />
         </span>
         <span class="node-title" :title="title" @dblclick.stop="rename">{{ title }}</span>
+        <slot name="header-extra" />
       </header>
     </template>
     <small v-if="description" class="description">{{ description }}</small>
@@ -336,7 +346,12 @@ function handleQuickAdd(event: MouseEvent, handle: string, type: 'source' | 'tar
       class="wf-handle body-entry"
       :is-connectable="editable"
       :title="$t('workflow.iterationEntry')"
-    />
+      :aria-label="$t('workflow.handleQuickAdd')"
+      @pointerdown="handlePointerDown"
+      @click.stop="handleQuickAdd($event, entryHandle, 'source')"
+    >
+      <Icon v-if="editable" icon="mdi:plus" class="handle-plus" />
+    </Handle>
   </article>
 </template>
 
@@ -521,7 +536,7 @@ header {
 .body-entry {
   right: auto;
   left: 18px;
-  top: 164px;
+  top: v-bind(entryTop);
 }
 .workflow-node.loop-break {
   --node-accent: #c54552;
