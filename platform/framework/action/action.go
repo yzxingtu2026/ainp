@@ -103,10 +103,14 @@ type Metadata struct {
 	Idempotency            *IdempotencyMeta
 }
 
-// WorkflowCandidate projects AI exposure and explicit orchestration suitability.
-// Authorization remains the responsibility of each catalog consumer.
+// WorkflowRiskAllowed is the static risk check shared by the palette and node execution.
+func (m Metadata) WorkflowRiskAllowed() bool {
+	return m.AI != nil && (m.AI.Risk == "low" || m.AI.Risk == "medium")
+}
+
+// WorkflowCandidate controls palette visibility only. Execution checks authorization and tenant policy separately.
 func (m Metadata) WorkflowCandidate() bool {
-	return m.AI != nil && m.AI.ExposeTool && !m.WorkflowExcluded
+	return m.WorkflowRiskAllowed() && m.AI.ExposeTool && !m.WorkflowExcluded
 }
 
 func (m Metadata) AccessMode() AccessMode {

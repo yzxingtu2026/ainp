@@ -10,6 +10,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
@@ -33,10 +35,30 @@ func TestWorkflowNodeAllowed(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestWorkflowNodeDenialMessages(t *testing.T) {
+	if err := i18n.LoadDir("../i18n"); err != nil {
+		t.Fatal(err)
+	}
 	open := workflow.ExecutionPolicy{AllowWrite: true, AllowDestructive: true}
-	for _, meta := range []action.Metadata{{}, {Access: action.AccessPublic, AI: &action.AIMeta{Risk: "low", SideEffect: "read"}}} {
-		if workflow.NodeAllowed(meta, open) == nil {
-			t.Fatalf("invalid node metadata allowed: %+v", meta)
+	for _, tc := range []struct {
+		meta action.Metadata
+		key  string
+	}{
+		{action.Metadata{}, "workflow.node_risk_denied"},
+		{action.Metadata{AI: &action.AIMeta{Risk: "high", SideEffect: "write"}}, "workflow.node_risk_denied"},
+		{action.Metadata{Access: action.AccessPublic}, "workflow.node_public_denied"},
+		{action.Metadata{AI: &action.AIMeta{Risk: "medium", SideEffect: "external"}}, "workflow.node_side_effect_denied"},
+	} {
+		err := workflow.NodeAllowed(tc.meta, open)
+		e, ok := errs.AsAppError(err)
+		if !ok || e.Code != errs.CodeValidation || e.Key() != tc.key {
+			t.Fatalf("expected %s, got %v", tc.key, err)
+		}
+		zh, en := i18n.T("zh-CN", tc.key), i18n.T("en", tc.key)
+		if zh != e.Message || en == tc.key || en == zh || en == "" {
+			t.Fatalf("invalid translations for %s: %q / %q", tc.key, zh, en)
 		}
 	}
 }

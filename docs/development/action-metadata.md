@@ -235,7 +235,7 @@ Resolver 是候选与版本摘要的领域事实源；Discovery Action、HTTP �
 
 ### 工作流面板候选
 
-`Metadata.WorkflowExcluded` 是可选的编排适用性 opt-out，默认 `false`，注册时无需额外声明或校验。`Metadata.WorkflowCandidate()` 仅在 `AI != nil && AI.ExposeTool && !WorkflowExcluded` 时为真；不按风险、副作用或动作名称猜测适用性。下游已经暴露的业务动作无需新增元数据即可成为候选。
+`Metadata.WorkflowExcluded` 是可选的编排适用性 opt-out，默认 `false`，注册时无需额外声明或校验。`Metadata.WorkflowCandidate()` 要求动作已暴露为 AI 工具、未设置 `WorkflowExcluded`，且风险为 `low` 或 `medium`。面板与节点执行共用 `Metadata.WorkflowRiskAllowed()` 判断风险。候选资格不依赖租户执行策略或 `RequiresConfirmation`，因此需要确认的中风险写入动作仍可进入面板。
 
 `workflow.node_catalog` 先按 `AllowsActor` 过滤权限，再为每个动作返回显式布尔值 `workflow_candidate`；候选为 false 的动作仍保留完整目录信息和 Schema。该字段仅治理编辑器面板、搜索和计数，不参与图校验、发布、执行、授权、确认或审计。需要编排适用性排除时，在原动作注册处设置 `WorkflowExcluded: true`，保留原 AI 暴露契约。
 

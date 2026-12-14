@@ -20,8 +20,8 @@ func TestWorkflowCandidateProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	type empty struct{}
-	metadata := func() *action.AIMeta {
-		return &action.AIMeta{ExposeTool: true, ToolTitle: "测试动作", Summary: "Test action", HumanDescription: "Test action", ResultSummary: "Done", Risk: "low", SideEffect: "read", InputSchema: action.InputSchemaFor[empty](), OutputSchema: action.SchemaFor[empty]()}
+	metadata := func(risk, effect string, confirm bool) *action.AIMeta {
+		return &action.AIMeta{ExposeTool: true, ToolTitle: "测试动作", Summary: "Test action", HumanDescription: "Test action", ResultSummary: "Done", Risk: risk, SideEffect: effect, RequiresConfirmation: confirm, InputSchema: action.InputSchemaFor[empty](), OutputSchema: action.SchemaFor[empty]()}
 	}
 	excluded := action.ExcludeFromAI(action.AIExcludeInternalRuntime)
 	excluded.InputSchema = action.InputSchemaFor[empty]()
@@ -31,8 +31,11 @@ func TestWorkflowCandidateProjection(t *testing.T) {
 		ai             *action.AIMeta
 		excluded, want bool
 	}{
-		{"default", metadata(), false, true},
-		{"opt_out", metadata(), true, false},
+		{"default", metadata("low", "read", false), false, true},
+		{"medium_write", metadata("medium", "write", true), false, true},
+		{"high", metadata("high", "write", true), false, false},
+		{"critical", metadata("critical", "read", true), false, false},
+		{"opt_out", metadata("low", "read", false), true, false},
 		{"internal", excluded, false, false},
 		{"unclassified", nil, false, false},
 		{"nil_opt_out", nil, true, false},
@@ -67,6 +70,12 @@ func TestWorkflowCandidateProjection(t *testing.T) {
 	if len(catalog.Actions) != len(a.Actions.List()) || !seen["demo.default"].WorkflowCandidate || seen["demo.opt_out"].WorkflowCandidate || len(seen["demo.opt_out"].InputSchema) == 0 || len(seen["demo.internal"].InputSchema) == 0 {
 		t.Fatalf("excluded entries or schemas lost: %+v", catalog)
 	}
+	for _, id := range []string{"demo.high", "demo.critical", "demo.medium_write"} {
+		item, ok := seen[id]
+		if !ok || len(item.InputSchema) == 0 || len(item.OutputSchema) == 0 || item.WorkflowCandidate != (id == "demo.medium_write") {
+			t.Fatalf("risk projection for %s: %+v", id, item)
+		}
+	}
 	auth.MustFromContext(ctx).Permissions = []string{"workflow.node_catalog", "demo.opt_out"}
 	value, err = a.Actions.Invoke(ctx, "workflow.node_catalog", nil)
 	if err != nil {
@@ -84,12 +93,15 @@ func TestWorkflowCandidateProjection(t *testing.T) {
 		t.Fatal("realm filtering changed", err)
 	}
 
-	// Candidate=false does not participate in graph validation, compile or invocation.
+	// Legacy graphs compile independently of the palette. Only run the allowed actions here.
 	ctx = workflowActor("a", "*")
-	for _, id := range []string{"opt_out", "internal"} {
+	for _, id := range []string{"opt_out", "internal", "high"} {
 		raw := `{"schema_version":1,"nodes":[{"id":"s","type":"trigger.manual","config":{},"position":{"x":0,"y":0}},{"id":"n","type":"action","config":{"action_id":"demo.` + id + `"},"position":{"x":1,"y":0}}],"edges":[{"source":"s","target":"n"}]}`
 		graph, err := wf.LoadGraph([]byte(raw), a.WorkflowNodes)
 		if err != nil {
+			t.Fatal(err)
+		}
+		if err := graph.ValidateLanguage(a.WorkflowNodes, "zh-CN"); err != nil {
 			t.Fatal(err)
 		}
 		executor := workflowExecFunc(func(ctx context.Context, n wf.Node, _ wf.Outputs) (json.RawMessage, error) {
@@ -105,6 +117,9 @@ func TestWorkflowCandidateProjection(t *testing.T) {
 		program, err := workflowgraph.Compile(ctx, graph, a.WorkflowNodes, executor, new(workflowTestStore))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if id == "high" {
+			continue
 		}
 		out, err := program.Run(ctx, "legacy-"+id)
 		if err != nil || string(out["n"]) != "{}" {

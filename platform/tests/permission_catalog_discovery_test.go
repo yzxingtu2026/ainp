@@ -193,6 +193,20 @@ func TestRegisteredPermissionGroupsStayWithinCompactDiscoveryLimit(t *testing.T)
 	if err := ai.Register(application); err != nil {
 		t.Fatal(err)
 	}
+	for _, tc := range []struct {
+		id, risk  string
+		candidate bool
+	}{
+		{system.ActionRoleUpdate, "high", false},
+		{system.ActionAccountUpdate, "medium", true},
+	} {
+		registered, ok := application.Actions.Get(tc.id)
+		meta := registered.Meta
+		if !ok || meta.AI == nil || !meta.AI.ExposeTool || meta.WorkflowExcluded || meta.AI.Risk != tc.risk ||
+			meta.AI.SideEffect != "write" || !meta.AI.RequiresConfirmation || meta.WorkflowCandidate() != tc.candidate {
+			t.Fatalf("unexpected workflow eligibility for %s: %+v", tc.id, meta)
+		}
+	}
 	for _, id := range []string{
 		ai.ActionAgentCreate, ai.ActionAgentUpdate, ai.ActionAgentDuplicate, ai.ActionAgentStatus,
 		ai.ActionAgentVersionCreate, ai.ActionAgentVersionPublish, ai.ActionAgentToolBind, ai.ActionAgentToolUnbind,
