@@ -800,7 +800,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if err != nil || len(projected) != 1 || projected[0].Name != "meta__tool_search" {
 		t.Fatalf("loaded tools must stay out of the native projection: %#v %v", projected, err)
 	}
-	executor.data = map[string]any{"succeeded": []string{"item-1"}, "failed": 0, "api_key": "raw-secret"}
+	executor.data = map[string]any{"succeeded": []string{"item-1"}, "failed": 0, "client_secret": "raw-secret"}
 	if _, err = service.Execute(ctx, ai.ToolExecuteRequest{Handle: handle, ToolCallID: "call-1", Arguments: json.RawMessage(`{"supplier_id":"s1"}`)}); err != nil {
 		t.Fatal(err)
 	}
@@ -880,7 +880,7 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, 0, ?)`, res
 	if err = json.Unmarshal(confirmedInvocation.ResultJSON, &storedResult); err != nil || storedResult.Data == nil || strings.Contains(string(confirmedInvocation.ResultJSON), "raw-secret") {
 		t.Fatalf("confirmed result must persist sanitized data: %#v %v", storedResult, err)
 	}
-	if !reflect.DeepEqual(directResult.Data, storedResult.Data) || storedResult.Data.(map[string]any)["api_key"] != "[REDACTED]" {
+	if !reflect.DeepEqual(directResult.Data, storedResult.Data) || storedResult.Data.(map[string]any)["client_secret"] != "[REDACTED]" {
 		t.Fatalf("confirmed data differs from direct execution: direct=%#v confirmed=%#v", directResult.Data, storedResult.Data)
 	}
 	einoTool, err := tooling.NewEinoActionTool(ctx, service, scopeID, actionTool.ID)
