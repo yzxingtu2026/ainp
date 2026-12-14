@@ -71,9 +71,10 @@ async function create() {
 async function remove(item: Workflow) {
   if (deleting.value || !hasAuth('workflow.delete') || !items.value.includes(item)) return;
   const current = generation;
-  const { code, revision } = item;
-  const { data } = await deleteOnce({ code, revision, intent: crypto.randomUUID() }, key =>
-    workflows.delete(code, revision, key)
+  const itemCode = item.code;
+  const { revision } = item;
+  const { data } = await deleteOnce({ code: itemCode, revision, intent: crypto.randomUUID() }, idempotencyKey =>
+    workflows.delete(itemCode, revision, idempotencyKey)
   );
   if (!data || current !== generation) return;
   if (page.value > 1 && items.value.length === 1) page.value--;
