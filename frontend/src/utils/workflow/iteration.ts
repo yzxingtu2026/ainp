@@ -1,3 +1,4 @@
+import { rewriteTemplateSources, templateReference } from './template';
 import type { CanvasNode, Graph, GraphNode, Values } from './graph';
 import { isObject } from './graph';
 
@@ -85,16 +86,7 @@ function remapConfig(node: GraphNode, ids: Map<string, string>) {
         rule.right.path = rewritePath(rule.right.path, ids);
     }
   }
-  if (node.type === 'http') {
-    function templates(value: unknown): unknown {
-      if (typeof value === 'string')
-        return value.replace(/\$\{(\$nodes\/[^{}]+)\}/g, (_, path) => '${' + rewritePath(path, ids) + '}');
-      if (Array.isArray(value)) return value.map(templates);
-      if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, val]) => [key, templates(val)]));
-      return value;
-    }
-    for (const key of ['url', 'headers', 'query', 'body']) if (key in config) config[key] = templates(config[key]);
-  }
+  rewriteTemplateSources(node.type, config, path => templateReference(rewritePath(path, ids)));
 }
 
 export function remapIterationCopy(config: Values) {

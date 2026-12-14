@@ -68,6 +68,9 @@ func (s *Service) debugNode(ctx context.Context, g workflow.Graph, debug NodeDeb
 			return target, errs.ValidationKey("workflow.debug_upstream_invalid", "模拟输出只能来自可到达目标节点的上游")
 		}
 	}
+	if err := workflow.ValidateTemplatePaths(target, parents, nil, true, i18n.FromCtx(ctx)); err != nil {
+		return target, err
+	}
 	if target.Type == "aggregate" {
 		return target, s.nodes.ValidateAggregate(g, target, parents, s.actionOutputSchema, i18n.FromCtx(ctx))
 	}

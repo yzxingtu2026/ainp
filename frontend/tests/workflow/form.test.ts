@@ -1,3 +1,4 @@
+import { nextTick } from 'vue';
 import { mount } from '@vue/test-utils';
 import { NButton, NForm, NFormItem, NInput, NInputNumber, NPopover, NSwitch, NTag, NTooltip } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
@@ -24,6 +25,13 @@ function tooltipContent(form: ReturnType<typeof mount>) {
   const tooltip = form.findComponent(NTooltip);
   return (tooltip.vm.$slots.default?.() ?? []).map(vnode => String(vnode.children)).join('');
 }
+function edit(form: ReturnType<typeof mount>, value: string, data?: string) {
+  const editor = form.get('.template-editor').element;
+  editor.textContent = value;
+  editor.dispatchEvent(new InputEvent('input', { bubbles: true, data }));
+  return nextTick();
+}
+
 describe('workflow schema rendering', () => {
   it('renders schema controls, Chinese titles, structured complex editors and emits exact integer input', async () => {
     const form = mount(SchemaForm, {
@@ -83,7 +91,7 @@ describe('workflow schema rendering', () => {
     expect(form.findAll('.source-line')).toHaveLength(0);
     expect(form.findAllComponents(SmartField)).toHaveLength(1);
     expect(form.get('[data-field-key="name"] [data-bind-node]').attributes('data-bind-node')).toBe('sink');
-    await form.get('input').setValue('你好');
+    await edit(form, '你好');
     expect(form.emitted('change')?.at(-1)).toEqual([{ name: '你好' }]);
     await form.get('.smart-pick').trigger('click');
     const cascade = form.findComponent(SourceCascade);
@@ -92,54 +100,63 @@ describe('workflow schema rendering', () => {
     cascade.vm.$emit('select', '$nodes/a/output');
     expect(form.emitted('bind')?.at(-1)).toEqual(['name', '$nodes/a/output']);
   });
-  it('opens the cascade at the caret when typing @ and strips it after selection', async () => {
+  it.each(['@', 'button'])('inserts at the caret via %s, round-trips, and deletes a whole chip', async trigger => {
     const form = mount(SchemaForm, {
+      attachTo: document.body,
       global,
-      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+      props: { value: { name: '前后' }, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
     });
-    const input = form.get('input');
-    const element = input.element as HTMLInputElement;
-    element.value = '你好@';
-    element.selectionStart = 3;
-    element.dispatchEvent(new InputEvent('input', { data: '@', bubbles: true }));
-    await input.trigger('input');
-    await form.setProps({ value: { name: '你好@' } });
-    const cascade = form.findComponent(SourceCascade);
-    expect(cascade.exists()).toBe(true);
-    cascade.vm.$emit('select', '$nodes/a/output');
-    await Promise.resolve();
-    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '你好' }]);
-    expect(form.emitted('bind')?.at(-1)).toEqual(['name', '$nodes/a/output']);
+    await nextTick();
+    const input = form.get<HTMLElement>('.template-editor');
+    const element = input.element;
+    element.focus();
+    if (trigger === '@') element.textContent = '前@后';
+    window.getSelection()!.collapse(element.firstChild!, trigger === '@' ? 2 : 1);
+    if (trigger === '@') {
+      element.dispatchEvent(new InputEvent('input', { data: '@', bubbles: true }));
+      await nextTick();
+    } else await form.get('.smart-insert').trigger('click');
+    form.getComponent(SourceCascade).vm.$emit('select', '$nodes/a/output');
+    await nextTick();
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '前${$nodes/a/output}后' }]);
+    expect(form.emitted('bind')).toBeUndefined();
+    await form.setProps({ value: { name: '前${$nodes/a/output}后' } });
+    expect(element.textContent).toBe('前采集 · 结果后');
+    expect(input.get('.template-chip').attributes('contenteditable')).toBe('false');
+    expect(input.html()).not.toContain('$nodes');
+    await input.trigger('keydown', { key: 'Backspace' });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '前后' }]);
+    expect(input.find('.template-chip').exists()).toBe(false);
+    form.unmount();
   });
-  it('converts typed upstream paths into bindings on blur or enter without storing literals', async () => {
+  it('canonicalizes typed paths and templates without creating a mapping', async () => {
     const form = mount(SchemaForm, {
       global,
-      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } } }
     });
-    const input = form.get('input');
-    await input.setValue('$nodes/采集/output');
+    await edit(form, '$nodes/采集/output');
     expect(form.emitted('change')).toBeUndefined();
-    expect((input.element as HTMLInputElement).value).toBe('$nodes/采集/output');
-    await input.trigger('focusout');
-    expect(form.emitted('convert')?.at(-1)).toEqual(['name', '$nodes/a/output']);
-    expect(form.emitted('change')).toBeUndefined();
-    await input.setValue('$nodes/a/output');
-    await input.trigger('keydown.enter');
-    expect(form.emitted('convert')?.at(-1)).toEqual(['name', '$nodes/a/output']);
-    expect(form.emitted('change')).toBeUndefined();
+    await form.get('.template-editor').trigger('focusout');
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '${$nodes/a/output}' }]);
+    await edit(form, '结果为${$nodes/采集/output}');
+    expect(form.emitted('change')?.at(-1)).toEqual([{ name: '结果为${$nodes/a/output}' }]);
+    expect(form.emitted('convert')).toBeUndefined();
+    await form.setProps({ value: { name: '失效${$nodes/gone/name}' } });
+    expect(form.find('.template-chip.issue').exists()).toBe(true);
+    expect(form.text()).toContain('workflow.bindingPathInvalid');
   });
   it('guides unresolved or ambiguous typed paths instead of silently storing them', async () => {
     const form = mount(SchemaForm, {
       global,
       props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
     });
-    const input = form.get('input');
-    await input.setValue('$nodes/采集/gone');
+    const input = form.get('.template-editor');
+    await edit(form, '$nodes/采集/gone');
     await input.trigger('focusout');
     expect(form.text()).toContain('workflow.pathGuidance');
     expect(form.emitted('change')).toBeUndefined();
     expect(form.emitted('convert')).toBeUndefined();
-    await input.setValue('你好');
+    await edit(form, '你好');
     expect(form.text()).not.toContain('workflow.pathGuidance');
     expect(form.emitted('change')?.at(-1)).toEqual([{ name: '你好' }]);
     const duplicated = [
@@ -152,7 +169,7 @@ describe('workflow schema rendering', () => {
       }
     ];
     await form.setProps({ sources: duplicated });
-    await input.setValue('$nodes/采集/output');
+    await edit(form, '$nodes/采集/output');
     await input.trigger('focusout');
     expect(form.text()).toContain('workflow.pathGuidance');
     expect(form.emitted('convert')).toBeUndefined();
@@ -171,17 +188,14 @@ describe('workflow schema rendering', () => {
       global,
       props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
     });
-    const element = form.get('input').element as HTMLInputElement;
-    element.value = '@';
-    element.selectionStart = 1;
-    element.dispatchEvent(new InputEvent('input', { data: '@', bubbles: true }));
-    await form.get('input').trigger('input');
+    const element = form.get('.template-editor').element;
+    await edit(form, '@', '@');
     await form.setProps({ value: { name: '@' } });
     const cascade = form.findComponent(SourceCascade);
     expect(cascade.exists()).toBe(true);
     await cascade.trigger('keydown.esc');
     expect(form.findComponent(NPopover).props('show')).toBe(false);
-    expect(element.value).toBe('@');
+    expect(element.textContent).toBe('@');
     expect(form.emitted('bind')).toBeUndefined();
   });
   it('shows a bound chip with type icon, raw-path tooltip and unbind restoring the literal', async () => {
@@ -202,7 +216,57 @@ describe('workflow schema rendering', () => {
     await form.get('.smart-unbind').trigger('click');
     expect(form.emitted('unbind')).toEqual([['name']]);
     await form.setProps({ mapping: {}, bindings: {} });
-    expect((form.get('input').element as HTMLInputElement).value).toBe('字面值');
+    expect(form.get('.template-editor').text()).toBe('字面值');
+  });
+  it('keeps a binding until a second variable is chosen, then converts both in one edit', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: {
+        value: { name: 'old' },
+        mapping: { name: '$nodes/a/output' },
+        sources,
+        schema: { properties: { name: { type: 'string' } } }
+      }
+    });
+    expect(form.find('.smart-insert').exists()).toBe(false);
+    await form.get('.smart-chip').trigger('keydown', { key: '@' });
+    expect(form.emitted('unbind')).toBeUndefined();
+    form.getComponent(SourceCascade).vm.$emit('select', '$input');
+    expect(form.emitted('toTemplate')).toEqual([['name', '${$nodes/a/output}${$input}']]);
+  });
+  it('limits template controls to string values, including nested fields and HTTP request data', async () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: {
+        value: { headers: { Accept: 'type' }, query: { key: 'value' } },
+        templateKeys: ['url', 'body', 'headers', 'query'],
+        sources,
+        schema: {
+          properties: {
+            url: { type: 'string' },
+            body: {},
+            method: { type: 'string' },
+            headers: { type: 'object' },
+            query: { type: 'object' },
+            retries: { type: 'integer' }
+          }
+        }
+      }
+    });
+    expect(form.findAll('.smart-insert')).toHaveLength(4);
+    expect(form.find('.smart-pick').exists()).toBe(false);
+    await form.setProps({ value: { body: { nested: 'hello ${$nodes/a/output}' } } });
+    expect(form.get('[data-field-key="body"] .template-chip').text()).toBe('采集 · 结果');
+    await form.setProps({ sources: [] });
+    expect(form.find('.smart-insert').exists()).toBe(false);
+    const path = mount(SmartField, {
+      global,
+      props: { value: '', referenceOnly: true, options: sources, spec: { type: 'string' } }
+    });
+    expect(path.find('.smart-insert').exists()).toBe(false);
+    await path.get('input').setValue('$nodes/采集/output');
+    await path.get('input').trigger('keydown.enter');
+    expect(path.emitted('convert')).toEqual([['$nodes/a/output']]);
   });
   it('warns on binding issues with a localized reason and offers rebind', async () => {
     const form = mount(SchemaForm, {

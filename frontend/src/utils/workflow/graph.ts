@@ -1,3 +1,4 @@
+import { rewriteTemplateSources } from './template';
 import { bodyCanvasId, bodyInset, bodyOf, entryHandle, entryNode, remapIterationCopy, terminal } from './iteration';
 import { parse, stringify } from 'lossless-json';
 import type { Edge, Node } from '@xyflow/vue';
@@ -214,7 +215,7 @@ export function validConnection(
 }
 export function migrateBranch(config: Values): Values {
   if (typeof config.condition === 'string' && Object.keys(config).length === 1)
-    return { match: 'all', rules: [{ left: config.condition, operator: 'is_true' }] };
+    return { match: 'all', rules: [{ left: config.condition.replace(/^\$\{([^{}]+)\}$/, '$1'), operator: 'is_true' }] };
   return config;
 }
 
@@ -274,25 +275,13 @@ export function toCanvas(graph: Graph) {
 export const nodeNameLimit = 80;
 export const nodeDescriptionLimit = 500;
 
-// HTTP request data can embed bindings inside otherwise literal strings.
-function detachHttpBindings(value: unknown): unknown {
-  if (typeof value === 'string') return value.replace(/\$\{\$nodes\/[^{}]+\}/g, '');
-  if (Array.isArray(value)) return value.map(detachHttpBindings);
-  if (isObject(value))
-    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, detachHttpBindings(child)]));
-  return value;
-}
 export function duplicateNode(source: CanvasNode, title: string, suffix: string): CanvasNode {
   const config = readJson(writeJson(source.data.config)) as Values;
   const isNodePath = (value: unknown) => typeof value === 'string' && value.startsWith('$nodes/');
   if (isObject(config.mapping)) {
     config.mapping = Object.fromEntries(Object.entries(config.mapping).filter(([, path]) => !isNodePath(path)));
   }
-  if (source.data.kind === 'http') {
-    for (const key of ['url', 'headers', 'query', 'body']) {
-      if (Object.hasOwn(config, key)) config[key] = detachHttpBindings(config[key]);
-    }
-  }
+  rewriteTemplateSources(source.data.kind, config, () => '');
   if (source.data.kind === 'branch' && isNodePath(config.condition)) delete config.condition;
   if (source.data.kind === 'aggregate' && Array.isArray(config.groups)) {
     for (const group of config.groups) if (isObject(group)) group.sources = [];

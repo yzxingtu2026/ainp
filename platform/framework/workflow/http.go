@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"regexp"
-	"strings"
+	"maps"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow/httpnode"
 )
-
-var expression = regexp.MustCompile(`\$\{([^{}]+)\}`)
 
 func httpType() NodeType {
 	var schema map[string]any
@@ -68,18 +65,12 @@ func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs, s
 }
 
 func (b *NodeBindings) HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (httpnode.Config, error) {
-	resolved := make(map[string]any, len(config))
-	for k, v := range config {
-		switch k {
-		case "url", "body", "query", "headers":
-			var err error
-			v, err = b.resolveHTTPValue(v, input, parents, scope...)
-			if err != nil {
-				return httpnode.Config{}, err
-			}
-		}
-		resolved[k] = v
+	fields, err := b.resolveTemplateFields(Node{Type: "http", Config: config}, input, parents, scope...)
+	if err != nil {
+		return httpnode.Config{}, err
 	}
+	resolved := maps.Clone(config)
+	maps.Copy(resolved, fields)
 	raw, err := json.Marshal(resolved)
 	if err != nil {
 		return httpnode.Config{}, fmt.Errorf("HTTP 配置无法编码")
@@ -94,89 +85,8 @@ func (b *NodeBindings) HTTPConfig(config map[string]any, input json.RawMessage, 
 	return c, nil
 }
 
-func (b *NodeBindings) resolveHTTPValue(value any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (any, error) {
-	switch v := value.(type) {
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, item := range v {
-			x, err := b.resolveHTTPValue(item, input, parents, scope...)
-			if err != nil {
-				return nil, err
-			}
-			out[k] = x
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			x, err := b.resolveHTTPValue(item, input, parents, scope...)
-			if err != nil {
-				return nil, err
-			}
-			out[i] = x
-		}
-		return out, nil
-	case string:
-		matches := expression.FindAllStringSubmatchIndex(v, -1)
-		var text strings.Builder
-		last := 0
-		for _, m := range matches {
-			x, err := b.resolvePath(v[m[2]:m[3]], input, parents, false, scope...)
-			if err != nil {
-				return nil, err
-			}
-			if m[0] == 0 && m[1] == len(v) {
-				return x, nil
-			}
-			switch x.(type) {
-			case string, bool, json.Number:
-			default:
-				return nil, fmt.Errorf("HTTP 文本插值须为标量")
-			}
-			text.WriteString(v[last:m[0]])
-			fmt.Fprint(&text, x)
-			last = m[1]
-		}
-		text.WriteString(v[last:])
-		return text.String(), nil
-	}
-	return value, nil
-}
-
+// ValidateHTTPPaths is retained for callers validating HTTP nodes in isolation.
 func ValidateHTTPPaths(n Node, parents map[string]bool, scope *ItemScope, scopedBindings bool, lang string) error {
-	var visit func(any) error
-	visit = func(value any) error {
-		switch v := value.(type) {
-		case string:
-			for _, m := range expression.FindAllStringSubmatch(v, -1) {
-				path := m[1]
-				source, mapped := PathSource(path)
-				if !scopedBindings && !(path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/")) {
-					continue
-				}
-				if !ValidPath(path, scope) || mapped && !parents[source] {
-					return IterationError(lang, "path", n.ID, path)
-				}
-			}
-		case map[string]any:
-			for _, item := range v {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-		case []any:
-			for _, item := range v {
-				if err := visit(item); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	for _, key := range []string{"url", "body", "headers", "query"} {
-		if err := visit(n.Config[key]); err != nil {
-			return err
-		}
-	}
-	return nil
+	n.Type = "http"
+	return ValidateTemplatePaths(n, parents, scope, scopedBindings, lang)
 }

@@ -121,10 +121,22 @@ func Arguments(n Node, input json.RawMessage, parents Outputs, scope ...*ItemSco
 func (b *NodeBindings) Arguments(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) (json.RawMessage, error) {
 	args := map[string]any{}
 	literals, _ := n.Config["arguments"].(map[string]any)
+	mappings, _ := n.Config["mapping"].(map[string]any)
+	fields, policy := templateFields(n)
+	_, templates := fields["arguments"]
 	for k, v := range literals {
+		if _, mapped := mappings[k]; mapped {
+			continue
+		}
+		if templates {
+			var err error
+			v, err = b.ResolveTemplateValue(v, input, parents, policy, scope...)
+			if err != nil {
+				return nil, err
+			}
+		}
 		args[k] = v
 	}
-	mappings, _ := n.Config["mapping"].(map[string]any)
 	for k, v := range mappings {
 		path, ok := v.(string)
 		if !ok {

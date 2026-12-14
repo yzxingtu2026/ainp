@@ -32,6 +32,7 @@ import {
   terminal,
   withinBody
 } from '@/utils/workflow/iteration';
+import { argumentTemplateNodes, httpTemplateKeys } from '@/utils/workflow/template';
 import { iterationProgress } from '@/utils/workflow/iteration-runs';
 import IterationPanel from './iteration-panel.vue';
 import { useAuth } from '@/hooks/business/auth';
@@ -438,6 +439,22 @@ function sourcesFor(id: string) {
 const spec = computed(() => selected.value && describe(selected.value, catalog.value, selectedContext.value?.graph));
 const configSchema = computed(() => (selected.value ? panelConfigSchema(selected.value, catalog.value) : {}));
 const sourceTree = computed(() => sourcesFor(selectedId.value));
+const configTemplates = computed(() => {
+  const kind = selected.value?.type;
+  if (kind === 'http') return httpTemplateKeys;
+  if (kind && argumentTemplateNodes.includes(kind) && configSchema.value.properties?.arguments) return ['arguments'];
+  return undefined;
+});
+function templateDisplay(path: string) {
+  const context = selectedContext.value!;
+  return bindingDisplay(context.graph, catalog.value, context.node.id, path);
+}
+function convertBinding(key: string, text: string) {
+  const config = selected.value!.config;
+  const args = isObject(config.arguments) ? config.arguments : {};
+  const mapping = isObject(config.mapping) ? config.mapping : {};
+  updateConfig({ ...config, arguments: { ...args, [key]: text }, mapping: unbindPlan(mapping, key) });
+}
 const labels = computed(() => new Map([...contexts.value].map(([id, c]) => [id, nodeTitle(c.node, catalog.value)])));
 const drawerTitle = computed(() => (selected.value ? (labels.value.get(selectedId.value) ?? selected.value.type) : ''));
 const drawerTypeBadge = computed(
@@ -1694,8 +1711,9 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :key="selected.id"
             :schema="configSchema"
             :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
-            :sources="['end', 'branch', 'aggregate'].includes(selected.type) ? sourceTree : undefined"
+            :sources="configTemplates || ['end', 'branch', 'aggregate'].includes(selected.type) ? sourceTree : undefined"
             v-bind="
+              configTemplates ? { templateKeys: configTemplates, display: templateDisplay } :
               ['branch', 'aggregate'].includes(selected.type)
                 ? {
                     graph: selectedContext!.graph,
@@ -1714,6 +1732,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           />
           <SchemaForm
             v-if="selected.type !== 'trigger.manual' && spec?.input?.properties"
+            :key="'arguments:' + selectedId"
             :schema="spec.input"
             :value="isObject(selected.config.arguments) ? selected.config.arguments : {}"
             :mapping="isObject(selected.config.mapping) ? selected.config.mapping : {}"
@@ -1721,9 +1740,11 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :disabled="!editable"
             :node-id="selectedId"
             :bindings="drawerBindings"
+            :display="templateDisplay"
             :drag-active="Boolean(bindDrag)"
             :drop-target="bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
+            @to-template="convertBinding"
             @bind="(key, path) => applyBinding(path, { nodeId: selectedId, key })"
             @convert="(key, path) => applyBinding(path, { nodeId: selectedId, key }, 'workflow.autoBindSuccess')"
             @unbind="key => unbind(selectedId, key)"

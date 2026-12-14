@@ -128,3 +128,37 @@ test('round outcomes respect control precedence, skip reasons and real null outp
   assert.equal(rounds[1].reason, 'invalid item');
   assert.equal(iterationProgress(parent, rows, loop, {}, null), '4/9');
 });
+
+test('template scopes survive serialization and block invalid nested draft references', () => {
+  const graph = example();
+  const body = bodyOf(graph.nodes[2].config);
+  const detail = body.nodes[0];
+  const args = { nested: [{ note: '测试${$item/id}/${$index}' }] };
+  detail.config.arguments = args;
+  assert.ok(validDraft(graph, catalog));
+  const canvas = toCanvas(graph);
+  assert.deepEqual(fromCanvas(canvas.nodes, canvas.edges), graph);
+  for (const path of ['$input/name', '$item/missing', '$nodes/accounts/items']) {
+    args.nested[0].note = '测试${' + path + '}';
+    assert.equal(validDraft(graph, catalog), false, path);
+  }
+});
+
+test('iteration copies update embedded paths only in declared template fields', () => {
+  const graph = example();
+  const body = bodyOf(graph.nodes[2].config);
+  const action = child('a', 'action');
+  const branch = child('b', 'branch');
+  const script = child('s', 'script');
+  const text = 'a${$nodes/detail/id}${$index}';
+  action.config.arguments = { nested: [text] };
+  branch.config.rules = [{ left: '$index', operator: 'eq', right: text }];
+  script.config.source = text;
+  body.nodes.push(action, branch, script);
+  const source = toCanvas(graph).nodes.find(n => n.id === graph.nodes[2].id)!;
+  const [first, copiedAction, copiedBranch, copiedScript] = bodyOf(duplicateNode(source, 'Copy', '').data.config).nodes;
+  const changed = text.replace('detail', first.id);
+  assert.deepEqual(copiedAction.config.arguments, { nested: [changed] });
+  assert.deepEqual(copiedBranch.config.rules, [{ left: '$index', operator: 'eq', right: changed }]);
+  assert.equal(copiedScript.config.source, text);
+});

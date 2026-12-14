@@ -78,3 +78,18 @@ it('exposes a left operand to the canvas drag handler and reflects its bound nam
   expect(view.get('.smart-chip').text()).toContain('订单 · amount');
   expect(view.get('.preview').text()).toContain('订单 · amount');
 });
+
+it('shows the template picker only for the literal text operand and uses labels in the preview', async () => {
+  const view = panel();
+  await view.setProps({
+    sources: [{ key: '$input', label: '运行输入', type: 'object' }],
+    value: { rules: [{ left: '$input/name', operator: 'eq', right: '前缀${$input/expected}' }] }
+  });
+  expect(view.findAll('.smart-insert')).toHaveLength(1);
+  expect(view.get('.right .template-chip').text()).toContain('expected');
+  expect(view.get('.preview').text()).not.toContain('$input');
+  await view.setProps({
+    value: { rules: [{ left: '$input/name', operator: 'eq', right: { path: '$input/expected' } }] }
+  });
+  expect(view.find('.smart-insert').exists()).toBe(false);
+});

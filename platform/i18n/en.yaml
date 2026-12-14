@@ -971,6 +971,8 @@ workflow.node_permission_denied: "The current account is not allowed to execute 
 workflow.branch.number: "Node %s, condition %d: both operands must be numbers"
 workflow.branch.text: "Node %s, condition %d: both operands must be strings"
 workflow.branch.boolean: "Node %s, condition %d: the variable must be a boolean"
+workflow.template.scalar: "Embedded template values must be scalars"
+workflow.template.path: "Node %s, field %s: invalid or unreachable template path %s"
 workflow.mapping.path: "Node %s cannot resolve mapping path %s. Check the path and upstream connection."
 workflow.branch.operator: "Node %s, condition %d: unknown operator"
 workflow.branch.edges: "Branch %s requires Match and No match edges with distinct targets."

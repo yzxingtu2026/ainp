@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { fields, matches } from '@/utils/workflow/graph';
+import { fields, isObject, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
 import type { BindingDisplay, PickerOption } from './labels';
 import SmartField from './smart-field.vue';
@@ -8,6 +8,8 @@ const props = defineProps<{
   schema: Schema;
   value: Values;
   sources?: PickerOption[];
+  templateKeys?: string[];
+  display?: (path: string) => BindingDisplay;
   mapping?: Values;
   disabled?: boolean;
   nodeId?: string;
@@ -21,11 +23,21 @@ const emit = defineEmits<{
   bind: [key: string, path: string];
   convert: [key: string, path: string];
   unbind: [key: string];
+  toTemplate: [key: string, value: string];
 }>();
 function update(key: string, value: unknown) {
   const next = { ...props.value, [key]: value };
   if (value === null || value === undefined) Reflect.deleteProperty(next, key);
   emit('change', next);
+}
+// HTTP body accepts any JSON value. Preserve structured editing for loaded
+// objects and arrays so their string leaves get the same template controls.
+function editorSpec({ key, spec }: ReturnType<typeof fields>[number]) {
+  if (key === 'body' && props.templateKeys?.includes(key) && !spec.type) {
+    if (Array.isArray(props.value[key])) return { ...spec, type: 'array' };
+    if (isObject(props.value[key])) return { ...spec, type: 'object' };
+  }
+  return spec;
 }
 function invalid(field: ReturnType<typeof fields>[number]) {
   if (props.mapping?.[field.key]) return false;
@@ -51,20 +63,23 @@ function dropClass(key: string) {
       <div
         class="w-full field-drop"
         :class="dropClass(field.key)"
-        :data-bind-node="sources ? nodeId : undefined"
-        :data-bind-key="sources ? field.key : undefined"
+        :data-bind-node="sources && !templateKeys ? nodeId : undefined"
+        :data-bind-key="sources && !templateKeys ? field.key : undefined"
       >
         <SmartField
-          :spec="field.spec"
+          :spec="editorSpec(field)"
           :value="value[field.key]"
           :path="mapping?.[field.key]"
           :binding="bindings?.[field.key]"
-          :options="sources"
+          :options="!templateKeys || templateKeys.includes(field.key) ? sources : undefined"
+          :template-only="Boolean(templateKeys)"
+          :display="display"
           :disabled="disabled"
           @valid="valid => emit('fieldValid', field.key, valid)"
           @change="item => update(field.key, item)"
           @bind="path => emit('bind', field.key, path)"
           @convert="path => emit('convert', field.key, path)"
+          @to-template="text => emit('toTemplate', field.key, text)"
           @unbind="emit('unbind', field.key)"
         />
         <small v-if="field.help">{{ field.help }}</small>
