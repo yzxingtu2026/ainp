@@ -108,7 +108,14 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 	r := WorkflowRun{ID: uuid.NewString(), TriggeredBy: ac.PrincipalID, TriggerSource: source, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Audience: ac.Audience, ClientSurface: ac.ClientSurface, AgentRunID: ac.AgentRunID, ToolInvocationID: ac.ToolInvocationID, Depth: depth, NodeDebugSnapshot: debug, RunSnapshot: RunSnapshot{Status: Queued, StartedAt: time.Now().UTC(), InputJSON: input}}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var w Workflow
-		if err := tx.Where("code = ?", req.Code).First(&w).Error; err != nil {
+		if err := tx.Select("id").Where("code = ?", req.Code).First(&w).Error; err != nil {
+			return err
+		}
+		// Serialize admission with deletion so no run can be queued after the active-run check.
+		if err := dblock.LockRowsForUpdate(tx, "workflows", ac.TenantID, []string{w.ID}); err != nil {
+			return err
+		}
+		if err := tx.First(&w, "id = ?", w.ID).Error; err != nil {
 			return err
 		}
 		if !isDraft && (!w.Enabled || w.PublishedVersionID == nil) {
@@ -121,13 +128,6 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 		}
 		var v WorkflowVersion
 		if isDraft {
-			// Serialize against save/publish; the Run retains an immutable copy.
-			if err := dblock.LockRowsForUpdate(tx, "workflows", ac.TenantID, []string{w.ID}); err != nil {
-				return err
-			}
-			if err := tx.First(&w, "id = ?", w.ID).Error; err != nil {
-				return err
-			}
 			if draftRevision != 0 && w.Revision != draftRevision {
 				return errs.NewKey(errs.CodeRevisionConflict, "common.revision_conflict", "工作流已被其他请求修改")
 			}

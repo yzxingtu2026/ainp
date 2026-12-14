@@ -275,32 +275,31 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 	})
 }
 func (s *Service) Delete(ctx context.Context, req RevisionRequest) (any, error) {
-	return s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow) error {
+	return s.change(ctx, req, map[string]any{"enabled": false}, func(tx tenant.TenantDatabase, w Workflow) error {
 		runs, err := tenant.NewTenantRepository[WorkflowRun](tx)
 		if err != nil {
 			return err
 		}
-		exists, err := runs.Exists("workflow_id = ?", w.ID)
+		active, err := runs.Exists("workflow_id = ? AND status IN ?", w.ID, []string{Queued, Running})
 		if err != nil {
 			return err
 		}
-		if exists {
-			return hasRuns()
+		if active {
+			return errs.NewKey(errs.CodeConflict, "workflow.has_active_runs", "工作流存在在途运行，请先取消后再删除")
+		}
+		triggers, err := tenant.NewTenantRepository[WorkflowTrigger](tx)
+		if err != nil {
+			return err
+		}
+		if err := triggers.Where("workflow_id = ?", w.ID).Updates(map[string]any{"enabled": false}).Error; err != nil {
+			return err
 		}
 		ws, err := tenant.NewTenantRepository[Workflow](tx)
 		if err != nil {
 			return err
 		}
-		err = ws.Delete(&w)
-		var pg *pgconn.PgError
-		if errors.As(err, &pg) && pg.Code == "23503" {
-			return hasRuns()
-		}
-		return err
+		return ws.Delete(&w)
 	})
-}
-func hasRuns() error {
-	return errs.NewKey(errs.CodeConflict, "workflow.has_runs", "工作流已有运行记录，无法删除")
 }
 
 var (

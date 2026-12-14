@@ -451,6 +451,7 @@ declare namespace App {
         latest: string;
         edit: string;
         create: string;
+        confirmDelete: string;
         search: string;
         searchEmpty: string;
         actionNotRecommended: string;

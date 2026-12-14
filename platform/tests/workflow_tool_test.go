@@ -24,6 +24,9 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	provider := &aitool.ActionProvider{Actions: a.Actions}
+	if _, err := provider.Get(context.Background(), "action:workflow.delete"); err == nil {
+		t.Fatal("workflow deletion must not be exposed as an assistant tool")
+	}
 	const id = "action:workflow.run"
 	def, err := provider.Get(context.Background(), id)
 	if err != nil {

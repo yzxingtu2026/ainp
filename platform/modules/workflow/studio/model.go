@@ -6,6 +6,7 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+	"gorm.io/gorm"
 )
 
 const (
@@ -26,6 +27,7 @@ type Workflow struct {
 	Revision           int64                       `json:"revision" title:"修订号"`
 	CreatedAt          time.Time                   `json:"created_at" title:"创建时间"`
 	UpdatedAt          time.Time                   `json:"updated_at" title:"更新时间"`
+	DeletedAt          gorm.DeletedAt              `gorm:"index" json:"-"`
 }
 
 func (Workflow) TableName() string { return "workflows" }
@@ -92,7 +94,8 @@ func (WorkflowNodeRun) TableName() string { return "workflow_node_runs" }
 
 func init() {
 	for _, m := range []any{connectorRecord{}, WorkflowTrigger{}, Workflow{}, WorkflowVersion{}, WorkflowRun{}, WorkflowNodeRun{}} {
-		if err := tenant.DefaultRegistry.Register(m, tenant.ModelOptions{Kind: tenant.TenantOwned, InjectOnCreate: true}); err != nil {
+		_, softDelete := m.(Workflow)
+		if err := tenant.DefaultRegistry.Register(m, tenant.ModelOptions{Kind: tenant.TenantOwned, InjectOnCreate: true, SoftDelete: softDelete}); err != nil {
 			panic(err)
 		}
 	}

@@ -206,6 +206,9 @@ func TestWorkflowCatalogAndMenus(t *testing.T) {
 	if !ok || d.Description == "" || d.Capability != "demo" || d.Risk != "low" || d.SideEffect != "read" || d.EventTriggerCandidate || !strings.Contains(string(d.InputSchema), `"title":"称呼"`) || !strings.Contains(string(d.OutputSchema), `"title":"问候语"`) {
 		t.Fatalf("invalid demo projection: %+v", d)
 	}
+	if items["workflow.delete"].WorkflowCandidate || items["workflow.delete"].Risk != "high" || items["workflow.delete"].SideEffect != "destructive" {
+		t.Fatal("workflow deletion must remain a high-risk management action outside the canvas palette")
+	}
 	for _, id := range []string{"workflow.update", "workflow.delete"} {
 		if !items[id].EventTriggerCandidate || !items[id].RequiresConfirmation {
 			t.Fatalf("missing event or confirmation metadata: %s", id)

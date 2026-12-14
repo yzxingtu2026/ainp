@@ -114,6 +114,8 @@ export const workflows = {
   create: (code: string, name: string, key: string) => post<Detail>('create', { code, name, enabled: true }, key),
   update: (code: string, revision: number, changes: { graph_json?: Graph; enabled?: boolean }) =>
     post<{ revision: number }>('update', { code, revision, ...changes }),
+  delete: (code: string, revision: number, key?: string) =>
+    post<{ revision: number }>('delete', { code, revision }, key),
   publish: (code: string, revision: number) => post<{ revision: number }>('publish', { code, revision }),
   connectors: (number = 1) => page<Connector>('connector_list', {}, number, 20),
   preview: (code: string) =>
