@@ -25,7 +25,10 @@ export function bindPlan(graph: Graph, path: string, target: BindTarget): BindPl
   if (!to) return { ok: false, reason: 'workflow.bindingNodeMissing' };
   if (to.type.startsWith('trigger.')) return { ok: false, reason: 'workflow.bindTriggerTarget' };
   let bound: Extract<BindPlan, { ok: true }>;
-  if (to.type === 'branch') {
+  if (to.type === 'iteration') {
+    if (target.key !== 'input') return { ok: false, reason: 'workflow.bindTargetUnsupported' };
+    bound = { ok: true, config: { ...to.config, input: path } };
+  } else if (to.type === 'branch') {
     const rules = editableRules(to.config);
     const row = /^left:(\d+)$/.exec(target.key);
     if (!row || !rules[Number(row[1])]) return { ok: false, reason: 'workflow.bindTargetUnsupported' };

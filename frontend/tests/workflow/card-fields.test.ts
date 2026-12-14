@@ -104,6 +104,72 @@ describe('card input rows', () => {
     expect(branch).toEqual([{ key: 'left:0', label: '回声 · ok workflow.branchOps.is_true', required: false }]);
     expect(inputRows(node('start'), catalog, graph)).toEqual([]);
   });
+  it('projects the iteration input as one bindable row with the smart binding chip', () => {
+    const loopCatalog: Catalog = {
+      node_types: [
+        ...catalog.node_types.map(type =>
+          type.id === 'trigger.manual'
+            ? {
+                ...type,
+                output_schema: {
+                  type: 'object',
+                  properties: {
+                    items: { title: '列表', type: 'array', items: { type: 'string' } },
+                    data: { title: '数据', type: 'object' }
+                  }
+                }
+              }
+            : type
+        ),
+        {
+          id: 'iteration',
+          title: '迭代',
+          category: 'control',
+          config_schema: {
+            type: 'object',
+            required: ['input'],
+            properties: { input: { type: 'string', title: '输入列表' } }
+          },
+          output_schema: {}
+        }
+      ],
+      actions: catalog.actions
+    };
+    const fixture: Graph = {
+      schema_version: 1,
+      nodes: [
+        { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+        {
+          id: 'loop',
+          type: 'iteration',
+          config: { input: '$nodes/start/items', output: {} },
+          position: { x: 240, y: 0 }
+        }
+      ],
+      edges: [{ source: 'start', target: 'loop' }]
+    };
+    const loop = fixture.nodes[1];
+    const rows = inputRows(loop, loopCatalog, fixture);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ key: 'input', label: '输入列表', required: true, bindable: true });
+    expect(rows[0].binding).toMatchObject({
+      path: '$nodes/start/items',
+      label: '手动触发 · 列表',
+      type: 'array'
+    });
+    expect(rows[0].binding?.issue).toBeUndefined();
+    const mismatch = inputRows(
+      { ...loop, config: { ...loop.config, input: '$nodes/start/data' } },
+      loopCatalog,
+      fixture
+    );
+    expect(mismatch[0].binding?.issue).toBe('workflow.bindingTypeMismatch');
+    const unset = inputRows({ ...loop, config: { ...loop.config, input: '' } }, loopCatalog, fixture);
+    expect(unset[0].binding).toBeUndefined();
+    expect(unset[0].bindable).toBe(true);
+    const fallback = inputRows(loop, catalog, fixture);
+    expect(fallback[0].label).toBe('workflow.iterationInput');
+  });
   it('truncates long scalar previews and keeps the field limit at five', () => {
     expect(valuePreview('x'.repeat(40)).preview).toBe('x'.repeat(24) + '…');
     expect(valuePreview(null).preview).toBe('null');

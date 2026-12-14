@@ -109,3 +109,38 @@ test('offscreen center only pans when the node leaves the viewport and keeps the
     y: 340
   });
 });
+
+test('body entry quick connect scopes placement to the loop body and respects the occupied entry', () => {
+  const loopGraph: Graph = {
+    schema_version: 1,
+    nodes: [
+      { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      {
+        id: 'loop',
+        type: 'iteration',
+        config: { input: '', output: {}, graph: { nodes: [], edges: [] } },
+        position: { x: 240, y: 0 }
+      }
+    ],
+    edges: [{ source: 'start', target: 'loop' }]
+  };
+  const handle = { nodeId: 'loop', handle: 'body-entry', type: 'source' as const };
+  assert.deepEqual(quickConnectEdge(loopGraph, handle, 'action', 'fresh'), {
+    source: 'loop',
+    target: 'fresh',
+    source_handle: 'body-entry'
+  });
+  assert.equal(quickConnectEdge(loopGraph, handle, 'iteration.break', 'fresh')?.source_handle, 'body-entry');
+  assert.equal(quickConnectEdge(loopGraph, handle, 'iteration.continue', 'fresh')?.source_handle, 'body-entry');
+  for (const kind of ['trigger.manual', 'end', 'iteration'])
+    assert.equal(quickConnectEdge(loopGraph, handle, kind, 'fresh'), null);
+  assert.equal(quickConnectEdge(loopGraph, handle, 'action', 'fresh', true), null);
+  assert.equal(quickConnectEdge(loopGraph, { ...handle, type: 'target' }, 'action', 'fresh'), null);
+  assert.equal(quickConnectEdge(loopGraph, { ...handle, nodeId: 'start' }, 'action', 'fresh'), null);
+  const occupied = structuredClone(loopGraph);
+  occupied.nodes[1].config.graph = {
+    nodes: [{ id: 'fresh', type: 'action', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  assert.equal(quickConnectEdge(occupied, handle, 'action', 'fresh'), null);
+});

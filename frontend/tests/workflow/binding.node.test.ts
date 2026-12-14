@@ -89,6 +89,29 @@ test('bindPlan keeps existing edges untouched and binds $input without edges', (
   });
 });
 
+test('bindPlan writes the iteration input path and connects its single upstream', () => {
+  const loop = {
+    id: 'loop',
+    type: 'iteration',
+    config: { input: '', output: {}, graph: { nodes: [], edges: [] } },
+    position: { x: 400, y: 200 }
+  };
+  const fixture: Graph = { ...graph, nodes: [...graph.nodes, loop] };
+  assert.deepEqual(bindPlan(fixture, '$nodes/echo/ok', { nodeId: 'loop', key: 'input' }), {
+    ok: true,
+    config: { ...loop.config, input: '$nodes/echo/ok' },
+    edge: { source: 'echo', target: 'loop', source_handle: 'default' }
+  });
+  assert.deepEqual(bindPlan(fixture, '$input/data', { nodeId: 'loop', key: 'input' }), {
+    ok: true,
+    config: { ...loop.config, input: '$input/data' }
+  });
+  assert.deepEqual(bindPlan(fixture, '$nodes/echo/ok', { nodeId: 'loop', key: 'output' }), {
+    ok: false,
+    reason: 'workflow.bindTargetUnsupported'
+  });
+});
+
 test('bindPlan rejects self, trigger, branch ambiguity and missing sources with reason keys', () => {
   assert.deepEqual(bindPlan(graph, '$nodes/echo/ok', { nodeId: 'echo', key: 'note' }), {
     ok: false,

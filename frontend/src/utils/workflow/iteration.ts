@@ -2,7 +2,8 @@ import type { CanvasNode, Graph, GraphNode, Values } from './graph';
 import { isObject } from './graph';
 
 export const entryHandle = 'body-entry';
-export const bodyInset = { x: 56, y: 160 };
+export const bodyHeaderHeight = 160;
+export const bodyInset = { x: 56, y: bodyHeaderHeight };
 
 export function bodyOf(config: Values): Graph {
   const graph = isObject(config.graph) ? config.graph : {};
@@ -39,7 +40,7 @@ export function containerSize(children: CanvasNode[]) {
       width: Math.max(size.width, child.position.x + (child.measured?.width ?? 280) + 48),
       height: Math.max(size.height, child.position.y + (child.measured?.height ?? 160) + 48)
     }),
-    { width: 440, height: 320 }
+    { width: 360, height: 220 }
   );
 }
 

@@ -1,5 +1,6 @@
 import { validConnection } from './graph';
 import type { Graph, GraphEdge, GraphNode } from './graph';
+import { bodyOf, entryHandle, placementIssue } from './iteration';
 
 export interface QuickHandle {
   nodeId: string;
@@ -9,9 +10,22 @@ export interface QuickHandle {
 
 export const quickNodeOffset = 240;
 
-export function quickConnectEdge(graph: Graph, handle: QuickHandle, kind: string, newId: string): GraphEdge | null {
+export function quickConnectEdge(
+  graph: Graph,
+  handle: QuickHandle,
+  kind: string,
+  newId: string,
+  entryTaken = false
+): GraphEdge | null {
   const anchor = graph.nodes.find(node => node.id === handle.nodeId);
   if (!anchor || newId === handle.nodeId) return null;
+  if (handle.handle === entryHandle) {
+    if (handle.type !== 'source' || anchor.type !== 'iteration' || entryTaken || placementIssue(kind, true))
+      return null;
+    const body = bodyOf(anchor.config);
+    if (body.nodes.some(node => node.id === newId) || body.edges.some(edge => edge.target === newId)) return null;
+    return { source: handle.nodeId, target: newId, source_handle: entryHandle };
+  }
   if (kind === 'end' && graph.nodes.some(node => node.type === 'end' && node.id !== newId)) return null;
   const candidate: GraphNode = { id: newId, type: kind, config: {}, position: { x: 0, y: 0 } };
   const nodes = graph.nodes.some(node => node.id === newId) ? graph.nodes : [...graph.nodes, candidate];

@@ -48,7 +48,7 @@ import {
   projectCapability,
   validDraft
 } from './catalog';
-import { bindingDisplay, bindingLabel, cardFields, pickerTree } from './labels';
+import { bindingDisplay, cardFields, pickerTree } from './labels';
 import { nodeTitle } from './node-title';
 import { bindPlan, edgeDependents, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
@@ -187,6 +187,10 @@ function focusBody(id: string) {
   const children = nodes.value.filter(n => n.parentId === id);
   void flow.value?.fitView({ nodes: children.length ? children : [{ id }], padding: 0.2 });
 }
+function bodyEmpty(id: string) {
+  return !nodes.value.some(n => n.parentId === id);
+}
+const loopBodyTop = `${bodyInset.y}px`;
 function setContext(id: string) {
   const node = nodes.value.find(n => n.id === id);
   editingBody.value = node?.parentId ?? (node?.data.kind === 'iteration' ? id : '');
@@ -704,8 +708,14 @@ function applyBinding(
 function unbind(nodeId: string, key: string) {
   if (!editable.value) return;
   const node = contexts.value.get(nodeId)?.node;
-  if (!node || !isObject(node.config.mapping)) return;
-  setNodeConfig(nodeId, { ...node.config, mapping: unbindPlan(node.config.mapping, key) });
+  if (!node) return;
+  if (node.type === 'iteration') {
+    if (key !== 'input') return;
+    setNodeConfig(nodeId, { ...node.config, input: '' });
+  } else {
+    if (!isObject(node.config.mapping)) return;
+    setNodeConfig(nodeId, { ...node.config, mapping: unbindPlan(node.config.mapping, key) });
+  }
   window.$message?.success($t('workflow.unbindSuccess'));
 }
 function openBindingPicker(nodeId: string, key: string, event: MouseEvent) {
@@ -815,16 +825,28 @@ function add(kind: string, id: string, point?: { x: number; y: number }) {
 }
 const quickAdd = shallowRef<(QuickHandle & { x: number; y: number }) | null>(null);
 const quickSearch = ref('');
+function entryTaken(id: string) {
+  return edges.value.some(e => e.source === id && e.sourceHandle === entryHandle);
+}
 const quickPalette = computed(() => {
   const state = quickAdd.value;
   if (!state) return [];
   const context = contexts.value.get(state.nodeId);
   if (!context) return [];
-  return collectPalette(quickSearch.value.trim().toLowerCase(), context.parent ?? '').map(group => ({
+  const entry = state.handle === entryHandle && context.node.type === 'iteration';
+  const parent = entry ? state.nodeId : (context.parent ?? '');
+  const taken = entry && entryTaken(state.nodeId);
+  return collectPalette(quickSearch.value.trim().toLowerCase(), parent).map(group => ({
     ...group,
-    entries: group.entries.map(entry => ({
-      ...entry,
-      disabled: !quickConnectEdge(context.graph, { ...state, nodeId: context.node.id }, entry.kind, 'quick-preview')
+    entries: group.entries.map(item => ({
+      ...item,
+      disabled: !quickConnectEdge(
+        context.graph,
+        { ...state, nodeId: context.node.id },
+        item.kind,
+        'quick-preview',
+        taken
+      )
     }))
   }));
 });
@@ -870,19 +892,27 @@ function pickQuickNode(entry: PaletteEntry) {
   if (!anchor) return;
   const context = contexts.value.get(anchor.id);
   if (!context) return;
-  const node = createNode(entry.kind, entry.id, quickConnectPoint(anchor.position, state.type), context.parent ?? '');
+  const isEntry = state.handle === entryHandle && context.node.type === 'iteration';
+  const parent = isEntry ? anchor.id : (context.parent ?? '');
+  const node = createNode(
+    entry.kind,
+    entry.id,
+    isEntry ? undefined : quickConnectPoint(anchor.position, state.type),
+    parent
+  );
   if (!node) return;
   const edge = quickConnectEdge(
     context.graph,
     { ...state, nodeId: context.node.id },
     entry.kind,
-    node.data.localId ?? node.id
+    node.data.localId ?? node.id,
+    isEntry && entryTaken(anchor.id)
   );
   if (!edge) return;
-  const canvasId = (local: string) => (context.parent ? bodyCanvasId(context.parent, local) : local);
+  const canvasId = (local: string) => (parent ? bodyCanvasId(parent, local) : local);
   edges.value = addEdge(
     {
-      source: canvasId(edge.source),
+      source: isEntry ? anchor.id : canvasId(edge.source),
       target: canvasId(edge.target),
       sourceHandle: edge.source_handle ?? null,
       targetHandle: 'input'
@@ -1399,6 +1429,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 @edit-description="inspect(id, true)"
                 @copy-id="copyId(id)"
                 @quick-add="payload => openQuickAdd(id, payload)"
+                @focus-body="focusBody(id)"
               >
                 <template v-if="renderers.card(data.kind)" #default>
                   <component
@@ -1407,33 +1438,25 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :title="labels.get(id) ?? data.kind"
                   />
                 </template>
-                <template v-else-if="data.kind === 'iteration'" #fields>
-                  <div class="loop-fields">
-                    <button
-                      type="button"
-                      class="nodrag"
-                      :title="String(data.config.input ?? '')"
-                      @click.stop="inspect(id)"
-                    >
-                      {{
-                        data.config.input
-                          ? bindingLabel(graph, catalog, String(data.config.input))
-                          : $t('workflow.iterationInput')
-                      }}
-                    </button>
-                    <span v-for="row in cards.get(id)?.outputs.filter(o => o.key)" :key="row.key" :title="row.path">
-                      {{ row.label }}
-                    </span>
-                    <button v-if="loopIssues.has(id)" type="button" class="nodrag loop-issue" @click.stop="inspect(id)">
+                <template v-if="data.kind === 'iteration'" #header-extra>
+                  <span class="header-extra">
+                    <span v-if="loopProgress.get(id)" class="loop-progress">{{ loopProgress.get(id) }}</span>
+                    <NTooltip v-if="loopIssues.has(id)" trigger="hover">
+                      <template #trigger>
+                        <button
+                          type="button"
+                          class="loop-warning nodrag"
+                          :aria-label="$t(loopIssues.get(id)!)"
+                          @click.stop="inspect(id)"
+                        >
+                          <Icon icon="mdi:alert-circle" />
+                        </button>
+                      </template>
                       {{ $t(loopIssues.get(id)!) }}
-                    </button>
-                    <button class="nodrag" type="button" @click.stop="focusBody(id)">
-                      {{ $t('workflow.iterationFocus') }}
-                    </button>
-                    <span v-if="loopProgress.get(id)">{{ loopProgress.get(id) }}</span>
-                  </div>
+                    </NTooltip>
+                  </span>
                 </template>
-                <template v-else-if="!terminal(data.kind)" #fields>
+                <template v-if="!renderers.card(data.kind) && !terminal(data.kind)" #fields>
                   <NodeCardFields
                     :node-id="id"
                     :aggregate="data.kind === 'aggregate'"
@@ -1449,6 +1472,10 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     @unbind="key => unbind(id, key)"
                     @bind-start="(path, event) => startBindingDrag(path, event, contexts.get(id)?.parent)"
                   />
+                  <div v-if="data.kind === 'iteration' && bodyEmpty(id)" class="loop-empty">
+                    <span>{{ $t('workflow.iterationEmptyTitle') }}</span>
+                    <span>{{ $t('workflow.iterationEmptyHint') }}</span>
+                  </div>
                 </template>
                 <template v-if="!contexts.get(id)?.parent" #panel>
                   <NodeResultPanel
@@ -2249,19 +2276,47 @@ h2 {
   opacity: 0;
   transform: translateX(-8px);
 }
-.loop-fields {
+.header-extra {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
 }
-.loop-fields button,
-.loop-fields span {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: var(--workflow-menu-hover);
+.loop-progress {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(137, 147, 165, 0.16);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: nowrap;
 }
-.loop-issue {
+.loop-warning {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  border: none;
+  background: transparent;
   color: rgb(var(--warning-color));
+  font-size: 14px;
+  cursor: pointer;
+}
+.loop-empty {
+  position: absolute;
+  top: v-bind(loopBodyTop);
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 1px dashed rgba(137, 147, 165, 0.5);
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  opacity: 0.65;
+  pointer-events: none;
 }
 </style>
