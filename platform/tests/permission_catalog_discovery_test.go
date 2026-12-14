@@ -197,7 +197,8 @@ func TestRegisteredPermissionGroupsStayWithinCompactDiscoveryLimit(t *testing.T)
 		id, risk  string
 		candidate bool
 	}{
-		{system.ActionRoleUpdate, "high", false},
+		{system.ActionRoleUpdate, "medium", true},
+		{system.ActionRoleCreate, "high", false},
 		{system.ActionAccountUpdate, "medium", true},
 	} {
 		registered, ok := application.Actions.Get(tc.id)
