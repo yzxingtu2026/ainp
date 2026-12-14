@@ -1334,7 +1334,7 @@ func (s *ToolService) finishInvocation(ctx context.Context, inv *ToolInvocation,
 	duration := now.Sub(inv.StartedAt).Milliseconds()
 	updates := map[string]any{"status": status, "finished_at": now, "duration_ms": duration, "error_category": category}
 	if result != nil {
-		updates["result_json"] = jsonBytes(aitool.Result{CallID: result.CallID, Status: result.Status, Summary: result.Summary, ResourceRefs: append([]string(nil), result.ResourceRefs...), Truncated: result.Truncated, ErrorCategory: result.ErrorCategory, ErrorDetails: result.ErrorDetails})
+		updates["result_json"] = jsonBytes(persistedToolResult(result))
 	}
 	payload := map[string]any{"invocation_id": inv.ID, "tool_id": inv.ToolID, "source": inv.Source, "status": status, "duration_ms": duration, "error_category": category}
 	if metadata, ok := s.registry.SlotMetadata(inv.ToolID); ok {
@@ -1371,7 +1371,7 @@ func (s *ToolService) finishConfirmedInvocation(ctx context.Context, inv *ToolIn
 	duration := now.Sub(inv.StartedAt).Milliseconds()
 	invocationUpdates := map[string]any{
 		"status": invocationStatus, "finished_at": now, "duration_ms": duration, "error_category": category,
-		"result_json": jsonBytes(aitool.Result{CallID: result.CallID, Status: result.Status, Summary: result.Summary, ResourceRefs: append([]string(nil), result.ResourceRefs...), Truncated: result.Truncated, ErrorCategory: result.ErrorCategory, ErrorDetails: result.ErrorDetails}),
+		"result_json": jsonBytes(persistedToolResult(result)),
 	}
 	confirmationUpdates := map[string]any{"status": confirmationStatus}
 	if confirmationStatus == ToolConfirmationConsumed {
@@ -1414,6 +1414,22 @@ func (s *ToolService) finishConfirmedInvocation(ctx context.Context, inv *ToolIn
 		}
 		return nil
 	})
+}
+
+// Persist the already sanitized result for both execution paths. Failure results
+// retain only their safe status and error fields, even if an executor supplied data.
+func persistedToolResult(result *aitool.Result) aitool.Result {
+	stored := aitool.Result{
+		CallID: result.CallID, Status: result.Status, Summary: result.Summary,
+		ResourceRefs:  append([]string(nil), result.ResourceRefs...),
+		ErrorCategory: result.ErrorCategory, ErrorDetails: result.ErrorDetails,
+	}
+	if result.Status == aitool.ResultStatusCompleted {
+		stored.Data = result.Data
+		stored.Truncated = result.Truncated
+		stored.Truncation = result.Truncation
+	}
+	return stored
 }
 
 func recordWorkingSetUse(tx *gorm.DB, inv *ToolInvocation, now time.Time) error {
