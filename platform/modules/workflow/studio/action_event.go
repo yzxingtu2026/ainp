@@ -138,7 +138,7 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 			if err := tx.Select("graph_json").First(&version, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 				return err
 			}
-			r.InputJSON, err = version.GraphJSON.PrepareInput(input)
+			r.InputJSON, err = s.prepareRunInput(ctx, owner, version.GraphJSON, input)
 			if err != nil {
 				return err
 			}

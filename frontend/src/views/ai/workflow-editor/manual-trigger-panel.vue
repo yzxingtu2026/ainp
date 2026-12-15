@@ -4,10 +4,12 @@ import { Icon } from '@iconify/vue';
 import AppSelect from '@/components/common/app-select.vue';
 import { $t } from '@/locales';
 import { fields, isObject } from '@/utils/workflow/graph';
-import type { Schema, Values } from '@/utils/workflow/graph';
+import type { MediaKind, Schema, Values } from '@/utils/workflow/graph';
 import { inputTypes, validFieldKey } from '@/utils/workflow/manual-input';
+import { mediaKinds } from '@/utils/workflow/media-ref';
 import { defaultValue } from '@/utils/workflow/schema-value';
 import SchemaValue from './schema-value.vue';
+import ManualSubfields from './manual-subfields.vue';
 
 const props = defineProps<{ value: Values; disabled?: boolean }>();
 const emit = defineEmits<{ change: [config: Values] }>();
@@ -16,9 +18,23 @@ const rows = computed(() => fields(schema.value));
 const duplicate = ref(-1);
 const options = computed(() => [
   ...inputTypes.map(type => ({ label: $t(`workflow.manualTypes.${type}`), value: type })),
-  { value: 'image', label: $t('workflow.mediaImage') },
-  { value: 'images', label: $t('workflow.mediaImages') }
+  ...mediaKinds.flatMap(kind => [
+    { value: kind, label: $t(`workflow.mediaType.${kind}`) },
+    { value: `${kind}s`, label: $t(`workflow.mediaType.${kind}s`) }
+  ])
 ]);
+
+function cleanSpec(spec: Schema): Schema {
+  const out: Values = {};
+  for (const [key, value] of Object.entries(spec)) {
+    if (value === undefined) continue;
+    if (key === 'properties' && isObject(value))
+      out[key] = Object.fromEntries(Object.entries(value).map(([name, child]) => [name, cleanSpec(child as Schema)]));
+    else if (key === 'items' && isObject(value)) out[key] = cleanSpec(value as Schema);
+    else out[key] = value;
+  }
+  return out as Schema;
+}
 
 function save(next: typeof rows.value) {
   if (props.disabled) return;
@@ -29,7 +45,7 @@ function save(next: typeof rows.value) {
       ? {
           input_schema: {
             type: 'object',
-            properties: Object.fromEntries(next.map(row => [row.key, row.spec])),
+            properties: Object.fromEntries(next.map(row => [row.key, cleanSpec(row.spec)])),
             required: next.filter(row => row.required).map(row => row.key)
           }
         }
@@ -47,6 +63,44 @@ function rename(index: number, key: string) {
 
 function patch(index: number, changes: Partial<Schema>) {
   save(rows.value.map((row, i) => (i === index ? { ...row, spec: { ...row.spec, ...changes } } : row)));
+}
+
+function typeValue(spec: Schema) {
+  const kind = spec['x-ainp-media'];
+  if (kind) return spec.type === 'array' ? `${kind}s` : kind;
+  return spec.type ?? 'string';
+}
+
+function changeType(index: number, type: string) {
+  const reset = {
+    default: undefined,
+    items: undefined,
+    properties: undefined,
+    required: undefined,
+    minItems: undefined,
+    maxItems: undefined,
+    'x-ainp-max-bytes': undefined
+  };
+  const kind = mediaKinds.find(candidate => type === candidate || type === `${candidate}s`) as MediaKind | undefined;
+  if (kind) patch(index, { ...reset, type: type === `${kind}s` ? 'array' : 'object', 'x-ainp-media': kind });
+  else patch(index, { ...reset, type, 'x-ainp-media': undefined });
+}
+
+function subfieldsValue(spec: Schema) {
+  if (spec.type === 'array') return { properties: spec.items?.properties ?? {}, required: spec.items?.required ?? [] };
+  return { properties: spec.properties ?? {}, required: spec.required ?? [] };
+}
+
+function changeSubfields(index: number, value: { properties: Record<string, Schema>; required: string[] }) {
+  const spec = rows.value[index].spec;
+  const empty = !Object.keys(value.properties).length;
+  if (spec.type === 'array')
+    patch(index, {
+      items: empty
+        ? undefined
+        : { type: 'object', title: spec.title || '元素', properties: value.properties, required: value.required }
+    });
+  else patch(index, { properties: empty ? undefined : value.properties, required: empty ? undefined : value.required });
 }
 
 function add() {
@@ -72,18 +126,11 @@ function add() {
           @update:value="name => rename(i, name)"
         />
         <AppSelect
-          :value="row.spec['x-ainp-media'] ? (row.spec.type === 'array' ? 'images' : 'image') : row.spec.type"
+          :value="typeValue(row.spec)"
           :aria-label="$t('workflow.manualType')"
           :options="options"
           :disabled="disabled"
-          @update:value="
-            type =>
-              patch(i, {
-                type: type === 'image' ? 'object' : type === 'images' ? 'array' : String(type),
-                'x-ainp-media': type === 'image' || type === 'images' ? 'image' : undefined,
-                default: undefined
-              })
-          "
+          @update:value="type => changeType(i, String(type))"
         />
         <NButton
           quaternary
@@ -113,7 +160,51 @@ function add() {
           @update:value="required => save(rows.map((item, j) => (i === j ? { ...item, required } : item)))"
         />
       </NFormItem>
-      <NFormItem v-if="!row.spec['x-ainp-media']" :label="$t('workflow.manualDefault')">
+      <template v-if="row.spec.type === 'array'">
+        <div class="constraint-row">
+          <NFormItem :label="$t('workflow.manualCountMin')">
+            <NInputNumber
+              :value="row.spec.minItems ?? null"
+              :min="0"
+              :max="64"
+              :disabled="disabled"
+              @update:value="value => patch(i, { minItems: value ?? undefined })"
+            />
+          </NFormItem>
+          <NFormItem :label="$t('workflow.manualCountMax')">
+            <NInputNumber
+              :value="row.spec.maxItems ?? null"
+              :min="1"
+              :max="64"
+              :disabled="disabled"
+              @update:value="value => patch(i, { maxItems: value ?? undefined })"
+            />
+          </NFormItem>
+        </div>
+      </template>
+      <NFormItem v-if="row.spec['x-ainp-media']" :label="$t('workflow.manualMaxBytes')">
+        <NInputNumber
+          :value="row.spec['x-ainp-max-bytes'] ?? null"
+          :min="1"
+          :disabled="disabled"
+          @update:value="value => patch(i, { 'x-ainp-max-bytes': value ?? undefined })"
+        />
+      </NFormItem>
+      <NFormItem
+        v-if="!row.spec['x-ainp-media'] && ['array', 'object'].includes(row.spec.type ?? '')"
+        :label="$t(row.spec.type === 'array' ? 'workflow.manualItems' : 'workflow.manualSubfields')"
+      >
+        <ManualSubfields
+          :properties="subfieldsValue(row.spec).properties"
+          :required="subfieldsValue(row.spec).required"
+          :disabled="disabled"
+          @change="value => changeSubfields(i, value)"
+        />
+      </NFormItem>
+      <NFormItem
+        v-if="!row.spec['x-ainp-media'] && !row.spec.items && !row.spec.properties"
+        :label="$t('workflow.manualDefault')"
+      >
         <div class="w-full space-y-2">
           <NSwitch
             :value="row.spec.default !== undefined"
@@ -148,6 +239,11 @@ function add() {
 .field-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(90px, 1fr) auto;
+  gap: 6px;
+}
+.constraint-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
   gap: 6px;
 }
 [role='alert'] {

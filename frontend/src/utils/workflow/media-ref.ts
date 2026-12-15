@@ -1,5 +1,5 @@
-import { isObject, portable } from './graph';
-import type { Schema, Values } from './graph';
+import { isObject, isMediaRef, portable } from './graph';
+import type { MediaKind, Schema, Values } from './graph';
 
 export const imageFormats = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 export const imageRoles = ['first_frame', 'last_frame', 'reference_image'] as const;
@@ -7,14 +7,47 @@ export type ImageRole = (typeof imageRoles)[number];
 export interface MediaRef {
   attachment_id: string;
   revision: string;
-  media_type: 'image' | 'video' | 'audio';
+  media_type: MediaKind;
   mime?: string;
 }
 export type MediaSource = (MediaRef | { path: string }) & { role?: ImageRole };
 
+export const mediaKinds: MediaKind[] = ['image', 'video', 'audio', 'file'];
+export const mediaFormats: Record<MediaKind, readonly string[]> = {
+  image: imageFormats,
+  video: ['video/mp4', 'video/webm', 'video/quicktime'],
+  audio: ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/mp4', 'audio/flac'],
+  file: []
+};
+export const mediaExtensions: Record<MediaKind, readonly string[]> = {
+  image: ['.jpg', '.jpeg', '.png', '.webp', '.gif'],
+  video: ['.mp4', '.webm', '.mov'],
+  audio: ['.mp3', '.wav', '.ogg', '.m4a', '.flac'],
+  file: []
+};
+
+export function mediaKindOf(contentType: string): MediaKind {
+  if (contentType.startsWith('image/')) return 'image';
+  if (contentType.startsWith('video/')) return 'video';
+  if (contentType.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+/** Build a pinned reference for a ready attachment of the declared kind. */
+export function mediaRef(item: Api.Attachment.Item, kind: MediaKind): MediaRef | undefined {
+  if (item.status !== 'ready' || !item.sha256 || mediaKindOf(item.content_type) !== kind) return;
+  if (kind === 'image' && !imageFormats.includes(item.content_type)) return;
+  return { attachment_id: item.id, revision: item.sha256, media_type: kind, mime: item.content_type };
+}
+
 export function imageRef(item: Api.Attachment.Item): MediaRef | undefined {
-  if (item.status !== 'ready' || !item.sha256 || !imageFormats.includes(item.content_type)) return;
-  return { attachment_id: item.id, revision: item.sha256, media_type: 'image', mime: item.content_type };
+  return mediaRef(item, 'image');
+}
+
+/** Input media values carry only pinned references (no path/role). */
+export function validMediaValue(value: unknown, kind: MediaKind, list: boolean): boolean {
+  if (list) return Array.isArray(value) && value.every(item => isMediaRef(item, kind));
+  return isMediaRef(value, kind);
 }
 
 export function validImageSource(value: unknown, video: boolean, paths = true): value is MediaSource {
@@ -49,28 +82,38 @@ export function imageSourceSchema(schema?: Schema): boolean {
   );
 }
 
-// Manual fields persist a small marker. Expand only for variable browsing.
+// Manual fields persist a small marker. Expand media markers and recurse into
+// structured items/properties so the variable tree can browse sub-fields.
 export function mediaFields(schema: Schema): Schema {
-  if (!schema.properties) return schema;
-  const properties: Record<string, Schema> = {};
-  for (const [key, field] of Object.entries(schema.properties)) {
-    if (field['x-ainp-media'] !== 'image') {
-      properties[key] = field;
-      continue;
+  const expand = (field: Schema): Schema => {
+    const kind = field['x-ainp-media'];
+    if (kind) {
+      const ref: Schema = {
+        type: 'object',
+        'x-ainp-media': kind,
+        properties: {
+          attachment_id: { type: 'string', title: '附件标识', 'x-ainp-media': kind },
+          revision: { type: 'string', title: '附件版本' },
+          media_type: { type: 'string', title: '素材类型' },
+          mime: { type: 'string', title: '媒体格式' }
+        }
+      };
+      return field.type === 'array' ? { ...field, items: ref } : { ...field, ...ref };
     }
-    const image: Schema = {
-      type: 'object',
-      'x-ainp-media': 'image',
-      properties: {
-        attachment_id: { type: 'string', title: '附件标识', 'x-ainp-media': 'image' },
-        revision: { type: 'string', title: '附件版本' },
-        media_type: { type: 'string', title: '素材类型' },
-        mime: { type: 'string', title: '媒体格式' }
-      }
-    };
-    properties[key] = field.type === 'array' ? { ...field, items: image } : { ...field, ...image };
-  }
-  return { ...schema, properties };
+    const next: Schema = { ...field };
+    if (field.items) next.items = expand(field.items);
+    if (field.properties) {
+      next.properties = Object.fromEntries(
+        Object.entries(field.properties).map(([key, child]) => [key, expand(child)])
+      );
+    }
+    return next;
+  };
+  if (!schema.properties) return schema;
+  return {
+    ...schema,
+    properties: Object.fromEntries(Object.entries(schema.properties).map(([key, field]) => [key, expand(field)]))
+  };
 }
 
 export function mediaConfigPortable(config: Values, video: boolean, validPath: (path: string) => boolean) {

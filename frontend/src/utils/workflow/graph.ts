@@ -33,11 +33,16 @@ export interface Schema {
   maxLength?: number;
   minimum?: number;
   maximum?: number;
+  minItems?: number;
+  maxItems?: number;
   /** 前端派生 schema 的媒体标记：值为附件 ID 的字段按图片/视频缩略渲染。 */
-  'x-ainp-media'?: 'image' | 'video';
+  'x-ainp-media'?: MediaKind;
+  /** 素材字段单附件字节上限（仅声明，服务端按真实附件校验）。 */
+  'x-ainp-max-bytes'?: number;
   /** 智能输入显式多行模式：保留换行/空行/缩进，提供放大编辑与字数提示。 */
   'x-ainp-multiline'?: boolean;
 }
+export type MediaKind = 'image' | 'video' | 'audio' | 'file';
 export interface GraphNode {
   name?: string;
   description?: string;
@@ -89,6 +94,7 @@ export function fields(schema?: Schema | null) {
 }
 export function matches(spec: Schema, value: unknown): boolean {
   if (spec.enum && !spec.enum.includes(value)) return false;
+  if (spec['x-ainp-media']) return mediaValueMatches(spec, value);
   switch (spec.type) {
     case 'number':
     case 'integer':
@@ -109,7 +115,12 @@ export function matches(spec: Schema, value: unknown): boolean {
     case 'boolean':
       return typeof value === 'boolean';
     case 'array':
-      return Array.isArray(value) && value.every(item => !spec.items || matches(spec.items, item));
+      return (
+        Array.isArray(value) &&
+        (spec.minItems === undefined || value.length >= spec.minItems) &&
+        (spec.maxItems === undefined || value.length <= spec.maxItems) &&
+        value.every(item => !spec.items || matches(spec.items, item))
+      );
     case 'object':
       return (
         isObject(value) &&
@@ -121,6 +132,36 @@ export function matches(spec: Schema, value: unknown): boolean {
   }
 }
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+const sha256 = /^[a-f\d]{64}$/;
+
+/** Durable MediaRef identity check shared by input matching and the picker. */
+export function isMediaRef(value: unknown, kind: MediaKind): boolean {
+  if (!isObject(value)) return false;
+  if (!Object.keys(value).every(key => ['attachment_id', 'revision', 'media_type', 'mime'].includes(key))) return false;
+  if (typeof value.attachment_id !== 'string' || !uuid.test(value.attachment_id)) return false;
+  if (typeof value.revision !== 'string' || !sha256.test(value.revision)) return false;
+  if (value.media_type !== kind) return false;
+  if (value.mime !== undefined) {
+    if (typeof value.mime !== 'string' || !value.mime) return false;
+    if (kind === 'image' && !/^image\/(jpeg|png|gif|webp)$/.test(value.mime)) return false;
+    if (kind === 'video' && !value.mime.startsWith('video/')) return false;
+    if (kind === 'audio' && !value.mime.startsWith('audio/')) return false;
+  }
+  return true;
+}
+
+function mediaValueMatches(spec: Schema, value: unknown): boolean {
+  const kind = spec['x-ainp-media'] as MediaKind;
+  if (spec.type === 'array') {
+    return (
+      Array.isArray(value) &&
+      (spec.minItems === undefined || value.length >= spec.minItems) &&
+      (spec.maxItems === undefined || value.length <= spec.maxItems) &&
+      value.every(item => isMediaRef(item, kind))
+    );
+  }
+  return isMediaRef(value, kind);
+}
 const normalize = (key: string) =>
   key
     .replaceAll('-', '_')

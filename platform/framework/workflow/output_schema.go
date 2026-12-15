@@ -20,11 +20,7 @@ func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, e
 			fields := maps.Clone(props)
 			for key, raw := range props {
 				field, _ := raw.(map[string]any)
-				if field["x-ainp-media"] == "image" {
-					media := MediaSchema("image", field["type"] == "array")
-					media["title"] = field["title"]
-					fields[key] = media
-				}
+				fields[key] = projectManualField(field)
 			}
 			out["properties"] = fields
 			return out, nil
@@ -85,6 +81,39 @@ func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, e
 
 func (r *Registry) pathSchema(g Graph, path string, actions ActionSchema) (map[string]any, bool) {
 	return newOutputLookup(r, g, actions).path(path)
+}
+
+// projectManualField expands a declared manual field into the schema used by
+// the variable tree: media markers become full MediaRef shapes, structured
+// items/properties recurse so storyboard sub-fields stay selectable.
+func projectManualField(field map[string]any) map[string]any {
+	if kind, _ := field["x-ainp-media"].(string); kind != "" {
+		media := MediaSchema(kind, field["type"] == "array")
+		media["title"] = field["title"]
+		if field["type"] == "array" {
+			if v, ok := field["minItems"]; ok {
+				media["minItems"] = v
+			}
+			if v, ok := field["maxItems"]; ok {
+				media["maxItems"] = v
+			}
+		}
+		return media
+	}
+	out := maps.Clone(field)
+	delete(out, "x-ainp-max-bytes")
+	if items, ok := field["items"].(map[string]any); ok {
+		out["items"] = projectManualField(items)
+	}
+	if props, ok := field["properties"].(map[string]any); ok {
+		children := map[string]any{}
+		for key, raw := range props {
+			child, _ := raw.(map[string]any)
+			children[key] = projectManualField(child)
+		}
+		out["properties"] = children
+	}
+	return out
 }
 
 // A graph-scoped cache bounds schema inference across chains of aggregate nodes.

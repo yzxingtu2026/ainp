@@ -213,6 +213,7 @@ func Register(a *app.App) error {
 	a.AIDocumentResolver = attachSvc
 	a.AttachmentResourceLinker = attachSvc
 	a.WorkflowAttachments = attachSvc.WorkflowMediaRef
+	a.WorkflowInputAttachments = attachSvc.WorkflowInputMediaRef
 	a.WorkflowDownload = attachSvc.WorkflowDownload
 	accountSvc.SetAttachmentLinker(attachSvc)
 	a.AgentAvatarValidator = attachments.NewAvatarValidator(a.DB)

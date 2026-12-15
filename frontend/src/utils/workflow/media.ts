@@ -75,7 +75,9 @@ export function rowMedia(
   const contentType = typeof mime === 'string' && /^(image|video)\/[a-z0-9.+-]+$/i.test(mime) ? mime.toLowerCase() : '';
   const category = contentType.split('/')[0] || parent?.media_type;
   const inferred = category === 'image' || category === 'video' ? category : mediaNodeKind(nodeType);
-  const kind = schema?.['x-ainp-media'] ?? (key === 'attachment_id' || key === 'url' ? inferred : null);
+  const declared = schema?.['x-ainp-media'];
+  const marked = declared === 'image' || declared === 'video' ? declared : null;
+  const kind = marked ?? (key === 'attachment_id' || key === 'url' ? inferred : null);
   if (kind && attachmentIdPattern.test(value)) {
     const revision = key === 'attachment_id' && typeof parent?.revision === 'string' ? parent.revision : undefined;
     return {

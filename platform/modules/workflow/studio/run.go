@@ -16,6 +16,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
 
@@ -171,7 +172,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 				return err
 			}
 		}
-		r.InputJSON, err = v.GraphJSON.PrepareInput(input)
+		r.InputJSON, err = s.prepareRunInput(ctx, ac, v.GraphJSON, input)
 		if err != nil {
 			return err
 		}
@@ -199,6 +200,26 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 	}
 	auth.MustFromContext(ctx).SetAuditResource("workflow_run", r.ID)
 	return r, nil
+}
+
+// prepareRunInput validates shape and, when the manual schema declares media
+// fields, fixes each reference against the attachment service under the
+// triggering principal. Generation nodes re-authorize again at consumption.
+func (s *Service) prepareRunInput(ctx context.Context, actor *auth.Context, g workflow.Graph, input json.RawMessage) (json.RawMessage, error) {
+	schema, err := g.ManualInputSchema()
+	if err != nil {
+		return nil, err
+	}
+	if schema == nil || !schema.HasMedia() {
+		return g.PrepareInput(input)
+	}
+	var lookup workflow.MediaInfoLookup
+	if s.app.WorkflowInputAttachments != nil {
+		lookup = func(ctx context.Context, id string) (workflow.MediaInfo, error) {
+			return s.app.WorkflowInputAttachments(auth.WithContext(ctx, actor), id)
+		}
+	}
+	return g.PrepareInputWithMedia(ctx, input, lookup)
 }
 
 func (s *Service) event(ctx context.Context, tx *gorm.DB, kind, id, status string) error {

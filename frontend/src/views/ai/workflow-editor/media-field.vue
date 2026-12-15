@@ -8,8 +8,9 @@ import { useAttachmentGridThumbs } from '@/hooks/business/attachment';
 import { useAttachmentThumbStatusPolling } from '@/hooks/business/attachment-thumb-poll';
 import { $t } from '@/locales';
 import { prepareAttachmentDownload } from '@/service/api';
-import type { Schema } from '@/utils/workflow/graph';
-import { imageFormats, imageRef, imageRoles, validImageSource } from '@/utils/workflow/media-ref';
+import { isMediaRef } from '@/utils/workflow/graph';
+import type { MediaKind, Schema } from '@/utils/workflow/graph';
+import { imageRoles, mediaExtensions, mediaFormats, mediaRef, validImageSource } from '@/utils/workflow/media-ref';
 import type { ImageRole, MediaSource } from '@/utils/workflow/media-ref';
 import { moveItem } from '@/utils/workflow/schema-value';
 import type { BindingDisplay, PickerOption } from './labels';
@@ -24,6 +25,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ change: [value: unknown]; valid: [valid: boolean] }>();
 const multiple = computed(() => props.spec.type === 'array');
+const kind = computed<MediaKind>(() => (props.spec['x-ainp-media'] ?? 'image') as MediaKind);
+const generation = computed(() => Boolean(props.spec.generation) || Boolean(props.options));
+const maxBytes = computed(
+  () => props.spec['x-ainp-max-bytes'] ?? (kind.value === 'image' ? 10 * 1024 * 1024 : undefined)
+);
 const roles = computed(() =>
   imageRoles
     .filter(role => props.spec.generation?.roles?.includes(role))
@@ -33,11 +39,13 @@ const rows = computed(() =>
   props.value === undefined ? [] : Array.isArray(props.value) ? props.value : [props.value]
 );
 const sources = computed(() =>
-  rows.value.map(row =>
-    validImageSource(row, Boolean(props.spec.generation?.roles), Boolean(props.options)) ? row : null
-  )
+  rows.value.map(row => {
+    if (generation.value)
+      return validImageSource(row, Boolean(props.spec.generation?.roles), Boolean(props.options)) ? row : null;
+    return isMediaRef(row, kind.value) ? row : null;
+  })
 );
-const limit = computed(() => (multiple.value ? (props.spec.maximum ?? Infinity) : 1));
+const limit = computed(() => (multiple.value ? (props.spec.maxItems ?? props.spec.maximum ?? Infinity) : 1));
 const picker = ref(false);
 const variable = ref(false);
 const replace = ref<number | null>(null);
@@ -76,7 +84,7 @@ const details = computed(() =>
       return { label: binding?.label ?? row.path, invalid: !binding || Boolean(binding.issue), issue: binding?.issue };
     }
     const item = items.value.find(candidate => candidate.id === row.attachment_id);
-    const current = item && imageRef(item);
+    const current = item && mediaRef(item, kind.value);
     const valid = current && current.revision === row.revision && (!row.mime || row.mime === current.mime);
     return {
       label: item?.original_name ?? row.attachment_id,
@@ -119,7 +127,7 @@ function add(added: MediaSource[]) {
   if (next.length <= limit.value) update(next);
 }
 function selected(list: Api.Attachment.Item[]) {
-  add(list.flatMap(item => imageRef(item) ?? []));
+  add(list.flatMap(item => mediaRef(item, kind.value) ?? []));
 }
 function bind(path: string) {
   variable.value = false;
@@ -191,7 +199,7 @@ function setRole(index: number, role: ImageRole) {
     </div>
     <div v-if="rows.length < limit" class="controls">
       <NButton dashed size="small" :disabled="disabled" @click="openPicker(null)">
-        {{ $t('workflow.mediaChoose') }}
+        {{ $t(kind === 'image' ? 'workflow.mediaChoose' : 'workflow.mediaChooseMaterial') }}
       </NButton>
       <NPopover
         v-if="options"
@@ -209,16 +217,16 @@ function setRole(index: number, role: ImageRole) {
         <SourceCascade :options="options" @select="bind" @close="variable = false" />
       </NPopover>
     </div>
-    <small class="hint">{{ $t('workflow.generationReferences') }}</small>
+    <small class="hint">{{ $t(generation ? 'workflow.generationReferences' : 'workflow.mediaInputHint') }}</small>
     <AttachmentPicker
       v-if="!disabled"
       v-model:show="picker"
       :multiple="multiple && replace === null"
       :max-count="replace === null ? limit - rows.length : 1"
-      :allowed-ext="['.jpg', '.jpeg', '.png', '.webp', '.gif']"
-      :allowed-mime="imageFormats"
-      :max-size-bytes="10 * 1024 * 1024"
-      :accept="item => Boolean(imageRef(item))"
+      :allowed-ext="mediaExtensions[kind]"
+      :allowed-mime="mediaFormats[kind]"
+      :max-size-bytes="maxBytes"
+      :accept="item => Boolean(mediaRef(item, kind))"
       @confirm="selected"
     />
     <AttachmentPreview

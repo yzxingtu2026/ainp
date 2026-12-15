@@ -201,7 +201,7 @@ function empty() {
 
 <template>
   <MediaField
-    v-if="spec.generation?.bindList || (spec['x-ainp-media'] === 'image' && complex)"
+    v-if="spec.generation?.bindList || (spec['x-ainp-media'] && complex)"
     :spec="spec"
     :value="value"
     :disabled="disabled"

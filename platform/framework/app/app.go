@@ -54,6 +54,7 @@ type App struct {
 	WorkflowAgent              workflow.AgentRuntime
 	WorkflowMedia              workflow.MediaRuntime
 	WorkflowAttachments        workflow.MediaLookup
+	WorkflowInputAttachments   workflow.MediaInfoLookup
 	WorkflowDownload           workflow.MediaDownload
 	RunnerDirectory            sandboxrunner.Directory
 	SandboxJobs                sandboxrunner.Dispatcher

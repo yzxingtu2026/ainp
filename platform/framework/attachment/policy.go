@@ -176,6 +176,7 @@ func DefaultUploadPolicy() UploadPolicy {
 		AllowedMIME: []string{
 			"image/png", "image/jpeg", "image/gif", "image/webp",
 			"video/mp4", "video/webm", "video/quicktime",
+			"audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "audio/flac",
 			"application/pdf", "text/plain", "text/markdown",
 			"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 			"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -185,6 +186,7 @@ func DefaultUploadPolicy() UploadPolicy {
 		AllowedExt: []string{
 			".png", ".jpg", ".jpeg", ".gif", ".webp",
 			".mp4", ".webm", ".mov",
+			".mp3", ".wav", ".ogg", ".m4a", ".flac",
 			".pdf", ".txt", ".md", ".docx", ".xlsx", ".pptx", ".zip",
 		},
 		TempRetain:     24 * time.Hour,
