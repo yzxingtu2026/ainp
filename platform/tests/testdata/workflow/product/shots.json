@@ -1,0 +1,7 @@
+{
+  "shots": [
+    {"scene": "晨光落在浅杏色台面，青瓷杯正面居中。", "camera": "缓慢推近", "duration": 4, "video_model": "ark"},
+    {"scene": "杯身日出纹样特写，保留橙色圆日和海浪。", "camera": "从左向右平移", "duration": 5, "video_model": "ark"},
+    {"scene": "暮色下展现完整杯身，四周留白。", "camera": "平稳拉远", "duration": 6, "video_model": "ark"}
+  ]
+}

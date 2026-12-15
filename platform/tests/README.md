@@ -64,3 +64,26 @@ OpenRouter 图像端点真实验收使用 `AINP_TEST_OPENROUTER_API_KEY`（Secre
 助手视频可运行 `go test ./tests -run 'TestAssistantVideo|TestLiveAssistantVideoSlot' -v -timeout 40m`。独立 worker 用例 `TestAssistantVideoDeliveryAcrossProcesses` 需要 `AINP_TEST_DATABASE_DSN` 和 ffmpeg，覆盖任务投递、真实附件保存及缩略图、幂等终态消息、模型侧文本投影、续起和业务附件绑定。fixture 使用合成视频和 SSE，live 子用例使用上述 chat 变量、百炼或方舟视频变量。两组视频配置都齐全时选百炼。仅需验证供应商链路时，`TestLiveAssistantVideoSlot` 可独立运行。
 
 Issue #128 生图单工具回归：`go test ./tests -run 'TestAssistantImage|TestImageFailure|TestSystemOperations' -count=1`。`TestAssistantImageDeliveryAcrossProcessesPostgres` 需 `AINP_TEST_DATABASE_DSN`，使用真实 image Slot 与 fake ImageRuntime，覆盖不传 async 的 wait、async=true 的提前完成、独立 worker 生成、附件结果、detached 图片消息与通知幂等、后续会话唤醒；无数据库时跳过。
+
+## 商品分镜工作流
+
+[操作手册](../../docs/guides/workflow-product-video.md)与[验收记录](../../docs/guides/workflow-product-acceptance.md)共用 `testdata/workflow/product/`。在仓库根目录运行以下命令。均不调用真实模型。
+
+```sh
+(cd platform && go test ./tests -run '^TestWorkflowProductStory$' -count=1 -v)
+(cd platform && go test -json ./tests -run '^TestWorkflow' -skip 'Live' -count=1)
+(cd platform && go vet ./tests)
+(cd frontend && pnpm typecheck && pnpm exec oxlint . && pnpm exec eslint .)
+(cd frontend && TZ=UTC pnpm test:workflow && pnpm test:attachment-preview)
+```
+
+有隔离 PostgreSQL 和 Redis 时按本文约定设置 `AINP_TEST_DATABASE_DSN` 与 `AINP_TEST_REDIS_ADDR`。使用空闲测试实例，运行下列父用例。缺少依赖显示 SKIP 时不能据此验收。
+
+```sh
+cd platform
+go test ./tests -count=1 -v -run '^TestWorkflow(ProductAcrossProcesses|VideoPostgresAcrossProcesses|VideoPostgresAttempts|ImageDraftAndDebugIntegration|MediaOriginalTransferIntegration|MediaPersistenceIntegration|ManualMediaRunStart|ManualInputRunVersions|MediaVersionLinkLifecycle|NodeDebugSnapshotLatestAndIsolation)$'
+```
+
+`ProductAcrossProcesses` 在随机 schema 下启动 HTTP 测试服务，通过附件服务创建两张合成图，发起草稿、迭代节点调试、发布和手动运行。子进程重开 Host，共享本地附件根目录，对每个 Run 直接投递同一个注册的工作流 Job 两次。每个 Run 应只有 3 次生图、3 次视频提交。父进程检查历史、任务与文件顺序、鉴权和三段下载字节。该测试替换模型目录和生成 Runtime，未覆盖 Redis 实际出队、真实模型计量或浏览器。另跑 VideoPostgresAcrossProcesses 验证 Invocation、强制退出与重投。子进程参数由测试自动传递，不要单独运行 helper 或配置为生产变量。
+
+PNG 和 MP4 已入库。可在独立 Python 环境安装 `Pillow==13.0.0`、`imageio-ffmpeg==0.8.2`，执行 `python3 testdata/workflow/product/render.py` 重建。脚本会覆盖合成图片和三段视频，编码器版本不同可能改变摘要。对新素材须核对顺序、时长和文件版本，再更新离线输出样例。仅检查解码时可在 `platform/` 执行 `for f in testdata/workflow/product/clip-*.mp4; do ffmpeg -i "$f" -f null - || exit 1; done`。

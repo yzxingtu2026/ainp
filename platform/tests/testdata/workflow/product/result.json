@@ -1,0 +1,65 @@
+{
+  "clips": [
+    {
+      "attachment_id": "892bfa1e-d41c-5341-95e5-ddff928d0ba0",
+      "file_size": 78346,
+      "media_type": "video",
+      "mime": "video/mp4",
+      "mime_type": "video/mp4",
+      "revision": "7234ef17a6274649bad0029a5e7bbd305e57ddf06b75d352ab3ec16759ca6e12"
+    },
+    {
+      "attachment_id": "cee58962-b7aa-5197-b1bb-94757c54d308",
+      "file_size": 55887,
+      "media_type": "video",
+      "mime": "video/mp4",
+      "mime_type": "video/mp4",
+      "revision": "b0dd1dbd752c9ada1ea4d3abba5c145c1d05278f0a74240b04b5f60b33d75f70"
+    },
+    {
+      "attachment_id": "8905689a-6b96-5c25-a0d9-dfc2926e8bea",
+      "file_size": 92291,
+      "media_type": "video",
+      "mime": "video/mp4",
+      "mime_type": "video/mp4",
+      "revision": "a97399566608469ab8944664ed500639a3c165ba8454382ad7fc34009d11eb23"
+    }
+  ],
+  "durations": [
+    4,
+    5,
+    6
+  ],
+  "frames": [
+    {
+      "attachment_id": "b4fe0eae-d749-5c38-93eb-eaec08072960",
+      "file_size": 24078,
+      "height": 480,
+      "media_type": "image",
+      "mime": "image/png",
+      "mime_type": "image/png",
+      "revision": "0734edcbca192bbdde8b8c24cc6375e44c4371a57892b7424d9880c79f325b64",
+      "width": 480
+    },
+    {
+      "attachment_id": "d7c1b6d3-4911-5ba9-b92c-48b4f1c3e7a7",
+      "file_size": 29537,
+      "height": 480,
+      "media_type": "image",
+      "mime": "image/png",
+      "mime_type": "image/png",
+      "revision": "09c9a510c5582adb9856665050b7288f44d2cb1af0dd3e7f976b957b3b5b98b1",
+      "width": 480
+    },
+    {
+      "attachment_id": "d50aa144-5fca-53ab-8c04-845d4523264f",
+      "file_size": 21951,
+      "height": 480,
+      "media_type": "image",
+      "mime": "image/png",
+      "mime_type": "image/png",
+      "revision": "62c9d5b293b260565a53d52f6e474fd6352313c6775239be48d737a177f2b13c",
+      "width": 480
+    }
+  ]
+}
