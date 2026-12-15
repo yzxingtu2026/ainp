@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, watchEffect } from 'vue';
+import { computed, defineAsyncComponent, ref, watch, watchEffect } from 'vue';
 import { Icon } from '@iconify/vue';
 import { fields, isObject, matches, readJson, writeJson } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
@@ -27,6 +27,7 @@ import type { BindingDisplay, PickerOption } from './labels';
 import AppSelect from '@/components/common/app-select.vue';
 
 defineOptions({ name: 'SchemaValue' });
+const MediaField = defineAsyncComponent(() => import('./media-field.vue'));
 
 const props = withDefaults(
   defineProps<{
@@ -199,7 +200,17 @@ function empty() {
 </script>
 
 <template>
-  <div v-if="!complex" class="schema-value">
+  <MediaField
+    v-if="spec.generation?.bindList || (spec['x-ainp-media'] === 'image' && complex)"
+    :spec="spec"
+    :value="value"
+    :disabled="disabled"
+    :options="templateOptions"
+    :display="display"
+    @change="commit"
+    @valid="emit('valid', $event)"
+  />
+  <div v-else-if="!complex" class="schema-value">
     <AppSelect
       v-if="spec.enum"
       clearable

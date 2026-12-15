@@ -1,0 +1,438 @@
+package workflow
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"regexp"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+)
+
+// MediaRef is the durable identity. Bytes, URLs and transfer credentials never
+// belong to a graph. MIME is optional display metadata, never authority.
+type MediaRef struct {
+	AttachmentID string `json:"attachment_id" title:"附件标识" validate:"required"`
+	Revision     string `json:"revision" title:"附件版本" validate:"required"`
+	MediaType    string `json:"media_type" title:"素材类型" validate:"required,oneof=image video audio"`
+	MIME         string `json:"mime,omitempty" title:"媒体格式"`
+}
+
+type MediaLookup func(context.Context, string) (MediaRef, error)
+
+func IsMediaNode(n Node) bool { return n.Type == "image.generate" || n.Type == "video.generate" }
+
+func MediaSchema(kind string, list bool) map[string]any {
+	var item map[string]any
+	_ = json.Unmarshal(action.SchemaFor[MediaRef](), &item)
+	item["title"] = "媒体素材"
+	item["x-ainp-media"] = kind
+	fields := item["properties"].(map[string]any)
+	fields["attachment_id"].(map[string]any)["x-ainp-media"] = kind
+	fields["media_type"].(map[string]any)["enum"] = []string{kind}
+	if list {
+		return map[string]any{"type": "array", "title": "媒体素材列表", "items": item}
+	}
+	return item
+}
+
+func mediaOutputSchema(kind string) json.RawMessage {
+	var root map[string]any
+	_ = json.Unmarshal(action.SchemaFor[MediaOutput](), &root)
+	fields := root["properties"].(map[string]any)
+	fields["attachment_id"].(map[string]any)["x-ainp-media"] = kind
+	fields["media"] = MediaSchema(kind, false)
+	if kind == "image" {
+		fields["images"] = MediaSchema(kind, true)
+	} else {
+		delete(fields, "images")
+		delete(fields, "count")
+	}
+	raw, _ := json.Marshal(root)
+	return raw
+}
+
+func mediaConfigSchema() json.RawMessage {
+	var root map[string]any
+	_ = json.Unmarshal(action.SchemaFor[mediaConfig](), &root)
+	args := root["properties"].(map[string]any)["arguments"].(map[string]any)
+	refs := args["properties"].(map[string]any)["references"].(map[string]any)
+	refs["minItems"] = 1
+	item := refs["items"].(map[string]any)
+	delete(item, "required")
+	props := item["properties"].(map[string]any)
+	props["media_type"].(map[string]any)["enum"] = []string{"image"}
+	props["path"] = map[string]any{"type": "string", "title": "素材变量路径"}
+	props["revision"].(map[string]any)["pattern"] = sha256Value.String()
+	props["mime"].(map[string]any)["pattern"] = imageMIME.String()
+	props["role"].(map[string]any)["enum"] = []string{"first_frame", "last_frame", "reference_image"}
+	item["oneOf"] = []any{
+		map[string]any{"required": []string{"path"}, "propertyNames": map[string]any{"enum": []string{"path", "role"}}},
+		map[string]any{"required": []string{"attachment_id", "revision", "media_type"}, "not": map[string]any{"required": []string{"path"}}},
+	}
+	raw, _ := json.Marshal(root)
+	return raw
+}
+
+var sha256Value = regexp.MustCompile("^[0-9a-f]{64}$")
+var imageMIME = regexp.MustCompile("^image/(jpeg|png|gif|webp)$")
+
+func mediaArgs(n Node) map[string]any { args, _ := n.Config["arguments"].(map[string]any); return args }
+func mediaItems(n Node) []any         { items, _ := mediaArgs(n)["references"].([]any); return items }
+
+// Keep the graph's ban on physical IDs everywhere except a closed, pinned
+// reference in a generation node. Check retained literals even when mapped.
+func validateMediaConfig(n Node, scope *ItemScope) error {
+	cfg := maps.Clone(n.Config)
+	if args := maps.Clone(mediaArgs(n)); args != nil {
+		delete(args, "references")
+		cfg["arguments"] = args
+	}
+	raw, err := json.Marshal(n.Config)
+	if err != nil {
+		return err
+	}
+	if err = CheckMediaSnapshot(raw); err != nil {
+		return err
+	}
+	if err := portable(cfg); err != nil {
+		return err
+	}
+	for i, v := range mediaItems(n) {
+		row, _ := v.(map[string]any)
+		role, hasRole := row["role"]
+		if hasRole && (n.Type != "video.generate" || role != "first_frame" && role != "last_frame" && role != "reference_image") {
+			return fmt.Errorf("references[%d].role：图片角色无效", i)
+		}
+		if path, ok := row["path"].(string); ok {
+			if !ValidPath(path, scope) || len(row) > 1 && (!hasRole || len(row) != 2) || portable(path) != nil || strings.Contains(path, "${") {
+				return fmt.Errorf("references[%d].path：素材路径无效", i)
+			}
+			continue
+		}
+		id, _ := row["attachment_id"].(string)
+		rev, _ := row["revision"].(string)
+		if !uuidValue.MatchString(id) || !sha256Value.MatchString(rev) || row["media_type"] != "image" || !validMIME(row) {
+			return fmt.Errorf("references[%d]：请重新选择已固定版本的图片", i)
+		}
+	}
+	return nil
+}
+
+func validMIME(row map[string]any) bool {
+	mime, exists := row["mime"]
+	text, _ := mime.(string)
+	return !exists || imageMIME.MatchString(text)
+}
+
+// FixedMedia collects literals in both scopes, including temporarily shadowed
+// values which the editor can restore by removing a whole-field binding.
+func (g Graph) FixedMedia() ([]MediaRef, error) {
+	var refs []MediaRef
+	for _, n := range g.Nodes {
+		if n.Type == "iteration" {
+			cfg, err := ReadIteration(n)
+			if err != nil {
+				return nil, err
+			}
+			nested, err := cfg.Graph.FixedMedia()
+			if err != nil {
+				return nil, err
+			}
+			refs = append(refs, nested...)
+		}
+		if !IsMediaNode(n) {
+			continue
+		}
+		for _, v := range mediaItems(n) {
+			row, _ := v.(map[string]any)
+			if _, dynamic := row["path"]; dynamic {
+				continue
+			}
+			raw, err := json.Marshal(v)
+			if err != nil {
+				return nil, err
+			}
+			var ref MediaRef
+			if err = json.Unmarshal(raw, &ref); err != nil {
+				return nil, err
+			}
+			refs = append(refs, ref)
+		}
+	}
+	return refs, nil
+}
+
+// Only an explicitly selected path can expand a group. Nested arrays in data
+// are invalid. Never re-interpret path-shaped objects returned by a variable.
+func (b *NodeBindings) mediaValues(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) ([]any, error) {
+	var out []any
+	for i, v := range mediaItems(n) {
+		source, _ := v.(map[string]any)
+		path, dynamic := source["path"].(string)
+		if !dynamic {
+			out = append(out, v)
+			continue
+		}
+		value, err := b.resolvePath(path, input, parents, false, scope...)
+		if err != nil {
+			return nil, fmt.Errorf("references[%d]：%w", i, err)
+		}
+		list, ok := value.([]any)
+		if !ok {
+			list = []any{value}
+		}
+		if len(list) == 0 {
+			return nil, fmt.Errorf("references[%d]：素材列表为空", i)
+		}
+		for _, item := range list {
+			if role, ok := source["role"]; ok {
+				row, object := item.(map[string]any)
+				if id, legacy := item.(string); legacy {
+					row = map[string]any{"attachment_id": id}
+				} else if object {
+					row = maps.Clone(row)
+				} else {
+					return nil, fmt.Errorf("references[%d]：素材类型无效", i)
+				}
+				row["role"] = role
+				item = row
+			}
+			out = append(out, item)
+		}
+	}
+	return out, nil
+}
+
+// PinMediaArguments runs before recording node input. Legacy IDs acquire their
+// revision here and every supplied revision must match both current principals.
+func PinMediaArguments(ctx context.Context, raw json.RawMessage, lookup MediaLookup) (json.RawMessage, error) {
+	var args map[string]any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(&args); err != nil {
+		return nil, err
+	}
+	value, present := args["references"]
+	if !present {
+		return raw, nil
+	}
+	list, ok := value.([]any)
+	if !ok {
+		list = []any{value}
+	}
+	if len(list) == 0 {
+		return nil, fmt.Errorf("references：素材列表为空")
+	}
+	pinned := make([]MediaReference, 0, len(list))
+	for i, item := range list {
+		ref, err := pinImage(ctx, item, lookup)
+		if err != nil {
+			return nil, fmt.Errorf("references[%d]：%w", i, err)
+		}
+		pinned = append(pinned, ref)
+	}
+	args["references"] = pinned
+	return json.Marshal(args)
+}
+
+func pinImage(ctx context.Context, item any, lookup MediaLookup) (MediaReference, error) {
+	var ref MediaReference
+	if id, legacy := item.(string); legacy {
+		ref.AttachmentID = id
+	} else {
+		row, ok := item.(map[string]any)
+		if !ok || !validMIME(row) {
+			return ref, fmt.Errorf("需要图片附件或附件标识")
+		}
+		for k, v := range row {
+			text, ok := v.(string)
+			if !ok || text == "" {
+				return ref, fmt.Errorf("素材字段类型无效")
+			}
+			switch k {
+			case "attachment_id", "revision", "role", "mime", "media_type":
+			default:
+				return ref, fmt.Errorf("素材含未授权字段")
+			}
+		}
+		raw, _ := json.Marshal(row)
+		if json.Unmarshal(raw, &ref) != nil || ref.MediaType != "" && (ref.MediaType != "image" || ref.Revision == "") {
+			return ref, fmt.Errorf("需要带版本的图片")
+		}
+	}
+	if lookup == nil || !uuidValue.MatchString(ref.AttachmentID) {
+		return ref, fmt.Errorf("附件标识无效或服务不可用")
+	}
+	actual, err := lookup(ctx, ref.AttachmentID)
+	if err != nil || actual.AttachmentID != ref.AttachmentID || !sha256Value.MatchString(actual.Revision) {
+		return ref, fmt.Errorf("附件已删除、未就绪或无权访问")
+	}
+	if actual.MediaType != "image" || !imageMIME.MatchString(actual.MIME) || ref.MIME != "" && actual.MIME != ref.MIME {
+		return ref, fmt.Errorf("图片类型或格式不符")
+	}
+	if ref.Revision != "" && actual.Revision != ref.Revision {
+		return ref, fmt.Errorf("附件版本已失效，请重新选择")
+	}
+	ref.MediaRef = actual
+	return ref, nil
+}
+
+var mediaArgumentTypes = func() map[string]any {
+	var schema map[string]any
+	_ = json.Unmarshal(action.SchemaFor[MediaArguments](), &schema)
+	return schema["properties"].(map[string]any)
+}()
+
+// ValidateMediaPaths uses the same reachability set as normal bindings. A
+// script without a schema defers type checks to PinMediaArguments.
+func (r *Registry) ValidateMediaPaths(g Graph, n Node, parents map[string]bool, scope *ItemScope, actions ActionSchema) error {
+	if !IsMediaNode(n) {
+		return nil
+	}
+	mapping, _ := n.Config["mapping"].(map[string]any)
+	paths := map[string]string{}
+	for field, raw := range mapping {
+		path, _ := raw.(string)
+		paths[field] = path
+	}
+	if _, mapped := mapping["references"]; !mapped {
+		for i, v := range mediaItems(n) {
+			row, _ := v.(map[string]any)
+			if path, ok := row["path"].(string); ok {
+				paths[fmt.Sprintf("references[%d]", i)] = path
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	lookup := newOutputLookup(r, g, actions)
+	for field, path := range paths {
+		source, mapped := PathSource(path)
+		if !ValidPath(path, scope) || mapped && !parents[source] {
+			return fmt.Errorf("节点 %s %s：来源不可达 (%s)", n.ID, field, path)
+		}
+		schema, ok := lookup.path(path)
+		if path == "$index" {
+			schema = map[string]any{"type": "integer"}
+		}
+		if scope != nil && (path == "$item" || strings.HasPrefix(path, "$item/")) {
+			schema, ok = descendSchema(scope.Schema, strings.Split(path, "/")[1:], false)
+		}
+		if field == "references" || strings.HasPrefix(field, "references[") {
+			if !ok || !imageSource(schema) {
+				return fmt.Errorf("节点 %s %s：需要图片、附件标识或其列表 (%s)", n.ID, field, path)
+			}
+			continue
+		}
+		target, _ := mediaArgumentTypes[field].(map[string]any)
+		got, want := aggregateType(schema["type"]), aggregateType(target["type"])
+		if !ok || got != "" && want != "" && got != want {
+			return fmt.Errorf("节点 %s %s：映射来源类型不符 (%s)", n.ID, field, path)
+		}
+	}
+	return nil
+}
+
+func imageSource(spec map[string]any) bool {
+	if aggregateType(spec["type"]) == "array" {
+		spec, _ = spec["items"].(map[string]any)
+	}
+	if kind, ok := spec["x-ainp-media"].(string); ok && kind != "image" {
+		return false
+	}
+	switch aggregateType(spec["type"]) {
+	case "":
+		return true
+	case "string":
+		return true
+	case "object":
+		props, _ := spec["properties"].(map[string]any)
+		return props == nil || props["attachment_id"] != nil && props["images"] == nil && props["media"] == nil
+	}
+	return false
+}
+
+func (r *Registry) IterationScope(g Graph, path string, actions ActionSchema) *ItemScope {
+	source, _ := r.pathSchema(g, path, actions)
+	item, _ := source["items"].(map[string]any)
+	return &ItemScope{Schema: item}
+}
+
+// AuthorizedMedia never derives attachment rights from a workflow link or
+// from the union of two principals' permissions.
+func AuthorizedMedia(ctx context.Context, lookup MediaLookup, owner, actor *auth.Context, id string) (MediaRef, error) {
+	if lookup == nil || owner == nil || actor == nil || !owner.Authenticated || !actor.Authenticated || owner.Realm != auth.RealmTenant || actor.Realm != auth.RealmTenant || owner.TenantID == "" || owner.TenantID != actor.TenantID || owner.PrincipalID == "" || actor.PrincipalID == "" {
+		return MediaRef{}, auth.ErrAuthorizationInvalid
+	}
+	first, err := lookup(auth.WithContext(ctx, owner), id)
+	if err != nil {
+		return MediaRef{}, err
+	}
+	second, err := lookup(auth.WithContext(ctx, actor), id)
+	if err != nil || first != second || second.AttachmentID != id {
+		return MediaRef{}, auth.ErrAuthorizationInvalid
+	}
+	return second, nil
+}
+
+func (g Graph) UsesMedia() bool {
+	for _, n := range g.Nodes {
+		if IsMediaNode(n) {
+			return true
+		}
+		if n.Type == "iteration" {
+			cfg, err := ReadIteration(n)
+			if err == nil && cfg.Graph.UsesMedia() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Reject common transfer payloads before recording external input, including
+// debug fixtures. Plain business URLs outside MediaRef remain valid.
+var unsafeMediaText = regexp.MustCompile(`(?i)(data:[^,]*;base64,|[?&](x-amz-signature|x-oss-signature|signature|access_token|token|sig)=|^(iVBORw0KGgo|/9j/|R0lGOD|UklGR)[a-z0-9+/=]{16,})`)
+
+func CheckMediaSnapshot(raw json.RawMessage) error {
+	var value any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(&value); err != nil {
+		return err
+	}
+	var unsafe func(any) bool
+	unsafe = func(v any) bool {
+		switch x := v.(type) {
+		case string:
+			return unsafeMediaText.MatchString(x)
+		case []any:
+			for _, child := range x {
+				if unsafe(child) {
+					return true
+				}
+			}
+		case map[string]any:
+			for key, child := range x {
+				switch normalizeKey(key) {
+				case "base64", "b64_json", "download_url", "upload_url", "signed_url", "transfer_token", "object_key":
+					return true
+				}
+				if unsafe(child) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if unsafe(value) {
+		return fmt.Errorf("请先上传媒体附件，输入不能包含媒体字节或临时链接")
+	}
+	return nil
+}

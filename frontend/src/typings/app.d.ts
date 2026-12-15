@@ -556,7 +556,14 @@ declare namespace App {
         frameRatio: string;
         tenantModel: string;
         runtimeModel: string;
+        mediaImage: string;
+        mediaImages: string;
+        mediaChoose: string;
+        mediaVariable: string;
+        mediaReplace: string;
+        mediaExpired: string;
         generationReferences: string;
+        mediaRole: Record<'first_frame' | 'last_frame' | 'reference_image', string>;
         generationDefault: string;
         generationConflict: string;
         clearParameter: string;

@@ -140,7 +140,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 			return job.Permanent(err)
 		}
 	}
-	engine := nodeRunner{service: s, run: r}
+	engine := nodeRunner{service: s, run: r, mediaGraph: fullGraph.UsesMedia()}
 	var execute func(context.Context) (map[string]json.RawMessage, error)
 	if r.TriggerSource == NodeDebug {
 		if r.NodeDebugSnapshot == nil || len(v.GraphJSON.Nodes) != 1 {

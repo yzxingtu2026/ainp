@@ -97,6 +97,9 @@ func Register(a *app.App) error {
 		return err
 	}
 	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
+	if err := a.AttachmentPolicies.Register(versionMediaPolicy{}); err != nil {
+		return err
+	}
 	a.WorkflowSandboxEvents = &s
 	a.Actions.SetWorkflowNodePolicy(s.allowNodeAction)
 	script := management[bool]("script_execute", "执行工作流脚本", "write", func(context.Context, struct{}) (any, error) { return true, nil })

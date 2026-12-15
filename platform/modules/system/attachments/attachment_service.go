@@ -1037,6 +1037,15 @@ func (s *AttachmentService) authorizeDownload(ctx context.Context, tenantID, use
 		if repoErr != nil {
 			return mapAttachmentError(repoErr)
 		}
+		accessLinks := links[:0]
+		for _, link := range links {
+			policy, _ := s.policies.Get(link.ResourceType)
+			if retention, ok := policy.(attachment.RetentionPolicy); ok && retention.RetentionOnly() {
+				continue
+			}
+			accessLinks = append(accessLinks, link)
+		}
+		links = accessLinks
 		if len(links) == 0 {
 			if row.UploaderID != userID || row.UploaderKind != string(attachmentPrincipal(ctx).Kind) {
 				return errs.NewKey(errs.CodeForbidden, "common.forbidden", "forbidden")

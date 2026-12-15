@@ -123,6 +123,9 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 				}
 			}
 		}
+		if err := types.ValidateMediaPaths(spec, n, upstream[n.ID], scope, actions); err != nil {
+			return nil, err
+		}
 		if err := workflow.ValidateTemplatePaths(n, upstream[n.ID], scope, true, lang); err != nil {
 			return nil, err
 		}

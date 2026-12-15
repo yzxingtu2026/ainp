@@ -23,6 +23,7 @@ type ManualInputSchema struct {
 }
 
 type ManualInputField struct {
+	Media       string          `json:"x-ainp-media,omitempty" title:"素材类型"`
 	Type        string          `json:"type" title:"字段类型"`
 	Title       string          `json:"title" title:"中文标题"`
 	Description string          `json:"description,omitempty" title:"字段说明"`
@@ -71,6 +72,9 @@ func manualSchema(n Node) (*ManualInputSchema, error) {
 		if !slices.Contains([]string{"string", "number", "integer", "boolean", "object", "array"}, field.Type) || strings.TrimSpace(field.Title) == "" {
 			return nil, fmt.Errorf("输入字段 %q 的类型或标题无效", key)
 		}
+		if field.Media != "" && (field.Media != "image" || field.Type != "array" && field.Type != "object" || field.Default != nil) {
+			return nil, fmt.Errorf("输入字段 %q 的图片类型无效或包含固定默认值", key)
+		}
 		if field.Default != nil && !field.accepts(field.Default) {
 			return nil, fmt.Errorf("输入字段 %q 的默认值类型不符", key)
 		}
@@ -79,6 +83,28 @@ func manualSchema(n Node) (*ManualInputSchema, error) {
 }
 
 func (f ManualInputField) accepts(raw json.RawMessage) bool {
+	if f.Media != "" {
+		var value any
+		if json.Unmarshal(raw, &value) != nil {
+			return false
+		}
+		items, list := value.([]any)
+		if list != (f.Type == "array") {
+			return false
+		}
+		if !list {
+			items = []any{value}
+		}
+		for _, item := range items {
+			row, ok := item.(map[string]any)
+			id, _ := row["attachment_id"].(string)
+			rev, _ := row["revision"].(string)
+			if !ok || !uuidValue.MatchString(id) || !sha256Value.MatchString(rev) || row["media_type"] != f.Media || !validMIME(row) || len(row) > 3 && (len(row) != 4 || row["mime"] == nil) {
+				return false
+			}
+		}
+		return true
+	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		return false
@@ -105,6 +131,11 @@ func (f ManualInputField) accepts(raw json.RawMessage) bool {
 
 // PrepareInput validates the immutable version before its run and outbox event are inserted.
 func (g Graph) PrepareInput(input json.RawMessage) (json.RawMessage, error) {
+	if g.UsesMedia() {
+		if err := CheckMediaSnapshot(input); err != nil {
+			return nil, invalidRunInput(errs.FieldError{Field: "input", Message: err.Error()})
+		}
+	}
 	schema, err := g.ManualInputSchema()
 	if err != nil || schema == nil {
 		return input, err

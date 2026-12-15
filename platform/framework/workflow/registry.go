@@ -230,6 +230,9 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 			return err
 		}
 	}
+	if IsMediaNode(n) {
+		return validateMediaConfig(n, scope)
+	}
 	if id == "http" {
 		return portableHTTP(config)
 	}

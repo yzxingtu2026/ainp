@@ -67,8 +67,8 @@ func RegisterBuiltins(r *Registry) error {
 	for _, n := range []NodeType{
 		{ID: "connector.call", Title: "调用连接器", Category: "connector", ConfigSchema: action.SchemaFor[connectorConfig]()},
 		{ID: "agent", Title: "运行智能体", Category: "action", ConfigSchema: action.SchemaFor[agentConfig](), OutputSchema: action.SchemaFor[AgentOutput]()},
-		{ID: "image.generate", Title: "生成图片", Category: "action", ConfigSchema: action.SchemaFor[mediaConfig](), OutputSchema: action.SchemaFor[MediaOutput]()},
-		{ID: "video.generate", Title: "生成视频", Category: "action", ConfigSchema: action.SchemaFor[mediaConfig](), OutputSchema: action.SchemaFor[GeneratedAttachment]()},
+		{ID: "image.generate", Title: "生成图片", Category: "action", ConfigSchema: mediaConfigSchema(), OutputSchema: mediaOutputSchema("image")},
+		{ID: "video.generate", Title: "生成视频", Category: "action", ConfigSchema: mediaConfigSchema(), OutputSchema: mediaOutputSchema("video")},
 		{ID: "script", Title: "沙箱脚本", Category: "action", ConfigSchema: action.SchemaFor[scriptConfig]()},
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[manualConfig]()},

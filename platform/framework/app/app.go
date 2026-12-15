@@ -53,6 +53,7 @@ type App struct {
 	WorkflowNodes              *workflow.Registry
 	WorkflowAgent              workflow.AgentRuntime
 	WorkflowMedia              workflow.MediaRuntime
+	WorkflowAttachments        workflow.MediaLookup
 	RunnerDirectory            sandboxrunner.Directory
 	SandboxJobs                sandboxrunner.Dispatcher
 	SandboxRunEvents           sandboxrunner.RunEvents

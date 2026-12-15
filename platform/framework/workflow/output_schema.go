@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"maps"
 	"strconv"
 	"strings"
 )
@@ -14,7 +15,19 @@ type ActionSchema func(actionID string) json.RawMessage
 func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, error) {
 	if n.Type == "trigger.manual" {
 		if schema, ok := n.Config["input_schema"].(map[string]any); ok {
-			return schema, nil
+			out := maps.Clone(schema)
+			props, _ := schema["properties"].(map[string]any)
+			fields := maps.Clone(props)
+			for key, raw := range props {
+				field, _ := raw.(map[string]any)
+				if field["x-ainp-media"] == "image" {
+					media := MediaSchema("image", field["type"] == "array")
+					media["title"] = field["title"]
+					fields[key] = media
+				}
+			}
+			out["properties"] = fields
+			return out, nil
 		}
 	}
 	if n.Type == "aggregate" {
@@ -141,38 +154,42 @@ func (l *outputLookup) path(path string) (map[string]any, bool) {
 		if !ok {
 			return nil, false
 		}
-		for _, part := range strings.Split(path, "/")[2:] {
-			key := unescape(part)
-			kind := aggregateType(schema["type"])
-			switch kind {
-			case "array":
-				idx, err := strconv.Atoi(key)
-				if err != nil || idx < 0 {
-					return nil, false
-				}
-				schema, _ = schema["items"].(map[string]any)
-			case "object":
-				props, _ := schema["properties"].(map[string]any)
-				child, ok := props[key].(map[string]any)
-				if !ok {
-					if schema["additionalProperties"] == false || (n.Type == "trigger.manual" && props != nil) {
-						return nil, false
-					}
-					child, _ = schema["additionalProperties"].(map[string]any)
-				}
-				schema = child
-			case "":
-				return map[string]any{}, true
-			default:
-				return nil, false
-			}
-		}
-		if schema == nil {
-			schema = map[string]any{}
-		}
-		return schema, true
+		return descendSchema(schema, strings.Split(path, "/")[2:], n.Type == "trigger.manual")
 	}
 	return nil, false
+}
+
+func descendSchema(schema map[string]any, parts []string, manual bool) (map[string]any, bool) {
+	for _, part := range parts {
+		key := unescape(part)
+		kind := aggregateType(schema["type"])
+		switch kind {
+		case "array":
+			idx, err := strconv.Atoi(key)
+			if err != nil || idx < 0 {
+				return nil, false
+			}
+			schema, _ = schema["items"].(map[string]any)
+		case "object":
+			props, _ := schema["properties"].(map[string]any)
+			child, ok := props[key].(map[string]any)
+			if !ok {
+				if schema["additionalProperties"] == false || (manual && props != nil) {
+					return nil, false
+				}
+				child, _ = schema["additionalProperties"].(map[string]any)
+			}
+			schema = child
+		case "":
+			return map[string]any{}, true
+		default:
+			return nil, false
+		}
+	}
+	if schema == nil {
+		schema = map[string]any{}
+	}
+	return schema, true
 }
 
 func (r *Registry) ValidOutputPath(g Graph, path string, actions ActionSchema) bool {

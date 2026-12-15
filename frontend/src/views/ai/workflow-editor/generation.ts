@@ -58,7 +58,11 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
     if (key === 'model_alias' || key === 'prompt') continue;
     const fields = candidates.flatMap(m => {
       if (!Object.hasOwn(m.parameters, key)) return [];
-      if (key === 'ratio' && mapping.references && !m.modes.some(mode => mode.min_images && mode.ratio !== 'omit'))
+      if (
+        key === 'ratio' &&
+        (mapping.references || args.references) &&
+        !m.modes.some(mode => mode.min_images && mode.ratio !== 'omit')
+      )
         return [];
       return [m.parameters[key]];
     });
@@ -78,7 +82,17 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
             return value.length >= (item.minimum ?? 1) && value.length <= (item.maximum ?? Infinity);
           return true;
         }));
-    properties[key] = { ...field, generation: { conflict, bindList: key === 'references' } };
+    if (key === 'references') {
+      const roles =
+        kind === 'video' ? [...new Set(candidates.flatMap(m => m.modes.flatMap(mode => mode.roles ?? [])))] : undefined;
+      properties[key] = {
+        ...field,
+        type: 'array',
+        maximum: Math.max(0, ...fields.map(item => item.maximum ?? 0)),
+        items: base.properties?.references?.items,
+        generation: { conflict, bindList: true, roles }
+      };
+    } else properties[key] = { ...field, generation: { conflict } };
   }
   return { ...base, properties, required: ['prompt'] };
 }

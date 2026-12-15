@@ -48,9 +48,8 @@ type MediaArguments struct {
 	References    []MediaReference `json:"references,omitempty" title:"参考图片"`
 }
 type MediaReference struct {
-	AttachmentID string                            `json:"attachment_id" title:"图片附件" validate:"required"`
-	Revision     string                            `json:"revision" title:"附件版本" validate:"required"`
-	Role         aimodelruntime.VideoReferenceRole `json:"role,omitempty" title:"图片角色"`
+	MediaRef
+	Role aimodelruntime.VideoReferenceRole `json:"role,omitempty" title:"图片角色"`
 }
 type agentConfig struct {
 	MessageTemplate string            `json:"message_template,omitempty" title:"输入模板（用 {{message}} 引用消息）"`
@@ -65,11 +64,11 @@ type mediaConfig struct {
 	Arguments         *MediaArguments   `json:"arguments,omitempty" title:"生成参数"`
 	Mapping           map[string]string `json:"mapping,omitempty" title:"字段映射"`
 }
-type GeneratedAttachment struct {
-	AttachmentID string `json:"attachment_id" title:"生成附件标识"`
-}
+type GeneratedAttachment = MediaRef
+
 type MediaOutput struct {
-	AttachmentID string                `json:"attachment_id" title:"生成附件标识"`
-	Images       []GeneratedAttachment `json:"images,omitempty" title:"生成图片（按返回顺序）"`
-	Count        int                   `json:"count,omitempty" title:"图片数量"`
+	AttachmentID string     `json:"attachment_id" title:"生成附件标识"`
+	Media        *MediaRef  `json:"media,omitempty" title:"生成素材（首项）"`
+	Images       []MediaRef `json:"images,omitempty" title:"生成图片（按返回顺序）"`
+	Count        int        `json:"count,omitempty" title:"图片数量"`
 }

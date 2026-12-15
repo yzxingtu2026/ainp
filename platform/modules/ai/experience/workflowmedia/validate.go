@@ -31,6 +31,16 @@ func (s *Service) Validate(ctx context.Context, n workflow.Node) error {
 		dynamic[key] = true
 		delete(values, key)
 	}
+	if refs, ok := values["references"].([]any); ok {
+		for _, v := range refs {
+			row, _ := v.(map[string]any)
+			if _, bound := row["path"]; bound {
+				dynamic["references"] = true
+				delete(values, "references")
+				break
+			}
+		}
+	}
 	for key, value := range values {
 		if str, ok := value.(string); ok && expression.MatchString(str) {
 			if key == "model_alias" && !wholeExpression.MatchString(str) {
@@ -176,21 +186,34 @@ func checkReferences(model aimodelruntime.GenerationModel, value, ratio any) err
 		return errors.New("references：请绑定非空图片列表，或移除此参数")
 	}
 	var roles []aimodelruntime.VideoReferenceRole
-	for _, item := range list {
+	for i, item := range list {
 		ref, _ := item.(map[string]any)
 		id, _ := ref["attachment_id"].(string)
 		rev, _ := ref["revision"].(string)
 		if strings.TrimSpace(id) == "" || strings.TrimSpace(rev) == "" {
 			return errors.New("references：请绑定带 attachment_id 与 revision 的授权图片")
 		}
+		fields := len(ref)
+		if kind, ok := ref["media_type"]; ok {
+			if kind != "image" {
+				return fmt.Errorf("references[%d]：需要图片", i)
+			}
+			fields--
+		}
+		if mime, ok := ref["mime"]; ok {
+			if mime != "image/png" && mime != "image/jpeg" && mime != "image/gif" && mime != "image/webp" {
+				return fmt.Errorf("references[%d]：图片格式无效", i)
+			}
+			fields--
+		}
 		if model.Kind == aimodel.ModelTypeImage {
-			if len(ref) != 2 {
+			if fields != 2 {
 				return errors.New("references：图片生成仅接受附件标识与版本")
 			}
 			continue
 		}
 		role, _ := ref["role"].(string)
-		if len(ref) != 3 || role == "" || slices.Contains(roles, aimodelruntime.VideoReferenceRole(role)) {
+		if fields != 3 || role == "" || slices.Contains(roles, aimodelruntime.VideoReferenceRole(role)) {
 			return errors.New("references.role：请为每张图片选择不重复的角色")
 		}
 		roles = append(roles, aimodelruntime.VideoReferenceRole(role))

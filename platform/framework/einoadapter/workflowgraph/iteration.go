@@ -61,7 +61,7 @@ func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node
 		return nil, err
 	}
 	body := cfg.Body(outer.Sandbox, n.ID)
-	program, err := compileGraph(ctx, body, types, executor, nil, &workflow.ItemScope{}, actions)
+	program, err := compileGraph(ctx, body, types, executor, nil, types.IterationScope(outer, cfg.Input, actions), actions)
 	if err != nil {
 		return nil, workflow.IterationError(lang, "config", n.ID, err)
 	}
