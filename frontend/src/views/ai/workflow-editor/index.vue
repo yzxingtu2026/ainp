@@ -451,6 +451,14 @@ const templateDisplay = computed(() => {
   if (!context) return undefined;
   return (path: string) => bindingDisplay(context.graph, catalog.value, context.node.id, path);
 });
+const templateSample = computed(() => {
+  if (!selectedContext.value) return undefined;
+  const outputs: Values = {};
+  for (const record of Object.values(canvasRuns.value))
+    if (record.status === 'succeeded' && record.output_json !== undefined) outputs[record.node_id] = record.output_json;
+  const index = canvasRuns.value[selectedId.value]?.item_index;
+  return { input: activeRun.value?.input_json, nodes: outputs, index: index ?? undefined };
+});
 function convertBinding(key: string, text: string) {
   const config = selected.value!.config;
   const args = isObject(config.arguments) ? config.arguments : {};
@@ -1667,6 +1675,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         :width="410"
         :to="workspaceEl"
         :show-mask="false"
+        :mask-closable="false"
         :block-scroll="false"
         :auto-focus="false"
         @update:show="
@@ -1715,7 +1724,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
             :sources="configTemplates || ['end', 'branch', 'aggregate'].includes(selected.type) ? sourceTree : undefined"
             v-bind="
-              configTemplates ? { templateKeys: configTemplates, display: templateDisplay } :
+              configTemplates ? { templateKeys: configTemplates, display: templateDisplay, templateSample } :
               ['branch', 'aggregate'].includes(selected.type)
                 ? {
                     graph: selectedContext!.graph,
@@ -1743,6 +1752,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :node-id="selectedId"
             :bindings="drawerBindings"
             :display="templateDisplay"
+            :template-sample="templateSample"
             :drag-active="Boolean(bindDrag)"
             :drop-target="bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"

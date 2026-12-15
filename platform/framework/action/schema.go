@@ -141,6 +141,9 @@ func schemaForType(t reflect.Type) map[string]any {
 			if description := strings.TrimSpace(f.Tag.Get("description")); description != "" {
 				fieldSchema["description"] = description
 			}
+			if f.Tag.Get("x-ainp-multiline") == "true" {
+				fieldSchema["x-ainp-multiline"] = true
+			}
 			properties[name] = fieldSchema
 			validateRules := fieldValidationRules(f.Tag.Get("validate"))
 			applyValidation(fieldSchema, validateRules, f.Type)

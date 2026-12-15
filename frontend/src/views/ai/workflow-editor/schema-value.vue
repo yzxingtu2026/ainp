@@ -20,6 +20,7 @@ import {
   valueKinds
 } from '@/utils/workflow/schema-value';
 import type { ValueKind } from '@/utils/workflow/schema-value';
+import type { TemplateSample } from '@/utils/workflow/template';
 import { $t } from '@/locales';
 import TemplateInput from './template-input.vue';
 import type { BindingDisplay, PickerOption } from './labels';
@@ -37,6 +38,7 @@ const props = withDefaults(
     placeholder?: string;
     templateOptions?: PickerOption[];
     display?: (path: string) => BindingDisplay;
+    templateSample?: TemplateSample;
   }>(),
   {
     disabled: false,
@@ -239,10 +241,14 @@ function empty() {
       :display="display"
       :value="String(value ?? '')"
       :disabled="disabled"
+      :multiline="spec['x-ainp-multiline']"
+      :sample="templateSample"
       @change="text => (spec.type ? commit(text) : scalarInput(text))"
     />
     <NInput
       v-else-if="spec.type === 'string'"
+      :type="spec['x-ainp-multiline'] ? 'textarea' : 'text'"
+      :autosize="spec['x-ainp-multiline'] ? { minRows: 3, maxRows: 12 } : undefined"
       :value="String(value ?? '')"
       :placeholder="placeholder"
       @update:value="text => commit(text)"
@@ -316,6 +322,7 @@ function empty() {
               :depth="depth + 1"
               :template-options="templateOptions"
               :display="display"
+              :template-sample="templateSample"
               :disabled="disabled"
               @change="item => updateKey(field.key, item)"
               @valid="
@@ -361,6 +368,7 @@ function empty() {
               :depth="depth + 1"
               :template-options="templateOptions"
               :display="display"
+              :template-sample="templateSample"
               :disabled="disabled"
               @valid="
                 valid => {
@@ -415,6 +423,7 @@ function empty() {
               :depth="depth + 1"
               :template-options="templateOptions"
               :display="display"
+              :template-sample="templateSample"
               :disabled="disabled"
               @change="next => setItem(index, next)"
               @valid="

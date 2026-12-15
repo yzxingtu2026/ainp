@@ -34,7 +34,7 @@ type MediaRuntime interface {
 // are provided separately by MediaRuntime.Catalog and rechecked on execution.
 type MediaArguments struct {
 	ModelAlias    string           `json:"model_alias,omitempty" title:"生成模型"`
-	Prompt        string           `json:"prompt,omitempty" validate:"omitempty,max=16000" title:"生成提示词"`
+	Prompt        string           `json:"prompt,omitempty" validate:"omitempty,max=16000" title:"生成提示词" x-ainp-multiline:"true"`
 	Size          string           `json:"size,omitempty" title:"尺寸"`
 	AspectRatio   string           `json:"aspect_ratio,omitempty" title:"宽高比"`
 	N             *int             `json:"n,omitempty" title:"图片数量"`

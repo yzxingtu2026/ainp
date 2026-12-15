@@ -8,6 +8,8 @@
 
 在 Action 的 `Meta.AI` 中设置输入、输出 Schema 和风险级别。目录读取此元数据，并按当前用户、租户访问面和 Capability 投影。输入 DTO 使用 `action.InputSchemaFor[T]()`，输出 DTO 使用 `action.SchemaFor[T]()`。为字段标注中文 `title` 和英文 `description`。
 
+字符串字段可加 `x-ainp-multiline:"true"` tag，投影为 Schema 的 `x-ainp-multiline` 标记，编辑器据此启用多行智能输入（保留换行/空行/缩进、放大编辑与字数提示），详见[工作流 · 多行提示词编辑](./workflow.md#多行提示词编辑)。
+
 ```go
 type EchoInput struct {
     Text string `json:"text" validate:"required" title:"输入文本" description:"Text to echo."`

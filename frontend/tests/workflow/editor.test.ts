@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import Editor from '@/views/ai/workflow-editor/index.vue';
 import { expandedGroups, paletteOpen } from '@/views/ai/workflow-editor/palette-state';
 import type { CanvasNode, Graph } from '@/utils/workflow/graph';
-import type { Detail } from '@/service/api/workflows';
+import type { Catalog, Detail } from '@/service/api/workflows';
 import { candidateFixture } from './candidate-fixture';
 
 const api = vi.hoisted(() => ({
@@ -1442,6 +1442,101 @@ it('keeps iteration template labels scoped to the closing drawer until unmount',
     open();
     await nextTick();
     expect(wrapper.getComponent({ name: 'TemplateInput' }).props('value')).toBe(text);
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('keeps multiline prompt editing stable across drawer close, reopen and node deletion', async () => {
+  const catalog: Catalog = {
+    node_types: [
+      {
+        id: 'trigger.manual',
+        title: '开始',
+        category: 'trigger',
+        config_schema: { type: 'object' },
+        output_schema: { type: 'object' }
+      },
+      {
+        id: 'image.generate',
+        title: '生成图片',
+        category: 'action',
+        config_schema: {
+          type: 'object',
+          properties: {
+            waive_confirmation: { type: 'boolean', title: '允许工作流付费生成' },
+            arguments: {
+              type: 'object',
+              properties: {
+                prompt: { type: 'string', title: '生成提示词', maxLength: 16000, 'x-ainp-multiline': true }
+              }
+            }
+          }
+        },
+        output_schema: { type: 'object', properties: { attachment_id: { type: 'string' } } }
+      }
+    ],
+    actions: []
+  };
+  const text = '第一段\n\n  第二段 ${$input/name}';
+  const graph: Graph = {
+    schema_version: 1,
+    nodes: [
+      {
+        id: 'start',
+        type: 'trigger.manual',
+        config: { input_schema: { type: 'object', properties: { name: { type: 'string' } } } },
+        position: { x: 0, y: 0 }
+      },
+      {
+        id: 'img',
+        type: 'image.generate',
+        config: { waive_confirmation: false, arguments: { prompt: text } },
+        position: { x: 200, y: 0 }
+      }
+    ],
+    edges: [{ source: 'start', target: 'img' }]
+  };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({ data: catalog });
+  const drawer = defineComponent({ emits: ['update:show'], setup: (_, ctx) => () => h('div', ctx.slots.default?.()) });
+  const wrapper = mount(Editor, {
+    global: {
+      stubs: {
+        ...stubs,
+        VueFlow: flow,
+        NDrawer: drawer,
+        NModal: { props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>' }
+      }
+    }
+  });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(flow);
+    const img = (canvas.props('nodes') as CanvasNode[]).find(n => n.id === 'img')!;
+    const open = () => canvas.vm.$emit('node-double-click', { node: img });
+    open();
+    await nextTick();
+    const input = wrapper.getComponent({ name: 'TemplateInput' });
+    expect(input.props('multiline')).toBe(true);
+    expect(input.props('value')).toBe(text);
+    const element = wrapper.get('.template-editor').element as HTMLElement;
+    const edited = '第一段\n\n  第二段改名 ${$input/name}\n第三段';
+    element.textContent = edited;
+    element.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await nextTick();
+    wrapper.getComponent(drawer).vm.$emit('update:show', false);
+    await nextTick();
+    expect(wrapper.find('.template-editor').exists()).toBe(false);
+    open();
+    await nextTick();
+    expect(wrapper.getComponent({ name: 'TemplateInput' }).props('value')).toBe(edited);
+    const remaining = (canvas.props('nodes') as CanvasNode[]).filter(n => n.id !== 'img');
+    canvas.vm.$emit('update:nodes', remaining);
+    await nextTick();
+    expect(wrapper.find('.template-editor').exists()).toBe(false);
   } finally {
     wrapper.unmount();
   }

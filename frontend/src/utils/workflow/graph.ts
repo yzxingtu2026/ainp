@@ -34,6 +34,8 @@ export interface Schema {
   maximum?: number;
   /** 前端派生 schema 的媒体标记：值为附件 ID 的字段按图片/视频缩略渲染。 */
   'x-ainp-media'?: 'image' | 'video';
+  /** 智能输入显式多行模式：保留换行/空行/缩进，提供放大编辑与字数提示。 */
+  'x-ainp-multiline'?: boolean;
 }
 export interface GraphNode {
   name?: string;
