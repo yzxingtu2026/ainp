@@ -93,6 +93,9 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 	if err := db.Where("id=?", runID).First(&run).Error; err != nil {
 		return err
 	}
+	if run.WorkflowRunID != nil {
+		return nil
+	}
 	if run.Status != "completed" {
 		return jobPermanent(fmt.Errorf("run is not completed"))
 	}

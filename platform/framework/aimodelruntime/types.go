@@ -291,6 +291,7 @@ type GenerateRequest struct {
 	Tools            []ToolDefinition           `json:"tools,omitempty" validate:"max=64,dive"`
 	ToolChoice       *ToolChoice                `json:"tool_choice,omitempty"`
 	StructuredOutput *StructuredOutput          `json:"structured_output,omitempty"`
+	TopP             *float64                   `json:"top_p,omitempty"`
 	Temperature      *float64                   `json:"temperature,omitempty"`
 	MaxOutputTokens  *int64                     `json:"max_output_tokens,omitempty"`
 	Stop             []string                   `json:"stop,omitempty" validate:"max=8"`
@@ -324,6 +325,9 @@ func (r GenerateRequest) Validate(context.Context) error {
 	}
 	if r.TimeoutMS < 1000 || r.TimeoutMS > 300000 {
 		return fmt.Errorf("timeout_ms must be between 1000 and 300000")
+	}
+	if r.TopP != nil && (*r.TopP <= 0 || *r.TopP > 1) {
+		return fmt.Errorf("top_p must be greater than 0 and at most 1")
 	}
 	if r.Temperature != nil && (*r.Temperature < 0 || *r.Temperature > 2) {
 		return fmt.Errorf("temperature must be between 0 and 2")

@@ -32,9 +32,10 @@ func RegisterMemoryExtraction(a *app.App, service *MemoryExtractionService, gove
 	if a.Outbox != nil {
 		if err := a.Outbox.RegisterHandler(outbox.HandlerFunc{HandlerName: "ai.enqueue_memory_extraction", Types: []string{aiagentruntime.EventRunTerminal}, Fn: func(ctx context.Context, env outbox.Envelope) error {
 			var payload struct {
-				Status string `json:"status"`
+				Status        string `json:"status"`
+				WorkflowRunID string `json:"workflow_run_id"`
 			}
-			if json.Unmarshal(env.Payload, &payload) != nil || payload.Status != "completed" {
+			if json.Unmarshal(env.Payload, &payload) != nil || payload.Status != "completed" || payload.WorkflowRunID != "" {
 				return nil
 			}
 			if a.Jobs == nil || !a.Jobs.Enabled {

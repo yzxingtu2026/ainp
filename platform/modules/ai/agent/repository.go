@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
 
@@ -118,4 +119,36 @@ func ResolveWorkflowVersion(ctx context.Context, db *gorm.DB, code string, numbe
 	}
 	version, err := repos.versions.First("agent_id=? AND version=? AND kind=?", row.ID, number, AgentVersionKindRelease)
 	return row, version, err
+}
+
+// VisibleWorkflowReleases returns logical references only. Draft instructions,
+// preview versions and provider metadata never cross the catalog boundary.
+func VisibleWorkflowReleases(ctx context.Context, db *gorm.DB, actor string) ([]workflow.AgentRelease, error) {
+	repos, err := newAgentRepositories(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := repos.agents.Order("code").Find("status=? AND (visibility=? OR owner_user_id=?)", "enabled", "tenant", actor)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.ID)
+	}
+	versions, err := repos.versions.Order("version DESC").Find("agent_id IN ? AND kind=?", ids, AgentVersionKindRelease)
+	if err != nil {
+		return nil, err
+	}
+	byAgent := map[string][]int{}
+	for _, v := range versions {
+		byAgent[v.AgentID] = append(byAgent[v.AgentID], v.Version)
+	}
+	out := []workflow.AgentRelease{}
+	for _, row := range rows {
+		for _, v := range byAgent[row.ID] {
+			out = append(out, workflow.AgentRelease{Code: row.Code, Name: row.Name, Version: v})
+		}
+	}
+	return out, nil
 }

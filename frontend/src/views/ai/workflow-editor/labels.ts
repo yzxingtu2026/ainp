@@ -280,7 +280,7 @@ export function inputRows(node: GraphNode, catalog: Catalog, graph: Graph): Card
       }
     ];
   }
-  if (node.type === 'action' || node.type === 'connector.call') {
+  if (node.type === 'action' || node.type === 'connector.call' || node.type === 'agent') {
     if (!info.input) return [];
     const args = isObject(node.config.arguments) ? node.config.arguments : {};
     const mapping = isObject(node.config.mapping) ? node.config.mapping : {};

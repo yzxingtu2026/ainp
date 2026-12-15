@@ -245,7 +245,7 @@ function empty() {
     />
     <TemplateInput
       v-else-if="
-        templateOptions?.length &&
+        (templateOptions?.length || (templateOptions && spec['x-ainp-multiline'])) &&
         (spec.type === 'string' || (!spec.type && (value == null || typeof value === 'string')))
       "
       :options="templateOptions"

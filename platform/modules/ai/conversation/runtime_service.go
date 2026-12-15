@@ -49,12 +49,14 @@ const (
 )
 
 type AgentRuntimeService struct {
-	workflowAudit audit.Recorder
-	db            tenantdata.GuardedDatabase
-	conversations *ConversationService
-	sessions      *SessionService
-	invocations   *modelruntime.InvocationService
-	modelRuntime  interface {
+	workflowAudit   audit.Recorder
+	workflowModels  aimodel.Resolver
+	workflowActions *action.Registry
+	db              tenantdata.GuardedDatabase
+	conversations   *ConversationService
+	sessions        *SessionService
+	invocations     *modelruntime.InvocationService
+	modelRuntime    interface {
 		NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error)
 	}
 	middleware         einoadapter.MiddlewareConfig
@@ -108,6 +110,9 @@ func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime
 	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, sessions: NewSessionService(c), invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts, eventPipes: make(map[string]*runEventPipe),
 		middleware:    einoadapter.MiddlewareConfig{SummaryTriggerRatio: 0.85, SummaryRetries: 2, FailoverRetries: 1, ReductionLength: 8192},
 		leaseDuration: 30 * time.Second, now: func() time.Time { return time.Now().UTC() }}
+	if c, ok := compactor.(*ContextCompactionService); ok {
+		service.workflowModels = c.models
+	}
 	service.contextBudget, _ = compactor.(interface {
 		ContextTokenLimit(context.Context, string) (int, error)
 		ModelTurnBudget(context.Context, string) (ModelContextBudget, error)
@@ -246,7 +251,7 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 			return nil, errs.New(errs.CodeValidation, "model alias is unavailable or lacks required capabilities")
 		}
 		if resolved.Protocol == aimodel.ProtocolAnthropic {
-			budget := map[string]int64{"low": 1024, "medium": 2048, "high": 4096}[r.ReasoningEffort]
+			budget := aimodelruntime.ThinkingBudget(r.ReasoningEffort)
 			if budget > 0 && budget >= resolved.Limits.MaxOutputTokens {
 				return nil, errs.New(errs.CodeValidation, "selected thinking effort exceeds model output limit")
 			}
@@ -2798,6 +2803,12 @@ func (s *AgentRuntimeService) commitTerminal(ctx context.Context, run *AgentRun,
 		}
 		if res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "agent run lease changed")
+		}
+		if finished && run.WorkflowRunID != nil {
+			// Expire handles atomically with every terminal transition, including worker takeover.
+			if err := tx.Model(&tooling.ToolScope{}).Where("agent_run_id=? AND expires_at>?", run.ID, now).Update("expires_at", now).Error; err != nil {
+				return err
+			}
 		}
 		event := "run." + status
 		payload := map[string]any{

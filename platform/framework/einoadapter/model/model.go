@@ -38,6 +38,9 @@ func (f Factory) Resolve(ctx context.Context, resolver aimodel.Resolver, alias s
 	if err != nil {
 		return nil, err
 	}
+	if err := aimodelruntime.CheckChatTarget(ctx, resolved); err != nil {
+		return nil, err
+	}
 	return f.New(ctx, einoadapter.ChatModelConfig{Model: resolved, ModelAlias: alias})
 }
 
@@ -121,7 +124,7 @@ func (m *ChatModel) ReasoningOptions(request aimodelruntime.GenerateRequest) ([]
 		}
 		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Message: "deployment does not support reasoning"}
 	}
-	budget := map[string]int64{"low": 1024, "medium": 2048, "high": 4096}[effort]
+	budget := aimodelruntime.ThinkingBudget(effort)
 	switch m.resolved.Protocol {
 	case aimodel.ProtocolOpenAI:
 		if effort == "off" {
@@ -489,6 +492,9 @@ func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []model
 		return nil, nil, fmt.Errorf("model input is empty")
 	}
 	opts := []modelapi.Option{}
+	if request.TopP != nil {
+		opts = append(opts, modelapi.WithTopP(float32(*request.TopP)))
+	}
 	if request.Temperature != nil {
 		opts = append(opts, modelapi.WithTemperature(float32(*request.Temperature)))
 	}

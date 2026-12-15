@@ -113,3 +113,11 @@ Slot 的专用预算由通用 Tool Runtime 按 `BudgetCategory/MaxCallsPerRun` �
 新核心工具实现 `RuntimeSlot` 并通过显式聚合入口注册；动态第三方目录仍实现 `Source/List/Get` Provider 和 `Execute` Executor。Plugin、MCP 或 HTTP Executor 必须经 Runtime 的 Scope、Handle、权限、确认、幂等、审计、限流和结果脱敏，禁止自行向模型注册或直连执行。
 
 Runtime Slot 可实现 `CompatibilityAliases() []aitool.Definition` 为历史 ID 提供只读查找别名。别名不进入 List、搜索、目录或新绑定，存量显式绑定经 AllowsPersistedBinding 保留并在使用时重新鉴权，不增加默认常驻工具；执行、投影与运行元数据仍由同一 Slot 处理。Registry 校验 ID 唯一且别名不得改变权限、风险、确认、输入 Schema 等治理字段；仅允许不同的 ID/名称/运行引用/说明与默认交付模式。存在新旧 ID 的 Scope 优先投影 canonical ID，历史 Scope 仍实时重验 actor 与投影条件。
+
+## 工作流智能体工具范围
+
+`workflow.node_catalog.agent.tools` 只提供当前账号可用的名称与逻辑键。自定义节点空选时不创建 ToolScope，模型即使返回工具请求也会被拒绝。可绑定 Slot 经 Registry 逐组校验，组内成员原子启用。需要额外资源的 Slot 必须能实际投影。工作流拒绝需确认、高风险、关键风险、异步任务和客户端履行工具，不自动代批。
+
+只读 Action 沿用 `system.operations@1.0.0` 的来源和能力域上限，须同时满足 `RunSafe` 与工作流候选条件。选择某个 Action 会启用工具发现组，具体 Action 仍经 search/load 和 Handle 调用。迁移 0102 的 `ai_tool_scopes.workflow_actions_json` 仅额外限制本节点可用的 Action，不能给 Action 授权。引用模式按所选智能体自己的契约执行。后台工具绑定在发布及调试时固定，执行时重查，缺失或失效即拒绝。
+
+每轮投影和每次工具调用前重载创建者与触发者权限，Scope 续期 30 分钟且不晚于节点或 Job 的截止时间。Handle 由 Tool Runtime 在使用前签发，最长 10 分钟且不超过 Scope。完成、失败、取消和 Worker 接管中断均在终态事务内使 Scope 到期，已发出的 Handle 也随之失效。

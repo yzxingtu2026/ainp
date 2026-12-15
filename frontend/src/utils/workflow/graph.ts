@@ -41,6 +41,7 @@ export interface Schema {
   'x-ainp-max-bytes'?: number;
   /** 智能输入显式多行模式：保留换行/空行/缩进，提供放大编辑与字数提示。 */
   'x-ainp-multiline'?: boolean;
+  'x-ainp-task-data'?: boolean;
 }
 export type MediaKind = 'image' | 'video' | 'audio' | 'file';
 export interface GraphNode {

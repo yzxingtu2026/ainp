@@ -34,6 +34,7 @@ import {
 } from '@/utils/workflow/iteration';
 import { argumentTemplateNodes, httpTemplateKeys } from '@/utils/workflow/template';
 import { iterationProgress } from '@/utils/workflow/iteration-runs';
+import AgentOptions from './agent-options.vue';
 import IterationPanel from './iteration-panel.vue';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
@@ -822,6 +823,7 @@ function createNode(kind: string, id: string, point?: { x: number; y: number }, 
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
     data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
+  if (kind === 'agent') node.data.config = { mode: 'custom' };
   if (kind === 'aggregate') node.data.config = { groups: [{ name: '', sources: [] }] };
   if (kind === 'iteration')
     node.data.config = {
@@ -1736,7 +1738,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                   }
                 : {}
             "
-            :catalog="['trigger.action_event', 'branch', 'aggregate'].includes(selected.type) ? catalog : undefined"
+            :catalog="['trigger.action_event', 'branch', 'aggregate', 'agent'].includes(selected.type) ? catalog : undefined"
             :value="selected.config"
             :disabled="!editable"
             @change="updateConfig"
@@ -1760,6 +1762,13 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             @bind="(key, path) => applyBinding(path, { nodeId: selectedId, key })"
             @convert="(key, path) => applyBinding(path, { nodeId: selectedId, key }, 'workflow.autoBindSuccess')"
             @unbind="key => unbind(selectedId, key)"
+          />
+          <AgentOptions
+            v-if="selected.type === 'agent' && selected.config.mode === 'custom'"
+            :value="selected.config"
+            :catalog="catalog.agent"
+            :disabled="!editable"
+            @change="updateConfig"
           />
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
         </NDrawerContent>

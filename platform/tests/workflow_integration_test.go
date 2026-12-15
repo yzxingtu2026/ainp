@@ -68,10 +68,16 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	if err := audit.NewGormRecorder(db).AutoMigrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("CREATE TABLE ai_agent_runs (tenant_id text, conversation_id text NOT NULL, trigger_message_id text NOT NULL)").Error; err != nil {
+	if err := db.Exec("CREATE TABLE ai_agent_versions (tenant_id text NOT NULL,id text NOT NULL); INSERT INTO ai_agent_versions VALUES ('tenant-a','existing-release'),('tenant-b','existing-release')").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("INSERT INTO ai_agent_runs VALUES ('tenant-a','existing-conversation','existing-message')").Error; err != nil {
+	if err := db.Exec("CREATE TABLE ai_tool_scopes (tenant_id text)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE ai_agent_runs (tenant_id text, conversation_id text NOT NULL, trigger_message_id text NOT NULL, agent_version_id text NOT NULL DEFAULT 'existing-release', model_alias_override text NOT NULL DEFAULT '')").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO ai_agent_runs(tenant_id,conversation_id,trigger_message_id) VALUES ('tenant-a','existing-conversation','existing-message')").Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := migrations.BaselineThrough(db, 89); err != nil {
@@ -79,6 +85,27 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	}
 	if status, err := migrations.Up(db); err != nil || !status.Initialized || len(status.Pending) != 0 {
 		t.Fatalf("upgrade: %+v %v", status, err)
+	}
+	down, err := os.ReadFile("../migrations/down/0102_workflow_custom_agent.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Exec(string(down)).Error; err != nil {
+		t.Fatal(err)
+	}
+	migration, err = migrations.Find(102)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Exec(migration.SQL).Error; err != nil {
+		t.Fatal(err)
+	}
+	var old int64
+	if err = db.Raw("SELECT count(*) FROM ai_agent_runs WHERE agent_version_id='existing-release' AND conversation_id='existing-conversation'").Scan(&old).Error; err != nil || old != 1 {
+		t.Fatal("升级及回退破坏已有会话版本", err)
+	}
+	if err = db.Exec("INSERT INTO ai_agent_runs(tenant_id,conversation_id,trigger_message_id,agent_version_id) VALUES ('tenant-a','c','m',NULL)").Error; err == nil {
+		t.Fatal("会话运行必须固定版本")
 	}
 	recorder := audit.NewGormRecorder(db)
 	if err := recorder.AutoMigrate(); err != nil {
@@ -339,6 +366,18 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	}
 	if err := db.Model(&audit.Record{}).Where("tenant_id = ? AND actor_id = ? AND action_id = ? AND result = ?", "tenant-a", "tester", "workflow.publish", "success").Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("publish audit count %d: %v", count, err)
+	}
+	if err := fixture.Session(&gorm.Session{NewDB: true}).Exec("UPDATE ai_agent_runs SET agent_version_id=NULL WHERE workflow_node_run_id='node-run'").Error; err == nil {
+		t.Fatal("无版本的自定义运行必须有模型别名")
+	}
+	if err := fixture.Session(&gorm.Session{NewDB: true}).Exec("UPDATE ai_agent_runs SET agent_version_id=NULL,model_alias_override='chat' WHERE workflow_node_run_id='node-run'").Error; err != nil {
+		t.Fatal(err)
+	}
+	// Run the guard in an isolated transaction so a rollback refusal cannot poison the pool.
+	_, rollback, _ := strings.Cut(string(down), "BEGIN;")
+	refusal, _, _ := strings.Cut(rollback, "COMMIT;")
+	if err := db.Transaction(func(tx *gorm.DB) error { return tx.Exec(refusal).Error }); err == nil || !strings.Contains(err.Error(), "Custom workflow agent history") {
+		t.Fatal("回退必须保护自定义运行历史", err)
 	}
 	foreignDB, err := tenant.TenantDB(other, db)
 	if err != nil {

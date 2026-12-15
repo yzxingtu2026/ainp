@@ -16,6 +16,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
@@ -24,21 +25,26 @@ import (
 )
 
 type workflowAgentVersion struct {
+	options      aimodelruntime.ChatOptions
+	features     []aimodel.Feature
+	budget       aimodel.ContextBudget
+	target       *aimodelruntime.ChatTarget
 	agent        agentpkg.Agent
 	version      agentpkg.AgentVersion
 	tools        []string
 	sources      []string
 	capabilities []string
+	actions      []string
 }
 
-func (s *AgentRuntimeService) workflowVersion(ctx context.Context, code string, number int) (workflowAgentVersion, error) {
+func (s *AgentRuntimeService) workflowVersion(ctx context.Context, c workflow.AgentConfig) (workflowAgentVersion, error) {
 	var spec workflowAgentVersion
 	ac, err := runActor(ctx)
 	if err != nil {
 		return spec, err
 	}
 	db := s.db.WithContext(ctx)
-	spec.agent, spec.version, err = agentpkg.ResolveWorkflowVersion(ctx, db, code, number, ac.PrincipalID)
+	spec.agent, spec.version, err = agentpkg.ResolveWorkflowVersion(ctx, db, c.AgentCode, c.AgentVersion, ac.PrincipalID)
 	if err != nil {
 		return spec, errors.New("智能体发布版本不可用")
 	}
@@ -54,6 +60,10 @@ func (s *AgentRuntimeService) workflowVersion(ctx context.Context, code string, 
 		return spec, errors.New("无法读取智能体工具绑定")
 	}
 	for _, b := range bindings {
+		// A frozen selection cannot grow. Missing selected bindings fail below.
+		if c.ReferenceTools != nil && !slices.Contains(c.ReferenceTools, b.ToolID) {
+			continue
+		}
 		d, ok := registry.Get(b.ToolID)
 		if !ok || !workflowToolAllowed(d) || !registry.AllowsPersistedBinding(b.ToolID) {
 			return spec, errors.New("工作流智能体绑定了不可用、高风险或需确认的工具")
@@ -67,6 +77,16 @@ func (s *AgentRuntimeService) workflowVersion(ctx context.Context, code string, 
 		contract, ok := s.contracts.Get(spec.agent.ContractKey, spec.agent.ContractVersion)
 		if !ok {
 			return spec, errors.New("智能体契约不可用")
+		}
+		for _, capability := range contract.RequiredModelCapabilities {
+			switch capability {
+			case "vision":
+				spec.features = append(spec.features, aimodel.FeatureVision)
+			case "tools":
+				spec.features = append(spec.features, aimodel.FeatureToolCalling)
+			case "json_mode":
+				spec.features = append(spec.features, aimodel.FeatureStructuredOutput)
+			}
 		}
 		spec.sources = contract.AllowedToolSources
 		spec.capabilities = contract.AllowedToolCapabilities
@@ -84,8 +104,14 @@ func (s *AgentRuntimeService) workflowVersion(ctx context.Context, code string, 
 	}
 	for _, id := range spec.tools {
 		d, ok := registry.Get(id)
-		if !ok || !workflowToolAllowed(d) {
+		meta, _ := registry.SlotMetadata(id)
+		if !ok || !workflowToolAllowed(d) || !d.VisibleToActor(ac) || meta.ClientFulfillment {
 			return spec, errors.New("工作流智能体绑定了不可用、高风险或需确认的工具")
+		}
+	}
+	for _, id := range c.ReferenceTools {
+		if !slices.Contains(spec.tools, id) {
+			return spec, errWorkflowTool
 		}
 	}
 	return spec, nil
@@ -93,23 +119,21 @@ func (s *AgentRuntimeService) workflowVersion(ctx context.Context, code string, 
 
 func workflowToolAllowed(d aitool.Definition) bool {
 	ask, _ := aitool.PermissionAsk.Confirmation(d)
-	return d.Status == "enabled" && !ask && d.Risk != aitool.RiskCritical
-}
-
-func (s *AgentRuntimeService) ValidateWorkflowAgent(ctx context.Context, code string, number int) error {
-	_, err := s.workflowVersion(ctx, code, number)
-	return err
+	return d.Status == "enabled" && !ask && d.Risk != aitool.RiskCritical && d.AsyncMode == aitool.AsyncNone
 }
 
 // The workflow job owns the execution lease and cancellation. The unique node
 // binding prevents a reclaimed job from replaying an uncommitted model turn.
-func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, code string, number int, message string, save func(*gorm.DB, workflow.AgentOutput) error) (workflow.AgentOutput, error) {
+func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request workflow.AgentRequest, save func(*gorm.DB, workflow.AgentOutput) error) (workflow.AgentOutput, error) {
 	var output workflow.AgentOutput
 	ac, err := runActor(ctx)
 	if err != nil || ac.WorkflowRunID == "" || ac.WorkflowNodeRunID == "" || save == nil {
 		return output, errors.New("缺少工作流节点运行身份")
 	}
-	spec, err := s.workflowVersion(ctx, code, number)
+	if request.Config.Mode == workflow.AgentCustom && request.ModelAlias == "" {
+		return output, errWorkflowModel
+	}
+	spec, err := s.workflowSpec(ctx, request.Config, request.ModelAlias)
 	if err != nil {
 		return output, err
 	}
@@ -123,13 +147,19 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, code string,
 		Status: "running", StartedAt: &now, LeaseOwner: ac.WorkflowNodeRunID,
 		BudgetJSON: json.RawMessage("{}"), ToolPermissionMode: aitool.PermissionAsk,
 	}
+	omit := []string{"ConversationID", "TriggerMessageID"}
+	if request.Config.Mode == workflow.AgentCustom {
+		omit = append(omit, "AgentVersionID")
+		run.ModelAliasOverride = spec.version.ModelAlias
+	}
+	run.ReasoningEffort = spec.options.ReasoningEffort
 	run.IdempotencyKey = "workflow:" + run.ID
 
 	actor := *ac
 	actor.AgentRunID, actor.Client = run.ID, "agent"
 	ctx = auth.WithContext(ctx, &actor)
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Omit("ConversationID", "TriggerMessageID").Create(&run).Error; err != nil {
+		if err := tx.Omit(omit...).Create(&run).Error; err != nil {
 			return err
 		}
 		if s.workflowAudit != nil {
@@ -153,7 +183,7 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, code string,
 		return output, errors.New("无法创建智能体运行")
 	}
 	output.AgentRunID = run.ID
-	text, callErr := s.workflowTurns(ctx, &run, spec, message)
+	text, callErr := s.workflowTurns(ctx, &run, spec, request)
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if callErr == nil {
@@ -172,6 +202,11 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, code string,
 	}
 	category := modelFailureCategory(callErr)
 	summary := "智能体执行失败"
+	if errors.Is(callErr, errWorkflowTool) {
+		summary = errWorkflowTool.Error()
+	} else if errors.Is(callErr, errWorkflowModel) {
+		summary = errWorkflowModel.Error()
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		category, summary = "timeout", "智能体执行超时"
 	}
@@ -187,7 +222,7 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, code string,
 	return output, errors.New(summary)
 }
 
-func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, spec workflowAgentVersion, message string) (string, error) {
+func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, spec workflowAgentVersion, request workflow.AgentRequest) (string, error) {
 	if s.modelRuntime == nil || s.contextBudget == nil {
 		return "", errors.New("智能体模型服务不可用")
 	}
@@ -196,11 +231,8 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	if err != nil {
 		return "", err
 	}
-	budget, err := s.contextBudget.ModelTurnBudget(ctx, spec.version.ModelAlias)
-	if err != nil {
-		return "", err
-	}
-	model, err := s.modelRuntime.NewChatModel(ctx, spec.version.ModelAlias, aimodel.FeatureStreaming, aimodel.FeatureToolCalling)
+	budget := spec.budget
+	model, err := s.modelRuntime.NewChatModel(aimodelruntime.WithChatTarget(ctx, spec.target), spec.version.ModelAlias, spec.features...)
 	if err != nil {
 		return "", err
 	}
@@ -208,10 +240,8 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	if !ok {
 		return "", errors.New("模型不支持智能体执行")
 	}
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		return "", errors.New("智能体运行缺少超时")
-	}
+	nodeCtx := ctx
+	deadline := workflow.ToolExpiry(nodeCtx, s.now())
 	scope := tooling.ToolScope{
 		ID: uuid.NewString(), TenantID: run.TenantID, PrincipalID: run.UserID, PrincipalKind: run.PrincipalKind,
 		ClientSurface: run.ClientSurface, Audience: run.Audience, Realm: string(auth.RealmTenant), SessionID: run.SessionID, AuthVersion: run.AuthVersion,
@@ -219,36 +249,72 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		LoadedToolsJSON: json.RawMessage("[]"), ReferenceEvidenceJSON: json.RawMessage("[]"), ExpiresAt: deadline,
 	}
 	var definitions []aimodelruntime.ToolDefinition
-	withTools := len(spec.tools) > 0 || len(spec.sources) > 0
+	withTools := spec.withTools()
 	if withTools {
-		if err = s.db.WithContext(ctx).Create(&scope).Error; err != nil {
-			return "", err
+		if request.Config.Mode == workflow.AgentCustom {
+			scope.WorkflowActionsJSON = jsonBytes(append([]string{}, spec.actions...))
 		}
-		_, definitions, err = s.tools.ProjectModelTools(ctx, scope.ID)
-		if err != nil {
+		// Serialize scope creation with terminal revocation. An interrupted worker
+		// must never create a fresh grant after takeover.
+		if err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := dblock.LockForTenant(tx, "ai_agent_runs", run.TenantID, run.ID); err != nil {
+				return err
+			}
+			var active AgentRun
+			if err := tx.Select("id").First(&active, "id=? AND status=? AND lease_owner=?", run.ID, "running", run.LeaseOwner).Error; err != nil {
+				return err
+			}
+			return tx.Create(&scope).Error
+		}); err != nil {
 			return "", err
 		}
 	}
 	maxOutput := int64(budget.ReservedOutputTokens)
-	req := aimodelruntime.GenerateRequest{ModelAlias: spec.version.ModelAlias, Instructions: effective.Text, MaxOutputTokens: &maxOutput, Messages: []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: message}}}}, Metadata: map[string]string{"agent_id": spec.agent.ID, "agent_run_id": run.ID}}
+	req := request.ModelRequest(effective.Text, spec.version.ModelAlias, spec.options, maxOutput, run.ID)
+	if spec.agent.ID != "" {
+		req.Metadata["agent_id"] = spec.agent.ID
+	}
 	if withTools {
 		req.ToolScopeID = scope.ID
 		req.EnableTools = true
 	}
 	middleware := s.middleware
 	middleware.ContextWindowTokens = budget.AvailableTokens
+	middleware.CheckModelWindow = true
 	var final string
 	seenCalls := map[string]bool{}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		var err error
+		if withTools {
+			ctx, err = s.refreshWorkflowScope(ctx, nodeCtx, request, run, scope.ID)
+			if err != nil {
+				return false, err
+			}
+			_, definitions, err = s.tools.ProjectModelTools(ctx, scope.ID)
+			if err != nil || len(definitions) != len(spec.tools) {
+				return false, errWorkflowTool
+			}
+		}
 		estimate := req
 		estimate.Tools = definitions
 		tokens, err := s.contextBudget.EstimateRequestTokens(ctx, estimate)
-		if err != nil || tokens > budget.AvailableTokens {
+		if err != nil || (tokens > budget.AvailableTokens && len(req.Messages) == 1) {
 			return false, errors.New("智能体消息超出模型上下文预算")
 		}
 		step, err := s.newStep(ctx, run, aiagentruntime.StepModel, map[string]int{"estimated_input_tokens": tokens})
 		if err != nil {
 			return false, err
+		}
+		middleware.UsageBaselineTokens = tokens
+		middleware.OnSummary = func(ctx context.Context, event einoadapter.SummaryEvent) error {
+			if err := workflow.ApplyAgentSummary(&req, event.Summary); err != nil {
+				return err
+			}
+			run.Compactions++
+			return s.emitCompactionEvent(ctx, run, step, "run.compaction_completed", map[string]int{"compactions": run.Compactions, "after_estimated_tokens": event.AfterTokens})
 		}
 		callbacks := einoadapter.TurnCallbacks{
 			AfterModel: func(_ context.Context, resp aimodelruntime.GenerateResponse) error {
@@ -268,6 +334,13 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 					return errors.New("工具调用标识为空或重复")
 				}
 				seenCalls[call.ToolCallID] = true
+				if !withTools {
+					return errWorkflowTool
+				}
+				ctx, err := s.refreshWorkflowScope(ctx, nodeCtx, request, run, scope.ID)
+				if err != nil {
+					return err
+				}
 				result, err := s.workflowTool(ctx, run, spec, scope.ID, call)
 				if err != nil {
 					return err
@@ -335,12 +408,18 @@ func (s *AgentRuntimeService) InterruptWorkflowAgent(ctx context.Context) (strin
 func (s *AgentRuntimeService) workflowTool(ctx context.Context, run *AgentRun, spec workflowAgentVersion, scopeID string, call aimodelruntime.OutputItem) (any, error) {
 	id := s.registryToolID(call.ToolName)
 	if target, args, wrapped := tooling.UnwrapActionCall(call.ToolName, call.Arguments); wrapped {
+		if !slices.Contains(spec.tools, tooling.ActionCallToolID) || !strings.HasPrefix(target, "action:") {
+			return nil, errWorkflowTool
+		}
 		id = target
 		call.Arguments = args
 	}
 	d, ok := s.tools.Registry().Get(id)
 	fromContract := slices.Contains(spec.sources, string(d.Source)) && (len(spec.capabilities) == 0 || slices.Contains(spec.capabilities, d.Capability))
-	if !ok || !workflowToolAllowed(d) || (!slices.Contains(spec.tools, id) && !fromContract) {
+	if d.Source == aitool.SourceAction && spec.actions != nil && !slices.Contains(spec.actions, id) {
+		return nil, errWorkflowTool
+	}
+	if !ok || !workflowToolAllowed(d) || !d.VisibleToActor(auth.MustFromContext(ctx)) || (!slices.Contains(spec.tools, id) && !fromContract) {
 		return nil, errors.New("工具超出工作流智能体的授权范围")
 	}
 	step, err := s.newStep(ctx, run, aiagentruntime.StepToolExecute, map[string]string{"tool_id": id})
@@ -388,4 +467,32 @@ func (s *AgentRuntimeService) workflowToolResult(ctx context.Context, scope, run
 		return nil, errors.New("工作流工具未完成")
 	}
 	return result, nil
+}
+
+func (s *AgentRuntimeService) refreshWorkflowScope(ctx, nodeCtx context.Context, request workflow.AgentRequest, run *AgentRun, scopeID string) (context.Context, error) {
+	if request.Refresh == nil || ctx.Err() != nil {
+		return ctx, errWorkflowTool
+	}
+	actor, err := request.Refresh(ctx)
+	if err != nil || actor == nil || actor.TenantID != run.TenantID || actor.PrincipalID != run.UserID || actor.AuthVersion != run.AuthVersion {
+		return ctx, errWorkflowTool
+	}
+	actor.AgentRunID, actor.Client = run.ID, "agent"
+	ctx = auth.WithContext(ctx, actor)
+	if request.Config.Mode == workflow.AgentCustom {
+		if !actor.HasPermission(aimodelruntime.AliasPermission) {
+			return ctx, errWorkflowModel
+		}
+	} else {
+		// Revocation of a release or binding also takes effect between turns.
+		if _, err := s.workflowVersion(ctx, request.Config); err != nil {
+			return ctx, err
+		}
+	}
+	now := s.now()
+	result := s.db.WithContext(ctx).Model(&tooling.ToolScope{}).Where("id=? AND agent_run_id=? AND expires_at>?", scopeID, run.ID, now).Update("expires_at", workflow.ToolExpiry(nodeCtx, now))
+	if result.Error != nil || result.RowsAffected != 1 {
+		return ctx, errWorkflowTool
+	}
+	return ctx, nil
 }

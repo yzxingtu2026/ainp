@@ -225,6 +225,11 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 		// Output names are user-defined. Graph validation visits each body config separately.
 		return nil
 	}
+	if id == "agent" {
+		if _, err := ReadAgent(n); err != nil {
+			return fmt.Errorf("节点 %s：%w", n.ID, err)
+		}
+	}
 	if id == "trigger.manual" {
 		if _, err := manualSchema(n); err != nil {
 			return err

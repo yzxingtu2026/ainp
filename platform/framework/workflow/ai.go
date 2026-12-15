@@ -8,12 +8,13 @@ import (
 	"gorm.io/gorm"
 )
 
-// AgentRuntime is the worker entry point for a published agent version.
+// AgentRuntime is shared by published graphs, draft runs and isolated debugging.
 // The actor context identifies the admitted workflow and node run.
 type AgentRuntime interface {
-	ValidateWorkflowAgent(context.Context, string, int) error
+	WorkflowAgentCatalog(context.Context) (AgentCatalog, error)
+	ValidateWorkflowAgent(context.Context, AgentConfig) ([]string, error)
 	InterruptWorkflowAgent(context.Context) (string, error)
-	RunWorkflowAgent(context.Context, string, int, string, func(*gorm.DB, AgentOutput) error) (AgentOutput, error)
+	RunWorkflowAgent(context.Context, AgentRequest, func(*gorm.DB, AgentOutput) error) (AgentOutput, error)
 }
 type AgentOutput struct {
 	Text       string           `json:"text" title:"末轮文本"`
@@ -22,7 +23,8 @@ type AgentOutput struct {
 	Usage      map[string]int64 `json:"usage,omitempty" title:"用量"`
 }
 type agentArguments struct {
-	Message string `json:"message,omitempty" title:"输入消息"`
+	ModelAlias string `json:"model_alias,omitempty" title:"语言模型"`
+	Message    string `json:"message,omitempty" title:"用户消息" x-ainp-multiline:"true"`
 }
 type MediaRuntime interface {
 	Catalog(context.Context) ([]aimodelruntime.GenerationModel, error)
@@ -51,13 +53,19 @@ type MediaReference struct {
 	MediaRef
 	Role aimodelruntime.VideoReferenceRole `json:"role,omitempty" title:"图片角色"`
 }
-type agentConfig struct {
+type AgentConfig struct {
+	Mode           string   `json:"mode,omitempty" title:"智能体模式" validate:"omitempty,oneof=custom reference"`
+	SystemPrompt   string   `json:"system_prompt,omitempty" title:"系统提示词" x-ainp-multiline:"true"`
+	Tools          []string `json:"tools,omitempty" title:"允许使用的工具"`
+	ReferenceTools []string `json:"reference_tools,omitempty" title:"引用版本的工具范围"`
+	aimodelruntime.ChatOptions
+
 	MessageTemplate string            `json:"message_template,omitempty" title:"输入模板（用 {{message}} 引用消息）"`
-	AgentCode       string            `json:"agent_code" validate:"required" title:"智能体编码"`
-	AgentVersion    int               `json:"agent_version" validate:"required,min=1" title:"发布版本号"`
+	AgentCode       string            `json:"agent_code,omitempty" title:"智能体编码"`
+	AgentVersion    int               `json:"agent_version,omitempty" validate:"omitempty,min=1" title:"发布版本号"`
 	Arguments       *agentArguments   `json:"arguments,omitempty" title:"消息参数"`
 	Mapping         map[string]string `json:"mapping,omitempty" title:"字段映射"`
-	TimeoutSeconds  int               `json:"timeout_seconds,omitempty" validate:"omitempty,min=1,max=600" title:"超时秒数"`
+	TimeoutSeconds  int               `json:"timeout_seconds,omitempty" validate:"omitempty,min=1" title:"超时秒数"`
 }
 type mediaConfig struct {
 	WaiveConfirmation bool              `json:"waive_confirmation" validate:"required" title:"允许工作流付费生成"`

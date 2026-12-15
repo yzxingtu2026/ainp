@@ -35,7 +35,7 @@ type Service struct {
 	SaveVideo   videogeneration.SaveVideo
 }
 
-const AliasPermission = "ai.alias_list"
+const AliasPermission = aimodelruntime.AliasPermission
 
 func authorized(ctx context.Context) bool {
 	ac := auth.MustFromContext(ctx)

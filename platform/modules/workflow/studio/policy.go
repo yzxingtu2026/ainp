@@ -67,9 +67,20 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 			if err := s.validateExecutionActor(ctx, ac, body); err != nil {
 				return err
 			}
+			// ReadIteration decodes a copy. Carry server-owned binding snapshots
+			// back to the graph without replacing optional iteration settings.
+			graph, _ := n.Config["graph"].(map[string]any)
+			nodes, _ := graph["nodes"].([]any)
+			for i, child := range body.Nodes {
+				if child.Type == "agent" && i < len(nodes) {
+					if raw, ok := nodes[i].(map[string]any); ok {
+						raw["config"] = child.Config
+					}
+				}
+			}
 			continue
 		}
-		if err := s.validateAINode(auth.WithContext(ctx, ac), n); err != nil {
+		if err := s.validateAINode(auth.WithContext(ctx, ac), n, true); err != nil {
 			return err
 		}
 		e, _ := s.nodes.Extension(n.Type)
