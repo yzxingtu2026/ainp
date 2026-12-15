@@ -392,7 +392,7 @@ func newWorkflowWorkerFixture(t *testing.T) (*app.App, *gorm.DB, string) {
 	check(db.Exec("ALTER TABLE workflow_runs ADD COLUMN owner_auth_version bigint NOT NULL DEFAULT 0").Error)
 	// Other sandbox tables from 0095 are outside the worker fixture.
 	check(db.Exec("CREATE UNIQUE INDEX ux_workflow_node_run_binding ON workflow_node_runs (tenant_id, run_id, id)").Error)
-	for _, version := range []int{99, 100, 101} {
+	for _, version := range []int{99, 100, 101, 103} {
 		m, e := migrations.Find(version)
 		check(e)
 		check(db.Exec(m.SQL).Error)

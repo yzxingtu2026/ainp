@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -445,5 +446,14 @@ func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error
 	if err != nil {
 		return nil, err
 	}
-	return page(runs.Where("run_id = ?", req.RunID), req.Request, workflowRunSort, "started_at ASC, id ASC", "id")
+	result, err := page(runs.Where("run_id = ?", req.RunID), req.Request, workflowRunSort, "started_at ASC, id ASC", "id")
+	if err != nil {
+		return nil, err
+	}
+	rows := result.(pagination.Result[WorkflowNodeRun])
+	now := time.Now().UTC()
+	for i := range rows.Items {
+		rows.Items[i].Video = rows.Items[i].VideoTask.progress(now)
+	}
+	return rows, nil
 }

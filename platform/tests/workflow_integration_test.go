@@ -86,6 +86,20 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	if status, err := migrations.Up(db); err != nil || !status.Initialized || len(status.Pending) != 0 {
 		t.Fatalf("upgrade: %+v %v", status, err)
 	}
+	videoDown, err := os.ReadFile("../migrations/down/0103_workflow_video_task.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(string(videoDown)).Error; err != nil {
+		t.Fatal(err)
+	}
+	videoUp, err := migrations.Find(103)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(videoUp.SQL).Error; err != nil {
+		t.Fatal(err)
+	}
 	down, err := os.ReadFile("../migrations/down/0102_workflow_custom_agent.sql")
 	if err != nil {
 		t.Fatal(err)

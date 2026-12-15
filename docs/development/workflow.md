@@ -453,6 +453,76 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 无需新增环境变量或数据库迁移。旧版本无法恢复新写入的在途计数，回退前应等待在途工作流结束。
 
+#### 视频任务关联与异常核对
+
+每个 `video.generate` 节点实例只允许一次付费提交。平台任务标识和逻辑提交键均为 `WorkflowNodeRun.id`，由服务端创建。主图按租户、Run、节点定位，迭代体再按父节点运行 ID 和从 0 开始的下标区分。新建 Run 会产生新任务，可能再次收费。重投同一 Job 只核对原任务。
+
+```mermaid
+stateDiagram-v2
+    [*] --> submitting: 意图已提交到数据库
+    submitting --> submitted: 供应商句柄已保存
+    submitted --> queued
+    submitted --> generating
+    queued --> generating
+    submitted --> downloading: 首次查询已成功
+    queued --> downloading
+    generating --> downloading
+    downloading --> saving: 文件通过校验
+    saving --> completed: 附件核验与节点终态提交
+    submitting --> unknown: 响应丢失
+    generating --> expired: 供应商明确报告
+    generating --> failed: 供应商明确失败
+    downloading --> failed: 下载或文件校验失败
+    saving --> failed: 无法保存附件
+    generating --> cancelled: 取消
+    submitted --> unknown: 中断后无法核对
+```
+
+图中省略了重复边。任一轮询阶段均可收到失败、取消或过期。取消 Run 会在终态事务中停止在途任务的本地等待。取消不保证供应商停止生成或退费。中断、检查点写入失败或轮询结果不明时，以最后一次持久化的事实为准。恢复只按原 ID 重新鉴权，读取 ready 视频并核对版本、MIME 和大小。能验证时直接完成，缺失、无权或无法确认时提示核对，禁止重新 Submit 或自动接管轮询。明确失败、取消和过期的终态不会被晚到结果覆盖。
+
+| 存储位置 | 记录与保留 |
+| --- | --- |
+| `workflow_node_runs.video_task` | 可空 JSONB。记录 `task_id`、`deployment_id`、`invocation_id`、`provider_task_id`、`attachment_id`、`attachment_revision`、`stage`、`error_category` 及各阶段起止时间 `history`。随 NodeRun 保留，无独立 TTL。软删除工作流仍保留历史。 |
+| `workflow_node_runs.revision` | 视频检查点的并发版本。写入先锁定当前 Run，复核运行状态、Worker 尝试号、节点状态和版本。网络与文件操作在事务外完成。完成阶段、附件版本、节点输出和终态一起提交。 |
+| `ai_model_invocations` | 按租户和平台任务 ID 派生 Invocation ID。实际调用前建账，记录模型、部署和供应商任务号 `provider_request_id`。提交意图中的 ID 是预期关联键，不能证明供应商已经接受请求。 |
+| `attachments` | 按平台任务 ID 派生原视频 ID。意图中的附件 ID 是预留键，实际可用性由附件服务核验。文件、版本和清理周期遵循既有附件策略。 |
+
+**内部核对**。授权运维人员在受控只读数据库会话中按可信租户、Run 和 NodeRun 绑定参数。先检查 Invocation、供应商任务和附件状态，再与供应商账单核对。句柄写入 NodeRun 前中断时，可由 Invocation 找到已保存的任务号。两处都缺失也不能推断未扣费。禁止将查询结果中的内部标识发到普通前端、日志或公开讨论。
+
+```sql
+SELECT n.run_id, n.id, n.parent_run_id, n.item_index, n.video_task->>'stage' AS stage,
+       n.video_task->'history' AS history, n.video_task->>'deployment_id' AS deployment_id,
+       n.video_task->>'invocation_id' AS invocation_id, i.status AS invocation_status,
+       coalesce(n.video_task->>'provider_task_id', nullif(i.provider_request_id, '')) AS provider_task_id,
+       a.id AS attachment_id, a.status AS attachment_status, n.video_task->>'attachment_revision' AS revision
+FROM workflow_node_runs n
+LEFT JOIN ai_model_invocations i ON i.tenant_id = n.tenant_id AND i.mode = 'video'
+    AND i.id = n.video_task->>'invocation_id'
+LEFT JOIN attachments a ON a.tenant_id = n.tenant_id AND a.id = n.video_task->>'attachment_id'
+WHERE n.tenant_id = $1 AND n.run_id = $2 AND n.id = $3 AND n.video_task IS NOT NULL;
+```
+
+**详情投影**。`workflow.node_run_list` 和 `workflow.node_run_latest` 在节点上返回可选的 `video`。同时有节点列表权限的调用者可在 `workflow.run_get` 读取 `video_tasks[]`，每项增加 `node_id`、`node_run_id` 和适用的 `parent_run_id`、`item_index`。耗时单位为毫秒，活跃任务按查询时刻计算，终态按完成时间冻结。终态为瞬时事件，当前阶段耗时为 0。示例为脱敏后的节点片段。
+
+```json
+{
+  "node_id": "clip",
+  "item_index": 1,
+  "video": {
+    "stage": "unknown",
+    "error_category": "interrupted",
+    "started_at": "2026-12-15T10:12:00Z",
+    "finished_at": "2026-12-15T10:12:14Z",
+    "elapsed_ms": 14000,
+    "stage_elapsed_ms": 0
+  }
+}
+```
+
+错误分类包括 `submit_unknown`、`poll_unknown`、`interrupted`、`checkpoint_failed`、`provider_failed`、`expired`、`cancelled`、`download_failed`、`attachment_failed`。展示使用 `workflow.video_stage` 和实际耗时，不推算百分比。阶段记录不包含请求、提示词、原始响应、链接、凭据或媒体字节。已有工作流输入和输出快照继续遵循原有权限和媒体安全检查。
+
+**升级与回退**。维护窗口内暂停新提交、排空在途工作并停旧 Worker，备份后用 `ainp-migrate up` 执行 `0103_workflow_video_task.sql`，检查 `status` 后同步升级 API 和 Worker。新安装由 Host 执行同一迁移。新增按租户与 Invocation、租户与 Run 的部分索引和阶段 CHECK。旧行 `video_task` 为空、`revision` 为 0，不推测历史阶段。旧成功记录继续读取原输出，旧在途记录也只核验已有附件。没有新增环境变量。回退先停止接单和 Worker，核对在途任务，优先保留新增列并回退二进制。仅在尚无视频任务记录的隔离回退演练中使用 `platform/migrations/down/0103_workflow_video_task.sql`，有记录时脚本拒绝删列。需要恢复完整旧结构时使用升级前备份，并先核对备份后的所有付费任务，禁止直接重放或手改迁移账本。
+
 #### 生成结果和原文件交付
 
 图和运行记录只保存附件事实。两种生成节点都有 `media`，包含首项的稳定引用与原文件元数据。旧的 `$nodes/draw/attachment_id` 路径继续可用。只有 ID 的历史记录仍能按节点类型预览和重新鉴权，不回填当时未知的版本或尺寸。图片列表可直接传给参考图参数，绑定时去掉展示字段并重新固定有权访问的版本。

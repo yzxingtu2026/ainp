@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
@@ -178,7 +177,7 @@ func (s *Slot) generate(ctx context.Context, runtime aimodelruntime.VideoRuntime
 	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" || taskID == "" || lookup == nil || save == nil || runtime == nil {
 		return fail("generation_failed", "execute")
 	}
-	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(TaskType+":"+taskID)).String()
+	id := aimodelruntime.VideoAttachmentID(taskID)
 	ref := "attachment:" + id
 	const summary = "视频已生成，可用 attachment_id 引用。"
 	existing, err := lookup(ctx, id)
@@ -215,6 +214,9 @@ func (s *Slot) generate(ctx context.Context, runtime aimodelruntime.VideoRuntime
 	}
 	response, err := aimodelruntime.RunVideoTask(ctx, runtime, req, timeout, 5*time.Second)
 	if err != nil {
+		if errors.Is(err, aimodelruntime.ErrVideoCheckpoint) {
+			return "", "", err
+		}
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
@@ -252,6 +254,9 @@ func (s *Slot) generate(ctx context.Context, runtime aimodelruntime.VideoRuntime
 		filename = "generated-video.mov"
 	default:
 		return fail("generation_failed", "fetch")
+	}
+	if err := req.Observe.Record(ctx, aimodelruntime.VideoTaskEvent{Stage: aimodelruntime.StageSaving}); err != nil {
+		return "", "", err
 	}
 	stored, revision, err := save(ctx, id, filename, response.MediaType, response.Data)
 	if err != nil || stored != id || revision == "" {

@@ -312,6 +312,8 @@ const local: App.I18n.Schema = {
     imageAdvanced: '高级参数',
     imageTemplate: '使用模板',
     imageChoices: '返回选项',
+    videoElapsed: '视频总耗时',
+    stageElapsed: '当前阶段耗时',
     imageShortfall: '请求 {requested} 张，供应商仅返回 {returned} 张。已保存全部返回图片。',
     generationDefault: '缺省值为 {value}',
     generationConflict: '当前设置「{value}」不适用，请修改、清除或切换模型。',

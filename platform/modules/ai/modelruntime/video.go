@@ -97,7 +97,7 @@ func (s *InvocationService) SubmitVideo(ctx context.Context, req aimodelruntime.
 	if taskID := job.TaskIDFromContext(ctx); taskID != "" {
 		// An expired worker lease may resume polling. Never re-submit a paid
 		// request whose submission outcome is unknown to the replacement worker.
-		row.ID = uuid.NewSHA1(uuid.NameSpaceURL, []byte("video-invocation:"+ac.TenantID+":"+taskID)).String()
+		row.ID = aimodelruntime.VideoInvocationID(ac.TenantID, taskID)
 		var existing ModelInvocation
 		err := s.db.WithContext(ctx).Where("id=?", row.ID).First(&existing).Error
 		if err == nil {
@@ -121,6 +121,9 @@ func (s *InvocationService) SubmitVideo(ctx context.Context, req aimodelruntime.
 		return aimodelruntime.VideoTaskHandle{}, errors.Join(callErr, s.finishVideoError(ctx, row, callErr))
 	}
 	if err := s.db.WithContext(ctx).Model(row).Update("provider_request_id", taskID).Error; err != nil {
+		// The bounded, detached error finalizer gets one chance to preserve
+		// the accepted task ID, including when the request context expired.
+		row.ProviderRequestID = taskID
 		return aimodelruntime.VideoTaskHandle{}, errors.Join(err, s.finishVideoError(ctx, row, err))
 	}
 	return aimodelruntime.VideoTaskHandle{TaskID: taskID, InvocationID: row.ID, Model: aimodelruntime.ModelSummary{Alias: req.ModelAlias, DeploymentID: resolved.DeploymentID, Protocol: resolved.Protocol, RemoteModelID: resolved.RemoteModelID}}, nil

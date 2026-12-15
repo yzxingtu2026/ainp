@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -137,5 +138,6 @@ func (s *Service) NodeRunLatest(ctx context.Context, req NodeLatestRequest) (any
 	if err != nil {
 		return nil, translateDB(err)
 	}
+	row.Video = row.VideoTask.progress(time.Now().UTC())
 	return NodeRunLatest{WorkflowNodeRun: row, TriggerSource: run.TriggerSource, RunInput: run.InputJSON}, nil
 }

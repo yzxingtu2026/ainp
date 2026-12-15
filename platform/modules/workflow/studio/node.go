@@ -217,13 +217,19 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		}
 		fields["error"] = failure.Error()
 	}
-	current := db.Model(&WorkflowRun{}).Select("id").Where("id = ? AND status = ? AND worker_attempt = ?", x.run.ID, Running, x.run.WorkerAttempt)
-	res := db.Model(&WorkflowNodeRun{}).Where("run_id IN (?)", current).Where("id = ? AND status = ?", row.ID, Running).Updates(fields)
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected != 1 {
-		return nil, fmt.Errorf("节点运行状态已变化")
+	if n.Type == "video.generate" {
+		if err := x.finishVideo(ctx, row.ID, fields, out, failure, resumed); err != nil {
+			return nil, err
+		}
+	} else {
+		current := db.Model(&WorkflowRun{}).Select("id").Where("id = ? AND status = ? AND worker_attempt = ?", x.run.ID, Running, x.run.WorkerAttempt)
+		res := db.Model(&WorkflowNodeRun{}).Where("run_id IN (?)", current).Where("id = ? AND status = ?", row.ID, Running).Updates(fields)
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		if res.RowsAffected != 1 {
+			return nil, fmt.Errorf("节点运行状态已变化")
+		}
 	}
 	if failure != nil {
 		return nil, &nodeFailure{n.ID, failure.Error()}

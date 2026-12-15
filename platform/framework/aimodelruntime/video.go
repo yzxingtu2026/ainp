@@ -28,6 +28,7 @@ type VideoReference struct {
 }
 
 type VideoGenerateRequest struct {
+	Observe       VideoTaskObserver `json:"-"`
 	Target        *GenerationTarget `json:"-"`
 	ModelAlias    string            `json:"model_alias"`
 	Prompt        string            `json:"prompt"`
@@ -116,6 +117,16 @@ func RunVideoTask(ctx context.Context, runtime VideoRuntime, req VideoGenerateRe
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	// Keep execution controls out of the adapter request.
+	observe := req.Observe
+	req.Observe = nil
+	intent := VideoTaskEvent{Stage: StageSubmitting}
+	if req.Target != nil {
+		intent.DeploymentID = req.Target.deployment
+	}
+	if err := observe.Record(runCtx, intent); err != nil {
+		return nil, err
+	}
 	handle, err := runtime.Submit(runCtx, req)
 	if err != nil {
 		return nil, err
@@ -130,8 +141,22 @@ func RunVideoTask(ctx context.Context, runtime VideoRuntime, req VideoGenerateRe
 			_ = aborter.Abort(finishCtx, handle, runErr)
 		}
 	}()
+	if err := observe.Record(runCtx, VideoTaskEvent{Stage: StageSubmitted, ProviderTaskID: handle.TaskID, InvocationID: handle.InvocationID}); err != nil {
+		return nil, err
+	}
+	var last VideoStage
 	for {
 		status, err := runtime.Poll(runCtx, handle)
+		// The invocation service may return a terminal provider status AND
+		// an error. Preserve the explicit outcome before handling the error.
+		stage := videoPollStage(status)
+		if stage != "" && stage != last && !(last == StageGenerating && stage == StageQueued) &&
+			(err == nil || stage == StageFailed || stage == StageExpired || stage == StageCancelled) {
+			if recordErr := observe.Record(runCtx, VideoTaskEvent{Stage: stage}); recordErr != nil {
+				return nil, recordErr
+			}
+			last = stage
+		}
 		if err != nil {
 			return nil, err
 		}

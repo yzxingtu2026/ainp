@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
@@ -27,6 +28,18 @@ func (s *Service) registerRuntime() error {
 		set.Items = append(set.Items, codeset.CodeItem{Value: st, LabelKey: "codeset." + key + "." + st, Semantic: codeset.SemanticDefault, Order: i + 1})
 	}
 	if err := s.app.RegisterCodeSet(set); err != nil {
+		return err
+	}
+	const videoKey = "workflow.video_stage"
+	stages := codeset.CodeSet{Key: videoKey, NameKey: "codeset." + videoKey}
+	for i, stage := range []aimodelruntime.VideoStage{
+		aimodelruntime.StageSubmitting, aimodelruntime.StageSubmitted, aimodelruntime.StageQueued, aimodelruntime.StageGenerating,
+		aimodelruntime.StageDownloading, aimodelruntime.StageSaving, aimodelruntime.StageCompleted, aimodelruntime.StageFailed,
+		aimodelruntime.StageCancelled, aimodelruntime.StageExpired, aimodelruntime.StageUnknown,
+	} {
+		stages.Items = append(stages.Items, codeset.CodeItem{Value: string(stage), LabelKey: "codeset." + videoKey + "." + string(stage), Semantic: codeset.SemanticDefault, Order: i + 1})
+	}
+	if err := s.app.RegisterCodeSet(stages); err != nil {
 		return err
 	}
 	m := statemachine.StateMachine{Key: key, CodeSetKey: key, Terminal: []string{Succeeded, Failed, Cancelled}}

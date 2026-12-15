@@ -37,10 +37,11 @@ type MediaRuntime interface {
 type MediaRequest struct {
 	Kind              string
 	Arguments         MediaArguments
-	WaiveConfirmation bool            `json:"-"`
-	Resume            bool            `json:"-"`
-	ReturnedCount     int             `json:"-"`
-	RecordCount       func(int) error `json:"-"`
+	WaiveConfirmation bool                             `json:"-"`
+	Resume            bool                             `json:"-"`
+	ReturnedCount     int                              `json:"-"`
+	RecordCount       func(int) error                  `json:"-"`
+	ObserveVideo      aimodelruntime.VideoTaskObserver `json:"-"`
 }
 
 // The portable graph carries intent only. The tenant/model-specific constraints

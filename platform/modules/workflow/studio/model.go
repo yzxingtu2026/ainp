@@ -53,8 +53,9 @@ type RunSnapshot struct {
 	FinishedAt *time.Time      `json:"finished_at" title:"结束时间"`
 }
 type WorkflowRun struct {
-	NodeDebugSnapshot *NodeDebugSnapshot `gorm:"serializer:json;type:jsonb" json:"-"`
-	GraphSnapshot     *workflow.Graph    `gorm:"serializer:json;type:jsonb" json:"graph_snapshot,omitempty" title:"草稿图快照"`
+	VideoTasks        []VideoNodeProgress `gorm:"-" json:"video_tasks,omitempty" title:"视频任务阶段"`
+	NodeDebugSnapshot *NodeDebugSnapshot  `gorm:"serializer:json;type:jsonb" json:"-"`
+	GraphSnapshot     *workflow.Graph     `gorm:"serializer:json;type:jsonb" json:"graph_snapshot,omitempty" title:"草稿图快照"`
 
 	OwnerAuthVersion uint64  `json:"-"`
 	SourceEventID    *string `json:"source_event_id,omitempty" title:"来源事件标识"`
@@ -80,13 +81,16 @@ type WorkflowRun struct {
 func (WorkflowRun) TableName() string { return "workflow_runs" }
 
 type WorkflowNodeRun struct {
-	SkippedSources []string `gorm:"serializer:json;type:jsonb" json:"skipped_sources,omitempty" title:"被分支跳过的来源路径"`
-	ParentRunID    *string  `json:"parent_run_id,omitempty" title:"所属迭代节点运行"`
-	ItemIndex      *int     `json:"item_index,omitempty" title:"迭代下标"`
-	ID             string   `gorm:"primaryKey" json:"id" title:"记录标识"`
-	TenantID       string   `gorm:"not null" json:"-"`
-	RunID          string   `json:"run_id" title:"运行标识"`
-	NodeID         string   `json:"node_id" title:"画布节点标识"`
+	VideoTask      *videoTask     `gorm:"serializer:json;type:jsonb" json:"-"`
+	Revision       int64          `json:"-"`
+	Video          *VideoProgress `gorm:"-" json:"video,omitempty" title:"视频任务阶段"`
+	SkippedSources []string       `gorm:"serializer:json;type:jsonb" json:"skipped_sources,omitempty" title:"被分支跳过的来源路径"`
+	ParentRunID    *string        `json:"parent_run_id,omitempty" title:"所属迭代节点运行"`
+	ItemIndex      *int           `json:"item_index,omitempty" title:"迭代下标"`
+	ID             string         `gorm:"primaryKey" json:"id" title:"记录标识"`
+	TenantID       string         `gorm:"not null" json:"-"`
+	RunID          string         `json:"run_id" title:"运行标识"`
+	NodeID         string         `json:"node_id" title:"画布节点标识"`
 	RunSnapshot
 }
 
