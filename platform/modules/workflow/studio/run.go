@@ -284,7 +284,7 @@ func (s *Service) transition(ctx context.Context, id, to, message string, output
 		}
 		fields := map[string]any{"status": to, "error": message}
 		if to != Running {
-			fields["finished_at"] = time.Now().UTC()
+			fields["finished_at"] = time.Now().UTC().Truncate(time.Microsecond)
 			fields["checkpoint"] = nil
 			fields["output_json"] = output
 		}
@@ -300,10 +300,11 @@ func (s *Service) transition(ctx context.Context, id, to, message string, output
 			return errs.New(errs.CodeConflict, "运行状态已变化")
 		}
 		if to == Cancelled || to == Failed {
-			if err := stopVideos(tx, id, to, fields["finished_at"].(time.Time)); err != nil {
+			finishedAt := fields["finished_at"].(time.Time)
+			if err := stopVideos(tx, id, to, finishedAt); err != nil {
 				return err
 			}
-			if err := tx.Model(&WorkflowNodeRun{}).Where("run_id = ? AND status = ?", id, Running).Updates(map[string]any{"status": to, "finished_at": time.Now().UTC(), "error": message}).Error; err != nil {
+			if err := tx.Model(&WorkflowNodeRun{}).Where("run_id = ? AND status = ?", id, Running).Updates(map[string]any{"status": to, "finished_at": finishedAt, "error": message}).Error; err != nil {
 				return err
 			}
 		}

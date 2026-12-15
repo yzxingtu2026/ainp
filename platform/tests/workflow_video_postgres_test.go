@@ -226,10 +226,18 @@ func TestWorkflowVideoPostgresAcrossProcesses(t *testing.T) {
 					var result struct {
 						Items []studio.WorkflowNodeRun `json:"items"`
 					}
-					if err := json.Unmarshal(reply.Data, &result); err != nil || len(result.Items) != 1 || result.Items[0].Video == nil {
+					if err := json.Unmarshal(reply.Data, &result); err != nil {
 						t.Fatal("node history projection", err)
 					}
-					progress = *result.Items[0].Video
+					found := false
+					for i := range result.Items {
+						if result.Items[i].NodeID == "generate" && result.Items[i].Video != nil {
+							progress, found = *result.Items[i].Video, true
+						}
+					}
+					if !found {
+						t.Fatal("node history projection missing")
+					}
 				case "node_run_latest":
 					var result studio.NodeRunLatest
 					if err := json.Unmarshal(reply.Data, &result); err != nil || result.Video == nil {
@@ -330,6 +338,10 @@ func TestWorkflowVideoPostgresAttempts(t *testing.T) {
 		var node studio.WorkflowNodeRun
 		if err := db.First(&node, "run_id=? AND node_id=?", runID, "generate").Error; err != nil || node.VideoTask == nil || node.VideoTask.Stage != expected || len(adapter.Submissions) != 1 || adapter.FetchCalls != 0 {
 			t.Fatal("late worker overwrote terminal state", err)
+		}
+		if node.FinishedAt == nil || len(node.VideoTask.History) == 0 || node.VideoTask.History[len(node.VideoTask.History)-1].FinishedAt == nil ||
+			!node.VideoTask.History[len(node.VideoTask.History)-1].FinishedAt.Equal(*node.FinishedAt) {
+			t.Fatal("terminal video period does not end with node", cancel)
 		}
 	}
 }

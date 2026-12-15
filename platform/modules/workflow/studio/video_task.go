@@ -174,6 +174,14 @@ func (x *nodeRunner) writeVideo(ctx context.Context, id string, fields map[strin
 
 func (n *WorkflowNodeRun) saveVideo(tx *gorm.DB, fields map[string]any) error {
 	if n.VideoTask != nil {
+		for i := range n.VideoTask.History {
+			period := &n.VideoTask.History[i]
+			period.StartedAt = period.StartedAt.Truncate(time.Microsecond)
+			if period.FinishedAt != nil {
+				finished := period.FinishedAt.Truncate(time.Microsecond)
+				period.FinishedAt = &finished
+			}
+		}
 		raw, err := json.Marshal(n.VideoTask)
 		if err != nil {
 			return err
@@ -191,7 +199,8 @@ func (x *nodeRunner) finishVideo(ctx context.Context, id string, fields map[stri
 		if t == nil {
 			return nil // legacy recovery, preflight failure or custom MediaRuntime
 		}
-		now := fields["finished_at"].(time.Time)
+		now := fields["finished_at"].(time.Time).Truncate(time.Microsecond)
+		fields["finished_at"] = now
 		switch {
 		case failure == nil:
 			var result workflow.MediaOutput
