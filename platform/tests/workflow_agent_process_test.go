@@ -72,12 +72,13 @@ func TestWorkflowAgentCustomAcrossProcesses(t *testing.T) {
 	defer cancel()
 	worker := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkflowAgentCustomWorkerProcess$")
 	worker.Env = append(os.Environ(), "WORKFLOW_AGENT_SCHEMA="+f.schema, "WORKFLOW_AGENT_RUNS="+strings.Join(ids, ","))
+	worker.Stderr = os.Stderr
 	if err := worker.Run(); err != nil {
 		t.Fatal("isolated workflow worker", err)
 	}
 	db := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx)
 	var count int64
-	if err := db.Model(&agentpkg.Agent{}).Count(&count).Error; err != nil || count != 1 {
+	if err := db.Model(&agentpkg.Agent{}).Where("id<>? AND source<>?", "agent-exec", "builtin").Count(&count).Error; err != nil || count != 0 {
 		t.Fatal("custom node created an agent", err)
 	}
 	for _, id := range ids {

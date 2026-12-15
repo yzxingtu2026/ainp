@@ -52,6 +52,16 @@ function set(key: string, value: unknown) {
         @update:value="v => set('temperature', v)"
       />
     </NFormItem>
+    <NFormItem :label="$t('workflow.agentTopP')">
+      <NInputNumber
+        clearable
+        :min="0"
+        :max="1"
+        :step="0.05"
+        :value="typeof value.top_p === 'number' ? value.top_p : null"
+        @update:value="v => set('top_p', v)"
+      />
+    </NFormItem>
     <NFormItem :label="$t('workflow.agentOutput')">
       <div class="w-full">
         <NInputNumber

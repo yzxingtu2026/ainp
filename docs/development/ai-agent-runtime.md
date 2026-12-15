@@ -76,3 +76,13 @@ Eino 模型文本 delta 先按 Run 的内存订阅表直推 SSE，再由后台�
 Run/Step 终态与 `ai.agent_run.terminal.v1` 在同一事务提交。requested/resume 事件经 Outbox → Job，Job 使用稳定 idempotency key，崩溃后从 canonical Message、Snapshot、ToolInvocation 和 Confirmation 重建。
 
 `ai.agent_run.execute` 固定路由到稳定 `ai` 资源队列。Demo/生产可部署只消费 `ai` 的独立 Worker，与不消费 `ai` 的通用 Worker 隔离执行槽；本地未配置进程覆盖时仍由单 Worker 消费全部队列。首次持久化 Stream Delta 时记录 `agent_first_delta_latency_ms=first_delta_at-run.started_at`，仅作为结构化时延字段，不把 tenant/user/run ID 作为指标 label。
+
+## 工作流智能体运行
+
+工作流 Worker 在 `workflow.execute` 内经同一个 Eino TurnLoop 和 ChatModelAgent 执行两种 [智能体节点](workflow.md#智能体节点)。工作流负责租约、代次和取消。引用模式读取不可变 Agent Version，自定义模式以不可变工作流版本或草稿调试快照为配置来源，均通过 NodeRun 追溯。自定义执行不创建 Agent、Agent Version、Conversation 或 Message。工作流终态不入会话记忆提取队列。
+
+模型别名在 Worker 侧重新解析，Eino 工厂在创建客户端前再次核对本次解析的部署与能力。按真实窗口、单次输出预留和安全余量计算可用输入。指令和任务本身无法容纳时直接失败。后续轮次先让 Eino 缩减与摘要，再核对实际请求投影。摘要只在本节点的内存中以用户数据保留，下一轮沿用原任务和最新摘要，事件只记录计数。累计模型调用、工具调用、压缩、Token、费用和耗时用于计量，不设置收尾轮次。一次连接超时 300 秒，取消向下传播。工作流 Job 仍有一小时基础设施时限，不提供跨 Job 接续模型循环。
+
+迁移 0102 在 0098 基础上允许工作流来源且有实际别名的自定义 Run 省略版本外键，保留会话来源约束、租户内 NodeRun 唯一性和复合关联。全新安装也应用节点外键和唯一索引。开始审计及事件带工作流关联，成功终态与节点结果使用同一事务。重复投递复用已提交结果，失去租约且结果未知的运行按中断处理，不重放可能已发生的调用。
+
+升级前备份数据库。回退时停止 API、Worker 和调度写入。尚无自定义运行时，可在维护窗口核对并执行 `platform/migrations/down/0102_workflow_custom_agent.sql` 恢复非空约束。已有自定义运行时脚本拒绝回退，需恢复升级前备份并核对期间新增数据。迁移账本只支持前进，不手改账本。恢复旧版本生产环境应配套恢复一致的数据库及账本备份。

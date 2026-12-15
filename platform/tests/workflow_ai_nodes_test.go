@@ -398,3 +398,50 @@ func seedWorkflowChat(t *testing.T, f *sandboxExecFixture, tools bool) {
 		t.Fatal(err)
 	}
 }
+
+func TestWorkflowAgentReleaseIsPinned(t *testing.T) {
+	f := workflowModelFixture(t)
+	token := workflowOwnerToken(t, f)
+	seedWorkflowChat(t, f, true)
+	const admin = "dev:tenant-a:user-a:*"
+	const code = "pinned-reference"
+	if err := f.fresh().Model(&agentpkg.Agent{}).Where("id=?", "agent-exec").Updates(map[string]any{"contract_key": "", "contract_version": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	cfg := map[string]any{"agent_code": "exec-agent", "agent_version": 1, "system_prompt": "node", "message_template": "read {{message}}", "arguments": map[string]string{"message": "data"}}
+	f.expect(f.post("/api/v1/workflows/create", admin, map[string]any{"code": code, "name": code, "enabled": true, "graph_json": workflowModelGraph("agent", cfg)}), "")
+	f.expect(f.post("/api/v1/workflows/publish", admin, map[string]any{"code": code, "revision": 1}), "")
+	if err := f.fresh().Create(&agentpkg.AgentVersion{ID: "next-release", TenantID: "tenant-a", AgentID: "agent-exec", Version: 2, Kind: "release", ModelAlias: "another", TenantInstructions: "new", CreatedBy: "user-a"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fresh().Model(&agentpkg.Agent{}).Where("id=?", "agent-exec").Updates(map[string]any{"current_version": 2, "has_draft": true, "draft_tenant_instructions": "draft"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fresh().Create(&agentpkg.AgentToolBinding{ID: uuid.NewString(), TenantID: "tenant-a", AgentID: "agent-exec", ToolID: "builtin:image.generate", Status: "enabled", CreatedBy: "user-a"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	adapter := &scriptedStreamAdapter{responses: [][]aimodelruntime.StreamEvent{execFinalEvents("pinned")}}
+	f.platform.App.WorkflowAgent.(*ai.AgentRuntimeService).SetModelRuntime(migratedRuntimeModelFactory{source: adapter})
+	reply := f.post("/api/v1/workflows/run", token, map[string]any{"code": code})
+	f.expect(reply, "")
+	var run studio.WorkflowRun
+	if err := json.Unmarshal(reply.Data, &run); err != nil {
+		t.Fatal(err)
+	}
+	handler, _ := f.platform.App.Jobs.Registry.Handler(studio.RunJobType)
+	payload, _ := json.Marshal(studio.RunRequest{RunID: run.ID})
+	if err := handler.Handle(f.ownerCtx, job.Envelope{ID: uuid.NewString(), TenantID: "tenant-a", ActorID: "user-a", Attempt: 1}, payload, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(adapter.requests) != 1 {
+		t.Fatal("unexpected model calls")
+	}
+	req := adapter.requests[0]
+	if req.ModelAlias != "fake-chat" || req.EnableTools || req.Instructions != "node" || req.Messages[0].Content[0].Text != "read data" {
+		t.Fatal("release, task or tool selection drifted")
+	}
+	var agent ai.AgentRun
+	if err := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx).First(&agent, "workflow_run_id=?", run.ID).Error; err != nil || agent.AgentVersionID != "version-exec" {
+		t.Fatal("wrong release reference", err)
+	}
+}

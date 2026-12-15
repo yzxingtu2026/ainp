@@ -68,6 +68,9 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	if err := audit.NewGormRecorder(db).AutoMigrate(); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec("CREATE TABLE ai_agent_versions (tenant_id text NOT NULL,id text NOT NULL); INSERT INTO ai_agent_versions VALUES ('tenant-a','existing-release'),('tenant-b','existing-release')").Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Exec("CREATE TABLE ai_tool_scopes (tenant_id text)").Error; err != nil {
 		t.Fatal(err)
 	}

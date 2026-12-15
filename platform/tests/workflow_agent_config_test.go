@@ -197,7 +197,7 @@ func TestWorkflowAgentPermissionAndCapabilities(t *testing.T) {
 		check(strings.Replace(tool, "lookup", id, 1), "tools")
 	}
 	for _, tc := range []struct{ option, want string }{
-		{`"temperature":0`, ""}, {`"temperature":1.1`, "temperature"}, {`"max_output_tokens":4097`, "max_output_tokens"},
+		{`"top_p":0`, "top_p"}, {`"temperature":0`, ""}, {`"temperature":1.1`, "temperature"}, {`"max_output_tokens":4097`, "max_output_tokens"},
 		{`"reasoning_effort":"high"`, "reasoning_effort"}, {`"reasoning_effort":"low","max_output_tokens":1024`, "max_output_tokens"},
 		{`"reasoning_effort":"low","temperature":0`, "temperature"}, {`"reasoning_effort":"low","max_output_tokens":1025`, ""},
 	} {
@@ -223,7 +223,8 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 				Content any
 			}
 			Temperature *float64
-			Max         int `json:"max_output_tokens"`
+			TopP        *float64 `json:"top_p"`
+			Max         int      `json:"max_output_tokens"`
 			Reasoning   struct{ Effort string }
 			Tools       []any
 		}
@@ -237,7 +238,7 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 			fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"summary of completed lookups\"}\n\n")
 		} else {
 			step := turns.Add(1)
-			if body.Temperature == nil || *body.Temperature != 0 || body.Max != 512 || body.Reasoning.Effort != "low" {
+			if body.TopP == nil || *body.TopP != 0.75 || body.Temperature == nil || *body.Temperature != 0 || body.Max != 512 || body.Reasoning.Effort != "low" {
 				t.Error("ADK options changed")
 			}
 			if step == 1 && (len(body.Input) != 2 || body.Input[0].Role != "system" || body.Input[0].Content != "contract\n\nnode" || body.Input[1].Role != "user" || body.Input[1].Content != "task") {
@@ -258,7 +259,7 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := workflow.ReadAgent(agentNode(t, `{"mode":"custom","arguments":{"model_alias":"chat","message":"task"},"system_prompt":"node","reasoning_effort":"low","max_output_tokens":512,"temperature":0}`))
+	cfg, err := workflow.ReadAgent(agentNode(t, `{"mode":"custom","arguments":{"model_alias":"chat","message":"task"},"system_prompt":"node","reasoning_effort":"low","max_output_tokens":512,"temperature":0,"top_p":0.75}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 		if err != nil {
 			return false, err
 		}
-		turn, err := einoadapter.RunAgentTurn(ctx, base.(einoadapter.RuntimeModel), req, []aimodelruntime.ToolDefinition{tool}, einoadapter.MiddlewareConfig{ContextWindowTokens: 4800, UsageBaselineTokens: tokens, OnSummary: func(_ context.Context, event einoadapter.SummaryEvent) error {
+		turn, err := einoadapter.RunAgentTurn(ctx, base.(einoadapter.RuntimeModel), req, []aimodelruntime.ToolDefinition{tool}, einoadapter.MiddlewareConfig{ContextWindowTokens: 4800, CheckModelWindow: true, UsageBaselineTokens: tokens, OnSummary: func(_ context.Context, event einoadapter.SummaryEvent) error {
 			compactions++
 			return workflow.ApplyAgentSummary(&req, event.Summary)
 		}}, einoadapter.TurnCallbacks{AfterModel: func(_ context.Context, resp aimodelruntime.GenerateResponse) error {
@@ -309,5 +310,20 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 	t.Logf("turns=%d tools=%d compactions=%d summaries=%d", turns.Load(), calls, compactions, summaries.Load())
 	if err != nil || calls != 105 || turns.Load() != 106 || compactions < 2 || summaries.Load() < 2 {
 		t.Fatalf("turns=%d tools=%d compactions=%d summaries=%d err=%v", turns.Load(), calls, compactions, summaries.Load(), err)
+	}
+}
+
+func TestWorkflowAgentRejectsReboundAlias(t *testing.T) {
+	ctx := context.Background()
+	model := workflowChatModel(aimodel.ProtocolOpenAICompatible)
+	models := workflowChatFixture{"selected": model}
+	ctx = auth.WithContext(ctx, &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "owner"})
+	ctx = aimodelruntime.WithChatTarget(ctx, aimodelruntime.NewChatTarget(model))
+	if _, err := (einomodel.Factory{}).Resolve(ctx, models, "selected", aimodel.FeatureStreaming); err != nil {
+		t.Fatal(err)
+	}
+	model.Limits.MaxOutputTokens = 128
+	if _, err := (einomodel.Factory{}).Resolve(ctx, models, "selected", aimodel.FeatureStreaming); err == nil {
+		t.Fatal("changed model must be revalidated before dispatch")
 	}
 }

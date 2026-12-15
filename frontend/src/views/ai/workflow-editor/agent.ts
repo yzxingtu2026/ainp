@@ -54,6 +54,9 @@ function supports(model: AgentModel, value: Values) {
   const min = agentMinimum(model, value.reasoning_effort);
   if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < min || limit > model.max_output_tokens)
     return false;
+  const topP = value.top_p;
+  if (topP !== undefined && (typeof topP !== 'number' || topP <= 0 || topP > 1 || (min > 1 && topP < 0.95)))
+    return false;
   const temp = value.temperature;
   return (
     temp === undefined ||
@@ -67,7 +70,7 @@ export function agentIssue(value: Values, catalog?: AgentCatalog) {
   const mapping = isObject(value.mapping) ? value.mapping : {};
   const excluded = custom
     ? ['agent_code', 'agent_version', 'reference_tools', 'message_template']
-    : ['tools', 'reasoning_effort', 'temperature', 'max_output_tokens'];
+    : ['tools', 'reasoning_effort', 'temperature', 'top_p', 'max_output_tokens'];
   if (
     excluded.some(k => Object.hasOwn(value, k)) ||
     [...Object.keys(args), ...Object.keys(mapping)].some(k => k !== 'message' && !(custom && k === 'model_alias'))

@@ -16,6 +16,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
@@ -26,6 +27,8 @@ import (
 type workflowAgentVersion struct {
 	options      aimodelruntime.ChatOptions
 	features     []aimodel.Feature
+	budget       aimodel.ContextBudget
+	target       *aimodelruntime.ChatTarget
 	agent        agentpkg.Agent
 	version      agentpkg.AgentVersion
 	tools        []string
@@ -57,7 +60,7 @@ func (s *AgentRuntimeService) workflowVersion(ctx context.Context, c workflow.Ag
 		return spec, errors.New("无法读取智能体工具绑定")
 	}
 	for _, b := range bindings {
-		// A frozen selection can shrink when access is revoked, never grow.
+		// A frozen selection cannot grow. Missing selected bindings fail below.
 		if c.ReferenceTools != nil && !slices.Contains(c.ReferenceTools, b.ToolID) {
 			continue
 		}
@@ -199,6 +202,11 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	}
 	category := modelFailureCategory(callErr)
 	summary := "智能体执行失败"
+	if errors.Is(callErr, errWorkflowTool) {
+		summary = errWorkflowTool.Error()
+	} else if errors.Is(callErr, errWorkflowModel) {
+		summary = errWorkflowModel.Error()
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		category, summary = "timeout", "智能体执行超时"
 	}
@@ -223,11 +231,8 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	if err != nil {
 		return "", err
 	}
-	budget, err := s.contextBudget.ModelTurnBudget(ctx, spec.version.ModelAlias)
-	if err != nil {
-		return "", err
-	}
-	model, err := s.modelRuntime.NewChatModel(ctx, spec.version.ModelAlias, spec.features...)
+	budget := spec.budget
+	model, err := s.modelRuntime.NewChatModel(aimodelruntime.WithChatTarget(ctx, spec.target), spec.version.ModelAlias, spec.features...)
 	if err != nil {
 		return "", err
 	}
@@ -246,10 +251,21 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	var definitions []aimodelruntime.ToolDefinition
 	withTools := spec.withTools()
 	if withTools {
-		if spec.actions != nil {
-			scope.WorkflowActionsJSON = jsonBytes(spec.actions)
+		if request.Config.Mode == workflow.AgentCustom {
+			scope.WorkflowActionsJSON = jsonBytes(append([]string{}, spec.actions...))
 		}
-		if err = s.db.WithContext(ctx).Create(&scope).Error; err != nil {
+		// Serialize scope creation with terminal revocation. An interrupted worker
+		// must never create a fresh grant after takeover.
+		if err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := dblock.LockForTenant(tx, "ai_agent_runs", run.TenantID, run.ID); err != nil {
+				return err
+			}
+			var active AgentRun
+			if err := tx.Select("id").First(&active, "id=? AND status=? AND lease_owner=?", run.ID, "running", run.LeaseOwner).Error; err != nil {
+				return err
+			}
+			return tx.Create(&scope).Error
+		}); err != nil {
 			return "", err
 		}
 	}
@@ -264,6 +280,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	}
 	middleware := s.middleware
 	middleware.ContextWindowTokens = budget.AvailableTokens
+	middleware.CheckModelWindow = true
 	var final string
 	seenCalls := map[string]bool{}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
@@ -284,7 +301,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		estimate := req
 		estimate.Tools = definitions
 		tokens, err := s.contextBudget.EstimateRequestTokens(ctx, estimate)
-		if err != nil || tokens > budget.AvailableTokens && len(req.Messages) == 1 {
+		if err != nil || (tokens > budget.AvailableTokens && len(req.Messages) == 1) {
 			return false, errors.New("智能体消息超出模型上下文预算")
 		}
 		step, err := s.newStep(ctx, run, aiagentruntime.StepModel, map[string]int{"estimated_input_tokens": tokens})
@@ -453,7 +470,7 @@ func (s *AgentRuntimeService) workflowToolResult(ctx context.Context, scope, run
 }
 
 func (s *AgentRuntimeService) refreshWorkflowScope(ctx, nodeCtx context.Context, request workflow.AgentRequest, run *AgentRun, scopeID string) (context.Context, error) {
-	if request.Refresh == nil {
+	if request.Refresh == nil || ctx.Err() != nil {
 		return ctx, errWorkflowTool
 	}
 	actor, err := request.Refresh(ctx)
@@ -462,6 +479,16 @@ func (s *AgentRuntimeService) refreshWorkflowScope(ctx, nodeCtx context.Context,
 	}
 	actor.AgentRunID, actor.Client = run.ID, "agent"
 	ctx = auth.WithContext(ctx, actor)
+	if request.Config.Mode == workflow.AgentCustom {
+		if !actor.HasPermission(aimodelruntime.AliasPermission) {
+			return ctx, errWorkflowModel
+		}
+	} else {
+		// Revocation of a release or binding also takes effect between turns.
+		if _, err := s.workflowVersion(ctx, request.Config); err != nil {
+			return ctx, err
+		}
+	}
 	now := s.now()
 	result := s.db.WithContext(ctx).Model(&tooling.ToolScope{}).Where("id=? AND agent_run_id=? AND expires_at>?", scopeID, run.ID, now).Update("expires_at", workflow.ToolExpiry(nodeCtx, now))
 	if result.Error != nil || result.RowsAffected != 1 {

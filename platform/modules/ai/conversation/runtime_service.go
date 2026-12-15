@@ -251,7 +251,7 @@ func (s *AgentRuntimeService) Start(ctx context.Context, r AgentRunStartRequest)
 			return nil, errs.New(errs.CodeValidation, "model alias is unavailable or lacks required capabilities")
 		}
 		if resolved.Protocol == aimodel.ProtocolAnthropic {
-			budget := map[string]int64{"low": 1024, "medium": 2048, "high": 4096}[r.ReasoningEffort]
+			budget := aimodelruntime.ThinkingBudget(r.ReasoningEffort)
 			if budget > 0 && budget >= resolved.Limits.MaxOutputTokens {
 				return nil, errs.New(errs.CodeValidation, "selected thinking effort exceeds model output limit")
 			}
@@ -2781,12 +2781,6 @@ func (s *AgentRuntimeService) commitTerminal(ctx context.Context, run *AgentRun,
 			}
 		}
 		var followUpID string
-		if finished && run.WorkflowRunID != nil {
-			// Expire handles atomically with every terminal transition, including worker takeover.
-			if err := tx.Model(&tooling.ToolScope{}).Where("agent_run_id=? AND expires_at>?", run.ID, now).Update("expires_at", now).Error; err != nil {
-				return err
-			}
-		}
 		if finished && run.WorkflowRunID == nil {
 			var err error
 			followUpID, err = s.startQueuedFollowUp(ctx, tx, run)
@@ -2809,6 +2803,12 @@ func (s *AgentRuntimeService) commitTerminal(ctx context.Context, run *AgentRun,
 		}
 		if res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "agent run lease changed")
+		}
+		if finished && run.WorkflowRunID != nil {
+			// Expire handles atomically with every terminal transition, including worker takeover.
+			if err := tx.Model(&tooling.ToolScope{}).Where("agent_run_id=? AND expires_at>?", run.ID, now).Update("expires_at", now).Error; err != nil {
+				return err
+			}
 		}
 		event := "run." + status
 		payload := map[string]any{

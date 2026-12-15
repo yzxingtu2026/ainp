@@ -20,6 +20,7 @@ import (
 // fresh projection of the tool scope and a fresh middleware chain.
 type MiddlewareConfig struct {
 	ContextWindowTokens int
+	CheckModelWindow    bool
 	SummaryTriggerRatio float64
 	SummaryRetries      int
 	FailoverRetries     int

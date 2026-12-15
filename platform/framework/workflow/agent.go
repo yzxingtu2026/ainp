@@ -53,7 +53,7 @@ func ReadAgent(n Node) (AgentConfig, error) {
 	if c.Mode != "" && c.Mode != AgentCustom && c.Mode != AgentReference {
 		return c, errors.New("mode：智能体模式无效")
 	}
-	if c.TimeoutSeconds < 0 || c.TimeoutSeconds > int((1<<63-1)/time.Second) || c.Mode == "" && c.TimeoutSeconds > 600 {
+	if c.TimeoutSeconds < 0 || int64(c.TimeoutSeconds) > int64((1<<63-1)/time.Second) || c.Mode == "" && c.TimeoutSeconds > 600 {
 		return c, errors.New("timeout_seconds：超时设置无效")
 	}
 	if _, set := n.Config["timeout_seconds"]; set && c.TimeoutSeconds == 0 {
@@ -81,7 +81,7 @@ func ReadAgent(n Node) (AgentConfig, error) {
 		if c.AgentCode == "" || c.AgentVersion < 1 {
 			return c, errors.New("agent_version：请选择已发布的智能体版本")
 		}
-		for _, key := range []string{"tools", "temperature", "max_output_tokens", "reasoning_effort"} {
+		for _, key := range []string{"tools", "temperature", "top_p", "max_output_tokens", "reasoning_effort"} {
 			if _, exists := n.Config[key]; exists {
 				return c, errors.New("引用智能体不允许覆盖模型参数和工具")
 			}
@@ -159,7 +159,7 @@ func (r AgentRequest) ModelRequest(base, alias string, options aimodelruntime.Ch
 	if options.MaxOutputTokens != nil {
 		maxOutput = *options.MaxOutputTokens
 	}
-	return aimodelruntime.GenerateRequest{ModelAlias: alias, Instructions: base, Temperature: options.Temperature, ReasoningEffort: options.ReasoningEffort, MaxOutputTokens: &maxOutput, TimeoutMS: 300000,
+	return aimodelruntime.GenerateRequest{ModelAlias: alias, Instructions: base, Temperature: options.Temperature, TopP: options.TopP, ReasoningEffort: options.ReasoningEffort, MaxOutputTokens: &maxOutput, TimeoutMS: 300000,
 		Messages: []aimodelruntime.Message{agentText(r.Message)}, Metadata: map[string]string{"agent_run_id": runID}}
 }
 

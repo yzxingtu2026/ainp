@@ -572,6 +572,7 @@ declare namespace App {
         agentToolsHint: string;
         agentEffort: string;
         agentTemp: string;
+        agentTopP: string;
         agentOutput: string;
         agentMissing: string;
         agentInvalidTools: string;

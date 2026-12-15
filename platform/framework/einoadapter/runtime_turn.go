@@ -9,6 +9,7 @@ import (
 
 	claude "github.com/cloudwego/eino-ext/components/model/claude"
 	"github.com/cloudwego/eino/adk"
+	"github.com/cloudwego/eino/adk/middlewares/summarization"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
@@ -42,9 +43,26 @@ type turnModel struct {
 	model   model.BaseChatModel
 	output  *int64
 	options []model.Option
+	window  int
+}
+
+// Count the actual Eino projection after reduction/summary, including tools.
+func (m turnModel) checkWindow(messages []*schema.Message, options []model.Option) error {
+	if m.window == 0 {
+		return nil
+	}
+	common := model.GetCommonOptions(nil, options...)
+	tokens, err := estimateStateTokens(&summarization.TokenCounterInput{Messages: messages, Tools: common.Tools})
+	if err != nil || tokens > m.window {
+		return fmt.Errorf("模型请求超出可用上下文窗口")
+	}
+	return nil
 }
 
 func (m turnModel) Generate(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
+	if err := m.checkWindow(messages, options); err != nil {
+		return nil, err
+	}
 	options = append(options, m.options...)
 	if m.output != nil {
 		options = append(options, model.WithMaxTokens(int(*m.output)))
@@ -53,6 +71,9 @@ func (m turnModel) Generate(ctx context.Context, messages []*schema.Message, opt
 }
 
 func (m turnModel) Stream(ctx context.Context, messages []*schema.Message, options ...model.Option) (*schema.StreamReader[*schema.Message], error) {
+	if err := m.checkWindow(messages, options); err != nil {
+		return nil, err
+	}
 	options = append(options, m.options...)
 	if m.output != nil {
 		options = append(options, model.WithMaxTokens(int(*m.output)))
@@ -103,6 +124,9 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 		return result, err
 	}
 	native := turnModel{model: runtimeModel.EinoModel(), output: request.MaxOutputTokens}
+	if middleware.CheckModelWindow {
+		native.window = middleware.ContextWindowTokens
+	}
 	if configurable, ok := runtimeModel.(interface {
 		ReasoningOptions(aimodelruntime.GenerateRequest) ([]model.Option, error)
 	}); ok {
@@ -110,6 +134,9 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 		if err != nil {
 			return result, err
 		}
+	}
+	if request.TopP != nil {
+		native.options = append(native.options, model.WithTopP(float32(*request.TopP)))
 	}
 	if request.Temperature != nil {
 		native.options = append(native.options, model.WithTemperature(float32(*request.Temperature)))

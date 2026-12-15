@@ -1502,6 +1502,9 @@ func (s *ToolService) scope(ctx context.Context, ac *auth.Context, id string) (*
 	if err := s.db.WithContext(ctx).Where("id=? AND principal_id=?", id, ac.PrincipalID).First(&v).Error; err != nil {
 		return nil, err
 	}
+	if v.WorkflowActionsJSON != nil && (v.AgentRunID == nil || *v.AgentRunID != ac.AgentRunID || ac.WorkflowNodeRunID == "" || ac.Client != "agent") {
+		return nil, errs.New(errs.CodeForbidden, "workflow tool scope unavailable")
+	}
 	if v.PrincipalKind != string(toolPrincipal(ac).Kind) || v.ClientSurface != ac.ClientSurface || v.Audience != ac.Audience || v.SessionID != ac.SessionID || v.AuthVersion != ac.AuthVersion || v.Realm != string(auth.NormalizeRealm(ac.Realm)) || !v.ExpiresAt.After(now) {
 		return nil, errs.New(errs.CodeForbidden, "tool scope expired or actor changed")
 	}

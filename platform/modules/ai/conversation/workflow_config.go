@@ -197,6 +197,15 @@ func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.Agent
 	if err = model.Check(spec.options, spec.withTools()); err != nil {
 		return spec, err
 	}
+	spec.target = aimodelruntime.NewChatTarget(resolved)
+	limits := resolved.Limits
+	if spec.options.MaxOutputTokens != nil {
+		limits.MaxOutputTokens = *spec.options.MaxOutputTokens
+	}
+	spec.budget, err = aimodel.ResolveContextBudget(limits)
+	if err != nil {
+		return spec, errWorkflowModel
+	}
 	spec.features = requirements.Features
 	if spec.withTools() && !slices.Contains(spec.features, aimodel.FeatureToolCalling) {
 		spec.features = append(spec.features, aimodel.FeatureToolCalling)

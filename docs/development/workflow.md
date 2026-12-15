@@ -36,7 +36,7 @@
 
 节点 ID 在图内唯一，连线两端必须存在。可选的 `source_handle` 标记分支出口。`position` 的 x、y 可以为零或负数。草稿可以从空的 nodes 和 edges 数组开始。新建未指定图时服务生成版本 1 的空图。
 
-节点配置使用逻辑引用：Action 使用 `action_id`，Agent 使用 agent_code 与 agent_version，凭据使用 `credential_name`。执行时由运行环境解析引用并重新鉴权。图内禁止保存租户或资源的物理主键、明文密钥和环境 URL。内置 HTTP 节点的 url 字段可保存外部服务地址，规则见下文「HTTP 请求节点」。校验会递归检查对象、数组中的引用字段、凭据字段、UUID 和地址；扩展类型仍须用 ConfigSchema 明确限制各字段的用途。节点参数中的大整数按 JSON 数字保留。
+节点配置使用逻辑引用：Action 使用 `action_id`，引用智能体使用 `agent_code` 与 `agent_version`，自定义智能体使用模型别名，凭据使用 `credential_name`。执行时由运行环境解析引用并重新鉴权。图内禁止保存租户或资源的物理主键、明文密钥和环境 URL。内置 HTTP 节点的 url 字段可保存外部服务地址，规则见下文「HTTP 请求节点」。校验会递归检查对象、数组中的引用字段、凭据字段、UUID 和地址；扩展类型仍须用 ConfigSchema 明确限制各字段的用途。节点参数中的大整数按 JSON 数字保留。
 
 可移植性扫描（前端 `utils/workflow/graph.ts` 与后端 `framework/workflow/graph.go` 的 `portable`）的键名拒绝规则（`id`/`*_id`/`ids`/`token` 与凭据类键名）只作用于字面值：`config.mapping` 内取值为 `$nodes/…`/`$input/…` 路径引用的条目属逻辑引用，豁免键名拒绝（路径本身不含租户数据）；字面值拒绝保持不变——`arguments.id` 字面量、嵌套凭据键、UUID/URL 字面量仍拒，`arguments` 内的路径样字符串也不豁免（裸路径按文本处理，模板语法见「智能输入与来源级联」）。动作事件映射键名规则（eventKeyForbidden）语义独立、不受影响。
 
@@ -201,7 +201,7 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 #### 多行提示词编辑
 
-智能输入（`template-input.vue`）提供显式多行模式，由 Schema 标记 `x-ainp-multiline: true` 开启：后端 `framework/action/schema.go` 将 DTO 字符串字段的 `x-ainp-multiline:"true"` struct tag 投影进 JSON Schema，前端 `Schema` 类型同步识别并经 `schema-value.vue` 传入组件。`image.generate` / `video.generate` 的 `arguments.prompt` 首批接入；其他字段（含 agent 的 `message`）默认单行，行为不变。下游节点（D/E 等）在自己的 DTO 字段加同一 tag 即可复用，无需另维护变量语法。
+智能输入（`template-input.vue`）提供显式多行模式，由 Schema 标记 `x-ainp-multiline: true` 开启：后端 `framework/action/schema.go` 将 DTO 字符串字段的 `x-ainp-multiline:"true"` struct tag 投影进 JSON Schema，前端 `Schema` 类型同步识别并经 `schema-value.vue` 传入组件。图片和视频的 `arguments.prompt` 与智能体的 `arguments.message` 使用多行变量编辑。智能体的固定指令复用编辑器的 `literal` 模式，禁用变量插入。下游节点（D/E 等）在自己的 DTO 字段加同一 tag 即可复用，无需另维护变量语法。
 
 多行模式下：Enter 插入换行（支持连续空行与缩进），纯文本粘贴保留换行并统一 CRLF/CR 为 LF，自动折行、受控高度（超出滚动）；浏览器产生的 br/div 规范化为 LF 文本；中文输入法组合期间不插换行、不提交，候选确认不误插；组件级撤销/重做（Ctrl/Cmd+Z、Shift+Ctrl/Cmd+Z 或 Ctrl+Y）按序列化原文恢复值与光标。变量标签的 @ 级联、插入变量、整值绑定、转为模板、原子删除与失效引用提示沿用单行语义，作用域仍覆盖 `$input`、可达 `$nodes` 与循环体 `$item`/`$index`。放大编辑按钮打开模态草稿：确认经同一规范化/校验同步原字段，取消丢弃草稿不写原值；只读态仅可查看，禁止写入与确认。
 
@@ -209,7 +209,7 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 测试：`tests/workflow/form.test.ts` 多行块（粘贴/回车/IME/撤销重做/放大编辑/只读/字数提示）、`editor.test.ts` 关闭重开与删除节点回归（#242）、`template.node.test.ts` 纯函数；后端 `TestWorkflowTemplateMultilinePrompt`（段落保留与三种输入通道）与 `TestActionSchemaMultilineMarker`（tag 投影）。
 
-内部身份字段恒隐藏于配置面板（`catalog.ts` 的 `panelConfigSchema`）：action 的 `action_id`、connector.call 的 `connector_code/capability/fingerprint`（无论 capability 是否已解析）、agent 的 `agent_code/agent_version`；值保留在 config，compile 语义零改动，身份变更路径为重建节点。字段级 JSON 兜底不受影响（身份键不在 `arguments`）。测试见 `tests/workflow/panel-config.test.ts` 与 `panel-config.node.test.ts`。
+内部身份字段恒隐藏于配置面板（`catalog.ts` 的 `panelConfigSchema`）：action 的 `action_id`、connector.call 的 `connector_code/capability/fingerprint`（无论 capability 是否已解析）、agent 的 `agent_code/agent_version`。智能体专用面板通过发布版本选择器同时写入编码与版本号。字段级 JSON 兜底不受影响（身份键不在 `arguments`）。测试见 `tests/workflow/panel-config.test.ts` 与 `panel-config.node.test.ts`。
 
 ### 动作事件节点面板
 
@@ -347,11 +347,55 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ### 智能体节点
 
-`agent` 通过 `agent_code` 和正整数 `agent_version` 引用本租户可见、已启用的智能体及其不可变发布版本。将文本填入 `arguments.message` 或将上游字段映射到 `mapping.message`。可选的 `message_template` 用 `{{message}}` 插入该文本，例如 `请将以下说明归纳为 JSON：{{message}}`。默认超时 120 秒，可配置 1–600 秒。节点输出含 `text`、`agent_run_id`、Token 用量 `usage`，末轮文本是合法 JSON 时还提供解析后的 `structured`。
+画布节点类型仍为 `agent`。新建时默认选「自定义智能体」，在画布中直接选择语言模型、编写指令和用户消息。需要复用管理后台配置时，选「引用已有智能体」，从可见的已启用智能体中选择具体发布版本。切换模式只保留用户消息及其变量绑定，清除其他设置，包括未保存的提示词、模型、版本、工具和超时。修改节点不会反写管理后台。
 
-发布时检查工作流创建者可见的版本、已启用的工具绑定及其契约必选工具。显式绑定高风险、关键风险或按 ask 模式需要确认的工具会使发布失败。worker 执行时重新解析版本和工具权限，使用创建者与触发者的有效权限交集。模型经 Eino 与统一模型预算执行，工具经 Tool Service 加载、校验和执行。节点超时、授权失效或模型调用中断时可通过中文节点摘要和智能体运行记录追踪。
+以下自定义示例使用租户已配置的 `analysis` 别名。模型须支持所选推理强度。删除 `tools` 或使用空数组即可完全关闭工具。
 
-迁移 0098 为 Agent Run 增加工作流来源。会话 Run 关联原来的 Conversation 和触发消息。工作流 Run 的两列均为 NULL，按租户复合外键绑定 WorkflowRun 和 NodeRun，每个节点运行最多创建一条 Agent Run。输入和末轮输出存于工作流节点快照，智能体开始审计及终态事件携带工作流运行标识。末轮输出与智能体成功终态同事务提交，worker 接管时可恢复结果，未提交的模型调用按结果未知处理。
+```json
+{
+  "mode": "custom",
+  "system_prompt": "你是商品分析助手。\n把事实与建议分段列出。",
+  "arguments": {
+    "model_alias": "analysis",
+    "message": "商品名称：${$input/name}\n说明：${$input/description}"
+  },
+  "reasoning_effort": "low",
+  "temperature": 1,
+  "top_p": 1,
+  "max_output_tokens": 2048,
+  "tools": []
+}
+```
+
+以下示例引用已发布的第三版。系统指令先按共享解析器合并契约与租户指令，再追加本节点的固定补充指令。最后以 user 消息提交任务。旧 `message_template` 仍会用解析后的消息一次性替换所有 `{{message}}`，替换结果不再解析。
+
+```json
+{
+  "mode": "reference",
+  "agent_code": "storyboard",
+  "agent_version": 3,
+  "system_prompt": "按时间顺序列出镜头。",
+  "message_template": "请处理以下任务：\n{{message}}",
+  "mapping": { "message": "$input/request" }
+}
+```
+
+| 情况 | 发布、调试与执行约定 |
+| --- | --- |
+| 自定义模型 | 沿用显式 Alias 的 `ai.alias_list` 权限。目录只提供可用的流式文本模型。固定值发布时解析，`mapping.model_alias` 或完整表达式 `${$input/model}` 动态绑定时检查是否有可行组合，执行前按实际值复验。无权、停用、别名为空或参数冲突均报字段错误，无默认回退。 |
+| 自定义工具 | 可搜索、增删，空选时不建 Scope，也不要求模型支持工具。可选工具须能在后台投影。选择只读 Action（如 `action:system.role_list`）只会缩小已有契约下的渐进发现范围。发起人须有对应权限。 |
+| 引用版本 | 按本租户的编码和正整数版本号解析 release。私有版本仅所有者可用。模型和生成参数继承版本，面板只可补充固定指令及用户消息。服务端在发布或调试时重新计算 `reference_tools`，保留契约必选，新增后台绑定不会进入已固定的集合，撤权后禁止调用。 |
+| 共同权限 | 发布按创建者检查，执行加载当前创建者和触发者并取权限交集。工具选择、实时投影和执行均受风险及确认规则限制。写入、外部、付费、破坏性、高风险、需确认、客户端履行和异步等待工具不可用。 |
+| 超时 | 显式模式省略 `timeout_seconds` 时不加业务截止，可选正整数秒。无 `mode` 的历史图仍为引用模式，未填沿用 120 秒，已填保留 1–600 秒。用户取消、工作流 Job 一小时保护和单轮模型 300 秒保护均生效。 |
+
+`workflow.node_catalog.agent` 返回 `models`、`releases` 和 `tools`。切换模型保留已有值并提示冲突。采样温度允许 0 至目录上限，Top P 大于 0 且不超过 1。推理强度按目录的 `efforts` 选择，值为该档所需的最小输出词元数。使用独立思考预留时，温度只能省略或为 1，Top P 只能省略或不低于 0.95。单次输出不得超过部署上限。模型协议、地址、密钥与内部 ID 不写入图。
+
+#### 输入、输出与调试扩展契约
+
+- B 的输入入口为 `AgentConfig` 的 `arguments`、`mapping` 和 `AgentRequest.ModelRequest`。用户消息支持整值、标量拼接及循环内的 `$item`、`$index`。映射覆盖同名常量。整值对象、数组和数字按 JSON 传到用户文本，空值报错。固定 `system_prompt` 禁止变量表达式及映射。新增素材和知识应在服务端复核后追加到独立的用户数据层。
+- C 的输出入口为 `AgentOutput` 和 `RunWorkflowAgent` 的成功事务。保留 `text`、`agent_run_id`、`usage.input_tokens`、`usage.output_tokens`。末轮文本为合法 JSON 时兼容输出 `structured`。后续显式结构校验应在保存前完成，不能触发重复模型调用。
+- 正式运行按 `WorkflowRun.version_id` 取不可变图。草稿与单节点调试按入队时的 `graph_snapshot` 取图，单节点模拟上游存于 `node_debug_snapshot`。循环通过父 NodeRun、子节点标识及下标区分。每个 NodeRun 独立构造请求，入参落 `input_json`，末轮结果落 `output_json`，不读写工作台会话。
+- 升级前备份，按迁移入口执行 `ainp-migrate up` 至 0102，再更新 API 和 Worker。无新增生产环境变量。自定义 Run 通过租户复合外键关联工作流节点，`agent_version_id` 为 NULL，记录实际别名。会话和引用 Run 保留原版本。回退须停写并先检查自定义运行历史，参见 [Agent Runtime](ai-agent-runtime.md#工作流智能体运行)。
 
 ### 图片和视频生成节点
 

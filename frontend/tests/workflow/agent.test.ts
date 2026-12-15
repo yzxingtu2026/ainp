@@ -163,6 +163,7 @@ describe('workflow agent mode and capability projection', () => {
     expect(agentIssue(dynamic, agent)).toBeUndefined();
     expect(agentIssue({ ...dynamic, temperature: 1.5 }, agent)).toBe('workflow.agentInvalidOptions');
     expect(agentIssue({ ...custom, arguments: { model_alias: 'plain' } }, agent)).toBe('workflow.agentInvalidTools');
+    expect(agentIssue({ ...custom, top_p: 0 }, agent)).toBe('workflow.agentInvalidOptions');
     expect(agentIssue({ ...custom, tools: ['unknown'] }, agent)).toBe('workflow.agentInvalidTools');
     expect(agentIssue({ ...custom, reasoning_effort: 'low' }, agent)).toBe('workflow.agentInvalidOptions');
     expect(agentIssue({ ...custom, system_prompt: '${$input}' }, agent)).toBe('workflow.agentFixed');
