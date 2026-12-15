@@ -108,7 +108,7 @@ function dropClass(key: string) {
               })
             }}
           </small>
-          <div v-if="invalid(field)" class="text-error">
+          <div v-if="field.spec.generation.conflict" class="text-error">
             {{ $t('workflow.generationConflict', { value: String(mapping?.[field.key] ?? value[field.key]) }) }}
             <NButton
               v-if="!mapping?.[field.key]"
