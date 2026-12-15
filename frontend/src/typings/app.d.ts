@@ -606,6 +606,8 @@ declare namespace App {
         imageAdvanced: string;
         imageTemplate: string;
         imageChoices: string;
+        videoElapsed: string;
+        stageElapsed: string;
         imageShortfall: string;
         generationDefault: string;
         generationConflict: string;

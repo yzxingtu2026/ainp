@@ -19,6 +19,7 @@ import { nodeTitle } from './node-title';
 import IterationTimeline from './iteration-timeline.vue';
 import RunInput from './run-input.vue';
 import NodeSnapshot from './node-snapshot.vue';
+import CodeTag from '@/components/common/code-tag.vue';
 import AppSelect from '@/components/common/app-select.vue';
 import ButtonIcon from '@/components/custom/button-icon.vue';
 const props = defineProps<{ detail: Detail; catalog: Catalog; active: boolean; started?: Run | null }>();
@@ -214,7 +215,7 @@ function titleOf(id: string) {
   return node ? nodeTitle(node, props.catalog) : id;
 }
 function nodeDuration(record: NodeRun) {
-  return motionDuration(debugDuration(record.started_at, record.finished_at));
+  return motionDuration(record.video?.elapsed_ms ?? debugDuration(record.started_at, record.finished_at));
 }
 function timelineType(status: string) {
   if (status === 'failed') return 'error';
@@ -411,6 +412,11 @@ onScopeDispose(() => {
                     <span class="timeline-title" :class="{ failed: record.status === 'failed' }">
                       {{ titleOf(record.node_id) }}
                     </span>
+                    <CodeTag
+                      v-if="record.video && !expandedNodes.has(record.id)"
+                      code-set="workflow.video_stage"
+                      :value="record.video.stage"
+                    />
                     <i class="node-dot" :class="record.status" />
                     <small v-if="nodeDuration(record)" class="node-duration">{{ nodeDuration(record) }}</small>
                     <Icon

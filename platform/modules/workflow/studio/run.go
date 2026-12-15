@@ -235,7 +235,23 @@ func (s *Service) getRun(ctx context.Context, id string) (WorkflowRun, error) {
 	return r, translateDB(err)
 }
 func (s *Service) RunGet(ctx context.Context, req RunRequest) (any, error) {
-	return s.getRun(ctx, req.RunID)
+	run, err := s.getRun(ctx, req.RunID)
+	if err != nil || !auth.MustFromContext(ctx).HasPermission("workflow.node_run_list") {
+		return run, err
+	}
+	var nodes []WorkflowNodeRun
+	err = s.db.WithContext(ctx).Select("id", "node_id", "parent_run_id", "item_index", "video_task").
+		Where("run_id=? AND video_task IS NOT NULL", run.ID).Order("started_at ASC, id ASC").Find(&nodes).Error
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	for _, node := range nodes {
+		if progress := node.VideoTask.progress(now); progress != nil {
+			run.VideoTasks = append(run.VideoTasks, VideoNodeProgress{node.ID, node.NodeID, node.ParentRunID, node.ItemIndex, *progress})
+		}
+	}
+	return run, nil
 }
 
 func (s *Service) RunCancel(ctx context.Context, req RunRequest) (any, error) {
@@ -284,6 +300,9 @@ func (s *Service) transition(ctx context.Context, id, to, message string, output
 			return errs.New(errs.CodeConflict, "运行状态已变化")
 		}
 		if to == Cancelled || to == Failed {
+			if err := stopVideos(tx, id, to, fields["finished_at"].(time.Time)); err != nil {
+				return err
+			}
 			if err := tx.Model(&WorkflowNodeRun{}).Where("run_id = ? AND status = ?", id, Running).Updates(map[string]any{"status": to, "finished_at": time.Now().UTC(), "error": message}).Error; err != nil {
 				return err
 			}

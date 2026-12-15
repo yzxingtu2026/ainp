@@ -326,6 +326,8 @@ const local: App.I18n.Schema = {
     imageAdvanced: 'Advanced options',
     imageTemplate: 'Use template',
     imageChoices: 'Back to choices',
+    videoElapsed: 'Video task duration',
+    stageElapsed: 'Time in stage',
     imageShortfall: 'Requested {requested} images. The provider returned {returned}, all of which were saved.',
     generationDefault: 'Default is {value}',
     generationConflict: 'The setting “{value}” is unavailable. Edit or clear it, or switch models.',

@@ -106,7 +106,16 @@ export interface MediaDelivery {
   original_url_reason: string;
   thumb_available: boolean;
 }
+export interface VideoProgress {
+  stage: string;
+  started_at: string;
+  finished_at?: string;
+  elapsed_ms: number;
+  stage_elapsed_ms: number;
+  error_category?: string;
+}
 export interface Snapshot {
+  video?: VideoProgress;
   skipped_sources?: string[];
   id: string;
   status: string;
@@ -117,6 +126,12 @@ export interface Snapshot {
   finished_at?: string;
 }
 export interface Run extends Snapshot {
+  video_tasks?: (VideoProgress & {
+    node_run_id: string;
+    node_id: string;
+    parent_run_id?: string;
+    item_index?: number;
+  })[];
   version_id: string;
   trigger_source: string;
   graph_snapshot?: Graph;

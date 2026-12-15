@@ -56,6 +56,29 @@ describe('snapshot tree', () => {
 });
 
 describe('node snapshot', () => {
+  it('shows only observed video stages and elapsed time, including in compact and legacy views', async () => {
+    const video = { stage: 'queued', started_at: record.started_at, elapsed_ms: 12300, stage_elapsed_ms: 350 };
+    const wrapper = mount(NodeSnapshot, {
+      props: { nodeType: 'video.generate', record: { ...record, video }, meta: false },
+      global
+    });
+    expect(wrapper.get('.code-tag').text()).toBe('queued');
+    expect(wrapper.text()).toContain('12.3 s');
+    expect(wrapper.text()).toContain('350 ms');
+    expect(wrapper.text()).not.toContain('%');
+    await wrapper.setProps({ record: { ...record, video: { ...video, stage: 'generating', stage_elapsed_ms: 0 } } });
+    expect(wrapper.get('.code-tag').text()).toBe('generating');
+    expect(wrapper.text()).toContain('0 ms');
+    await wrapper.setProps({
+      record: { ...record, video: { ...video, stage: 'expired', finished_at: record.finished_at } }
+    });
+    expect(wrapper.get('.code-tag').text()).toBe('expired');
+    expect(wrapper.text()).not.toContain('workflow.stageElapsed');
+    await wrapper.setProps({ record });
+    expect(wrapper.find('.code-tag').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('workflow.videoElapsed');
+  });
+
   it('distinguishes a short supplier response from incomplete storage', async () => {
     const output_json = { requested_count: 4, returned_count: 2, count: 2 };
     const wrapper = mount(NodeSnapshot, {

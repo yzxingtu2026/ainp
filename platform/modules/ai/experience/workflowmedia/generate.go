@@ -10,6 +10,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
@@ -75,6 +76,10 @@ func (s *Service) Catalog(ctx context.Context) ([]aimodelruntime.GenerationModel
 	return models, nil
 }
 
+type videoCheckpointFailure struct{ error }
+
+func (videoCheckpointFailure) Unwrap() error { return aimodelruntime.ErrVideoCheckpoint }
+
 func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (workflow.MediaOutput, error) {
 	var out workflow.MediaOutput
 	ac := auth.MustFromContext(ctx)
@@ -108,12 +113,22 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 	if kind == "image.generate" {
 		return s.generateImages(ctx, req, target)
 	}
+	expected := workflow.GeneratedAttachment{MediaRef: workflow.MediaRef{AttachmentID: aimodelruntime.VideoAttachmentID(ac.WorkflowNodeRunID)}}
 	if req.Resume {
-		return out, errors.New("上次模型调用结果未知，请核对后重新运行")
+		// Lookup only. Never fall through to the slot's submit path, including
+		// when an interrupted legacy node has no task checkpoint.
+		result, err := s.videoOutput(ctx, expected, workflow.VideoProperties{})
+		if err != nil {
+			return out, errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_unknown"))
+		}
+		return result, nil
 	}
 	var video workflow.GeneratedAttachment
 	var props workflow.VideoProperties
-	request := aimodelruntime.VideoGenerateRequest{Target: target, ModelAlias: args.ModelAlias, Prompt: args.Prompt, Resolution: args.Resolution, Ratio: args.Ratio, GenerateAudio: args.GenerateAudio, Watermark: args.Watermark}
+	request := aimodelruntime.VideoGenerateRequest{
+		Target: target, Observe: req.ObserveVideo, ModelAlias: args.ModelAlias, Prompt: args.Prompt,
+		Resolution: args.Resolution, Ratio: args.Ratio, GenerateAudio: args.GenerateAudio, Watermark: args.Watermark,
+	}
 	if args.Duration != nil {
 		request.Duration = *args.Duration
 	}
@@ -137,10 +152,20 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 	var ref string
 	ref, _, err = slot.Generate(ctx, s.Video, s.LookupVideo, save, request, refs, timeout)
 	video.AttachmentID, _ = strings.CutPrefix(ref, "attachment:")
+	if errors.Is(err, aimodelruntime.ErrVideoCheckpoint) {
+		return out, videoCheckpointFailure{errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_unknown"))}
+	}
 	if ctx.Err() != nil {
-		return workflow.MediaOutput{}, errors.New("媒体生成已超时或取消")
+		return out, errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_unknown"))
 	}
 	if err != nil {
+		if _, stage, _ := job.ErrorFacts(err); stage == "store" {
+			// A lost acknowledgement can leave a ready attachment. Re-read it
+			// under the same principal before classifying the storage failure.
+			if saved, lookupErr := s.videoOutput(ctx, expected, workflow.VideoProperties{}); lookupErr == nil {
+				return saved, nil
+			}
+		}
 		var re *aimodelruntime.RuntimeError
 		if errors.As(err, &re) && re.Stage == "resolve" {
 			return workflow.MediaOutput{}, errors.New("model_alias：模型或授权已变更，请刷新后重新选择")
@@ -148,7 +173,15 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 		if len(args.References) > 0 {
 			return workflow.MediaOutput{}, errors.New("媒体生成失败，请核对 references 图片的访问权限、版本、格式和尺寸及任务状态")
 		}
-		return workflow.MediaOutput{}, errors.New("媒体生成失败，请检查模型设置及任务状态")
+		return out, errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_check"))
+	}
+	return s.videoOutput(ctx, video, props)
+}
+
+func (s *Service) videoOutput(ctx context.Context, video workflow.GeneratedAttachment, props workflow.VideoProperties) (workflow.MediaOutput, error) {
+	var out workflow.MediaOutput
+	if s.LookupVideo == nil {
+		return out, errors.New("生成视频版本不可用")
 	}
 	part, err := s.LookupVideo(ctx, video.AttachmentID)
 	if err != nil || part == nil && video.Revision == "" {
@@ -156,7 +189,7 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 	}
 	if part != nil {
 		v := part.Video
-		if v == nil || part.VideoAttachmentID != video.AttachmentID || part.AttachmentRevision == "" || video.Revision != "" && video.Revision != part.AttachmentRevision {
+		if v == nil || (v.MediaType != "video/mp4" && v.MediaType != "video/quicktime") || v.SizeBytes <= 0 || part.VideoAttachmentID != video.AttachmentID || part.AttachmentRevision == "" || video.Revision != "" && video.Revision != part.AttachmentRevision {
 			return out, errors.New("生成视频元数据不可用")
 		}
 		video.MediaType, video.MIME, video.Revision = "video", v.MediaType, part.AttachmentRevision

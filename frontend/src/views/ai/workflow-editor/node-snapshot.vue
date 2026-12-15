@@ -99,6 +99,13 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
 <template>
   <NAlert v-if="record.error" type="error" :title="$t('workflow.error')">{{ record.error }}</NAlert>
   <NAlert v-if="imageShortfall" type="warning">{{ $t('workflow.imageShortfall', imageShortfall) }}</NAlert>
+  <NSpace v-if="record.video" align="center" size="small" class="video-stage">
+    <CodeTag code-set="workflow.video_stage" :value="record.video.stage" />
+    <small>{{ $t('workflow.videoElapsed') }} {{ motionDuration(record.video.elapsed_ms) }}</small>
+    <small v-if="!record.video.finished_at">
+      {{ $t('workflow.stageElapsed') }} {{ motionDuration(record.video.stage_elapsed_ms) }}
+    </small>
+  </NSpace>
   <NSpace v-if="meta" align="center" size="small" class="snapshot-meta">
     <CodeTag v-if="record.status" code-set="workflow.run_status" :value="record.status" />
     <NTag v-if="source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>

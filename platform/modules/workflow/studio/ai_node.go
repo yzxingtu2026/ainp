@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
@@ -130,11 +132,11 @@ func intersectActor(ownerActor, actor *auth.Context, nodeID string) *auth.Contex
 }
 
 func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNodeRun, resumed bool) (json.RawMessage, error) {
-	if resumed && n.Type != "image.generate" {
-		if n.Type == "agent" && len(row.OutputJSON) > 0 && string(row.OutputJSON) != "null" && string(row.OutputJSON) != "{}" {
+	if resumed && n.Type == "agent" {
+		if len(row.OutputJSON) > 0 && string(row.OutputJSON) != "null" && string(row.OutputJSON) != "{}" {
 			return row.OutputJSON, nil
 		}
-		if n.Type == "agent" && x.service.app.WorkflowAgent != nil {
+		if x.service.app.WorkflowAgent != nil {
 			ac := *auth.MustFromContext(ctx)
 			ac.WorkflowRunID, ac.WorkflowNodeRunID = x.run.ID, row.ID
 			id, err := x.service.app.WorkflowAgent.InterruptWorkflowAgent(auth.WithContext(ctx, &ac))
@@ -156,8 +158,18 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		if err != nil {
 			return nil, err
 		}
+		req.Resume = resumed
+		if n.Type == "video.generate" {
+			if row.VideoTask != nil && row.VideoTask.terminal() {
+				return nil, errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_check"))
+			}
+			req.ObserveVideo = func(ctx context.Context, event aimodelruntime.VideoTaskEvent) error {
+				return x.writeVideo(ctx, row.ID, map[string]any{}, func(node *WorkflowNodeRun) error {
+					return node.observe(event)
+				})
+			}
+		}
 		if n.Type == "image.generate" {
-			req.Resume = resumed
 			if resumed && len(row.OutputJSON) > 0 {
 				var checkpoint workflow.MediaOutput
 				if json.Unmarshal(row.OutputJSON, &checkpoint) != nil {
