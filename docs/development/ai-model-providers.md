@@ -84,3 +84,7 @@ Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`s
 发现结果按 OpenRouter 公共目录实时查询，再按 provider 前缀与模型后缀匹配仓库内 LiteLLM 快照。OpenRouter 请求失败时继续使用快照；两处均无唯一匹配时不伪造类型能力或 token 限制，导入操作打开模型编辑表单供管理员补齐，取消则跳过。匹配采用规范化模型后缀；存在多个候选时优先按供应商族消歧，仍有歧义就视为未收录。LiteLLM 快照附 MIT 来源说明，可用 `platform/framework/aimodel/catalog/refresh.py` 手动刷新。来源标为 `openrouter`、`litellm` 或 `manual`；管理员手动保存后部署来源记录为 `manual`，自动目录导入保留目录来源。Chat 部署仍须通过统一上下文预算校验。
 
 模型目录和供应商页共用发现导入对话框：按游标取完候选页、按模型 ID 去重后展示类型、能力、limits 和来源，并支持按视觉、工具调用、思考、结构化输出和嵌入能力筛选。管理员勾选有目录元数据的候选可直接导入；未收录候选进入模型目录的现有编辑表单，逐个补齐并保存，取消则跳过。人工调整统一放在「高级覆盖」，缺少 Chat 预算时必须补齐后才能导入。
+
+## 工作流生成模型目录
+
+`GenerationModels` 在当前租户内批量读取启用的 Deployment、Provider 与 Alias，复用 Resolver 的能力交集和配置校验。工作流通过 `workflow.node_catalog` 返回 [业务参数矩阵](./workflow.md#工作流生成参数矩阵)，显式别名选择沿用 `ai.alias_list` 权限。目录只供编辑和发布校验使用。执行时重新解析 Alias，调用前用进程内的 `GenerationTarget` 比对实际 Deployment、Provider、协议、端点、远端模型和有效参数。变更时在创建 Invocation 前失败，要求刷新模型。该对象不序列化，也不参与助手工具参数。

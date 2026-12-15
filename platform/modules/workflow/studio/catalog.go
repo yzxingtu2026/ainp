@@ -6,6 +6,8 @@ import (
 	"sort"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
@@ -27,9 +29,10 @@ type ActionNode struct {
 	EventTriggerCandidate bool                    `json:"event_trigger_candidate" title:"可用作事件触发器"`
 }
 type Catalog struct {
-	NodeTypes []workflow.NodeType `json:"node_types" title:"节点类型"`
-	Actions   []ActionNode        `json:"actions" title:"动作目录"`
-	Groups    []CatalogGroup      `json:"groups" title:"分组目录"`
+	MediaModels []aimodelruntime.GenerationModel `json:"media_models" title:"可用生成模型"`
+	NodeTypes   []workflow.NodeType              `json:"node_types" title:"节点类型"`
+	Actions     []ActionNode                     `json:"actions" title:"动作目录"`
+	Groups      []CatalogGroup                   `json:"groups" title:"分组目录"`
 }
 
 // CatalogGroup 统一节点分类与能力分组的展示形态：id 作 key，title 已本地化。
@@ -51,15 +54,22 @@ func localized(ctx context.Context, key, fallback string) string {
 	return fallback
 }
 
-func catalog(nodes *workflow.Registry, actions *action.Registry, capabilities *capability.Registry) action.TypedHandler[struct{}] {
+func catalog(a *app.App) action.TypedHandler[struct{}] {
 	return func(ctx context.Context, _ struct{}) (any, error) {
-		out := Catalog{NodeTypes: nodes.List(), Actions: []ActionNode{}, Groups: []CatalogGroup{}}
+		out := Catalog{NodeTypes: a.WorkflowNodes.List(), Actions: []ActionNode{}, Groups: []CatalogGroup{}}
+		if a.WorkflowMedia != nil {
+			var err error
+			out.MediaModels, err = a.WorkflowMedia.Catalog(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
 		for i, n := range out.NodeTypes {
 			out.NodeTypes[i].Title = localized(ctx, n.TitleKey, n.Title)
 			out.NodeTypes[i].Description = localized(ctx, n.DescriptionKey, n.Description)
 		}
 		ac := auth.MustFromContext(ctx)
-		for _, a := range actions.List() {
+		for _, a := range a.Actions.List() {
 			if !action.AllowsActor(ac, a.Meta, a.ID) {
 				continue
 			}
@@ -76,7 +86,7 @@ func catalog(nodes *workflow.Registry, actions *action.Registry, capabilities *c
 			out.Actions = append(out.Actions, item)
 		}
 		sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].ActionID < out.Actions[j].ActionID })
-		out.Groups = catalogGroups(ctx, out, capabilities)
+		out.Groups = catalogGroups(ctx, out, a.Capabilities)
 		return out, nil
 	}
 }

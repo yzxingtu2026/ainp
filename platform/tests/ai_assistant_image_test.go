@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/imagegeneration"
@@ -217,6 +218,9 @@ func TestAssistantImageSingleCatalogAndInvocationModes(t *testing.T) {
 	}
 	if registry.IsBindable(imagegeneration.DetachedToolID) {
 		t.Fatal("legacy alias must not accept new bindings")
+	}
+	if err := prompt.LoadDir("../prompts"); err != nil {
+		t.Fatal(err)
 	}
 	contracts, err := ai.NewBuiltinAgentContractRegistry()
 	if err != nil {

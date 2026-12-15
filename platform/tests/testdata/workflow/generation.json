@@ -1,0 +1,291 @@
+[
+  {
+    "alias": "ark",
+    "display_name": "测试 ark",
+    "kind": "video",
+    "default": false,
+    "parameters": {
+      "duration": {
+        "title": "时长（秒）",
+        "type": "integer",
+        "minimum": 4,
+        "maximum": 30,
+        "special": [
+          -1
+        ]
+      },
+      "generate_audio": {
+        "title": "生成音频",
+        "type": "boolean",
+        "default": true
+      },
+      "ratio": {
+        "title": "宽高比",
+        "type": "string",
+        "enum": [
+          "16:9",
+          "4:3",
+          "1:1",
+          "3:4",
+          "9:16",
+          "21:9",
+          "adaptive"
+        ]
+      },
+      "references": {
+        "title": "参考图片",
+        "type": "array",
+        "minimum": 1,
+        "maximum": 2
+      },
+      "resolution": {
+        "title": "分辨率",
+        "type": "string",
+        "enum": [
+          "480p",
+          "720p"
+        ]
+      },
+      "watermark": {
+        "title": "水印",
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "modes": [
+      {
+        "title": "文生视频",
+        "min_images": 0,
+        "max_images": 0
+      },
+      {
+        "title": "首帧",
+        "min_images": 1,
+        "max_images": 1,
+        "roles": [
+          "first_frame"
+        ],
+        "ratio": "adaptive"
+      },
+      {
+        "title": "首尾帧",
+        "min_images": 2,
+        "max_images": 2,
+        "roles": [
+          "first_frame",
+          "last_frame"
+        ],
+        "ratio": "adaptive"
+      },
+      {
+        "title": "参考图",
+        "min_images": 1,
+        "max_images": 1,
+        "roles": [
+          "reference_image"
+        ]
+      }
+    ]
+  },
+  {
+    "alias": "image-a",
+    "display_name": "测试 image-a",
+    "kind": "image",
+    "default": true,
+    "parameters": {
+      "background": {
+        "title": "背景",
+        "type": "string",
+        "enum": [
+          "auto",
+          "transparent",
+          "opaque"
+        ]
+      },
+      "n": {
+        "title": "图片数量",
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 4,
+        "default": 1
+      },
+      "output_format": {
+        "title": "输出格式",
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg",
+          "webp"
+        ]
+      },
+      "size": {
+        "title": "尺寸（宽x高）",
+        "type": "string",
+        "pattern": "^[1-9][0-9]*[x*][1-9][0-9]*$"
+      }
+    },
+    "modes": [
+      {
+        "title": "文生图",
+        "min_images": 0,
+        "max_images": 0
+      }
+    ]
+  },
+  {
+    "alias": "image-b",
+    "display_name": "测试 image-b",
+    "kind": "image",
+    "default": false,
+    "parameters": {
+      "background": {
+        "title": "背景",
+        "type": "string",
+        "enum": [
+          "auto",
+          "transparent",
+          "opaque"
+        ]
+      },
+      "output_format": {
+        "title": "输出格式",
+        "type": "string",
+        "enum": [
+          "png",
+          "jpeg"
+        ]
+      },
+      "references": {
+        "title": "参考图片",
+        "type": "array",
+        "minimum": 1,
+        "maximum": 4
+      },
+      "size": {
+        "title": "尺寸（宽x高）",
+        "type": "string",
+        "pattern": "^[1-9][0-9]*[x*][1-9][0-9]*$"
+      },
+      "watermark": {
+        "title": "水印",
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "modes": [
+      {
+        "title": "文生图",
+        "min_images": 0,
+        "max_images": 0
+      },
+      {
+        "title": "图生图",
+        "min_images": 1,
+        "max_images": 4
+      }
+    ]
+  },
+  {
+    "alias": "router",
+    "display_name": "测试 router",
+    "kind": "image",
+    "default": false,
+    "parameters": {
+      "aspect_ratio": {
+        "title": "宽高比",
+        "type": "string",
+        "enum": [
+          "1:1"
+        ]
+      },
+      "size": {
+        "title": "分辨率",
+        "type": "string",
+        "enum": [
+          "2K",
+          "4K"
+        ]
+      }
+    },
+    "modes": [
+      {
+        "title": "文生图",
+        "min_images": 0,
+        "max_images": 0
+      }
+    ]
+  },
+  {
+    "alias": "video-default",
+    "display_name": "测试 video-default",
+    "kind": "video",
+    "default": false,
+    "parameters": {
+      "duration": {
+        "title": "时长（秒）",
+        "type": "integer",
+        "minimum": 2,
+        "maximum": 15,
+        "default": 5
+      },
+      "ratio": {
+        "title": "宽高比",
+        "type": "string",
+        "enum": [
+          "16:9",
+          "9:16",
+          "1:1",
+          "4:3",
+          "3:4"
+        ],
+        "default": "16:9"
+      },
+      "references": {
+        "title": "参考图片",
+        "type": "array",
+        "minimum": 1,
+        "maximum": 2
+      },
+      "resolution": {
+        "title": "分辨率",
+        "type": "string",
+        "enum": [
+          "720P",
+          "1080P"
+        ],
+        "default": "1080P"
+      },
+      "watermark": {
+        "title": "水印",
+        "type": "boolean",
+        "default": false
+      }
+    },
+    "modes": [
+      {
+        "title": "文生视频",
+        "min_images": 0,
+        "max_images": 0
+      },
+      {
+        "title": "首帧",
+        "min_images": 1,
+        "max_images": 1,
+        "roles": [
+          "first_frame"
+        ],
+        "ratio": "omit"
+      },
+      {
+        "title": "首尾帧",
+        "min_images": 2,
+        "max_images": 2,
+        "roles": [
+          "first_frame",
+          "last_frame"
+        ],
+        "ratio": "omit"
+      }
+    ]
+  }
+]

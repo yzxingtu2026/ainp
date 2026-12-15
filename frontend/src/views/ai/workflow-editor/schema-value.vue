@@ -205,7 +205,17 @@ function empty() {
       clearable
       :disabled="disabled"
       :value="spec.enum.indexOf(value) < 0 ? null : spec.enum.indexOf(value)"
-      :options="spec.enum.map((option, index) => ({ label: String(option), value: index }))"
+      :placeholder="spec.generation?.alias ? $t('workflow.tenantModel') : undefined"
+      :options="
+        spec.enum.map((option, index) => ({
+          label:
+            spec.generation?.labels?.[index] ??
+            (typeof option === 'boolean'
+              ? $t(option ? 'workflow.generationOn' : 'workflow.generationOff')
+              : String(option)),
+          value: index
+        }))
+      "
       @update:value="index => commit(typeof index === 'number' ? spec.enum?.[index] : undefined)"
     />
     <NSwitch v-else-if="spec.type === 'boolean'" :value="value === true" @update:value="flag => commit(flag)" />

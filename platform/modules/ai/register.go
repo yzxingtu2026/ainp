@@ -58,7 +58,7 @@ const (
 	ActionDeploymentUpdate             = "ai.deployment_update"
 	ActionDeploymentStatus             = "ai.deployment_status_update"
 	ActionDeploymentDelete             = "ai.deployment_delete"
-	ActionAliasList                    = "ai.alias_list"
+	ActionAliasList                    = workflowmedia.AliasPermission
 	ActionAvailableChatModels          = "ai.available_chat_models"
 	ActionAliasUpsert                  = "ai.alias_upsert"
 	ActionAliasDelete                  = "ai.alias_delete"
@@ -336,7 +336,7 @@ func Register(a *app.App) error {
 	agentRuntime.SetGeneratedVideoLookup(a.LookupGeneratedVideo)
 	videoExecutor := videoSlot.Executor(a.VideoRuntime, a.LookupGeneratedVideo, a.CreateGeneratedVideo)
 	imageExecutor := imagegeneration.Executor(a.SettingValues, a.AIAssetResolver, a.ImageRuntime, a.CreateGeneratedImage)
-	a.WorkflowMedia = workflowmedia.New(a.SettingValues, imageExecutor, videoExecutor)
+	a.WorkflowMedia = &workflowmedia.Service{Models: svc, Settings: a.SettingValues, Assets: a.AIAssetResolver, Image: a.ImageRuntime, SaveImage: a.CreateGeneratedImage, Video: a.VideoRuntime, LookupVideo: a.LookupGeneratedVideo, SaveVideo: a.CreateGeneratedVideo}
 	if err := agentRuntime.RegisterLocalTaskExecutor(videogeneration.TaskType, videoExecutor); err != nil {
 		return err
 	}

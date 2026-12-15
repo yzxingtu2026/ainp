@@ -1,6 +1,6 @@
 import type { ListPageResult } from '@/hooks/common/table';
 import { toListPageQuery } from '@/hooks/common/table';
-import type { Graph, Schema, Values } from '@/utils/workflow/graph';
+import type { GenerationMode, Graph, Schema, Values } from '@/utils/workflow/graph';
 import { readJson, writeJson } from '@/utils/workflow/graph';
 import { request } from '../request';
 
@@ -47,7 +47,16 @@ export interface CatalogGroup {
   kind: 'category' | 'capability';
   icon?: string;
 }
+export interface GenerationModel {
+  alias: string;
+  display_name: string;
+  kind: 'image' | 'video';
+  default: boolean;
+  modes: GenerationMode[];
+  parameters: Record<string, Schema & { special?: number[]; pattern?: string }>;
+}
 export interface Catalog {
+  media_models?: GenerationModel[];
   previews?: Record<string, Capability[]>;
   groups?: CatalogGroup[];
   node_types: {

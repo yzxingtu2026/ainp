@@ -4,7 +4,22 @@ import { parse, stringify } from 'lossless-json';
 import type { Edge, Node } from '@xyflow/vue';
 
 export type Values = Record<string, unknown>;
+export interface GenerationMode {
+  title: string;
+  min_images: number;
+  max_images: number;
+  roles?: string[];
+  ratio?: string;
+}
 export interface Schema {
+  generation?: {
+    labels?: string[];
+    dynamic?: boolean;
+    alias?: boolean;
+    conflict?: boolean;
+    modes?: GenerationMode[];
+    bindList?: boolean;
+  };
   default?: unknown;
   title?: string;
   description?: string;

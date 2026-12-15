@@ -553,6 +553,15 @@ declare namespace App {
         autoBindSuccess: string;
         unbind: string;
         unbindSuccess: string;
+        frameRatio: string;
+        tenantModel: string;
+        runtimeModel: string;
+        generationReferences: string;
+        generationDefault: string;
+        generationConflict: string;
+        clearParameter: string;
+        generationOn: string;
+        generationOff: string;
         bindFix: string;
         bindPickerTitle: string;
         bindDragHint: string;

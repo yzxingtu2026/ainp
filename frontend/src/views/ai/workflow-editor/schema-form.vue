@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { $t } from '@/locales';
 import { fields, isObject, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
 import type { BindingDisplay, PickerOption } from './labels';
@@ -42,6 +43,7 @@ function editorSpec({ key, spec }: ReturnType<typeof fields>[number]) {
   return spec;
 }
 function invalid(field: ReturnType<typeof fields>[number]) {
+  if (field.spec.generation?.conflict) return true;
   if (props.mapping?.[field.key]) return false;
   const value = props.value[field.key];
   return value === undefined ? field.required : !matches(field.spec, value);
@@ -85,6 +87,39 @@ function dropClass(key: string) {
           @to-template="text => emit('toTemplate', field.key, text)"
           @unbind="emit('unbind', field.key)"
         />
+        <template v-if="field.spec.generation">
+          <small v-if="field.spec.generation.dynamic">{{ $t('workflow.runtimeModel') }}</small>
+          <div v-if="field.spec.generation.modes?.length" class="generation-modes">
+            <small v-for="mode in field.spec.generation.modes" :key="mode.title">
+              {{ mode.title }}
+              <template v-if="mode.max_images">{{ mode.min_images }}–{{ mode.max_images }}</template>
+              {{ mode.roles?.join(' + ') }}
+              <template v-if="mode.ratio === 'omit'">{{ $t('workflow.frameRatio') }}</template>
+              <template v-else-if="mode.ratio">ratio={{ mode.ratio }}</template>
+            </small>
+          </div>
+          <small v-if="field.spec.default !== undefined">
+            {{
+              $t('workflow.generationDefault', {
+                value:
+                  typeof field.spec.default === 'boolean'
+                    ? $t(field.spec.default ? 'workflow.generationOn' : 'workflow.generationOff')
+                    : String(field.spec.default)
+              })
+            }}
+          </small>
+          <div v-if="invalid(field)" class="text-error">
+            {{ $t('workflow.generationConflict', { value: String(mapping?.[field.key] ?? value[field.key]) }) }}
+            <NButton
+              v-if="!mapping?.[field.key]"
+              size="tiny"
+              :disabled="disabled"
+              @click="update(field.key, undefined)"
+            >
+              {{ $t('workflow.clearParameter') }}
+            </NButton>
+          </div>
+        </template>
         <small v-if="field.help">{{ field.help }}</small>
       </div>
     </NFormItem>
@@ -92,6 +127,13 @@ function dropClass(key: string) {
 </template>
 
 <style>
+.generation-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 4px;
+  line-height: 1.5;
+}
 .field-anchor {
   border-radius: 6px;
   animation: workflow-field-anchor 1.7s ease-out;

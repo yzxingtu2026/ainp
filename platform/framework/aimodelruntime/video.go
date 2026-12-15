@@ -28,6 +28,7 @@ type VideoReference struct {
 }
 
 type VideoGenerateRequest struct {
+	Target        *GenerationTarget `json:"-"`
 	ModelAlias    string            `json:"model_alias"`
 	Prompt        string            `json:"prompt"`
 	References    []VideoReference  `json:"references,omitempty"`

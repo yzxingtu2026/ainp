@@ -10,6 +10,7 @@ import { isObject, matches, portable, bindingSources } from '@/utils/workflow/gr
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { mediaNodeKind } from '@/utils/workflow/media';
 
+import { generationInput } from './generation';
 import { bodyOf, entryNode, placementIssue, terminal } from '@/utils/workflow/iteration';
 
 export function paletteActions(catalog: Catalog) {
@@ -66,6 +67,10 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
           : (manual ?? action?.output_schema ?? type?.output_schema);
   const mediaKind = mediaNodeKind(node.type);
   const attachment = output?.properties?.attachment_id;
+  const generation =
+    mediaKind && modelInput
+      ? generationInput(mediaKind, node.config, modelInput, catalog.media_models ?? [])
+      : undefined;
   return {
     type,
     capability,
@@ -73,6 +78,7 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
       manual ??
       capability?.input_schema ??
       action?.input_schema ??
+      generation ??
       (modelInput ? { ...modelInput, required: [node.type === 'agent' ? 'message' : 'prompt'] } : undefined),
     action,
     recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
@@ -394,6 +400,7 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
     )
       return false;
     if (!input) return true;
+    if (Object.values(input.properties ?? {}).some(field => field.generation?.conflict)) return false;
     const mapping = isObject(mapped) ? mapped : {};
     const args = isObject(node.config.arguments) ? node.config.arguments : {};
     const schema = {

@@ -124,7 +124,7 @@ func Register(a *app.App) error {
 		management[pagination.Result[Workflow]]("list", "工作流列表", "read", s.List),
 		management[RevisionResult]("delete", "删除工作流", "destructive", s.Delete),
 		management[RevisionResult]("publish", "发布工作流", "write", s.Publish),
-		management[Catalog]("node_catalog", "节点目录", "read", catalog(a.WorkflowNodes, a.Actions, a.Capabilities)),
+		management[Catalog]("node_catalog", "节点目录", "read", catalog(a)),
 		management[pagination.Result[WorkflowVersion]]("version_list", "版本历史", "read", s.Versions),
 		management[pagination.Result[WorkflowRun]]("run_list", "运行历史", "read", s.Runs),
 		management[pagination.Result[WorkflowNodeRun]]("node_run_list", "节点运行历史", "read", s.NodeRuns),

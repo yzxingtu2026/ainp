@@ -1,0 +1,211 @@
+package workflowmedia
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+var expression = regexp.MustCompile(`\$\{[^{}]+\}`)
+var wholeExpression = regexp.MustCompile(`^\$\{[^{}]+\}$`)
+var unavailable = errors.New("model_alias：请选择已启用、类型正确且有权使用的模型，或检查租户默认设置")
+
+// Validate checks all known fields, even when another value is bound. Mapping
+// takes precedence over retained literals, exactly as NodeBindings.Arguments does.
+func (s *Service) Validate(ctx context.Context, n workflow.Node) error {
+	literals, _ := n.Config["arguments"].(map[string]any)
+	mapping, _ := n.Config["mapping"].(map[string]any)
+	values := maps.Clone(literals)
+	dynamic := map[string]bool{}
+	for key := range mapping {
+		dynamic[key] = true
+		delete(values, key)
+	}
+	for key, value := range values {
+		if str, ok := value.(string); ok && expression.MatchString(str) {
+			if key == "model_alias" && !wholeExpression.MatchString(str) {
+				return errors.New("model_alias：请绑定完整的模型别名，不能拼接文本")
+			}
+			dynamic[key] = true
+			delete(values, key)
+		}
+	}
+	_, _, err := s.prepare(ctx, n.Type, values, dynamic)
+	return err
+}
+
+func (s *Service) prepare(ctx context.Context, kind string, values map[string]any, dynamic map[string]bool) (workflow.MediaArguments, *aimodelruntime.GenerationTarget, error) {
+	var args workflow.MediaArguments
+	if !authorized(ctx) {
+		return args, nil, unavailable
+	}
+	req := aimodel.ImageRequirements(false)
+	switch kind {
+	case "video.generate":
+		req = aimodel.VideoRequirements(false)
+	case "image.generate":
+	default:
+		return args, nil, unavailable
+	}
+	prompt, _ := values["prompt"].(string)
+	if !dynamic["prompt"] && (strings.TrimSpace(prompt) == "" || len(prompt) > 16000) {
+		return args, nil, errors.New("prompt：请填写非空提示词，最多 16000 字节")
+	}
+	value, explicit := values["model_alias"]
+	if (explicit || dynamic["model_alias"]) && !auth.MustFromContext(ctx).HasPermission(AliasPermission) {
+		return args, nil, unavailable
+	}
+	if dynamic["model_alias"] {
+		models, err := s.Catalog(ctx)
+		if err != nil {
+			return args, nil, unavailable
+		}
+		var reason error
+		for _, m := range models {
+			if m.Kind != req.ModelType {
+				continue
+			}
+			reason = checkFields(m, values, dynamic)
+			if reason == nil {
+				return args, nil, nil
+			}
+		}
+		if reason != nil {
+			return args, nil, reason
+		}
+		return args, nil, unavailable
+	}
+	alias, _ := value.(string)
+	if !explicit {
+		alias = s.defaultAlias(ctx, req.ModelType)
+	}
+	if strings.TrimSpace(alias) == "" || strings.TrimSpace(alias) != alias {
+		return args, nil, unavailable
+	}
+	resolved, err := s.Models.Resolve(ctx, alias, req)
+	if err != nil || resolved == nil || resolved.ModelType != req.ModelType {
+		return args, nil, unavailable
+	}
+	model, target, err := aimodelruntime.ProjectGeneration(resolved)
+	if err != nil {
+		return args, nil, err
+	}
+	if err = checkFields(model, values, dynamic); err != nil {
+		return args, nil, err
+	}
+	raw, err := json.Marshal(values)
+	if err != nil || json.Unmarshal(raw, &args) != nil {
+		return args, nil, errors.New("参数类型无效，请按模型选项修改")
+	}
+	args.ModelAlias = alias
+	return args, target, nil
+}
+
+func checkFields(model aimodelruntime.GenerationModel, values map[string]any, dynamic map[string]bool) error {
+	if dynamic["references"] && (dynamic["ratio"] || values["ratio"] != nil) && !slices.ContainsFunc(model.Modes, func(m aimodelruntime.GenerationMode) bool { return m.MinImages > 0 && m.Ratio != "omit" }) {
+		return errors.New("ratio：当前模型使用参考图时由首帧决定画幅，请移除宽高比")
+	}
+	for _, key := range slices.Sorted(maps.Keys(dynamic)) {
+		if key == "model_alias" || key == "prompt" {
+			continue
+		}
+		if _, ok := model.Parameters[key]; !ok {
+			return unsupported(key)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		if key == "model_alias" || key == "prompt" {
+			continue
+		}
+		field, ok := model.Parameters[key]
+		if !ok {
+			return unsupported(key)
+		}
+		v := values[key]
+		switch field.Type {
+		case "boolean":
+			if _, ok := v.(bool); !ok {
+				return fmt.Errorf("%s：请选择开启、关闭或清除该设置", key)
+			}
+		case "string":
+			text, ok := v.(string)
+			if !ok || !field.MatchesText(text) {
+				if field.Pattern != "" {
+					return fmt.Errorf("%s：请填写宽x高，例如 1024x1024", key)
+				}
+				return fmt.Errorf("%s：请从当前模型的可用值中选择或清除该设置", key)
+			}
+		case "integer":
+			raw, _ := json.Marshal(v)
+			var number int
+			if v == nil || json.Unmarshal(raw, &number) != nil || !slices.Contains(field.Special, number) && (number < field.Minimum || number > field.Maximum) {
+				extra := ""
+				if len(field.Special) > 0 {
+					extra = fmt.Sprintf("，或使用特殊值 %v", field.Special)
+				}
+				return fmt.Errorf("%s：请输入 %d–%d 的整数%s", key, field.Minimum, field.Maximum, extra)
+			}
+		case "array":
+			if err := checkReferences(model, v, values["ratio"]); err != nil {
+				return err
+			}
+		default:
+			return unsupported(key)
+		}
+	}
+	return nil
+}
+
+func unsupported(key string) error {
+	return fmt.Errorf("%s：当前模型不支持此参数，请移除或切换模型", key)
+}
+
+func checkReferences(model aimodelruntime.GenerationModel, value, ratio any) error {
+	list, ok := value.([]any)
+	if !ok || len(list) == 0 {
+		return errors.New("references：请绑定非空图片列表，或移除此参数")
+	}
+	var roles []aimodelruntime.VideoReferenceRole
+	for _, item := range list {
+		ref, _ := item.(map[string]any)
+		id, _ := ref["attachment_id"].(string)
+		rev, _ := ref["revision"].(string)
+		if strings.TrimSpace(id) == "" || strings.TrimSpace(rev) == "" {
+			return errors.New("references：请绑定带 attachment_id 与 revision 的授权图片")
+		}
+		if model.Kind == aimodel.ModelTypeImage {
+			if len(ref) != 2 {
+				return errors.New("references：图片生成仅接受附件标识与版本")
+			}
+			continue
+		}
+		role, _ := ref["role"].(string)
+		if len(ref) != 3 || role == "" || slices.Contains(roles, aimodelruntime.VideoReferenceRole(role)) {
+			return errors.New("references.role：请为每张图片选择不重复的角色")
+		}
+		roles = append(roles, aimodelruntime.VideoReferenceRole(role))
+	}
+	for _, mode := range model.Modes {
+		if len(list) < mode.MinImages || len(list) > mode.MaxImages || len(roles) != len(mode.Roles) {
+			continue
+		}
+		if !slices.ContainsFunc(roles, func(role aimodelruntime.VideoReferenceRole) bool { return !slices.Contains(mode.Roles, role) }) {
+			if mode.Ratio != "" && ratio != nil && (mode.Ratio == "omit" || ratio != mode.Ratio) {
+				return errors.New("ratio：首帧决定画幅，请清除宽高比设置")
+			}
+			return nil
+		}
+	}
+	field := model.Parameters["references"]
+	return fmt.Errorf("references：请使用 %d–%d 张模型支持的图片，尾帧需搭配首帧，参考图不能与首尾帧混用", field.Minimum, field.Maximum)
+}

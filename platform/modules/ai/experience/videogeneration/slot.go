@@ -160,24 +160,38 @@ type SaveVideo func(context.Context, string, string, string, []byte) (string, st
 
 func (s *Slot) Executor(runtime aimodelruntime.VideoRuntime, lookup aimodelruntime.VideoAttachmentLookup, save SaveVideo) job.TaskExecutor {
 	return func(ctx context.Context, payload json.RawMessage, _ job.Reporter) (string, string, error) {
-		fail := func(category, stage string) (string, string, error) {
-			return "", "", job.ClassifiedPermanent(category, stage, aimodelruntime.VideoFailureSummary(category), nil)
-		}
-		ac := action.NormalizeActor(auth.MustFromContext(ctx))
-		taskID := job.TaskIDFromContext(ctx)
-		if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" || taskID == "" || lookup == nil || save == nil || runtime == nil {
-			return fail("generation_failed", "execute")
-		}
-		id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(TaskType+":"+taskID)).String()
-		ref := "attachment:" + id
-		const summary = "视频已生成，可用 attachment_id 引用。"
-		existing, err := lookup(ctx, id)
-		if err != nil {
-			return fail("attachment_unavailable", "lookup")
-		}
-		if existing != nil {
-			return ref, summary, nil
-		}
+		return s.generate(ctx, runtime, lookup, save, payload, nil, nil, 0)
+	}
+}
+
+// Generate accepts a validated workflow request. Assistant jobs always resolve their own default.
+func (s *Slot) Generate(ctx context.Context, runtime aimodelruntime.VideoRuntime, lookup aimodelruntime.VideoAttachmentLookup, save SaveVideo, req aimodelruntime.VideoGenerateRequest, refs []Reference, timeout time.Duration) (string, string, error) {
+	return s.generate(ctx, runtime, lookup, save, nil, &req, refs, timeout)
+}
+
+func (s *Slot) generate(ctx context.Context, runtime aimodelruntime.VideoRuntime, lookup aimodelruntime.VideoAttachmentLookup, save SaveVideo, payload json.RawMessage, workflowRequest *aimodelruntime.VideoGenerateRequest, refs []Reference, timeout time.Duration) (string, string, error) {
+	fail := func(category, stage string) (string, string, error) {
+		return "", "", job.ClassifiedPermanent(category, stage, aimodelruntime.VideoFailureSummary(category), nil)
+	}
+	ac := action.NormalizeActor(auth.MustFromContext(ctx))
+	taskID := job.TaskIDFromContext(ctx)
+	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" || taskID == "" || lookup == nil || save == nil || runtime == nil {
+		return fail("generation_failed", "execute")
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(TaskType+":"+taskID)).String()
+	ref := "attachment:" + id
+	const summary = "视频已生成，可用 attachment_id 引用。"
+	existing, err := lookup(ctx, id)
+	if err != nil {
+		return fail("attachment_unavailable", "lookup")
+	}
+	if existing != nil {
+		return ref, summary, nil
+	}
+	var req aimodelruntime.VideoGenerateRequest
+	if workflowRequest != nil {
+		req = *workflowRequest
+	} else {
 		alias := s.alias(ctx, ac.TenantID)
 		if alias == "" {
 			return fail("model_unavailable", "resolve")
@@ -186,57 +200,62 @@ func (s *Slot) Executor(runtime aimodelruntime.VideoRuntime, lookup aimodelrunti
 		if json.Unmarshal(payload, &input) != nil || input.validate() != nil || input.TimeoutSeconds < 60 || input.TimeoutSeconds > 3600 {
 			return fail("invalid_request", "request")
 		}
-		timeout := time.Duration(input.TimeoutSeconds) * time.Second
-		req := aimodelruntime.VideoGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Resolution: input.Resolution, Duration: input.Duration, Ratio: input.Ratio}
-		for _, reference := range input.References {
-			asset, err := s.resolve(ctx, reference)
-			if err != nil {
-				return fail("attachment_unavailable", "resolve")
-			}
-			defer clear(asset.Data)
-			req.References = append(req.References, aimodelruntime.VideoReference{Role: reference.Role, Data: asset.Data, MediaType: asset.MIME})
-		}
-		response, err := aimodelruntime.RunVideoTask(ctx, runtime, req, timeout, 5*time.Second)
-		if err != nil {
-			if ctx.Err() != nil {
-				return "", "", ctx.Err()
-			}
-			var re *aimodelruntime.RuntimeError
-			if errors.As(err, &re) {
-				if re.Category == aimodelruntime.ErrorCancelled {
-					return "", "", context.Canceled
-				}
-				if re.Category == aimodelruntime.ErrorTimeout {
-					return "", "", context.DeadlineExceeded
-				}
-				summary := aimodelruntime.VideoFailureSummary(string(re.Category))
-				if re.Category == aimodelruntime.ErrorInvalidRequest || re.Category == aimodelruntime.ErrorCapabilityNotSupported {
-					// 参数/能力守卫的 Message 是受控中文引导，模型据此才能改对参数。
-					summary = re.Message
-				}
-				return "", "", job.ClassifiedPermanent(string(re.Category), re.Stage, summary, nil)
-			}
-			return fail("generation_failed", "execute")
-		}
-		if response == nil {
-			return fail("generation_failed", "fetch")
-		}
-		defer clear(response.Data)
-		if len(response.Data) == 0 || len(response.Data) > attachment.DefaultVideoSizeBytes {
-			return fail("generation_failed", "fetch")
-		}
-		filename := "generated-video.mp4"
-		switch response.MediaType {
-		case "video/mp4":
-		case "video/quicktime":
-			filename = "generated-video.mov"
-		default:
-			return fail("generation_failed", "fetch")
-		}
-		stored, revision, err := save(ctx, id, filename, response.MediaType, response.Data)
-		if err != nil || stored != id || revision == "" {
-			return fail("attachment_unavailable", "store")
-		}
-		return ref, summary, nil
+		timeout = time.Duration(input.TimeoutSeconds) * time.Second
+		req = aimodelruntime.VideoGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Resolution: input.Resolution, Duration: input.Duration, Ratio: input.Ratio}
+
+		refs = input.References
 	}
+	for _, reference := range refs {
+		asset, err := s.resolve(ctx, reference)
+		if err != nil {
+			return fail("attachment_unavailable", "resolve")
+		}
+		defer clear(asset.Data)
+		req.References = append(req.References, aimodelruntime.VideoReference{Role: reference.Role, Data: asset.Data, MediaType: asset.MIME})
+	}
+	response, err := aimodelruntime.RunVideoTask(ctx, runtime, req, timeout, 5*time.Second)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		var re *aimodelruntime.RuntimeError
+		if errors.As(err, &re) {
+			if req.Target != nil {
+				return "", "", err
+			}
+			if re.Category == aimodelruntime.ErrorCancelled {
+				return "", "", context.Canceled
+			}
+			if re.Category == aimodelruntime.ErrorTimeout {
+				return "", "", context.DeadlineExceeded
+			}
+			summary := aimodelruntime.VideoFailureSummary(string(re.Category))
+			if re.Category == aimodelruntime.ErrorInvalidRequest || re.Category == aimodelruntime.ErrorCapabilityNotSupported {
+				// 参数/能力守卫的 Message 是受控中文引导，模型据此才能改对参数。
+				summary = re.Message
+			}
+			return "", "", job.ClassifiedPermanent(string(re.Category), re.Stage, summary, nil)
+		}
+		return fail("generation_failed", "execute")
+	}
+	if response == nil {
+		return fail("generation_failed", "fetch")
+	}
+	defer clear(response.Data)
+	if len(response.Data) == 0 || len(response.Data) > attachment.DefaultVideoSizeBytes {
+		return fail("generation_failed", "fetch")
+	}
+	filename := "generated-video.mp4"
+	switch response.MediaType {
+	case "video/mp4":
+	case "video/quicktime":
+		filename = "generated-video.mov"
+	default:
+		return fail("generation_failed", "fetch")
+	}
+	stored, revision, err := save(ctx, id, filename, response.MediaType, response.Data)
+	if err != nil || stored != id || revision == "" {
+		return fail("attachment_unavailable", "store")
+	}
+	return ref, summary, nil
 }
