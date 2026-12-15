@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow/httpnode"
@@ -27,6 +28,9 @@ func httpType() NodeType {
 }
 
 func portableHTTP(cfg map[string]any) error {
+	if _, err := mediaURLFields(cfg); err != nil {
+		return err
+	}
 	for k, v := range cfg {
 		if k == "url" {
 			raw, ok := v.(string)
@@ -89,4 +93,68 @@ func (b *NodeBindings) HTTPConfig(config map[string]any, input json.RawMessage, 
 func ValidateHTTPPaths(n Node, parents map[string]bool, scope *ItemScope, scopedBindings bool, lang string) error {
 	n.Type = "http"
 	return ValidateTemplatePaths(n, parents, scope, scopedBindings, lang)
+}
+
+// Only an explicit top-level JSON field in the saved HTTP body can request a
+// download. Never interpret an object injected by a variable as a directive.
+func mediaURLFields(config map[string]any) ([]string, error) {
+	body, _ := config["body"].(map[string]any)
+	var fields []string
+	for k, value := range body {
+		marker, _ := value.(map[string]any)
+		raw, marked := marker["$media_url"]
+		if !marked {
+			continue
+		}
+		path, _ := raw.(string)
+		m := expression.FindStringSubmatch(path)
+		target, _ := config["url"].(string)
+		if len(marker) != 1 || m == nil || m[0] != path || config["body_type"] != "json" ||
+			!strings.HasPrefix(target, "https://") || expression.MatchString(target) {
+			return nil, fmt.Errorf("媒体交付只允许固定 HTTPS 地址和 JSON 顶层字段中的单个素材变量")
+		}
+		fields = append(fields, k)
+	}
+	return fields, nil
+}
+
+// PrepareHTTPMedia exchanges references at the last possible boundary. The
+// transient addresses are excluded from Config serialization and never enter
+// the binding cache. Ordinary requests do not need a resolver.
+func PrepareHTTPMedia(config map[string]any, c *httpnode.Config, resolve func(MediaRef) (string, error)) error {
+	fields, err := mediaURLFields(config)
+	if err != nil || len(fields) == 0 {
+		return err
+	}
+	if resolve == nil {
+		return fmt.Errorf("媒体链接仅可在工作流运行时交付，请使用节点调试")
+	}
+	body, _ := c.Body.(map[string]any)
+	links := make(map[string]string, len(fields))
+	for _, key := range fields {
+		marker, _ := body[key].(map[string]any)
+		var ref MediaRef
+		switch value := marker["$media_url"].(type) {
+		case string:
+			ref.AttachmentID = value // legacy attachment_id
+		case map[string]any:
+			raw, err := json.Marshal(value)
+			if err != nil || json.Unmarshal(raw, &ref) != nil || !sha256Value.MatchString(ref.Revision) {
+				return fmt.Errorf("媒体交付需要带版本的素材引用")
+			}
+		}
+		if !uuidValue.MatchString(ref.AttachmentID) {
+			return fmt.Errorf("媒体交付需要有效的附件标识")
+		}
+		address, err := resolve(ref)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(address, "https://") {
+			return fmt.Errorf("媒体交付需要配置 HTTPS 后端公网地址")
+		}
+		links[key] = address
+	}
+	c.MediaURLs = links
+	return nil
 }

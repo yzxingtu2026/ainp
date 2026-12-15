@@ -3,6 +3,7 @@ package httpnode
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 // Config contains only graph data. Secrets are resolved separately for each execution.
 type Config struct {
+	MediaURLs      map[string]string `json:"-"` // worker-only, never accepted from the graph
 	Method         string            `json:"method" validate:"required,oneof=GET POST PUT PATCH DELETE HEAD" title:"请求方法"`
 	URL            string            `json:"url" validate:"required,max=8192" title:"目标地址"`
 	Headers        map[string]string `json:"headers,omitempty" title:"请求头"`
@@ -70,7 +72,19 @@ func (c Config) payload() ([]byte, string, error) {
 			return nil, "", nil
 		}
 	case "json":
-		data, err := json.Marshal(c.Body)
+		body := c.Body
+		if len(c.MediaURLs) > 0 {
+			fields, ok := body.(map[string]any)
+			if !ok {
+				return nil, "", errors.New("媒体交付需要 JSON 对象")
+			}
+			copy := maps.Clone(fields)
+			for k, address := range c.MediaURLs {
+				copy[k] = address
+			}
+			body = copy
+		}
+		data, err := json.Marshal(body)
 		return data, "application/json", err
 	case "raw":
 		if s, ok := c.Body.(string); ok {

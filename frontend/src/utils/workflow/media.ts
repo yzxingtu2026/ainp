@@ -12,6 +12,7 @@ export interface MediaValue {
 export interface MediaAttachmentValue {
   kind: MediaKind;
   attachmentId: string;
+  revision?: string;
   contentType: string;
 }
 
@@ -61,23 +62,36 @@ export function mediaNodeKind(nodeType?: string): MediaKind | null {
 
 const attachmentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/**
- * Media detection for a snapshot field: extension whitelist first, then the node's
- * `url` marker, then attachment-id outputs marked by schema (`x-ainp-media`) or by
- * the media node's own `attachment_id` field.
- */
-export function rowMedia(value: unknown, key: string, nodeType?: string, schema?: Schema | null): SnapshotMedia | null {
-  if (typeof value !== 'string') return null;
-  const direct = mediaUrl(value);
-  if (direct) return { ...direct, url: value };
-  const kind = mediaNodeKind(nodeType);
-  if (kind && key === 'url' && /^https?:\/\//i.test(value))
-    return { kind, url: value, contentType: kind === 'image' ? 'image/*' : 'video/*' };
-  if (attachmentIdPattern.test(value)) {
-    const marked = schema?.['x-ainp-media'] ?? (key === 'attachment_id' ? kind : null);
-    if (marked) return { kind: marked, attachmentId: value, contentType: marked === 'image' ? 'image/*' : 'video/*' };
+/** Prefer a stored attachment and measured MIME over a URL suffix, including in end mappings and arrays. */
+export function rowMedia(
+  value: unknown,
+  key: string,
+  nodeType?: string,
+  schema?: Schema | null,
+  parent?: Record<string, unknown>
+): SnapshotMedia | null {
+  if (typeof value !== 'string' || key === 'original_url') return null;
+  const mime = parent?.mime_type ?? parent?.mime;
+  const contentType = typeof mime === 'string' && /^(image|video)\/[a-z0-9.+-]+$/i.test(mime) ? mime.toLowerCase() : '';
+  const category = contentType.split('/')[0] || parent?.media_type;
+  const inferred = category === 'image' || category === 'video' ? category : mediaNodeKind(nodeType);
+  const kind = schema?.['x-ainp-media'] ?? (key === 'attachment_id' || key === 'url' ? inferred : null);
+  if (kind && attachmentIdPattern.test(value)) {
+    const revision = key === 'attachment_id' && typeof parent?.revision === 'string' ? parent.revision : undefined;
+    return {
+      kind,
+      attachmentId: value,
+      ...(revision ? { revision } : {}),
+      contentType: contentType || `${kind}/*`
+    };
   }
-  return null;
+  if (kind && key === 'url' && typeof parent?.attachment_id === 'string' && attachmentIdPattern.test(parent.attachment_id))
+    return null;
+  const direct = mediaUrl(value);
+  if (kind && /^https?:\/\//i.test(value)) {
+    return { kind, url: value, contentType: contentType || (direct?.kind === kind ? direct.contentType : `${kind}/*`) };
+  }
+  return direct ? { ...direct, url: value } : null;
 }
 
 /** Adapt a plain media URL to the shared attachment viewer descriptor; no second viewer is built. */

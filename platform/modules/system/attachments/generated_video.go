@@ -47,7 +47,7 @@ func generatedVideoMetadata(body io.Reader, size int64, mime string) (io.Reader,
 	for _, box := range boxes {
 		switch h := box.Payload.(type) {
 		case *mp4.Mvhd:
-			if h.Timescale > 0 && h.GetDuration() <= math.MaxInt64/1000 {
+			if h.Timescale > 0 && h.GetDuration() <= math.MaxInt64/1000 && !(h.GetVersion() == 0 && h.GetDuration() == math.MaxUint32) {
 				v.DurationMS = int64(h.GetDuration() * 1000 / uint64(h.Timescale))
 			}
 		case *mp4.Tkhd:
@@ -86,5 +86,12 @@ func (s *AttachmentService) LookupGeneratedVideo(ctx context.Context, id string)
 	if err := s.authorizeDownload(ctx, tenant, user, &row); err != nil {
 		return nil, err
 	}
-	return &aimodelruntime.ContentPart{Type: aimodelruntime.PartOutputVideo, VideoAttachmentID: row.ID, AttachmentRevision: row.SHA256, Video: &aimodelruntime.VideoMetadata{SizeBytes: row.Size, MediaType: row.ContentType, DurationMS: row.VideoDurationMS, Width: row.VideoWidth, Height: row.VideoHeight}}, nil
+	return &aimodelruntime.ContentPart{
+		Type: aimodelruntime.PartOutputVideo, VideoAttachmentID: row.ID, AttachmentRevision: row.SHA256,
+		Video: &aimodelruntime.VideoMetadata{
+			ThumbReady: row.GetThumbStatus() == status.AttachmentThumbReady && row.ThumbObjectKey != "",
+			SizeBytes:  row.Size, MediaType: row.ContentType, DurationMS: row.VideoDurationMS,
+			Width: row.VideoWidth, Height: row.VideoHeight,
+		},
+	}, nil
 }

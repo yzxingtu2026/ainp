@@ -99,6 +99,8 @@ const local: App.I18n.Schema = {
       sourcePublished: '发布',
       skipped: '本次运行跳过该节点',
       mediaFallback: '媒体加载失败，点击打开链接',
+      copyOriginal: '复制原文件临时链接，持有链接的人可在有效期内下载',
+      originalCopied: '已复制原文件链接，有效期至 {time}',
       openViewer: '打开内置查看器',
       copyPath: '复制取值路径',
       videoThumb: '视频'

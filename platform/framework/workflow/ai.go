@@ -64,11 +64,3 @@ type mediaConfig struct {
 	Arguments         *MediaArguments   `json:"arguments,omitempty" title:"生成参数"`
 	Mapping           map[string]string `json:"mapping,omitempty" title:"字段映射"`
 }
-type GeneratedAttachment = MediaRef
-
-type MediaOutput struct {
-	AttachmentID string     `json:"attachment_id" title:"生成附件标识"`
-	Media        *MediaRef  `json:"media,omitempty" title:"生成素材（首项）"`
-	Images       []MediaRef `json:"images,omitempty" title:"生成图片（按返回顺序）"`
-	Count        int        `json:"count,omitempty" title:"图片数量"`
-}

@@ -84,6 +84,15 @@ func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 	if g.Nodes == nil || g.Edges == nil {
 		return fmt.Errorf("节点与连线必须为数组")
 	}
+	if scope == nil && g.UsesMedia() {
+		raw, err := json.Marshal(g)
+		if err != nil {
+			return err
+		}
+		if err := CheckMediaSnapshot(raw); err != nil {
+			return err
+		}
+	}
 	ids := map[string]bool{}
 	for _, n := range g.Nodes {
 		if strings.TrimSpace(n.ID) == "" || ids[n.ID] {

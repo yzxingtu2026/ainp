@@ -14,6 +14,12 @@ function transferBaseURL(): string {
   return getServiceBaseURL(import.meta.env, isHttpProxy).baseURL;
 }
 
+/** Resolve API-relative transfer paths through the same base as binary requests. */
+export function attachmentTransferURL(path: string): string {
+  const uri = create({ baseURL: transferBaseURL() }).getUri({ url: path });
+  return new URL(uri, window.location.origin).href;
+}
+
 function transferHeaders(transferToken: string): Record<string, string> {
   return {
     Authorization: `Bearer ${transferToken}`,

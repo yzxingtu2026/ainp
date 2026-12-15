@@ -60,7 +60,7 @@ export function snapshotRows(
     for (const [segment, item, child, label] of entries) {
       const path = parent + '/' + segment;
       const expandable = (isObject(item) && Object.keys(item).length > 0) || (Array.isArray(item) && item.length > 0);
-      const media = rowMedia(item, segment, nodeType, child);
+      const media = rowMedia(item, segment, nodeType, child, isObject(current) ? current : undefined);
       rows.push({
         path,
         label,

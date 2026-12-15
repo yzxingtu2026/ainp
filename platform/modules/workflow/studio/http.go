@@ -50,6 +50,9 @@ func (s *Service) httpTest(ctx context.Context, in HTTPTestRequest) (any, error)
 	if err != nil {
 		return nil, errs.Validation(err.Error())
 	}
+	if err := workflow.PrepareHTTPMedia(config, &c, nil); err != nil {
+		return nil, errs.Validation(err.Error())
+	}
 	c.Retries = 0 // The editor sends one test request even when the published node retries.
 	return s.sendHTTP(ctx, c)
 }
@@ -77,6 +80,23 @@ func (x *nodeRunner) http(ctx context.Context, n workflow.Node, parents workflow
 	ac.ActionScope = []string{}
 	c, err := bindings.HTTPConfig(n.Config, x.run.InputJSON, parents, workflow.CurrentItem(ctx))
 	if err != nil {
+		return nil, err
+	}
+	if err := workflow.PrepareHTTPMedia(n.Config, &c, func(ref workflow.MediaRef) (string, error) {
+		owner, actor, err := x.aiPrincipals(ctx)
+		if err != nil {
+			return "", err
+		}
+		actual, err := workflow.AuthorizedMedia(ctx, x.service.app.WorkflowAttachments, owner, actor, ref.AttachmentID)
+		if err != nil || ref.Revision != "" && ref.Revision != actual.Revision {
+			return "", errors.New("媒体无权访问或版本已失效")
+		}
+		view, err := x.service.download(auth.WithContext(ctx, actor), actual.AttachmentID, actual.Revision)
+		if err != nil {
+			return "", errors.New("媒体交付不可用")
+		}
+		return view.URL, nil
+	}); err != nil {
 		return nil, err
 	}
 	result, err := x.service.sendHTTP(auth.WithContext(ctx, ac), c)

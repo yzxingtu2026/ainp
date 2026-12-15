@@ -9,6 +9,7 @@ import type { SnapshotMedia } from '@/utils/workflow/media';
 import { fetchAttachment } from '@/service/api';
 import { $t } from '@/locales';
 import { outputTypeIcon } from './card-fields';
+import MediaLink from './media-link.vue';
 import { snapshotRows } from './snapshot-tree';
 import type { SnapshotRow } from './snapshot-tree';
 
@@ -128,6 +129,7 @@ function thumbUrl(media: SnapshotMedia): string | undefined {
               : row.preview
           }}
         </span>
+        <MediaLink v-if="row.media && isMediaAttachment(row.media)" :media="row.media" />
         <button
           type="button"
           class="tree-copy"
