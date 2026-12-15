@@ -21,9 +21,14 @@ const rows = computed<TreeRow[]>(() => {
   const base = nodePath(props.nodeId);
   const result: TreeRow[] = [];
   const walk = (schema: Schema | null | undefined, parent: string, depth: number) => {
-    for (const [key, spec] of Object.entries(schema?.properties ?? {})) {
+    const children = schema?.items
+      ? {
+          0: { ...schema.items, title: $t('workflow.arrayItem', { index: 1 }) }
+        }
+      : schema?.properties;
+    for (const [key, spec] of Object.entries(children ?? {})) {
       const path = parent + '/' + encodeSegment(key);
-      const expandable = Object.keys(spec.properties ?? {}).length > 0;
+      const expandable = Boolean(spec.items) || Object.keys(spec.properties ?? {}).length > 0;
       result.push({
         path,
         label: spec.title || key,
@@ -37,7 +42,13 @@ const rows = computed<TreeRow[]>(() => {
   };
   walk(props.schema, base, 0);
   if (!result.length) {
-    result.push({ path: base, label: $t('workflow.cardOutput'), type: 'any', depth: 0, expandable: false });
+    result.push({
+      path: base,
+      label: $t('workflow.cardOutput'),
+      type: 'any',
+      depth: 0,
+      expandable: false
+    });
   }
   return result;
 });

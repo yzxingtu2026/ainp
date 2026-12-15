@@ -1,10 +1,12 @@
 import type { AgentCatalog, AgentModel } from '@/service/api/workflows';
 import { isObject } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
+import { outputDefinition } from './agent-output';
 import { templateParts } from '@/utils/workflow/template';
 
 export function switchAgentMode(value: Values, mode: 'custom' | 'reference') {
   const next: Values = { mode };
+  for (const key of ['output_mode', 'output_schema']) if (Object.hasOwn(value, key)) next[key] = value[key];
   for (const key of ['arguments', 'mapping']) {
     const section = value[key];
     if (isObject(section) && Object.hasOwn(section, 'message')) next[key] = { message: section.message };
@@ -25,7 +27,11 @@ export function agentModels(value: Values, catalog?: AgentCatalog) {
 }
 
 export function agentInput(config: Values, base: Schema, catalog?: AgentCatalog): Schema {
-  const message: Schema = { ...base.properties?.message, 'x-ainp-multiline': true, 'x-ainp-task-data': true };
+  const message: Schema = {
+    ...base.properties?.message,
+    'x-ainp-multiline': true,
+    'x-ainp-task-data': true
+  };
   const properties: Record<string, Schema> = {};
   if (config.mode === 'custom') {
     const { models, alias, dynamic, template, candidates } = agentModels(config, catalog);
@@ -65,6 +71,12 @@ function supports(model: AgentModel, value: Values) {
 }
 
 export function agentIssue(value: Values, catalog?: AgentCatalog) {
+  if (
+    value.output_mode === 'structured'
+      ? !outputDefinition(value)
+      : value.output_schema !== undefined || (value.output_mode !== undefined && value.output_mode !== 'text')
+  )
+    return 'workflow.agentInvalidOutput';
   const custom = value.mode === 'custom';
   const args = isObject(value.arguments) ? value.arguments : {};
   const mapping = isObject(value.mapping) ? value.mapping : {};

@@ -44,6 +44,9 @@ func ReadAgent(n Node) (AgentConfig, error) {
 	if err != nil || json.Unmarshal(raw, &c) != nil {
 		return c, errors.New("智能体配置字段类型无效")
 	}
+	if err := c.validateOutput(); err != nil {
+		return c, err
+	}
 	if c.Arguments == nil {
 		c.Arguments = &agentArguments{}
 	}
@@ -159,8 +162,14 @@ func (r AgentRequest) ModelRequest(base, alias string, options aimodelruntime.Ch
 	if options.MaxOutputTokens != nil {
 		maxOutput = *options.MaxOutputTokens
 	}
-	return aimodelruntime.GenerateRequest{ModelAlias: alias, Instructions: base, Temperature: options.Temperature, TopP: options.TopP, ReasoningEffort: options.ReasoningEffort, MaxOutputTokens: &maxOutput, TimeoutMS: 300000,
+	req := aimodelruntime.GenerateRequest{ModelAlias: alias, Instructions: base, Temperature: options.Temperature, TopP: options.TopP, ReasoningEffort: options.ReasoningEffort, MaxOutputTokens: &maxOutput, TimeoutMS: 300000,
 		Messages: []aimodelruntime.Message{agentText(r.Message)}, Metadata: map[string]string{"agent_run_id": runID}}
+	if r.Config.OutputMode == AgentStructured {
+		raw, _ := json.Marshal(r.Config.OutputSchema)
+		req.StructuredOutput = &aimodelruntime.StructuredOutput{Name: "workflow_result", Schema: raw, Strict: true}
+		req.Instructions += "\n\n最终回答只返回符合以下 JSON Schema 的 JSON 对象，不要解释或使用代码围栏。所有字段必填，不允许额外字段或 null。\n" + string(raw)
+	}
+	return req
 }
 
 func agentText(text string) aimodelruntime.Message {

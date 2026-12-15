@@ -112,21 +112,7 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 		if n.ID != start && len(parents[n.ID]) == 0 {
 			return nil, fmt.Errorf("节点 %s 无法从触发器到达", n.ID)
 		}
-		if mapping, ok := n.Config["mapping"].(map[string]any); ok {
-			for field, value := range mapping {
-				path, ok := value.(string)
-				if field == "" || !ok || !workflow.ValidPath(path, scope) {
-					return nil, workflow.MappingPathError(lang, n.ID, fmt.Sprint(value))
-				}
-				if source, mapped := workflow.PathSource(path); (mapped && !upstream[n.ID][source]) || (scope == nil && !types.ValidOutputPath(spec, path, actions)) {
-					return nil, workflow.MappingPathError(lang, n.ID, path)
-				}
-			}
-		}
-		if err := types.ValidateMediaPaths(spec, n, upstream[n.ID], scope, actions); err != nil {
-			return nil, err
-		}
-		if err := workflow.ValidateTemplatePaths(n, upstream[n.ID], scope, true, lang); err != nil {
+		if err := types.ValidateBindings(spec, n, upstream[n.ID], scope, actions, lang); err != nil {
 			return nil, err
 		}
 		var loop workflow.IterationFunc
@@ -176,9 +162,6 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 	for _, n := range spec.Nodes {
 		edges := outgoing[n.ID]
 		if n.Type == "branch" {
-			if err := workflow.ValidateBranchPaths(n, upstream[n.ID], lang, scope); err != nil {
-				return nil, err
-			}
 			targets := map[string]string{}
 			ends := map[string]bool{}
 			for _, e := range edges {

@@ -1,0 +1,9 @@
+{
+  "title": "商品短片",
+  "total_duration": 15,
+  "scenes": [
+    {"index": 1, "duration": 4, "image_prompt": "晨光中的咖啡杯", "video_prompt": "镜头推进", "narration": "清晨第一杯", "audio": true},
+    {"index": 2, "duration": 5, "image_prompt": "杯口升起热气", "video_prompt": "缓慢环绕", "narration": "香气弥漫", "audio": false},
+    {"index": 3, "duration": 6, "image_prompt": "杯身纹理特写", "video_prompt": "平稳拉远", "narration": "细节入镜", "audio": true}
+  ]
+}

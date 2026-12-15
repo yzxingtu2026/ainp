@@ -351,7 +351,7 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ### 智能体节点
 
-画布节点类型仍为 `agent`。新建时默认选「自定义智能体」，在画布中直接选择语言模型、编写指令和用户消息。需要复用管理后台配置时，选「引用已有智能体」，从可见的已启用智能体中选择具体发布版本。切换模式只保留用户消息及其变量绑定，清除其他设置，包括未保存的提示词、模型、版本、工具和超时。修改节点不会反写管理后台。
+画布节点类型仍为 `agent`。新建时默认选「自定义智能体」，在画布中直接选择语言模型、编写指令和用户消息。需要复用管理后台配置时，选「引用已有智能体」，从可见的已启用智能体中选择具体发布版本。切换模式保留用户消息、消息绑定和输出配置，清除其他设置，包括未保存的提示词、模型、版本、工具和超时。修改节点不会反写管理后台。
 
 以下自定义示例使用租户已配置的 `analysis` 别名。模型须支持所选推理强度。删除 `tools` 或使用空数组即可完全关闭工具。
 
@@ -388,7 +388,7 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 | --- | --- |
 | 自定义模型 | 沿用显式 Alias 的 `ai.alias_list` 权限。目录只提供可用的流式文本模型。固定值发布时解析，`mapping.model_alias` 或完整表达式 `${$input/model}` 动态绑定时检查是否有可行组合，执行前按实际值复验。无权、停用、别名为空或参数冲突均报字段错误，无默认回退。 |
 | 自定义工具 | 可搜索、增删，空选时不建 Scope，也不要求模型支持工具。可选工具须能在后台投影。选择只读 Action（如 `action:system.role_list`）只会缩小已有契约下的渐进发现范围。发起人须有对应权限。 |
-| 引用版本 | 按本租户的编码和正整数版本号解析 release。私有版本仅所有者可用。模型和生成参数继承版本，面板只可补充固定指令及用户消息。服务端在发布或调试时重新计算 `reference_tools`，保留契约必选，新增后台绑定不会进入已固定的集合，撤权后禁止调用。 |
+| 引用版本 | 按本租户的编码和正整数版本号解析 release。私有版本仅所有者可用。模型和生成参数继承版本，面板可补充固定指令、用户消息和本节点的输出约定。服务端在发布或调试时重新计算 `reference_tools`，保留契约必选，新增后台绑定不会进入已固定的集合，撤权后禁止调用。 |
 | 共同权限 | 发布按创建者检查，执行加载当前创建者和触发者并取权限交集。工具选择、实时投影和执行均受风险及确认规则限制。写入、外部、付费、破坏性、高风险、需确认、客户端履行和异步等待工具不可用。 |
 | 超时 | 显式模式省略 `timeout_seconds` 时不加业务截止，可选正整数秒。无 `mode` 的历史图仍为引用模式，未填沿用 120 秒，已填保留 1–600 秒。用户取消、工作流 Job 一小时保护和单轮模型 300 秒保护均生效。 |
 
@@ -397,9 +397,23 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 #### 输入、输出与调试扩展契约
 
 - B 的输入入口为 `AgentConfig` 的 `arguments`、`mapping` 和 `AgentRequest.ModelRequest`。用户消息支持整值、标量拼接及循环内的 `$item`、`$index`。映射覆盖同名常量。整值对象、数组和数字按 JSON 传到用户文本，空值报错。固定 `system_prompt` 禁止变量表达式及映射。新增素材和知识应在服务端复核后追加到独立的用户数据层。
-- C 的输出入口为 `AgentOutput` 和 `RunWorkflowAgent` 的成功事务。保留 `text`、`agent_run_id`、`usage.input_tokens`、`usage.output_tokens`。末轮文本为合法 JSON 时兼容输出 `structured`。后续显式结构校验应在保存前完成，不能触发重复模型调用。
+- `AgentOutput` 保留 `text`、`agent_run_id`、`usage.input_tokens`、`usage.output_tokens`。未声明 `output_mode` 的旧图沿用原行为，末轮文本为合法 JSON 时附带 `structured`。新节点默认 `output_mode: "text"`，只将回答作为文本输出。
 - 正式运行按 `WorkflowRun.version_id` 取不可变图。草稿与单节点调试按入队时的 `graph_snapshot` 取图，单节点模拟上游存于 `node_debug_snapshot`。循环通过父 NodeRun、子节点标识及下标区分。每个 NodeRun 独立构造请求，入参落 `input_json`，末轮结果落 `output_json`，不读写工作台会话。
 - 升级前备份，按迁移入口执行 `ainp-migrate up` 至 0102，再更新 API 和 Worker。无新增生产环境变量。自定义 Run 通过租户复合外键关联工作流节点，`agent_version_id` 为 NULL，记录实际别名。会话和引用 Run 保留原版本。回退须停写并先检查自定义运行历史，参见 [Agent Runtime](ai-agent-runtime.md#工作流智能体运行)。
+
+#### 从示例声明结构化输出
+
+自定义和引用两种模式都可选择「结构化输出」。粘贴 [三分镜示例](../../platform/tests/testdata/workflow/agent-scenes.json)，点击「推导并应用结构」，检查字段树。数值中有小数时推导为 `number`，只有整数时为 `integer`。允许把标量改为 `string`、`boolean`、`integer` 或 `number`。视频时长应保留整数。应用后只保存 `output_mode: "structured"` 和 `output_schema`，示例值不进入版本或模型指令。修改结构后检查下游映射，切回普通文本会移除结构。
+
+[可导入的测试图及完整推导结果](../../platform/tests/testdata/workflow/agent-storyboard.json) 使用测试别名 `fake-chat`、`image-b`、`video-b`。实用前替换为租户有权使用的模型并确认媒体费用。示例中两种媒体节点已设置付费授权，自动化测试使用确定性替身。[变量树与循环项选择](../../platform/tests/testdata/workflow/agent-pickers.png) 为组件测试展开后生成的静态视图。
+
+1. 以 `$nodes/director/structured/scenes` 作为迭代来源。也可整值传递 `$nodes/director/structured` 或直接读取 `$nodes/director/structured/scenes/1/narration`。
+2. 在循环体绑定 `$item/image_prompt`、`$item/video_prompt`、`$item/duration` 和 `$item/audio`。整值保留数字、布尔等 JSON 类型，拼接文本只插入标量。循环体仍只允许当前项、序号和体内直接前驱。
+3. 结束节点用 `$nodes/loop/durations` 取按原顺序收集的时长。已声明的数组允许返回空列表，此时执行零轮。发布、调试和运行记录按各自固定的图读取结构。
+
+根为非空对象，对象的 `required` 列出全部字段，`additionalProperties` 固定为 `false`。字段不可为 null，数组元素必须同构，禁止默认值、常量和外部引用。示例含空数组时补一个元素，遇到重复键、空对象、null 或类型冲突时按提示位置修正。响应中第二项的时长若为字符串，节点报 `structured.scenes[1].duration：预期 integer，请按声明类型返回非 null 值`。缺字段、重复键、额外字段或非法 JSON 同样终止，未提交成功结果，不自动重调模型。
+
+沿用现有图 JSON 和快照，不新增迁移或生产环境变量。先更新 API 和 Worker，再启用编辑器。回退前停用含新字段的版本并排空在途任务，切回升级前的版本及草稿，旧程序不识别新字段。
 
 ### 图片和视频生成节点
 

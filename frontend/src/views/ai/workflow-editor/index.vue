@@ -200,8 +200,8 @@ function setContext(id: string) {
 const draftIssue = computed(
   () =>
     loopIssues.value.values().next().value ??
-    endDraftIssue(graph.value) ??
-    (graph.value.nodes.some(node => branchDraftIssue(graph.value, node)) ? 'workflow.branchInvalid' : undefined)
+    endDraftIssue(graph.value, catalog.value) ??
+    (graph.value.nodes.some(node => branchDraftIssue(graph.value, node, catalog.value)) ? 'workflow.branchInvalid' : undefined)
 );
 const valid = computed(() => !loopIssues.value.size && validDraft(graph.value, catalog.value));
 const metaEditor = ref<{ openDescription?: () => void }>();
@@ -824,7 +824,7 @@ function createNode(kind: string, id: string, point?: { x: number; y: number }, 
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
     data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
-  if (kind === 'agent') node.data.config = { mode: 'custom' };
+  if (kind === 'agent') node.data.config = { mode: 'custom', output_mode: 'text' };
   if (kind === 'aggregate') node.data.config = { groups: [{ name: '', sources: [] }] };
   if (kind === 'iteration')
     node.data.config = {

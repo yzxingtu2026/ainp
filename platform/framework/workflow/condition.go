@@ -46,6 +46,9 @@ func branchRules(n Node) (branchConfig, error) {
 // ValidateBranchPaths checks both operands against the allowed upstream nodes.
 // Graph.Validate has already checked the rule shape against the registered schema.
 func ValidateBranchPaths(n Node, parents map[string]bool, lang string, scope ...*ItemScope) error {
+	return validateBranchPaths(n, parents, lang, nil, scope...)
+}
+func validateBranchPaths(n Node, parents map[string]bool, lang string, exists func(string) bool, scope ...*ItemScope) error {
 	config, err := branchRules(n)
 	if err != nil {
 		return err
@@ -62,7 +65,7 @@ func ValidateBranchPaths(n Node, parents map[string]bool, lang string, scope ...
 		}
 		for _, path := range paths {
 			source, mapped := PathSource(path)
-			if !ValidPath(path, scope...) || (mapped && parents != nil && !parents[source]) {
+			if !ValidPath(path, scope...) || (mapped && parents != nil && !parents[source]) || exists != nil && !exists(path) {
 				return MappingPathError(lang, n.ID, path)
 			}
 		}

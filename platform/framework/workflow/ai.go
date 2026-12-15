@@ -66,10 +66,12 @@ type MediaReference struct {
 	Role aimodelruntime.VideoReferenceRole `json:"role,omitempty" title:"图片角色"`
 }
 type AgentConfig struct {
-	Mode           string   `json:"mode,omitempty" title:"智能体模式" validate:"omitempty,oneof=custom reference"`
-	SystemPrompt   string   `json:"system_prompt,omitempty" title:"系统提示词" x-ainp-multiline:"true"`
-	Tools          []string `json:"tools,omitempty" title:"允许使用的工具"`
-	ReferenceTools []string `json:"reference_tools,omitempty" title:"引用版本的工具范围"`
+	OutputMode     string         `json:"output_mode,omitempty" title:"输出模式" validate:"omitempty,oneof=text structured"`
+	OutputSchema   map[string]any `json:"output_schema,omitempty" title:"输出结构"`
+	Mode           string         `json:"mode,omitempty" title:"智能体模式" validate:"omitempty,oneof=custom reference"`
+	SystemPrompt   string         `json:"system_prompt,omitempty" title:"系统提示词" x-ainp-multiline:"true"`
+	Tools          []string       `json:"tools,omitempty" title:"允许使用的工具"`
+	ReferenceTools []string       `json:"reference_tools,omitempty" title:"引用版本的工具范围"`
 	aimodelruntime.ChatOptions
 
 	MessageTemplate string            `json:"message_template,omitempty" title:"输入模板（用 {{message}} 引用消息）"`

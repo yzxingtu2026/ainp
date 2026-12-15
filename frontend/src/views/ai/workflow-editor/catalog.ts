@@ -11,6 +11,7 @@ import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { imageSourceSchema, mediaConfigPortable, mediaFields } from '@/utils/workflow/media-ref';
 import { mediaNodeKind } from '@/utils/workflow/media';
 
+import { agentOutput } from './agent-output';
 import { agentInput, agentIssue } from './agent';
 import { generationInput } from './generation';
 import { bodyOf, entryNode, placementIssue, terminal } from '@/utils/workflow/iteration';
@@ -20,7 +21,11 @@ export function paletteActions(catalog: Catalog) {
 }
 
 export function projectCapability(code: string, capability: Capability) {
-  return { connector_code: code, capability: capability.name, fingerprint: capability.fingerprint };
+  return {
+    connector_code: code,
+    capability: capability.name,
+    fingerprint: capability.fingerprint
+  };
 }
 const identityConfigKeys: Record<string, readonly string[]> = {
   action: ['action_id'],
@@ -60,13 +65,15 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
       ? mediaFields(node.config.input_schema as Schema)
       : undefined;
   const output =
-    node.type === 'aggregate' && graph
-      ? aggregateOutput(node, graph, catalog, cache)
-      : node.type === 'iteration'
-        ? iterationOutput(node, catalog)
-        : node.type === 'trigger.action_event'
-          ? deriveEventOutput(node.config, catalog)
-          : (manual ?? action?.output_schema ?? type?.output_schema);
+    node.type === 'agent'
+      ? agentOutput(node.config, type?.output_schema)
+      : node.type === 'aggregate' && graph
+        ? aggregateOutput(node, graph, catalog, cache)
+        : node.type === 'iteration'
+          ? iterationOutput(node, catalog)
+          : node.type === 'trigger.action_event'
+            ? deriveEventOutput(node.config, catalog)
+            : (manual ?? action?.output_schema ?? type?.output_schema);
   const mediaKind = mediaNodeKind(node.type);
   const attachment = output?.properties?.attachment_id;
   const generation =
@@ -95,7 +102,10 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
       mediaKind && attachment
         ? {
             ...output,
-            properties: { ...output?.properties, attachment_id: { ...attachment, 'x-ainp-media': mediaKind } }
+            properties: {
+              ...output?.properties,
+              attachment_id: { ...attachment, 'x-ainp-media': mediaKind }
+            }
           }
         : output
   };
@@ -160,7 +170,13 @@ function aggregateOutput(node: GraphNode, graph: Graph, catalog: Catalog, cache:
   const properties = Object.fromEntries(
     aggregateGroups(node.config)
       .filter(group => group.name)
-      .map(group => [group.name, { ...pathSchema(graph, catalog, group.sources[0], cache), title: group.name }])
+      .map(group => [
+        group.name,
+        {
+          ...pathSchema(graph, catalog, group.sources[0], cache),
+          title: group.name
+        }
+      ])
   );
   const schema = { type: 'object', properties };
   cache.set(node.id, schema);
@@ -204,7 +220,10 @@ function iterationOutput(node: GraphNode, catalog: Catalog): Schema {
 
 export function scopedBody(graph: Graph, node: GraphNode, catalog: Catalog): Graph {
   // Input schema resolution must not follow self/cyclic iteration inputs.
-  return { ...bodyOf(node.config), itemSchema: pathSchema(graph, catalog, node.config.input)?.items ?? {} };
+  return {
+    ...bodyOf(node.config),
+    itemSchema: pathSchema(graph, catalog, node.config.input)?.items ?? {}
+  };
 }
 
 function validSource(graph: Graph, target: string, path: unknown) {
@@ -265,7 +284,8 @@ function bindingPathIssue(graph: Graph, catalog: Catalog, target: string, path: 
   const source = graph.nodes.find(n => n.id === sourceId);
   if (!source) return 'workflow.bindingNodeMissing';
   if (!bindingSources(graph, target).has(sourceId)) return 'workflow.bindingEdgeMissing';
-  if (source.type === 'trigger.manual' && !pathSchema(graph, catalog, path)) return 'workflow.bindingFieldMissing';
+  if (['trigger.manual', 'agent'].includes(source.type) && !pathSchema(graph, catalog, path))
+    return 'workflow.bindingFieldMissing';
   let schema = describe(source, catalog, graph).output;
   for (const segment of segments.slice(2)) {
     if (arraySpec(schema)) {
@@ -283,7 +303,7 @@ function bindingPathIssue(graph: Graph, catalog: Catalog, target: string, path: 
   return undefined;
 }
 
-export function endDraftIssue(graph: Graph) {
+export function endDraftIssue(graph: Graph, catalog?: Catalog) {
   const ends = graph.nodes.filter(node => node.type === 'end');
   if (ends.length > 1) return 'workflow.endDuplicate';
   const end = ends[0];
@@ -294,14 +314,24 @@ export function endDraftIssue(graph: Graph) {
   const mapping = end.config.mapping;
   if (
     mapping !== undefined &&
-    (!isObject(mapping) || Object.entries(mapping).some(([key, path]) => !key || !validSource(graph, end.id, path)))
+    (!isObject(mapping) ||
+      Object.entries(mapping).some(
+        ([key, path]) =>
+          !key || !validSource(graph, end.id, path) || (catalog && bindingIssue(graph, catalog, end.id, path))
+      ))
   ) {
     return 'workflow.endMappingInvalid';
   }
 }
 
-export function branchDraftIssue(graph: Graph, node: GraphNode) {
-  if (node.type === 'branch' && !validBranch(node.config, path => validSource(graph, node.id, path)))
+export function branchDraftIssue(graph: Graph, node: GraphNode, catalog?: Catalog) {
+  if (
+    node.type === 'branch' &&
+    !validBranch(
+      node.config,
+      path => validSource(graph, node.id, path) && (!catalog || !bindingIssue(graph, catalog, node.id, path))
+    )
+  )
     return 'workflow.branchInvalid';
 }
 
@@ -353,16 +383,9 @@ export function iterationIssue(graph: Graph, node: GraphNode, catalog: Catalog) 
 }
 
 export function validDraft(graph: Graph, catalog: Catalog): boolean {
-  if (endDraftIssue(graph)) return false;
+  if (endDraftIssue(graph, catalog)) return false;
   const ids = new Set(graph.nodes.map(n => n.id));
   if (ids.size !== graph.nodes.length || graph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) return false;
-  const end = graph.nodes.find(n => n.type === 'end');
-  if (
-    end &&
-    isObject(end.config.mapping) &&
-    Object.values(end.config.mapping).some(path => bindingIssue(graph, catalog, end.id, path))
-  )
-    return false;
   return graph.nodes.every(node => {
     const { type, input } = describe(node, catalog);
     if (placementIssue(node.type, Boolean(graph.itemSchema))) return false;
@@ -397,7 +420,7 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
     if (!type || !validConfig || !matches(type.config_schema, node.config)) return false;
     if (node.type === 'agent' && agentIssue(node.config, catalog.agent)) return false;
     if (node.type === 'trigger.manual') return validManualInput(node.config.input_schema);
-    if (branchDraftIssue(graph, node)) return false;
+    if (branchDraftIssue(graph, node, catalog)) return false;
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (

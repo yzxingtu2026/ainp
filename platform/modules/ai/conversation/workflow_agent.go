@@ -189,11 +189,13 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	if callErr == nil {
 		callErr = ctx.Err()
 	}
+	var outputErr error
+	if callErr == nil {
+		output.Structured, outputErr = request.Config.ParseOutput(text)
+		callErr = outputErr
+	}
 	if callErr == nil {
 		output.Text = text
-		if json.Valid([]byte(text)) {
-			output.Structured = json.RawMessage(text)
-		}
 		output.Usage = map[string]int64{"input_tokens": run.InputTokens, "output_tokens": run.OutputTokens}
 		callErr = s.commitTerminal(finish, &run, "completed", "", "", true, terminalDecision(&run, "completed", "", ""), func(tx *gorm.DB) error { return save(tx, output) })
 		if callErr == nil {
@@ -202,7 +204,9 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	}
 	category := modelFailureCategory(callErr)
 	summary := "智能体执行失败"
-	if errors.Is(callErr, errWorkflowTool) {
+	if outputErr != nil {
+		category, summary = string(aimodelruntime.ErrorResponseMismatch), outputErr.Error()
+	} else if errors.Is(callErr, errWorkflowTool) {
 		summary = errWorkflowTool.Error()
 	} else if errors.Is(callErr, errWorkflowModel) {
 		summary = errWorkflowModel.Error()
@@ -369,7 +373,10 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		if hasTools {
 			return true, nil
 		}
-		if strings.TrimSpace(text) == "" {
+		if req.StructuredOutput != nil && (turn.Response.FinishReason == aimodelruntime.FinishLength || turn.Response.FinishReason == aimodelruntime.FinishContentFilter) {
+			return false, errors.New("智能体未完整返回结构化结果")
+		}
+		if req.StructuredOutput == nil && strings.TrimSpace(text) == "" {
 			return false, errors.New("智能体未返回文本")
 		}
 		final = text

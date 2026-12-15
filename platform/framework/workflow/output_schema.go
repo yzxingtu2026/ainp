@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"strconv"
 	"strings"
@@ -74,6 +75,21 @@ func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, e
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &schema); err != nil {
 			return nil, err
+		}
+	}
+	if n.Type == "agent" && n.Config["output_mode"] != nil {
+		config, err := ReadAgent(n)
+		if err != nil {
+			return nil, err
+		}
+		props, _ := schema["properties"].(map[string]any)
+		if config.OutputMode == AgentStructured {
+			config.OutputSchema["title"] = "结构化结果"
+			props["structured"] = config.OutputSchema
+			required, _ := schema["required"].([]any)
+			schema["required"] = append(required, "structured")
+		} else if config.OutputMode == AgentText {
+			delete(props, "structured")
 		}
 	}
 	return schema, nil
@@ -263,4 +279,43 @@ func allowsArray(kind any) bool {
 		}
 	}
 	return false
+}
+
+// ValidateBindings shares graph-aware checks between publication and isolated
+// debugging. Unknown script outputs remain open, declared item fields do not.
+func (r *Registry) ValidateBindings(g Graph, n Node, parents map[string]bool, scope *ItemScope, actions ActionSchema, lang string) error {
+	lookup := newOutputLookup(r, g, actions)
+	exists := func(path string) bool {
+		_, ok := lookup.scopedPath(path, scope)
+		return ok
+	}
+	mapping, _ := n.Config["mapping"].(map[string]any)
+	for field, value := range mapping {
+		path, ok := value.(string)
+		source, mapped := PathSource(path)
+		if field == "" || !ok || !ValidPath(path, scope) || mapped && !parents[source] || !exists(path) {
+			return MappingPathError(lang, n.ID, fmt.Sprint(value))
+		}
+	}
+	if n.Type == "branch" {
+		if err := validateBranchPaths(n, parents, lang, exists, scope); err != nil {
+			return err
+		}
+	}
+	if err := r.ValidateMediaPaths(g, n, parents, scope, actions); err != nil {
+		return err
+	}
+	return validateTemplatePaths(n, parents, scope, true, lang, exists)
+}
+
+func (l *outputLookup) scopedPath(path string, scope *ItemScope) (map[string]any, bool) {
+	if scope != nil {
+		if path == "$index" {
+			return map[string]any{"type": "integer"}, true
+		}
+		if path == "$item" || strings.HasPrefix(path, "$item/") {
+			return descendSchema(scope.Schema, strings.Split(path, "/")[1:], false)
+		}
+	}
+	return l.path(path)
 }

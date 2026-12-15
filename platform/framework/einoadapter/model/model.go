@@ -341,17 +341,27 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 	if err != nil {
 		return nil, nil, "", err
 	}
+	if strategy == aimodel.StructuredOutputJSONMode || strategy == aimodel.StructuredOutputTextJSON {
+		input = append([]*schema.Message{schema.SystemMessage("Return only JSON matching this schema: " + string(contract.Schema))}, input...)
+	}
+	format, err := m.outputOptions(request, strategy)
+	return input, append(opts, format...), strategy, err
+}
+
+func (m *ChatModel) outputOptions(request aimodelruntime.GenerateRequest, strategy aimodel.StructuredOutputStrategy) ([]modelapi.Option, error) {
+	contract := request.StructuredOutput
+	var opts []modelapi.Option
 	var schemaValue any
 	if err := json.Unmarshal(contract.Schema, &schemaValue); err != nil {
-		return nil, nil, "", err
+		return nil, err
 	}
 	if strategy == aimodel.StructuredOutputResponseOnlyFunction {
 		if len(request.Tools) > 0 || request.ToolChoice != nil {
-			return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "response function cannot be combined with executable tools"}
+			return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "response function cannot be combined with executable tools"}
 		}
 		var parameters jsonschema.Schema
 		if err := json.Unmarshal(contract.Schema, &parameters); err != nil {
-			return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output schema is invalid"}
+			return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output schema is invalid"}
 		}
 		opts = append(opts, modelapi.WithTools([]*schema.ToolInfo{{Name: contract.Name, Desc: contract.Description, ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&parameters)}}), modelapi.WithToolChoice(schema.ToolChoiceForced, contract.Name))
 		if m.resolved.Protocol == aimodel.ProtocolOpenAICompatible {
@@ -371,17 +381,16 @@ func (m *ChatModel) prepare(request aimodelruntime.GenerateRequest) ([]*schema.M
 		case aimodel.StructuredOutputAnthropicOutputConfig:
 			var schemaValue jsonschema.Schema
 			if err := json.Unmarshal(contract.Schema, &schemaValue); err != nil {
-				return nil, nil, "", &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output schema is invalid"}
+				return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Message: "structured output schema is invalid"}
 			}
 			opts = append(opts, claude.WithResponseFormat(&claude.ResponseFormat{Schema: &schemaValue}))
 		case aimodel.StructuredOutputJSONMode, aimodel.StructuredOutputTextJSON:
-			input = append([]*schema.Message{schema.SystemMessage("Return only JSON matching this schema: " + string(contract.Schema))}, input...)
 			if strategy == aimodel.StructuredOutputJSONMode {
 				opts = append(opts, openai.WithExtraFields(map[string]any{"response_format": map[string]any{"type": "json_object"}}))
 			}
 		}
 	}
-	return input, opts, strategy, nil
+	return opts, nil
 }
 
 // Chat Completions compatible endpoints and Anthropic require trusted

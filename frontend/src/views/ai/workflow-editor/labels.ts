@@ -212,7 +212,7 @@ export function searchPicker(options: PickerOption[], needle: string): PickerOpt
   const walk = (items: PickerOption[], prefix: string) => {
     for (const item of items) {
       const label = prefix ? prefix + ' · ' + item.label : item.label;
-      if (label.toLowerCase().includes(text)) results.push({ key: item.key, label, type: item.type });
+      if (label.toLowerCase().includes(text) || item.key.toLowerCase().includes(text)) results.push({ key: item.key, label, type: item.type });
       if (item.children) walk(item.children, label);
     }
   };

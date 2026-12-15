@@ -145,6 +145,19 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 	if err != nil {
 		return result, err
 	}
+	// Apply the final-answer contract only to the agent, never to the summarizer.
+	if request.StructuredOutput != nil {
+		if adapter, ok := runtimeModel.(interface {
+			AgentOutputModel(aimodelruntime.GenerateRequest, bool) (model.BaseChatModel, []model.Option, error)
+		}); ok {
+			base, options, err := adapter.AgentOutputModel(request, len(tools) > 0)
+			if err != nil {
+				return result, err
+			}
+			native.model = base
+			native.options = append(native.options, options...)
+		}
+	}
 	projected := make([]tool.BaseTool, 0, len(tools))
 	returnDirectly := make(map[string]bool, len(tools))
 	for _, definition := range tools {
