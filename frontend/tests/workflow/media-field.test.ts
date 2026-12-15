@@ -169,3 +169,44 @@ it('writes slot roles into the single references list for attachments and upstre
   ]);
   wrapper.unmount();
 });
+
+it('mixes authorized documents with images and variables without retaining download data', async () => {
+  const pdf = {
+    ...item,
+    id: '317462fb-440f-408b-a541-f97dd97d8281',
+    content_type: 'application/pdf',
+    original_name: 'manual.pdf',
+    sha256: 'b'.repeat(64)
+  };
+  const doc = { attachment_id: pdf.id, revision: pdf.sha256, media_type: 'file', mime: 'application/pdf' };
+  vi.mocked(prepareAttachmentDownload).mockImplementation(
+    async id =>
+      ({ data: { attachment: id === pdf.id ? pdf : item, download_url: '/temporary', token: 'private' } }) as never
+  );
+  const wrapper = mount(MediaField, {
+    global,
+    props: {
+      value: undefined,
+      options: [],
+      spec: { type: 'array', maxItems: 4, generation: { bindList: true, agentImages: 2 } }
+    }
+  });
+  const picker = wrapper.getComponent({ name: 'AttachmentPicker' });
+  expect(picker.props('allowedExt')).toContain('.docx');
+  expect(picker.props('accept')(pdf)).toBe(true);
+  expect(picker.props('accept')({ ...pdf, content_type: 'application/zip' })).toBe(false);
+  picker.vm.$emit('confirm', [item, pdf]);
+  expect(wrapper.emitted('change')?.at(-1)).toEqual([[sample, doc]]);
+  await wrapper.setProps({ value: [sample, doc] });
+  await flushPromises();
+  await wrapper.findAll('.media-title')[1].trigger('click');
+  expect(wrapper.getComponent({ name: 'AttachmentPreview' }).props('attachment')).toEqual(pdf);
+  wrapper.getComponent({ name: 'SourceCascade' }).vm.$emit('select', '$item');
+  expect(wrapper.emitted('change')?.at(-1)).toEqual([[sample, doc, { path: '$item' }]]);
+  await wrapper.get('[title="workflow.moveDown"]').trigger('click');
+  expect(wrapper.emitted('change')?.at(-1)).toEqual([[doc, sample]]);
+  await wrapper.setProps({ value: [{ ...doc, revision: 'c'.repeat(64) }] });
+  await flushPromises();
+  expect(wrapper.text()).toContain('workflow.mediaExpired');
+  wrapper.unmount();
+});

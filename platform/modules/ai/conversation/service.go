@@ -83,7 +83,10 @@ func documentDerivedParts(document *aimodelruntime.ResolvedDocument) ([]aimodelr
 	return parts, characters
 }
 
-func (s *ConversationService) expandDocumentMessages(ctx context.Context, messages []aimodelruntime.Message) ([]aimodelruntime.Message, error) {
+// ExpandDocumentMessages expands only the supplied file parts, without reading
+// history or creating a conversation. The result must stay in the model call.
+func (s *ConversationService) ExpandDocumentMessages(ctx context.Context, messages []aimodelruntime.Message) ([]aimodelruntime.Message, error) {
+	ctx = withDocumentResolveCache(ctx)
 	out := make([]aimodelruntime.Message, len(messages))
 	totalCharacters := 0
 	for i, message := range messages {
@@ -101,7 +104,13 @@ func (s *ConversationService) expandDocumentMessages(ctx context.Context, messag
 			if err != nil {
 				return nil, err
 			}
+			if document == nil || document.AttachmentID != part.FileAttachmentID || document.Revision != part.AttachmentRevision {
+				return nil, &aimodelruntime.DocumentError{Category: aimodelruntime.DocumentUnavailable}
+			}
 			derived, characters := documentDerivedParts(document)
+			if characters == 0 {
+				return nil, &aimodelruntime.DocumentError{Category: aimodelruntime.DocumentEmpty}
+			}
 			totalCharacters += characters
 			if totalCharacters > maxRunDocumentCharacters {
 				return nil, &aimodelruntime.DocumentError{Category: aimodelruntime.DocumentTooLarge}

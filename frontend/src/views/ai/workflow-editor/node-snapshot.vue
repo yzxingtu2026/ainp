@@ -79,6 +79,20 @@ const aggregateNotes = computed(() => {
   }
   return notes;
 });
+const knowledgeStatus = computed(() => {
+  const output = props.record.output_json;
+  if (props.nodeType !== 'agent' || !isObject(output) || !isObject(output.knowledge)) return null;
+  switch (output.knowledge.status) {
+    case 'not_searched':
+      return 'workflow.agentKnowledgeUnused';
+    case 'empty':
+      return 'workflow.agentKnowledgeEmpty';
+    case 'recalled':
+      return 'workflow.agentKnowledgeHit';
+    default:
+      return null;
+  }
+});
 const imageShortfall = computed(() => {
   const output = props.record.output_json;
   if (props.nodeType !== 'image.generate' || !isObject(output)) return null;
@@ -102,6 +116,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
 
 <template>
   <NAlert v-if="record.error" type="error" :title="$t('workflow.error')">{{ record.error }}</NAlert>
+  <NAlert v-if="knowledgeStatus" type="info">{{ $t(knowledgeStatus) }}</NAlert>
   <NAlert v-if="imageShortfall" type="warning">{{ $t('workflow.imageShortfall', imageShortfall) }}</NAlert>
   <NSpace v-if="record.video" align="center" size="small" class="video-stage">
     <CodeTag code-set="workflow.video_stage" :value="record.video.stage" />

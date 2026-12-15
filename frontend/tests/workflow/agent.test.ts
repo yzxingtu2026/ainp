@@ -172,3 +172,48 @@ describe('workflow agent mode and capability projection', () => {
     expect(agentIssue({ ...custom, arguments: { model_alias: 'removed' } }, agent)).toBe('workflow.agentModelRequired');
   });
 });
+
+it('keeps ordered material inputs across modes and narrows knowledge to the release', async () => {
+  const bases = [
+    { code: 'one', name: 'Manual' },
+    { code: 'two', name: 'Catalog' }
+  ];
+  const scoped = {
+    ...agent,
+    knowledge: bases,
+    models: agent.models.map(m => ({ ...m, max_images: m.tools ? 2 : 0 })),
+    releases: [{ ...agent.releases[0], knowledge: [bases[0]], max_images: 1 }]
+  };
+  const picture = {
+    attachment_id: '10a2cc9d-e194-40ad-95e3-82d018d3e615',
+    revision: 'a'.repeat(64),
+    media_type: 'image',
+    mime: 'image/png'
+  };
+  const references = [picture, { path: '$input/manual' }];
+  const value = { ...custom, arguments: { ...custom.arguments, references }, knowledge_codes: ['two'] };
+  const schema = agentInput(
+    value,
+    { ...args, properties: { ...args.properties, references: { type: 'array' } } },
+    scoped
+  );
+  expect(schema.required).not.toContain('references');
+  expect(schema.properties?.references.generation?.agentImages).toBe(2);
+  expect(agentIssue(value, scoped)).toBeUndefined();
+  expect(agentIssue({ ...value, arguments: { ...value.arguments, model_alias: 'plain' } }, scoped)).toBe(
+    'workflow.agentMediaInvalid'
+  );
+  const selected = { ...switchAgentMode(value, 'reference'), agent_code: 'helper', agent_version: 3 };
+  expect(selected).toMatchObject({ arguments: { references } });
+  expect(selected).not.toHaveProperty('knowledge_codes');
+  expect(agentIssue({ ...selected, knowledge_codes: ['two'] }, scoped)).toBe('workflow.agentKnowledgeMissing');
+  const panel = mount(AgentPanel, {
+    global,
+    props: { catalog: { ...catalog, agent: scoped }, value: { ...selected, knowledge_codes: ['one'] } }
+  });
+  const picker = panel.findAllComponents(AppSelect).at(-1)!;
+  expect(picker.props('options')).toEqual([{ label: 'Manual', value: 'one' }]);
+  picker.vm.$emit('update:value', []);
+  expect(panel.emitted('change')?.at(-1)).toEqual([selected]);
+  panel.unmount();
+});

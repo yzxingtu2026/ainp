@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -78,8 +79,42 @@ var imageMIME = regexp.MustCompile("^image/(jpeg|png|gif|webp)$")
 func mediaArgs(n Node) map[string]any { args, _ := n.Config["arguments"].(map[string]any); return args }
 func mediaItems(n Node) []any         { items, _ := mediaArgs(n)["references"].([]any); return items }
 
+const MaxAgentAttachments = 4
+
+var ErrAgentAttachmentSize = errors.New("素材超过 10 MiB，请压缩或替换后再试")
+
+func agentConfigSchema() json.RawMessage {
+	var root map[string]any
+	_ = json.Unmarshal(action.SchemaFor[AgentConfig](), &root)
+	args := root["properties"].(map[string]any)["arguments"].(map[string]any)
+	refs := args["properties"].(map[string]any)["references"].(map[string]any)
+	refs["minItems"], refs["maxItems"] = 1, MaxAgentAttachments
+	item := refs["items"].(map[string]any)
+	delete(item, "required")
+	item["oneOf"] = []any{
+		map[string]any{"required": []string{"path"}, "maxProperties": 1},
+		map[string]any{"required": []string{"attachment_id", "revision", "media_type"}, "not": map[string]any{"required": []string{"path"}}},
+	}
+	raw, _ := json.Marshal(root)
+	return raw
+}
+
+func validAgentFormat(kind, mime string) bool {
+	if kind == "image" {
+		return imageMIME.MatchString(mime)
+	}
+	if kind != "file" {
+		return false
+	}
+	switch mime {
+	case "application/pdf", "text/plain", "text/markdown", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+		return true
+	}
+	return false
+}
+
 // Keep the graph's ban on physical IDs everywhere except a closed, pinned
-// reference in a generation node. Check retained literals even when mapped.
+// reference in a generation or agent node. Check retained literals even when mapped.
 func validateMediaConfig(n Node, scope *ItemScope) error {
 	cfg := maps.Clone(n.Config)
 	if args := maps.Clone(mediaArgs(n)); args != nil {
@@ -110,6 +145,14 @@ func validateMediaConfig(n Node, scope *ItemScope) error {
 		}
 		id, _ := row["attachment_id"].(string)
 		rev, _ := row["revision"].(string)
+		if n.Type == "agent" {
+			kind, _ := row["media_type"].(string)
+			mime, _ := row["mime"].(string)
+			if !uuidValue.MatchString(id) || !sha256Value.MatchString(rev) || (kind != "image" && kind != "file") || row["mime"] != nil && !validAgentFormat(kind, mime) {
+				return fmt.Errorf("references[%d]：请重新选择已固定版本的图片或文档", i)
+			}
+			continue
+		}
 		if !uuidValue.MatchString(id) || !sha256Value.MatchString(rev) || row["media_type"] != "image" || !validMIME(row) {
 			return fmt.Errorf("references[%d]：请重新选择已固定版本的图片", i)
 		}
@@ -139,7 +182,7 @@ func (g Graph) FixedMedia() ([]MediaRef, error) {
 			}
 			refs = append(refs, nested...)
 		}
-		if !IsMediaNode(n) {
+		if !IsMediaNode(n) && n.Type != "agent" {
 			continue
 		}
 		for _, v := range mediaItems(n) {
@@ -205,6 +248,14 @@ func (b *NodeBindings) mediaValues(n Node, input json.RawMessage, parents Output
 // PinMediaArguments runs before recording node input. Legacy IDs acquire their
 // revision here and every supplied revision must match both current principals.
 func PinMediaArguments(ctx context.Context, raw json.RawMessage, lookup MediaLookup) (json.RawMessage, error) {
+	return pinReferences(ctx, raw, lookup, false)
+}
+
+func PinAgentArguments(ctx context.Context, raw json.RawMessage, lookup MediaLookup) (json.RawMessage, error) {
+	return pinReferences(ctx, raw, lookup, true)
+}
+
+func pinReferences(ctx context.Context, raw json.RawMessage, lookup MediaLookup, agent bool) (json.RawMessage, error) {
 	var args map[string]any
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
@@ -222,9 +273,12 @@ func PinMediaArguments(ctx context.Context, raw json.RawMessage, lookup MediaLoo
 	if len(list) == 0 {
 		return nil, fmt.Errorf("references：素材列表为空")
 	}
+	if agent && len(list) > MaxAgentAttachments {
+		return nil, fmt.Errorf("references：图片与文档合计最多 4 个，请减少素材")
+	}
 	pinned := make([]MediaReference, 0, len(list))
 	for i, item := range list {
-		ref, err := pinImage(ctx, item, lookup)
+		ref, err := pinReference(ctx, item, lookup, agent)
 		if err != nil {
 			return nil, fmt.Errorf("references[%d]：%w", i, err)
 		}
@@ -234,13 +288,16 @@ func PinMediaArguments(ctx context.Context, raw json.RawMessage, lookup MediaLoo
 	return json.Marshal(args)
 }
 
-func pinImage(ctx context.Context, item any, lookup MediaLookup) (MediaReference, error) {
+func pinReference(ctx context.Context, item any, lookup MediaLookup, agent bool) (MediaReference, error) {
 	var ref MediaReference
 	if id, legacy := item.(string); legacy {
 		ref.AttachmentID = id
 	} else {
 		row, ok := item.(map[string]any)
-		if !ok || !validMIME(row) {
+		if agent && (!ok || row["role"] != nil || len(row) > 1 && (row["media_type"] == nil || row["revision"] == nil)) {
+			return ref, fmt.Errorf("需要带版本的图片或文档")
+		}
+		if !ok || !agent && !validMIME(row) {
 			return ref, fmt.Errorf("需要图片附件或附件标识")
 		}
 		for k, v := range row {
@@ -270,18 +327,25 @@ func pinImage(ctx context.Context, item any, lookup MediaLookup) (MediaReference
 			}
 		}
 		raw, _ := json.Marshal(row)
-		if json.Unmarshal(raw, &ref) != nil || ref.MediaType != "" && (ref.MediaType != "image" || ref.Revision == "") {
-			return ref, fmt.Errorf("需要带版本的图片")
+		if json.Unmarshal(raw, &ref) != nil || ref.MediaType != "" && (ref.MediaType != "image" && !(agent && ref.MediaType == "file") || ref.Revision == "") {
+			return ref, fmt.Errorf("需要带版本的素材")
 		}
 	}
 	if lookup == nil || !uuidValue.MatchString(ref.AttachmentID) {
 		return ref, fmt.Errorf("附件标识无效或服务不可用")
 	}
 	actual, err := lookup(ctx, ref.AttachmentID)
+	if errors.Is(err, ErrAgentAttachmentSize) {
+		return ref, ErrAgentAttachmentSize
+	}
 	if err != nil || actual.AttachmentID != ref.AttachmentID || !sha256Value.MatchString(actual.Revision) {
 		return ref, fmt.Errorf("附件已删除、未就绪或无权访问")
 	}
-	if actual.MediaType != "image" || !imageMIME.MatchString(actual.MIME) || ref.MIME != "" && actual.MIME != ref.MIME {
+	if agent {
+		if !validAgentFormat(actual.MediaType, actual.MIME) || ref.MediaType != "" && ref.MediaType != actual.MediaType || ref.MIME != "" && ref.MIME != actual.MIME {
+			return ref, fmt.Errorf("素材类型不符或文档格式不受支持")
+		}
+	} else if actual.MediaType != "image" || !imageMIME.MatchString(actual.MIME) || ref.MIME != "" && actual.MIME != ref.MIME {
 		return ref, fmt.Errorf("图片类型或格式不符")
 	}
 	if ref.Revision != "" && actual.Revision != ref.Revision {
@@ -336,14 +400,16 @@ func NewMediaRequest(n Node, raw json.RawMessage) (MediaRequest, error) {
 // ValidateMediaPaths uses the same reachability set as normal bindings. A
 // script without a schema defers type checks to PinMediaArguments.
 func (r *Registry) ValidateMediaPaths(g Graph, n Node, parents map[string]bool, scope *ItemScope, actions ActionSchema) error {
-	if !IsMediaNode(n) {
+	if !IsMediaNode(n) && n.Type != "agent" {
 		return nil
 	}
 	mapping, _ := n.Config["mapping"].(map[string]any)
 	paths := map[string]string{}
 	for field, raw := range mapping {
 		path, _ := raw.(string)
-		paths[field] = path
+		if n.Type != "agent" || field == "references" {
+			paths[field] = path
+		}
 	}
 	if _, mapped := mapping["references"]; !mapped {
 		for i, v := range mediaItems(n) {
@@ -364,7 +430,13 @@ func (r *Registry) ValidateMediaPaths(g Graph, n Node, parents map[string]bool, 
 		}
 		schema, ok := lookup.scopedPath(path, scope)
 		if field == "references" || strings.HasPrefix(field, "references[") {
-			if !ok || !imageSource(schema) {
+			if n.Type == "agent" {
+				if !ok || !mediaSource(schema, true) {
+					return fmt.Errorf("节点 %s %s：需要图片、文档或其列表", n.ID, field)
+				}
+				continue
+			}
+			if !ok || !mediaSource(schema, false) {
 				return fmt.Errorf("节点 %s %s：需要图片、附件标识或其列表 (%s)", n.ID, field, path)
 			}
 			continue
@@ -378,11 +450,11 @@ func (r *Registry) ValidateMediaPaths(g Graph, n Node, parents map[string]bool, 
 	return nil
 }
 
-func imageSource(spec map[string]any) bool {
+func mediaSource(spec map[string]any, allowFiles bool) bool {
 	if aggregateType(spec["type"]) == "array" {
 		spec, _ = spec["items"].(map[string]any)
 	}
-	if kind, ok := spec["x-ainp-media"].(string); ok && kind != "image" {
+	if kind, ok := spec["x-ainp-media"].(string); ok && kind != "image" && !(allowFiles && kind == "file") {
 		return false
 	}
 	switch aggregateType(spec["type"]) {
@@ -437,6 +509,11 @@ func AuthorizedMediaInfo(ctx context.Context, lookup MediaInfoLookup, owner, act
 	return second, nil
 }
 
+func hasReferenceMapping(n Node) bool {
+	mapping, _ := n.Config["mapping"].(map[string]any)
+	return mapping["references"] != nil
+}
+
 func (g Graph) UsesMedia() bool {
 	for _, n := range g.Nodes {
 		if n.Type == "http" {
@@ -444,7 +521,7 @@ func (g Graph) UsesMedia() bool {
 				return true
 			}
 		}
-		if IsMediaNode(n) {
+		if IsMediaNode(n) || n.Type == "agent" && (len(mediaItems(n)) > 0 || hasReferenceMapping(n) || n.Config["knowledge_codes"] != nil) {
 			return true
 		}
 		if n.Type == "iteration" {

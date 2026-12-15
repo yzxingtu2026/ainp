@@ -276,6 +276,10 @@ type RuntimeScope struct {
 }
 
 type RuntimeMetadata struct {
+	// WorkflowInput marks a direct slot driven by an explicit node input.
+	// Its payload is transient and its interactive call budget does not
+	// constrain autonomous workflow turns.
+	WorkflowInput            string
 	StepType                 string
 	InvocationClass          string
 	BudgetCategory           string

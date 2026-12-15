@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -458,10 +459,18 @@ func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []model
 	}
 	for _, message := range request.Messages {
 		v := &schema.Message{Role: schema.RoleType(message.Role)}
+		mixed := slices.ContainsFunc(message.Content, func(p aimodelruntime.ContentPart) bool { return p.Type == aimodelruntime.PartInputImage })
 		for _, part := range message.Content {
 			switch part.Type {
 			case aimodelruntime.PartInputText, aimodelruntime.PartOutputText, aimodelruntime.PartDerivedText:
-				v.Content += part.Text
+				if mixed {
+					v.UserInputMultiContent = append(v.UserInputMultiContent, schema.MessageInputPart{Type: schema.ChatMessagePartTypeText, Text: part.Text})
+				} else {
+					if part.Type == aimodelruntime.PartDerivedText && v.Content != "" {
+						v.Content += "\n\n"
+					}
+					v.Content += part.Text
+				}
 			case aimodelruntime.PartReasoningText:
 				// Canonical reasoning is retained for history but is not a prompt part.
 			case aimodelruntime.PartInputImage:
@@ -488,10 +497,6 @@ func prepare(request aimodelruntime.GenerateRequest) ([]*schema.Message, []model
 			default:
 				return nil, nil, fmt.Errorf("unsupported model input part %q", part.Type)
 			}
-		}
-		if v.Content != "" && len(v.UserInputMultiContent) > 0 {
-			v.UserInputMultiContent = append([]schema.MessageInputPart{{Type: schema.ChatMessagePartType("text"), Text: v.Content}}, v.UserInputMultiContent...)
-			v.Content = ""
 		}
 		if v.Content != "" || len(v.UserInputMultiContent) > 0 || len(v.ToolCalls) > 0 {
 			input = append(input, v)

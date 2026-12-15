@@ -70,7 +70,7 @@ function rewritePath(path: string, ids: Map<string, string>) {
 function remapConfig(node: GraphNode, ids: Map<string, string>) {
   const config = node.config;
   if (
-    ['image.generate', 'video.generate'].includes(node.type) &&
+    ['agent', 'image.generate', 'video.generate'].includes(node.type) &&
     isObject(config.arguments) &&
     Array.isArray(config.arguments.references)
   )

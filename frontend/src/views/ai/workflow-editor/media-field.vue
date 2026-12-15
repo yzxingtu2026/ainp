@@ -9,7 +9,20 @@ import { $t } from '@/locales';
 import { prepareAttachmentDownload } from '@/service/api';
 import { isMediaRef } from '@/utils/workflow/graph';
 import type { MediaKind, Schema } from '@/utils/workflow/graph';
-import { imageRoles, mediaExtensions, mediaFormats, mediaRef, validImageSource } from '@/utils/workflow/media-ref';
+import {
+  workspaceAttachmentExts,
+  workspaceAttachmentMimes,
+  workspaceDocumentIcon
+} from '@/views/ai/workspace/modules/document-attachment';
+import {
+  validAgentSource,
+  agentMediaRef,
+  imageRoles,
+  mediaExtensions,
+  mediaFormats,
+  mediaRef,
+  validImageSource
+} from '@/utils/workflow/media-ref';
 import type { ImageRole, MediaSource } from '@/utils/workflow/media-ref';
 import { moveItem } from '@/utils/workflow/schema-value';
 import type { BindingDisplay, PickerOption } from './labels';
@@ -25,6 +38,7 @@ const props = defineProps<{
 const emit = defineEmits<{ change: [value: unknown]; valid: [valid: boolean] }>();
 const multiple = computed(() => props.spec.type === 'array');
 const kind = computed<MediaKind>(() => (props.spec['x-ainp-media'] ?? 'image') as MediaKind);
+const agent = computed(() => props.spec.generation?.agentImages !== undefined);
 const generation = computed(() => Boolean(props.spec.generation) || Boolean(props.options));
 const maxBytes = computed(
   () => props.spec['x-ainp-max-bytes'] ?? (kind.value === 'image' ? 10 * 1024 * 1024 : undefined)
@@ -39,6 +53,7 @@ const rows = computed(() =>
 );
 const sources = computed(() =>
   rows.value.map(row => {
+    if (agent.value) return validAgentSource(row) ? row : null;
     if (generation.value)
       return validImageSource(row, Boolean(props.spec.generation?.roles), Boolean(props.options)) ? row : null;
     return isMediaRef(row, kind.value) ? row : null;
@@ -86,6 +101,9 @@ watch(
   },
   { immediate: true }
 );
+function reference(item: Api.Attachment.Item) {
+  return agent.value ? agentMediaRef(item) : mediaRef(item, kind.value);
+}
 const details = computed(() =>
   sources.value.map(row => {
     if (!row) return { invalid: true };
@@ -94,8 +112,12 @@ const details = computed(() =>
       return { label: binding?.label ?? row.path, invalid: !binding || Boolean(binding.issue), issue: binding?.issue };
     }
     const item = items.value.find(candidate => candidate.id === row.attachment_id);
-    const current = item && mediaRef(item, kind.value);
-    const valid = current && current.revision === row.revision && (!row.mime || row.mime === current.mime);
+    const current = item && reference(item);
+    const valid =
+      current &&
+      current.media_type === row.media_type &&
+      current.revision === row.revision &&
+      (!row.mime || row.mime === current.mime);
     return {
       label: item?.original_name ?? row.attachment_id,
       item: valid ? item : undefined,
@@ -139,7 +161,7 @@ function add(added: MediaSource[]) {
   if (next.length <= limit.value) update(next);
 }
 function selected(list: Api.Attachment.Item[]) {
-  add(list.flatMap(item => mediaRef(item, kind.value) ?? []));
+  add(list.flatMap(item => reference(item) ?? []));
 }
 function bind(path: string) {
   variable.value = false;
@@ -165,7 +187,16 @@ function openVariable(role?: ImageRole) {
         @click="preview = row.item ?? null"
       >
         <NAvatar v-if="row.item && thumbs.urls[row.item.id]" :size="34" :src="thumbs.urls[row.item.id]" />
-        <Icon v-else :icon="row.item ? 'mdi:image-outline' : 'mdi:variable'" />
+        <Icon
+          v-else
+          :icon="
+            row.item
+              ? row.item.content_type.startsWith('image/')
+                ? 'mdi:image-outline'
+                : workspaceDocumentIcon(row.item.content_type)
+              : 'mdi:variable'
+          "
+        />
         <span>{{ row.label }}</span>
       </button>
       <div class="controls">
@@ -208,7 +239,7 @@ function openVariable(role?: ImageRole) {
       <div v-for="slot in addSlots" :key="slot.value ?? 'media'" class="controls" :data-role="slot.value">
         <strong v-if="slot.label">{{ slot.label }}</strong>
         <NButton dashed size="small" :disabled="disabled" @click="openPicker(null, slot.value)">
-          {{ $t(kind === 'image' ? 'workflow.mediaChoose' : 'workflow.mediaChooseMaterial') }}
+          {{ $t(!agent && kind === 'image' ? 'workflow.mediaChoose' : 'workflow.mediaChooseMaterial') }}
         </NButton>
         <NPopover
           v-if="options"
@@ -227,16 +258,21 @@ function openVariable(role?: ImageRole) {
         </NPopover>
       </div>
     </template>
-    <small class="hint">{{ $t(generation ? 'workflow.generationReferences' : 'workflow.mediaInputHint') }}</small>
+    <small v-if="agent" class="hint">
+      {{ $t('workflow.agentMediaHint', { count: spec.generation?.agentImages ?? 0 }) }}
+    </small>
+    <small v-else class="hint">
+      {{ $t(generation ? 'workflow.generationReferences' : 'workflow.mediaInputHint') }}
+    </small>
     <AttachmentPicker
       v-if="!disabled"
       v-model:show="picker"
       :multiple="multiple && replace === null && (!activeRole || activeRole === 'reference_image')"
       :max-count="replace === null ? limit - rows.length : 1"
-      :allowed-ext="mediaExtensions[kind]"
-      :allowed-mime="mediaFormats[kind]"
+      :allowed-ext="agent ? workspaceAttachmentExts : mediaExtensions[kind]"
+      :allowed-mime="agent ? workspaceAttachmentMimes : mediaFormats[kind]"
       :max-size-bytes="maxBytes"
-      :accept="item => Boolean(mediaRef(item, kind))"
+      :accept="item => Boolean(reference(item))"
       @confirm="selected"
     />
     <AttachmentPreview

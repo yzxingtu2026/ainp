@@ -9,7 +9,10 @@ export function switchAgentMode(value: Values, mode: 'custom' | 'reference') {
   for (const key of ['output_mode', 'output_schema']) if (Object.hasOwn(value, key)) next[key] = value[key];
   for (const key of ['arguments', 'mapping']) {
     const section = value[key];
-    if (isObject(section) && Object.hasOwn(section, 'message')) next[key] = { message: section.message };
+    if (isObject(section)) {
+      const kept = Object.entries(section).filter(([name]) => name === 'message' || name === 'references');
+      if (kept.length) next[key] = Object.fromEntries(kept);
+    }
   }
   return next;
 }
@@ -24,6 +27,19 @@ export function agentModels(value: Values, catalog?: AgentCatalog) {
   const models = catalog?.models ?? [];
   const candidates = models.filter(m => dynamic || m.alias === alias);
   return { alias, template, dynamic, models, candidates };
+}
+
+export function agentMaterials(config: Values, catalog?: AgentCatalog) {
+  const { candidates, dynamic } = agentModels(config, catalog);
+  const custom = config.mode === 'custom';
+  const release = catalog?.releases.find(r => r.code === config.agent_code && r.version === config.agent_version);
+  const maxImages = custom ? Math.max(0, ...candidates.map(m => m.max_images ?? 0)) : (release?.max_images ?? 0);
+  const knowledge = (custom ? catalog?.knowledge : release?.knowledge) ?? [];
+  const args = isObject(config.arguments) ? config.arguments : {};
+  const mapping = isObject(config.mapping) ? config.mapping : {};
+  const refs = !mapping.references && Array.isArray(args.references) ? args.references : [];
+  const images = refs.filter(r => isObject(r) && r.media_type === 'image').length;
+  return { maxImages, images, knowledge, dynamic, conflict: images > maxImages || refs.length > 4 };
 }
 
 export function agentInput(config: Values, base: Schema, catalog?: AgentCatalog): Schema {
@@ -47,7 +63,17 @@ export function agentInput(config: Values, base: Schema, catalog?: AgentCatalog)
     };
   }
   properties.message = message;
-  return { ...base, properties, required: Object.keys(properties) };
+  const required = Object.keys(properties);
+  if (base.properties?.references) {
+    const { maxImages, dynamic, conflict } = agentMaterials(config, catalog);
+    properties.references = {
+      ...base.properties.references,
+      type: 'array',
+      maxItems: 4,
+      generation: { bindList: true, agentImages: maxImages, dynamic, conflict }
+    };
+  }
+  return { ...base, properties, required };
 }
 
 export function agentMinimum(model: AgentModel, effort: unknown) {
@@ -85,11 +111,17 @@ export function agentIssue(value: Values, catalog?: AgentCatalog) {
     : ['tools', 'reasoning_effort', 'temperature', 'top_p', 'max_output_tokens'];
   if (
     excluded.some(k => Object.hasOwn(value, k)) ||
-    [...Object.keys(args), ...Object.keys(mapping)].some(k => k !== 'message' && !(custom && k === 'model_alias'))
+    [...Object.keys(args), ...Object.keys(mapping)].some(
+      k => k !== 'message' && k !== 'references' && !(custom && k === 'model_alias')
+    )
   )
     return 'workflow.agentMismatch';
   if (typeof value.system_prompt === 'string' && templateParts(value.system_prompt).some(p => p.path))
     return 'workflow.agentFixed';
+  const { knowledge, conflict, images } = agentMaterials(value, catalog);
+  const codes = Array.isArray(value.knowledge_codes) ? value.knowledge_codes : [];
+  if (catalog && codes.some(code => !knowledge.some(k => k.code === code))) return 'workflow.agentKnowledgeMissing';
+  if (catalog && conflict) return 'workflow.agentMediaInvalid';
   if (!custom) {
     if (
       !value.agent_code ||
@@ -102,7 +134,9 @@ export function agentIssue(value: Values, catalog?: AgentCatalog) {
   const { candidates } = agentModels(value, catalog);
   if (!candidates.length) return 'workflow.agentModelRequired';
   const tools = Array.isArray(value.tools) ? value.tools : [];
-  const available = candidates.filter(m => !tools.length || m.tools);
+  const available = candidates.filter(
+    m => ((!tools.length && !codes.length) || m.tools) && (m.max_images ?? 0) >= images
+  );
   if (!available.length || tools.some(id => !catalog?.tools.some(t => t.key === id)))
     return 'workflow.agentInvalidTools';
   if (!available.some(m => supports(m, value))) return 'workflow.agentInvalidOptions';

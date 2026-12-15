@@ -381,12 +381,21 @@ func TestWorkflowAgentBoundReadTool(t *testing.T) {
 
 func seedWorkflowChat(t *testing.T, f *sandboxExecFixture, tools bool) {
 	t.Helper()
+	seedWorkflowChatCapabilities(t, f, tools, false)
+}
+
+func seedWorkflowChatCapabilities(t *testing.T, f *sandboxExecFixture, tools, vision bool) {
+	t.Helper()
 	svc := f.platform.App.ModelResolver.(*ai.Service)
 	provider, err := svc.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "test-provider", Name: "test", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://example.org/v1", Credential: "fixture", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := workflowChatModel(aimodel.ProtocolOpenAICompatible)
+	if vision {
+		m.Capabilities.Features = append(m.Capabilities.Features, aimodel.FeatureVision)
+		m.Capabilities.InputModalities = append(m.Capabilities.InputModalities, aimodel.ModalityImage)
+	}
 	if tools {
 		m.Capabilities.Features = append(m.Capabilities.Features, aimodel.FeatureToolCalling)
 	}

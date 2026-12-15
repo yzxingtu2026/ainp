@@ -6,6 +6,7 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
 const ToolID = "builtin:knowledge.search"
@@ -35,7 +36,7 @@ func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirec
 
 func (*Slot) Metadata() aitool.RuntimeMetadata {
 	return aitool.RuntimeMetadata{
-		StepType: "tool_search", InvocationClass: "knowledge_retrieval",
+		WorkflowInput: workflow.KnowledgeInput, StepType: "tool_search", InvocationClass: "knowledge_retrieval",
 		BudgetCategory: "knowledge", MaxCallsPerRun: 4,
 		Observations: []aitool.RuntimeObservation{
 			{Field: "candidate_count", Source: "result_data"}, {Field: "returned_count", Source: "result_data"},

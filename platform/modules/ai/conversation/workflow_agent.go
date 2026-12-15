@@ -24,6 +24,36 @@ import (
 	"gorm.io/gorm"
 )
 
+var (
+	errWorkflowVision      = errors.New("references：当前模型不支持图片或图片数量超过模型上限")
+	errWorkflowAttachments = errors.New("references：素材不可用、格式不符或超出解析限制，请检查版本并减少素材")
+	errWorkflowWindow      = errors.New("references：输入超出模型上下文窗口，请减少素材或选择更大窗口的模型")
+)
+
+func (s *AgentRuntimeService) workflowKnowledgeSlot(id string) bool {
+	meta, ok := s.tools.Registry().SlotMetadata(id)
+	return ok && meta.WorkflowInput == workflow.KnowledgeInput
+}
+
+func (s *AgentRuntimeService) checkWorkflowKnowledge(ctx context.Context, c workflow.AgentConfig, agentID string) error {
+	if s.workflowKnowledge == nil {
+		return workflow.ErrKnowledgeUnavailable
+	}
+	options, err := s.workflowKnowledge.WorkflowKnowledge(ctx, agentID, c.KnowledgeCodes)
+	if err != nil {
+		return err
+	}
+	if len(options) != len(c.KnowledgeCodes) {
+		return workflow.ErrKnowledgeDenied
+	}
+	for _, code := range c.KnowledgeCodes {
+		if !slices.ContainsFunc(options, func(o workflow.KnowledgeOption) bool { return o.Code == code }) {
+			return workflow.ErrKnowledgeDenied
+		}
+	}
+	return nil
+}
+
 type workflowAgentVersion struct {
 	options      aimodelruntime.ChatOptions
 	features     []aimodel.Feature
@@ -60,6 +90,9 @@ func (s *AgentRuntimeService) workflowVersion(ctx context.Context, c workflow.Ag
 		return spec, errors.New("无法读取智能体工具绑定")
 	}
 	for _, b := range bindings {
+		if s.workflowKnowledgeSlot(b.ToolID) && len(c.KnowledgeCodes) == 0 {
+			continue
+		}
 		// A frozen selection cannot grow. Missing selected bindings fail below.
 		if c.ReferenceTools != nil && !slices.Contains(c.ReferenceTools, b.ToolID) {
 			continue
@@ -109,7 +142,18 @@ func (s *AgentRuntimeService) workflowVersion(ctx context.Context, c workflow.Ag
 			return spec, errors.New("工作流智能体绑定了不可用、高风险或需确认的工具")
 		}
 	}
+	if len(c.KnowledgeCodes) > 0 {
+		if !slices.ContainsFunc(spec.tools, s.workflowKnowledgeSlot) {
+			return spec, workflow.ErrKnowledgeDenied
+		}
+		if err := s.checkWorkflowKnowledge(ctx, c, spec.agent.ID); err != nil {
+			return spec, err
+		}
+	}
 	for _, id := range c.ReferenceTools {
+		if s.workflowKnowledgeSlot(id) && len(c.KnowledgeCodes) == 0 {
+			continue
+		}
 		if !slices.Contains(spec.tools, id) {
 			return spec, errWorkflowTool
 		}
@@ -133,7 +177,13 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	if request.Config.Mode == workflow.AgentCustom && request.ModelAlias == "" {
 		return output, errWorkflowModel
 	}
-	spec, err := s.workflowSpec(ctx, request.Config, request.ModelAlias)
+	images := 0
+	for _, ref := range request.References {
+		if ref.MediaType == "image" {
+			images++
+		}
+	}
+	spec, err := s.workflowSpec(ctx, request.Config, request.ModelAlias, images)
 	if err != nil {
 		return output, err
 	}
@@ -183,7 +233,11 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 		return output, errors.New("无法创建智能体运行")
 	}
 	output.AgentRunID = run.ID
-	text, callErr := s.workflowTurns(ctx, &run, spec, request)
+	if len(request.Config.KnowledgeCodes) > 0 {
+		output.Knowledge = &workflow.KnowledgeSummary{Status: "not_searched"}
+		ctx = workflow.WithKnowledgeScope(ctx, run.ID, request.Config.KnowledgeCodes)
+	}
+	text, callErr := s.workflowTurns(ctx, &run, spec, request, output.Knowledge)
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if callErr == nil {
@@ -211,6 +265,12 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	} else if errors.Is(callErr, errWorkflowModel) {
 		summary = errWorkflowModel.Error()
 	}
+	for _, safe := range []error{errWorkflowAttachments, errWorkflowWindow, workflow.ErrKnowledgeDenied, workflow.ErrKnowledgeUnavailable} {
+		if errors.Is(callErr, safe) {
+			summary = safe.Error()
+			break
+		}
+	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		category, summary = "timeout", "智能体执行超时"
 	}
@@ -226,7 +286,7 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	return output, errors.New(summary)
 }
 
-func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, spec workflowAgentVersion, request workflow.AgentRequest) (string, error) {
+func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, spec workflowAgentVersion, request workflow.AgentRequest, knowledge *workflow.KnowledgeSummary) (string, error) {
 	if s.modelRuntime == nil || s.contextBudget == nil {
 		return "", errors.New("智能体模型服务不可用")
 	}
@@ -275,6 +335,15 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	}
 	maxOutput := int64(budget.ReservedOutputTokens)
 	req := request.ModelRequest(effective.Text, spec.version.ModelAlias, spec.options, maxOutput, run.ID)
+	if len(request.References) > 0 {
+		if s.conversations == nil || s.invocations == nil {
+			return "", errWorkflowAttachments
+		}
+		req.Messages, err = s.conversations.ExpandDocumentMessages(ctx, req.Messages)
+		if err != nil {
+			return "", errWorkflowAttachments
+		}
+	}
 	if spec.agent.ID != "" {
 		req.Metadata["agent_id"] = spec.agent.ID
 	}
@@ -285,6 +354,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	middleware := s.middleware
 	middleware.ContextWindowTokens = budget.AvailableTokens
 	middleware.CheckModelWindow = true
+	middleware.PreserveTaskInput = len(request.References) > 0
 	var final string
 	seenCalls := map[string]bool{}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
@@ -298,6 +368,9 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 				return false, err
 			}
 			_, definitions, err = s.tools.ProjectModelTools(ctx, scope.ID)
+			if errors.Is(err, workflow.ErrKnowledgeDenied) || errors.Is(err, workflow.ErrKnowledgeUnavailable) {
+				return false, err
+			}
 			if err != nil || len(definitions) != len(spec.tools) {
 				return false, errWorkflowTool
 			}
@@ -306,7 +379,17 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		estimate.Tools = definitions
 		tokens, err := s.contextBudget.EstimateRequestTokens(ctx, estimate)
 		if err != nil || (tokens > budget.AvailableTokens && len(req.Messages) == 1) {
-			return false, errors.New("智能体消息超出模型上下文预算")
+			if len(request.References) == 0 {
+				return false, errors.New("智能体消息超出模型上下文预算")
+			}
+			return false, errWorkflowWindow
+		}
+		if len(request.References) > 0 {
+			release, err := s.invocations.ResolveRequestImages(ctx, &req)
+			if err != nil {
+				return false, errWorkflowAttachments
+			}
+			defer release()
 		}
 		step, err := s.newStep(ctx, run, aiagentruntime.StepModel, map[string]int{"estimated_input_tokens": tokens})
 		if err != nil {
@@ -348,6 +431,19 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 				result, err := s.workflowTool(ctx, run, spec, scope.ID, call)
 				if err != nil {
 					return err
+				}
+				if knowledge != nil && s.workflowKnowledgeSlot(s.registryToolID(call.ToolName)) {
+					if value, ok := result.(*aitool.Result); ok {
+						for _, ref := range value.ResourceRefs {
+							if !slices.Contains(knowledge.Sources, ref) {
+								knowledge.Sources = append(knowledge.Sources, ref)
+							}
+						}
+						knowledge.Status = "empty"
+						if len(knowledge.Sources) > 0 {
+							knowledge.Status = "recalled"
+						}
+					}
 				}
 				req.Messages = append(req.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleTool, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartToolResult, ToolCallID: call.ToolCallID, Result: jsonBytes(result)}}})
 				return nil
@@ -470,6 +566,12 @@ func (s *AgentRuntimeService) workflowToolResult(ctx context.Context, scope, run
 		return nil, err
 	}
 	result, ok := value.(*aitool.Result)
+	if ok && s.workflowKnowledgeSlot(id) && result.Status != aitool.ResultStatusCompleted {
+		if result.ErrorCategory == "authorization_changed" || result.ErrorCategory == "knowledge_scope_denied" {
+			return nil, workflow.ErrKnowledgeDenied
+		}
+		return nil, workflow.ErrKnowledgeUnavailable
+	}
 	if !ok || result.Status != aitool.ResultStatusCompleted {
 		return nil, errors.New("工作流工具未完成")
 	}
@@ -481,12 +583,20 @@ func (s *AgentRuntimeService) refreshWorkflowScope(ctx, nodeCtx context.Context,
 		return ctx, errWorkflowTool
 	}
 	actor, err := request.Refresh(ctx)
+	if errors.Is(err, workflow.ErrKnowledgeDenied) || errors.Is(err, workflow.ErrKnowledgeUnavailable) {
+		return ctx, err
+	}
 	if err != nil || actor == nil || actor.TenantID != run.TenantID || actor.PrincipalID != run.UserID || actor.AuthVersion != run.AuthVersion {
 		return ctx, errWorkflowTool
 	}
 	actor.AgentRunID, actor.Client = run.ID, "agent"
 	ctx = auth.WithContext(ctx, actor)
 	if request.Config.Mode == workflow.AgentCustom {
+		if len(request.Config.KnowledgeCodes) > 0 {
+			if err := s.checkWorkflowKnowledge(ctx, request.Config, ""); err != nil {
+				return ctx, err
+			}
+		}
 		if !actor.HasPermission(aimodelruntime.AliasPermission) {
 			return ctx, errWorkflowModel
 		}

@@ -21,6 +21,7 @@ export interface Schema {
     conflict?: boolean;
     modes?: GenerationMode[];
     bindList?: boolean;
+    agentImages?: number;
     roles?: string[];
   };
   default?: unknown;
@@ -128,7 +129,8 @@ export function matches(spec: Schema, value: unknown): boolean {
     case 'object':
       return (
         isObject(value) &&
-        (spec.additionalProperties !== false || Object.keys(value).every(key => Object.hasOwn(spec.properties ?? {}, key))) &&
+        (spec.additionalProperties !== false ||
+          Object.keys(value).every(key => Object.hasOwn(spec.properties ?? {}, key))) &&
         (spec.required ?? []).every(k => Object.hasOwn(value, k)) &&
         fields(spec).every(f => !Object.hasOwn(value, f.key) || matches(f.spec, value[f.key]))
       );
@@ -346,7 +348,7 @@ export function duplicateNode(source: CanvasNode, title: string, suffix: string)
     config.mapping = Object.fromEntries(Object.entries(config.mapping).filter(([, path]) => !isNodePath(path)));
   }
   if (
-    ['image.generate', 'video.generate'].includes(source.data.kind) &&
+    ['agent', 'image.generate', 'video.generate'].includes(source.data.kind) &&
     isObject(config.arguments) &&
     Array.isArray(config.arguments.references)
   ) {

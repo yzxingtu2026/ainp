@@ -235,7 +235,7 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 			return err
 		}
 	}
-	if IsMediaNode(n) {
+	if IsMediaNode(n) || id == "agent" {
 		return validateMediaConfig(n, scope)
 	}
 	if id == "http" {

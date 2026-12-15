@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aiknowledge"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
 
@@ -33,7 +35,7 @@ type toolScopeProjection struct {
 	AgentRunID                *string
 	AuthVersion               uint64
 }
-type runAgentProjection struct{ AgentVersionID string }
+type runAgentProjection struct{ AgentVersionID, WorkflowNodeRunID string }
 type versionAgentProjection struct{ AgentID string }
 
 type KnowledgeTool struct {
@@ -128,10 +130,17 @@ func (t *KnowledgeTool) Execute(ctx context.Context, _ aitool.LoadedTool, argume
 		limit = 10
 	}
 	request := aiknowledge.RetrievalRequest{KnowledgeBaseIDs: selected, DocumentIDs: stableUnique(input.DocumentIDs), Query: strings.TrimSpace(input.Query), Config: aiknowledge.RetrievalConfig{TopK: limit, MinScore: 0.1, MaxContextTokens: 4000}}
-	key := t.cacheKey(&scope, candidates, request)
-	t.mu.Lock()
-	cached, hit := t.cache[key]
-	t.mu.Unlock()
+	// Workflow turns reauthorize document revisions on every search.
+	workflowRun := len(workflow.KnowledgeCodes(ctx, *scope.AgentRunID)) > 0
+	var key string
+	var cached knowledgeToolCacheEntry
+	var hit bool
+	if !workflowRun {
+		key = t.cacheKey(&scope, candidates, request)
+		t.mu.Lock()
+		cached, hit = t.cache[key]
+		t.mu.Unlock()
+	}
 	response := cached.Response
 	if !hit {
 		if rich, ok := t.retriever.(aiknowledge.KnowledgeRetrieverWithMetadata); ok {
@@ -147,12 +156,35 @@ func (t *KnowledgeTool) Execute(ctx context.Context, _ aitool.LoadedTool, argume
 			}
 			return knowledgeFailure(category, started), nil
 		}
-		t.mu.Lock()
-		if len(t.cache) >= 512 {
-			t.cache = map[string]knowledgeToolCacheEntry{}
+		if !workflowRun {
+			t.mu.Lock()
+			if len(t.cache) >= 512 {
+				t.cache = map[string]knowledgeToolCacheEntry{}
+			}
+			t.cache[key] = knowledgeToolCacheEntry{Response: response}
+			t.mu.Unlock()
 		}
-		t.cache[key] = knowledgeToolCacheEntry{Response: response}
-		t.mu.Unlock()
+	}
+	if workflowRun {
+		// Retrieval may have crossed an index switch or an authorization change.
+		current, err := t.candidates(ctx, &scope)
+		if err != nil {
+			return knowledgeFailure("authorization_changed", started), nil
+		}
+		versions := map[string]string{}
+		for _, candidate := range current {
+			versions[candidate.ID] = candidate.IndexVersionID
+		}
+		for _, id := range selected {
+			if versions[id] != allowed[id].IndexVersionID {
+				return knowledgeFailure("retriever_failed", started), nil
+			}
+		}
+		for _, item := range response.Items {
+			if !slices.Contains(selected, item.Citation.KnowledgeBaseID) || versions[item.Citation.KnowledgeBaseID] != item.Citation.IndexVersionID {
+				return knowledgeFailure("knowledge_scope_denied", started), nil
+			}
+		}
 	}
 	if len(response.Items) == 0 {
 		return knowledgeEmptyResult(response.Metadata.CandidateCount, time.Since(started), hit), nil
@@ -160,6 +192,9 @@ func (t *KnowledgeTool) Execute(ctx context.Context, _ aitool.LoadedTool, argume
 	citations := make([]aiknowledge.Citation, 0, len(response.Items))
 	for _, item := range response.Items {
 		citations = append(citations, item.Citation)
+	}
+	if workflowRun {
+		workflow.RememberKnowledge(ctx, *scope.AgentRunID, citations)
 	}
 	data := map[string]any{
 		"references": aiknowledge.FormatUntrustedReferences(response.Items), "citations": citations,
@@ -178,12 +213,46 @@ func (t *KnowledgeTool) candidates(ctx context.Context, scope *toolScopeProjecti
 	if err != nil {
 		return nil, err
 	}
-	runs, err := tenantdata.TenantRaw[runAgentProjection](tdb, `SELECT agent_version_id FROM ai_agent_runs WHERE tenant_id=? AND user_id=? AND id=? LIMIT 1`, scope.PrincipalID, *scope.AgentRunID)
+	runs, err := tenantdata.TenantRaw[runAgentProjection](tdb, `SELECT agent_version_id,workflow_node_run_id FROM ai_agent_runs WHERE tenant_id=? AND user_id=? AND id=? LIMIT 1`, scope.PrincipalID, *scope.AgentRunID)
 	if err != nil || len(runs) != 1 {
 		if err != nil {
 			return nil, err
 		}
 		return nil, gorm.ErrRecordNotFound
+	}
+	if runs[0].WorkflowNodeRunID != "" {
+		ac, err := knowledgeActor(ctx)
+		if err != nil || ac.AgentRunID != *scope.AgentRunID || ac.WorkflowNodeRunID != runs[0].WorkflowNodeRunID || ac.PrincipalID != scope.PrincipalID {
+			return nil, workflow.ErrKnowledgeDenied
+		}
+		codes := workflow.KnowledgeCodes(ctx, *scope.AgentRunID)
+		if len(codes) == 0 {
+			return nil, workflow.ErrKnowledgeDenied
+		}
+		agentID := ""
+		if runs[0].AgentVersionID != "" {
+			versions, err := tenantdata.TenantRaw[versionAgentProjection](tdb, `SELECT agent_id FROM ai_agent_versions WHERE tenant_id=? AND id=? LIMIT 1`, runs[0].AgentVersionID)
+			if err != nil || len(versions) != 1 || versions[0].AgentID == "" {
+				return nil, workflow.ErrKnowledgeDenied
+			}
+			agentID = versions[0].AgentID
+		}
+		options, err := t.WorkflowKnowledge(ctx, agentID, codes)
+		if err != nil {
+			return nil, err
+		}
+		resolver, _ := t.retriever.(aiknowledge.CitationResolver)
+		if err := workflow.CheckKnowledgeSources(ctx, *scope.AgentRunID, resolver); err != nil {
+			return nil, err
+		}
+		out := make([]knowledgeToolCandidate, 0, len(options))
+		for _, option := range options {
+			if t.access.CanReadKnowledgeBase(ctx, option.ID) != nil {
+				return nil, workflow.ErrKnowledgeDenied
+			}
+			out = append(out, knowledgeToolCandidate{ID: option.ID, Name: option.Name, IndexVersionID: option.IndexVersionID})
+		}
+		return out, nil
 	}
 	versions, err := tenantdata.TenantRaw[versionAgentProjection](tdb, `SELECT agent_id FROM ai_agent_versions WHERE tenant_id=? AND id=? LIMIT 1`, runs[0].AgentVersionID)
 	if err != nil || len(versions) != 1 {
@@ -221,7 +290,7 @@ func (t *KnowledgeTool) cacheKey(scope *toolScopeProjection, candidates []knowle
 			versions = append(versions, candidate.ID+":"+candidate.IndexVersionID)
 		}
 	}
-	payload, _ := json.Marshal([]any{scope.TenantID, scope.PrincipalID, scope.AuthVersion, versions, request.Query, request.DocumentIDs, request.Config})
+	payload, _ := json.Marshal([]any{scope.TenantID, scope.PrincipalID, scope.AgentRunID, scope.AuthVersion, versions, request.Query, request.DocumentIDs, request.Config})
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
 }

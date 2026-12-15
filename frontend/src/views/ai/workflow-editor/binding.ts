@@ -67,7 +67,11 @@ export function edgeDependents(graph: Graph, remainingEdges: GraphEdge[]) {
   return graph.nodes.flatMap(node => {
     const entries = Object.entries(isObject(node.config.mapping) ? node.config.mapping : {});
     const args = node.config.arguments;
-    if (['image.generate', 'video.generate'].includes(node.type) && isObject(args) && Array.isArray(args.references)) {
+    if (
+      ['agent', 'image.generate', 'video.generate'].includes(node.type) &&
+      isObject(args) &&
+      Array.isArray(args.references)
+    ) {
       args.references.forEach((item, index) => {
         if (isObject(item) && typeof item.path === 'string') entries.push([`references[${index}]`, item.path]);
       });
