@@ -123,6 +123,7 @@ func TestWorkflowAgentCreateCompletion(t *testing.T) {
 
 func TestWorkflowAgentPublishConfirmationGate(t *testing.T) {
 	f := workflowModelFixture(t)
+	seedWorkflowChat(t, f, true)
 	const admin = "dev:tenant-a:user-a:*"
 	cfg := map[string]any{"agent_code": "exec-agent", "agent_version": 1, "arguments": map[string]string{"message": "ping"}}
 	if err := f.fresh().Model(&agentpkg.Agent{}).Where("id=?", "agent-exec").Updates(map[string]any{"contract_key": "", "contract_version": ""}).Error; err != nil {
@@ -368,5 +369,32 @@ func TestWorkflowAgentBoundReadTool(t *testing.T) {
 	var count int64
 	if err := db.Model(&tooling.ToolInvocation{}).Where("agent_run_id=? AND tool_id=? AND status='completed'", agent.ID, toolID).Count(&count).Error; err != nil || count != 1 {
 		t.Fatal("缺少已完成工具调用记录", err)
+	}
+	var scope tooling.ToolScope
+	if err := db.First(&scope, "agent_run_id=?", agent.ID).Error; err != nil || scope.ExpiresAt.After(time.Now()) {
+		t.Fatal("终态工具授权未收回", err)
+	}
+	if _, _, err := f.tools.ProjectModelTools(f.ownerCtx, scope.ID); err == nil {
+		t.Fatal("终态工具授权仍可复用")
+	}
+}
+
+func seedWorkflowChat(t *testing.T, f *sandboxExecFixture, tools bool) {
+	t.Helper()
+	svc := f.platform.App.ModelResolver.(*ai.Service)
+	provider, err := svc.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "test-provider", Name: "test", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://example.org/v1", Credential: "fixture", Status: "enabled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := workflowChatModel(aimodel.ProtocolOpenAICompatible)
+	if tools {
+		m.Capabilities.Features = append(m.Capabilities.Features, aimodel.FeatureToolCalling)
+	}
+	dep, err := svc.CreateDeployment(f.ownerCtx, ai.DeploymentCreateRequest{Code: "test-chat", DisplayName: "Test", RemoteModelID: "test", ModelType: m.ModelType, ProviderID: provider.(ai.Provider).ID, Capabilities: m.Capabilities, Limits: m.Limits, Status: "enabled"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpsertAlias(f.ownerCtx, ai.AliasUpsertRequest{Code: "fake-chat", DeploymentID: dep.(ai.Deployment).ID}); err != nil {
+		t.Fatal(err)
 	}
 }

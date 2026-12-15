@@ -49,12 +49,14 @@ const (
 )
 
 type AgentRuntimeService struct {
-	workflowAudit audit.Recorder
-	db            tenantdata.GuardedDatabase
-	conversations *ConversationService
-	sessions      *SessionService
-	invocations   *modelruntime.InvocationService
-	modelRuntime  interface {
+	workflowAudit   audit.Recorder
+	workflowModels  aimodel.Resolver
+	workflowActions *action.Registry
+	db              tenantdata.GuardedDatabase
+	conversations   *ConversationService
+	sessions        *SessionService
+	invocations     *modelruntime.InvocationService
+	modelRuntime    interface {
 		NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error)
 	}
 	middleware         einoadapter.MiddlewareConfig
@@ -108,6 +110,9 @@ func NewAgentRuntimeService(db *gorm.DB, c *ConversationService, i *modelruntime
 	service := &AgentRuntimeService{db: tenantdata.GuardedDB(db), conversations: c, sessions: NewSessionService(c), invocations: i, tools: t, compactor: compactor, writer: w, authorization: authorization, runtimeContext: provider, pageContexts: pageContexts, eventPipes: make(map[string]*runEventPipe),
 		middleware:    einoadapter.MiddlewareConfig{SummaryTriggerRatio: 0.85, SummaryRetries: 2, FailoverRetries: 1, ReductionLength: 8192},
 		leaseDuration: 30 * time.Second, now: func() time.Time { return time.Now().UTC() }}
+	if c, ok := compactor.(*ContextCompactionService); ok {
+		service.workflowModels = c.models
+	}
 	service.contextBudget, _ = compactor.(interface {
 		ContextTokenLimit(context.Context, string) (int, error)
 		ModelTurnBudget(context.Context, string) (ModelContextBudget, error)
@@ -2776,6 +2781,12 @@ func (s *AgentRuntimeService) commitTerminal(ctx context.Context, run *AgentRun,
 			}
 		}
 		var followUpID string
+		if finished && run.WorkflowRunID != nil {
+			// Expire handles atomically with every terminal transition, including worker takeover.
+			if err := tx.Model(&tooling.ToolScope{}).Where("agent_run_id=? AND expires_at>?", run.ID, now).Update("expires_at", now).Error; err != nil {
+				return err
+			}
+		}
 		if finished && run.WorkflowRunID == nil {
 			var err error
 			followUpID, err = s.startQueuedFollowUp(ctx, tx, run)

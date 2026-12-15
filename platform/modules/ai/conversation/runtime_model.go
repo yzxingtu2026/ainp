@@ -19,7 +19,7 @@ type AgentRun struct {
 	WorkflowNodeRunID              *string         `gorm:"size:64" json:"workflow_node_run_id,omitempty"`
 	ConversationRevision           uint64          `gorm:"not null" json:"conversation_revision"`
 	TriggerMessageID               string          `gorm:"size:64" json:"trigger_message_id,omitempty"`
-	AgentVersionID                 string          `gorm:"size:64;not null" json:"agent_version_id"`
+	AgentVersionID                 string          `gorm:"size:64" json:"agent_version_id,omitempty"`
 	ModelAliasOverride             string          `gorm:"size:64;not null;default:''" json:"model_alias,omitempty"`
 	ReasoningEffort                string          `gorm:"size:16;not null;default:''" json:"reasoning_effort,omitempty"`
 	SessionID                      string          `gorm:"size:64" json:"session_id"`

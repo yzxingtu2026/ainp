@@ -11,6 +11,7 @@ import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { imageSourceSchema, mediaConfigPortable, mediaFields } from '@/utils/workflow/media-ref';
 import { mediaNodeKind } from '@/utils/workflow/media';
 
+import { agentInput, agentIssue } from './agent';
 import { generationInput } from './generation';
 import { bodyOf, entryNode, placementIssue, terminal } from '@/utils/workflow/iteration';
 
@@ -24,7 +25,7 @@ export function projectCapability(code: string, capability: Capability) {
 const identityConfigKeys: Record<string, readonly string[]> = {
   action: ['action_id'],
   'connector.call': ['connector_code', 'capability', 'fingerprint'],
-  agent: ['agent_code', 'agent_version']
+  agent: ['agent_code', 'agent_version', 'reference_tools']
 };
 export function panelConfigSchema(node: GraphNode, catalog: Catalog): Schema {
   const info = describe(node, catalog);
@@ -80,7 +81,7 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
       capability?.input_schema ??
       action?.input_schema ??
       generation ??
-      (modelInput ? { ...modelInput, required: [node.type === 'agent' ? 'message' : 'prompt'] } : undefined),
+      (node.type === 'agent' && modelInput ? agentInput(node.config, modelInput, catalog.agent) : undefined),
     action,
     recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
     description:
@@ -239,7 +240,7 @@ export function bindingIssue(
   targetSpec?: Schema
 ): BindingIssue | undefined {
   const issue = bindingPathIssue(graph, catalog, target, path);
-  if (issue || !targetSpec) return issue;
+  if (issue || !targetSpec || targetSpec['x-ainp-task-data']) return issue;
   if (targetSpec.generation?.bindList)
     return imageSourceSchema(pathSchema(graph, catalog, path)) ? undefined : 'workflow.bindingTypeMismatch';
   const sourceType = candidateType(pathSchema(graph, catalog, path));
@@ -394,6 +395,7 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
         )
       : node.type === 'end' || node.type === 'branch' || portable(scanned);
     if (!type || !validConfig || !matches(type.config_schema, node.config)) return false;
+    if (node.type === 'agent' && agentIssue(node.config, catalog.agent)) return false;
     if (node.type === 'trigger.manual') return validManualInput(node.config.input_schema);
     if (branchDraftIssue(graph, node)) return false;
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
@@ -409,7 +411,7 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
               catalog,
               node.id,
               path,
-              mediaNodeKind(node.type) ? input?.properties?.[key] : undefined
+              mediaNodeKind(node.type) || node.type === 'agent' ? input?.properties?.[key] : undefined
             )
         ))
     )

@@ -23,6 +23,7 @@ const props = withDefaults(
     display?: (path: string) => BindingDisplay;
     disabled?: boolean;
     multiline?: boolean;
+    literal?: boolean;
     expandable?: boolean;
     sample?: TemplateSample;
   }>(),
@@ -67,7 +68,7 @@ function resolveBindingDisplay(path: string): BindingDisplay {
   };
 }
 const parts = computed(() =>
-  templateParts(text.value).map(part => ({
+  (props.literal ? [{text:text.value,path:undefined}] : templateParts(text.value)).map(part => ({
     ...part,
     binding: part.path ? resolveBindingDisplay(part.path) : undefined
   }))
@@ -230,6 +231,11 @@ function redo() {
 function commit(value: string, shouldSettle = false, caret?: { start: number; end: number }) {
   hint.value = false;
   text.value = value;
+  if (props.literal) {
+    record(caret);
+    emit('change', value);
+    return;
+  }
   if (barePath(value)) {
     if (!shouldSettle) {
       record(caret);
@@ -278,7 +284,7 @@ function showPicker(at = false) {
 function input(event: Event) {
   if (composing.value || props.disabled) return;
   commit(read());
-  if ((event as InputEvent).data === '@') showPicker(true);
+  if (!props.literal && (event as InputEvent).data === '@') showPicker(true);
 }
 function replace(start: number, end: number, value: string) {
   if (props.disabled) return;
@@ -372,8 +378,8 @@ defineExpose({
       :class="{ issue: warning || hint, multiline }"
       role="textbox"
       :aria-multiline="multiline || undefined"
-      :aria-label="$t('workflow.literalPlaceholder')"
-      :data-placeholder="$t('workflow.literalPlaceholder')"
+      :aria-label="literal ? $t('workflow.agentFixed') : $t('workflow.literalPlaceholder')"
+      :data-placeholder="literal ? $t('workflow.agentFixed') : $t('workflow.literalPlaceholder')"
       :contenteditable="!disabled"
       @beforeinput="beforeInput"
       @input="input"
@@ -401,6 +407,7 @@ defineExpose({
         <Icon icon="mdi:arrow-expand" />
       </NButton>
       <NPopover
+        v-if="!literal"
         :show="open"
         trigger="manual"
         placement="bottom-start"
@@ -445,6 +452,7 @@ defineExpose({
         ref="expandInput"
         class="template-expanded"
         :value="expandedText"
+        :literal="literal"
         :options="options"
         :display="display"
         :disabled="disabled"

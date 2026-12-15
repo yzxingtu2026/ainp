@@ -270,7 +270,11 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 		if err != nil {
 			return err
 		}
-		if err := vs.Where("id = ? AND status = ?", v.ID, Draft).Updates(map[string]any{"status": Published}).Error; err != nil {
+		raw, err := json.Marshal(v.GraphJSON)
+		if err != nil {
+			return err
+		}
+		if err := vs.Where("id = ? AND status = ?", v.ID, Draft).Updates(map[string]any{"status": Published, "graph_json": json.RawMessage(raw)}).Error; err != nil {
 			return err
 		}
 		ws, err := tenant.NewTenantRepository[Workflow](tx)

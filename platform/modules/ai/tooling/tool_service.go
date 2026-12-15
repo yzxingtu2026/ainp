@@ -1462,7 +1462,7 @@ func (s *ToolService) resolveLoaded(ctx context.Context, ac *auth.Context, token
 		return zero, nil, errs.New(errs.CodeForbidden, "tool is not loaded")
 	}
 	d, ok := s.registry.Get(claims.ToolID)
-	if !ok || d.SchemaHash != claims.SchemaHash || d.RuntimeRef != claims.RuntimeRef || !toolVisible(ac, d) {
+	if !ok || d.SchemaHash != claims.SchemaHash || d.RuntimeRef != claims.RuntimeRef || !scopeAllows(scope, d) || !toolVisible(ac, d) {
 		return zero, nil, errs.New(errs.CodeConflict, "tool contract changed")
 	}
 	d, ok, err = s.project(ctx, scope, d)
@@ -1482,7 +1482,8 @@ func (s *ToolService) project(ctx context.Context, scope *ToolScope, d aitool.De
 	projected, visible, err := s.registry.Project(ctx, runtimeScope, d)
 	if actor := auth.MustFromContext(ctx); actor.WorkflowNodeRunID != "" && actor.Client == "agent" {
 		needs, _ := aitool.PermissionAsk.Confirmation(projected)
-		if needs || projected.Risk == aitool.RiskCritical {
+		meta, _ := s.registry.SlotMetadata(projected.ID)
+		if needs || projected.Risk == aitool.RiskCritical || projected.AsyncMode != aitool.AsyncNone || meta.ClientFulfillment || !projected.VisibleToActor(actor) {
 			return projected, false, err
 		}
 	}
@@ -1584,6 +1585,11 @@ func scopeAllows(s *ToolScope, d aitool.Definition) bool {
 	sources := decodeStrings(s.AllowedSourcesJSON)
 	capabilities := decodeStrings(s.AllowedCapabilitiesJSON)
 	tools := decodeStrings(s.AllowedToolsJSON)
+	// A workflow selection is an additional filter. It cannot authorize
+	// an Action outside the source and capability checks below.
+	if s.WorkflowActionsJSON != nil && d.Source == aitool.SourceAction && (!contains(decodeStrings(s.WorkflowActionsJSON), d.ID) || len(sources) == 0 || len(capabilities) == 0) {
+		return false
+	}
 	if len(sources) == 0 && len(capabilities) == 0 && len(tools) == 0 {
 		return true
 	}

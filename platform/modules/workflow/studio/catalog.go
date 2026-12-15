@@ -29,6 +29,7 @@ type ActionNode struct {
 	EventTriggerCandidate bool                    `json:"event_trigger_candidate" title:"可用作事件触发器"`
 }
 type Catalog struct {
+	Agent       workflow.AgentCatalog            `json:"agent" title:"智能体配置选项"`
 	MediaModels []aimodelruntime.GenerationModel `json:"media_models" title:"可用生成模型"`
 	NodeTypes   []workflow.NodeType              `json:"node_types" title:"节点类型"`
 	Actions     []ActionNode                     `json:"actions" title:"动作目录"`
@@ -57,6 +58,13 @@ func localized(ctx context.Context, key, fallback string) string {
 func catalog(a *app.App) action.TypedHandler[struct{}] {
 	return func(ctx context.Context, _ struct{}) (any, error) {
 		out := Catalog{NodeTypes: a.WorkflowNodes.List(), Actions: []ActionNode{}, Groups: []CatalogGroup{}}
+		if a.WorkflowAgent != nil {
+			var err error
+			out.Agent, err = a.WorkflowAgent.WorkflowAgentCatalog(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if a.WorkflowMedia != nil {
 			var err error
 			out.MediaModels, err = a.WorkflowMedia.Catalog(ctx)

@@ -56,6 +56,7 @@ func (r stubVisionModelResolver) Resolve(_ context.Context, alias string, req ai
 		return nil, errs.NewKey(errs.CodeValidation, "ai.model.vision_not_supported", "model does not support vision")
 	}
 	return &aimodel.ResolvedModel{
+		ModelType:     aimodel.ModelTypeChat,
 		ProviderID:    "provider-1",
 		DeploymentID:  "deployment-" + alias,
 		Protocol:      aimodel.ProtocolOpenAI,

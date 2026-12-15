@@ -7,14 +7,13 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
 
-func (s *Service) validateAINode(ctx context.Context, n workflow.Node) error {
+func (s *Service) validateAINode(ctx context.Context, n workflow.Node, freeze bool) error {
 	key := "prompt"
 	switch n.Type {
 	case "agent":
@@ -35,8 +34,26 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node) error {
 		if s.app.WorkflowAgent == nil {
 			return errors.New("智能体服务不可用")
 		}
-		code, _ := n.Config["agent_code"].(string)
-		return s.app.WorkflowAgent.ValidateWorkflowAgent(ctx, code, configInt(n, "agent_version", 0))
+		c, err := workflow.ReadAgent(n)
+		if err != nil {
+			return err
+		}
+		// Only the server may snapshot reference bindings. A re-publish or
+		// debug run of a copied graph recomputes them from the selected release.
+		if freeze {
+			c.ReferenceTools = nil
+		}
+		tools, err := s.app.WorkflowAgent.ValidateWorkflowAgent(ctx, c)
+		if err != nil {
+			return fmt.Errorf("节点 %s：%w", n.ID, err)
+		}
+		if freeze && c.Mode != workflow.AgentCustom {
+			frozen := make([]any, len(tools))
+			for i, id := range tools {
+				frozen[i] = id
+			}
+			n.Config["reference_tools"] = frozen
+		}
 	case "image.generate", "video.generate":
 		if s.app.WorkflowMedia == nil {
 			return errors.New("媒体生成服务不可用")
@@ -92,9 +109,13 @@ func (x *nodeRunner) aiActor(ctx context.Context, n workflow.Node, row WorkflowN
 	if err != nil {
 		return ctx, err
 	}
-	if err := x.service.validateAINode(auth.WithContext(ctx, ownerActor), n); err != nil {
+	if err := x.service.validateAINode(auth.WithContext(ctx, ownerActor), n, false); err != nil {
 		return ctx, err
 	}
+	return auth.WithContext(ctx, intersectActor(ownerActor, actor, row.ID)), nil
+}
+
+func intersectActor(ownerActor, actor *auth.Context, nodeID string) *auth.Context {
 	if !actor.HasPermission("*") {
 		actor.Permissions = slices.DeleteFunc(slices.Clone(actor.Permissions), func(p string) bool { return !ownerActor.HasPermission(p) })
 	} else {
@@ -102,10 +123,10 @@ func (x *nodeRunner) aiActor(ctx context.Context, n workflow.Node, row WorkflowN
 	}
 	actor.Roles = nil
 	actor.ActionScope = []string{}
-	actor.WorkflowNodeRunID = row.ID
+	actor.WorkflowNodeRunID = nodeID
 	actor.OnBehalfOf = ownerActor.PrincipalID
 	actor.AgentRunID = ""
-	return auth.WithContext(ctx, actor), nil
+	return actor
 }
 
 func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNodeRun, resumed bool) (json.RawMessage, error) {
@@ -137,26 +158,24 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		}
 		return json.Marshal(out)
 	}
-	var input struct {
-		Message string `json:"message"`
+	config, err := workflow.ReadAgent(n)
+	if err != nil {
+		return nil, err
 	}
-	if err = json.Unmarshal(row.InputJSON, &input); err != nil {
-		return nil, errors.New("模型节点输入格式无效")
+	request, err := config.Request(row.InputJSON)
+	if err != nil {
+		return nil, err
 	}
-	if strings.TrimSpace(input.Message) == "" {
-		return nil, errors.New("智能体节点缺少输入消息")
+	request.Refresh = func(ctx context.Context) (*auth.Context, error) {
+		owner, actor, err := x.aiPrincipals(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return intersectActor(owner, actor, row.ID), nil
 	}
-	if template, _ := n.Config["message_template"].(string); template != "" {
-		input.Message = strings.ReplaceAll(template, "{{message}}", input.Message)
-	}
-	seconds := configInt(n, "timeout_seconds", 120)
-	if seconds < 1 || seconds > 600 {
-		return nil, errors.New("智能体超时设置无效")
-	}
-	ctx, cancel := context.WithDeadline(ctx, row.StartedAt.Add(time.Duration(seconds)*time.Second))
+	ctx, cancel := config.Context(ctx, row.StartedAt)
 	defer cancel()
-	code, _ := n.Config["agent_code"].(string)
-	out, err := x.service.app.WorkflowAgent.RunWorkflowAgent(ctx, code, configInt(n, "agent_version", 0), input.Message, func(tx *gorm.DB, out workflow.AgentOutput) error {
+	out, err := x.service.app.WorkflowAgent.RunWorkflowAgent(ctx, request, func(tx *gorm.DB, out workflow.AgentOutput) error {
 		encoded, err := json.Marshal(out)
 		if err != nil {
 			return err

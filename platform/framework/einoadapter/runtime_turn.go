@@ -111,6 +111,9 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 			return result, err
 		}
 	}
+	if request.Temperature != nil {
+		native.options = append(native.options, model.WithTemperature(float32(*request.Temperature)))
+	}
 	handlers, err := middleware.handlers(ctx, native)
 	if err != nil {
 		return result, err

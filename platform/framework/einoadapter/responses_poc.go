@@ -122,6 +122,9 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 			payload["tool_choice"] = "auto"
 		}
 	}
+	if common.Temperature != nil {
+		payload["temperature"] = *common.Temperature
+	}
 	if common.MaxTokens != nil {
 		payload["max_output_tokens"] = *common.MaxTokens
 	}

@@ -68,6 +68,7 @@ type ToolScope struct {
 	AuthVersion             uint64          `gorm:"not null" json:"-"`
 	AgentRunID              *string         `gorm:"size:64" json:"agent_run_id,omitempty"`
 	ConversationID          *string         `gorm:"size:64;index" json:"conversation_id,omitempty"`
+	WorkflowActionsJSON     json.RawMessage `gorm:"type:jsonb" json:"-"`
 	AllowedSourcesJSON      json.RawMessage `gorm:"type:jsonb;not null;default:'[]'" json:"-"`
 	AllowedCapabilitiesJSON json.RawMessage `gorm:"type:jsonb;not null;default:'[]'" json:"-"`
 	AllowedToolsJSON        json.RawMessage `gorm:"type:jsonb;not null;default:'[]'" json:"-"`
