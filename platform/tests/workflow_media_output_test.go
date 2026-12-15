@@ -18,6 +18,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
@@ -210,18 +211,19 @@ func TestWorkflowMediaPersistenceIntegration(t *testing.T) {
 	f.expect(history, "")
 	var persisted studio.WorkflowRun
 	var checkpoint struct{ Checkpoint []byte }
-	if err = f.fresh().Model(&studio.WorkflowRun{}).Select("checkpoint").Where("id=?", run.ID).Take(&checkpoint).Error; err != nil {
+	db := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx)
+	if err = db.Model(&studio.WorkflowRun{}).Select("checkpoint").Where("id=?", run.ID).Take(&checkpoint).Error; err != nil {
 		t.Fatal(err)
 	}
 	var nodes []studio.WorkflowNodeRun
 	var records []audit.Record
-	if err = f.fresh().First(&persisted, "id=?", run.ID).Error; err != nil {
+	if err = db.First(&persisted, "id=?", run.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err = f.fresh().Where("run_id=?", run.ID).Find(&nodes).Error; err != nil {
+	if err = db.Where("run_id=?", run.ID).Find(&nodes).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err = f.fresh().Where("action_id=?", "workflow.media_resolve").Find(&records).Error; err != nil {
+	if err = db.Where("action_id=?", "workflow.media_resolve").Find(&records).Error; err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal([]any{persisted, nodes, records, history.Data})
