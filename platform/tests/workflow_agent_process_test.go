@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/status"
+	"github.com/yzxingtu2026/ainp/platform/framework/storage"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/host"
@@ -35,17 +38,45 @@ func grantWorkflowChat(t *testing.T, f *sandboxExecFixture) {
 	}
 }
 
-// Only the isolated schema name and run IDs cross the process boundary. The
+const workflowManualText = "PRIVATE product instructions from the uploaded manual"
+
+func seedWorkflowManual(t *testing.T, f *sandboxExecFixture) workflow.MediaRef {
+	t.Helper()
+	key, err := storage.BuildKey(storage.KeyParts{TenantID: "tenant-a", Namespace: "attachments"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.platform.App.Storage.Put(f.ownerCtx, storage.PutRequest{Key: key, Body: strings.NewReader(workflowManualText), ContentType: "text/plain", Size: int64(len(workflowManualText))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := model.Attachment{ID: uuid.NewString(), TenantID: "tenant-a", Provider: info.Provider, ObjectKey: key, OriginalName: "manual.txt", ContentType: "text/plain", Size: info.Size, SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(workflowManualText))), Status: status.AttachmentReady, UploaderID: "user-a", UploaderKind: string(auth.PrincipalKindAccount)}
+	if err := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx).Create(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	return workflow.MediaRef{AttachmentID: row.ID, Revision: row.SHA256, MediaType: "file", MIME: row.ContentType}
+}
+
+// Only the isolated schema name, storage root and run IDs cross the process boundary. The
 // worker reloads the actual graph snapshot, roles, session and model catalog.
 func TestWorkflowAgentCustomAcrossProcesses(t *testing.T) {
 	f := workflowModelFixture(t)
 	token := workflowOwnerToken(t, f)
 	grantWorkflowChat(t, f)
-	seedWorkflowChat(t, f, false)
+	seedWorkflowChatCapabilities(t, f, false, true)
+	photo := func(name string) workflow.MediaRef {
+		id, revision, err := f.platform.App.CreateGeneratedImage(f.ownerCtx, uuid.NewString(), name, "image/png", productFile(t, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return workflow.MediaRef{AttachmentID: id, Revision: revision, MediaType: "image", MIME: "image/png"}
+	}
+	refs := []workflow.MediaRef{photo("product.png"), seedWorkflowManual(t, f), photo("detail.png")}
 	const admin = "dev:tenant-a:user-a:*"
 	const code = "custom-agent"
 	cfg := map[string]any{"mode": "custom", "system_prompt": "fixed\n\nnode", "temperature": 0, "max_output_tokens": 321, "mapping": map[string]any{"model_alias": "$input/alias"}, "arguments": map[string]any{"message": "task:\n${$input/request}"}}
 	storyboard, _ := storyboardAgent(t)
+	cfg["arguments"].(map[string]any)["references"] = refs
 	cfg["output_mode"] = workflow.AgentStructured
 	cfg["output_schema"] = storyboard.Nodes[1].Config["output_schema"]
 	graph := workflowModelGraph("agent", cfg)
@@ -76,8 +107,8 @@ func TestWorkflowAgentCustomAcrossProcesses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	worker := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkflowAgentCustomWorkerProcess$")
-	worker.Env = append(os.Environ(), "WORKFLOW_AGENT_SCHEMA="+f.schema, "WORKFLOW_AGENT_RUNS="+strings.Join(ids, ","))
-	worker.Stderr = os.Stderr
+	worker.Env = append(os.Environ(), "WORKFLOW_AGENT_SCHEMA="+f.schema, "WORKFLOW_AGENT_ROOT="+f.platform.App.Config.Storage.Local.RootDir, "WORKFLOW_AGENT_RUNS="+strings.Join(ids, ","))
+	worker.Stdout, worker.Stderr = os.Stdout, os.Stderr
 	if err := worker.Run(); err != nil {
 		t.Fatal("isolated workflow worker", err)
 	}
@@ -101,6 +132,9 @@ func TestWorkflowAgentCustomAcrossProcesses(t *testing.T) {
 		if err := db.First(&row, "id=?", *runs[0].WorkflowNodeRunID).Error; err != nil || row.Status != studio.Succeeded || !strings.Contains(string(row.OutputJSON), runs[0].ID) {
 			t.Fatal("missing result", err)
 		}
+		if strings.Contains(string(row.InputJSON)+string(row.OutputJSON), workflowManualText) || workflow.CheckMediaSnapshot(row.InputJSON) != nil {
+			t.Fatal("unsafe material history")
+		}
 		var output workflow.AgentOutput
 		var result struct{ Scenes []struct{ Duration int } }
 		if json.Unmarshal(row.OutputJSON, &output) != nil || output.Text != directorScenes || json.Unmarshal(output.Structured, &result) != nil || len(result.Scenes) != 3 || result.Scenes[1].Duration != 5 {
@@ -114,7 +148,7 @@ func TestWorkflowAgentCustomWorkerProcess(t *testing.T) {
 	if schema == "" {
 		t.Skip("isolated worker helper")
 	}
-	cfg := hostTestConfig(os.Getenv("AINP_TEST_DATABASE_DSN")+" search_path="+schema, t.TempDir())
+	cfg := hostTestConfig(os.Getenv("AINP_TEST_DATABASE_DSN")+" search_path="+schema, os.Getenv("WORKFLOW_AGENT_ROOT"))
 	enabled, disabled := true, false
 	cfg.Database.AutoMigrate = &disabled
 	cfg.Redis.Addr = os.Getenv("AINP_TEST_REDIS_ADDR")
@@ -145,6 +179,15 @@ func TestWorkflowAgentCustomWorkerProcess(t *testing.T) {
 			t.Fatal("duplicate model calls")
 		}
 		req := adapter.requests[i]
+		parts := req.Messages[0].Content
+		if len(parts) != 4 || parts[1].ResolvedImage == nil || parts[3].ResolvedImage == nil || parts[2].DerivedSource == nil || !parts[2].DerivedSource.Untrusted || !strings.Contains(parts[2].Text, workflowManualText) {
+			t.Fatal("worker did not assemble ordered attachments")
+		}
+		for pos, name := range map[int]string{1: "product.png", 3: "detail.png"} {
+			if parts[pos].AttachmentRevision != fmt.Sprintf("%x", sha256.Sum256(productFile(t, name))) {
+				t.Fatal("wrong worker image revision")
+			}
+		}
 		if req.ModelAlias != "fake-chat" || !strings.HasPrefix(req.Instructions, "fixed\n\nnode\n\n") || req.StructuredOutput == nil || !strings.Contains(string(req.StructuredOutput.Schema), "scenes") || req.Temperature == nil || *req.Temperature != 0 || req.MaxOutputTokens == nil || *req.MaxOutputTokens != 321 || req.EnableTools || req.ToolScopeID != "" || req.Messages[0].Content[0].Text != "task:\n"+[]string{"draft_run", "node_debug", "run"}[i] {
 			t.Fatal("model request did not match frozen node")
 		}

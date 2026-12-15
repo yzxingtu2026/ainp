@@ -66,7 +66,7 @@ const branchConfigSchema = `{
 func RegisterBuiltins(r *Registry) error {
 	for _, n := range []NodeType{
 		{ID: "connector.call", Title: "调用连接器", Category: "connector", ConfigSchema: action.SchemaFor[connectorConfig]()},
-		{ID: "agent", Title: "智能体", Category: "action", ConfigSchema: action.SchemaFor[AgentConfig](), OutputSchema: action.SchemaFor[AgentOutput]()},
+		{ID: "agent", Title: "智能体", Category: "action", ConfigSchema: agentConfigSchema(), OutputSchema: action.SchemaFor[AgentOutput]()},
 		{ID: "image.generate", Title: "生成图片", Category: "action", ConfigSchema: mediaConfigSchema(), OutputSchema: mediaOutputSchema("image")},
 		{ID: "video.generate", Title: "生成视频", Category: "action", ConfigSchema: mediaConfigSchema(), OutputSchema: mediaOutputSchema("video")},
 		{ID: "script", Title: "沙箱脚本", Category: "action", ConfigSchema: action.SchemaFor[scriptConfig]()},

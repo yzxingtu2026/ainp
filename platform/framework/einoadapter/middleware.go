@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/cloudwego/eino/adk"
@@ -21,6 +22,7 @@ import (
 type MiddlewareConfig struct {
 	ContextWindowTokens int
 	CheckModelWindow    bool
+	PreserveTaskInput   bool
 	SummaryTriggerRatio float64
 	SummaryRetries      int
 	FailoverRetries     int
@@ -72,9 +74,30 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 	retries, failovers := c.SummaryRetries, c.FailoverRetries
 	trigger := int(float64(c.ContextWindowTokens) * ratio)
 	summaryStarted := false
+	var finalize summarization.FinalizeFunc
+	if c.PreserveTaskInput {
+		// Summaries may replace the tool history, but never the explicit task
+		// (in particular, native images cannot be reconstructed from a summary).
+		finalize = func(ctx context.Context, original []*schema.Message, summary *schema.Message) ([]*schema.Message, error) {
+			for i, m := range original {
+				if m != nil && m.Role == schema.User {
+					rest := append([]*schema.Message{}, original[:i]...)
+					rest = append(rest, original[i+1:]...)
+					condensed, err := summarization.DefaultFinalize(ctx, rest, summary)
+					if err != nil || len(condensed) == 0 {
+						return nil, fmt.Errorf("unable to retain original task")
+					}
+					last := len(condensed) - 1
+					return append(condensed[:last], m, condensed[last]), nil
+				}
+			}
+			return nil, fmt.Errorf("missing original task")
+		}
+	}
 	summary, err := summarization.New(ctx, &summarization.Config{
-		Model:   summaryModel,
-		Trigger: &summarization.TriggerCondition{ContextTokens: trigger},
+		Finalize: finalize,
+		Model:    summaryModel,
+		Trigger:  &summarization.TriggerCondition{ContextTokens: trigger},
 		TokenCounter: func(ctx context.Context, input *summarization.TokenCounterInput) (int, error) {
 			// The previous model invocation's reported input+output usage is
 			// the floor. Rebuilding an ADK Agent each turn loses ResponseMeta
@@ -82,6 +105,10 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 			estimate, err := estimateStateTokens(input)
 			if err != nil {
 				return 0, err
+			}
+			if c.PreserveTaskInput && !slices.ContainsFunc(input.Messages, func(m *schema.Message) bool { return m != nil && m.Role == schema.Tool }) {
+				// Nothing can be condensed until the first tool result arrives.
+				return 0, nil
 			}
 			if c.UsageBaselineTokens > estimate {
 				estimate = c.UsageBaselineTokens

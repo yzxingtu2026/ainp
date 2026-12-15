@@ -129,7 +129,7 @@ func (b *NodeBindings) Arguments(n Node, input json.RawMessage, parents Outputs,
 		if _, mapped := mappings[k]; mapped {
 			continue
 		}
-		if k == "references" && IsMediaNode(n) {
+		if k == "references" && (IsMediaNode(n) || n.Type == "agent") {
 			var err error
 			v, err = b.mediaValues(n, input, parents, scope...)
 			if err != nil {

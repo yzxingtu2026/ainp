@@ -900,7 +900,7 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 	} else if err := s.db.WithContext(ctx).Create(&inv).Error; err != nil {
 		return nil, err
 	}
-	if metadata, isSlot := s.registry.SlotMetadata(d.ID); isSlot && metadata.MaxCallsPerRun > 0 && scope.AgentRunID != nil {
+	if metadata, isSlot := s.registry.SlotMetadata(d.ID); isSlot && metadata.MaxCallsPerRun > 0 && scope.AgentRunID != nil && !(ac.WorkflowNodeRunID != "" && metadata.WorkflowInput != "") {
 		var calls int64
 		if err := s.db.WithContext(ctx).Model(&ToolInvocation{}).Where("agent_run_id=? AND tool_id=?", *scope.AgentRunID, d.ID).Count(&calls).Error; err != nil {
 			if approved != nil {
@@ -1334,7 +1334,13 @@ func (s *ToolService) finishInvocation(ctx context.Context, inv *ToolInvocation,
 	duration := now.Sub(inv.StartedAt).Milliseconds()
 	updates := map[string]any{"status": status, "finished_at": now, "duration_ms": duration, "error_category": category}
 	if result != nil {
-		updates["result_json"] = jsonBytes(persistedToolResult(result))
+		stored := persistedToolResult(result)
+		if meta, ok := s.registry.SlotMetadata(inv.ToolID); ok && meta.WorkflowInput != "" {
+			if ac, ok := auth.FromContext(ctx); ok && ac.WorkflowNodeRunID != "" {
+				stored.Data = nil
+			}
+		}
+		updates["result_json"] = jsonBytes(stored)
 	}
 	payload := map[string]any{"invocation_id": inv.ID, "tool_id": inv.ToolID, "source": inv.Source, "status": status, "duration_ms": duration, "error_category": category}
 	if metadata, ok := s.registry.SlotMetadata(inv.ToolID); ok {

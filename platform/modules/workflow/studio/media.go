@@ -59,9 +59,17 @@ func (s *Service) syncMedia(ctx context.Context, tx *gorm.DB, version string, be
 		prior[ref.AttachmentID] = true
 	}
 	for i, ref := range refs {
-		actual, err := s.app.WorkflowAttachments(ctx, ref.AttachmentID)
-		if err != nil || actual.MediaType != "image" || actual.Revision != ref.Revision || ref.MIME != "" && ref.MIME != actual.MIME {
-			message := fmt.Sprintf("references[%d]：图片无权访问、已删除或版本不符，请重新选择", i)
+		var actual workflow.MediaRef
+		var err error
+		if ref.MediaType == "file" && s.app.WorkflowInputAttachments != nil {
+			var info workflow.MediaInfo
+			info, err = s.app.WorkflowInputAttachments(ctx, ref.AttachmentID)
+			actual = info.MediaRef
+		} else {
+			actual, err = s.app.WorkflowAttachments(ctx, ref.AttachmentID)
+		}
+		if err != nil || actual.AttachmentID != ref.AttachmentID || actual.MediaType != ref.MediaType || actual.Revision != ref.Revision || ref.MIME != "" && ref.MIME != actual.MIME {
+			message := fmt.Sprintf("references[%d]：素材无权访问、已删除或版本不符，请重新选择", i)
 			return errs.ValidationKey("workflow.invalid_graph", message, errs.FieldError{Field: "graph_json", Message: message})
 		}
 		next[ref.AttachmentID] = true

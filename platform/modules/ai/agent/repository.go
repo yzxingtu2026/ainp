@@ -140,14 +140,15 @@ func VisibleWorkflowReleases(ctx context.Context, db *gorm.DB, actor string) ([]
 	if err != nil {
 		return nil, err
 	}
-	byAgent := map[string][]int{}
+	byAgent := map[string][]workflow.AgentRelease{}
 	for _, v := range versions {
-		byAgent[v.AgentID] = append(byAgent[v.AgentID], v.Version)
+		byAgent[v.AgentID] = append(byAgent[v.AgentID], workflow.AgentRelease{AgentID: v.AgentID, ModelAlias: v.ModelAlias, Version: v.Version})
 	}
 	out := []workflow.AgentRelease{}
 	for _, row := range rows {
 		for _, v := range byAgent[row.ID] {
-			out = append(out, workflow.AgentRelease{Code: row.Code, Name: row.Name, Version: v})
+			v.Code, v.Name = row.Code, row.Name
+			out = append(out, v)
 		}
 	}
 	return out, nil

@@ -30,6 +30,10 @@ func (s *AgentRuntimeService) workflowModelsForActor(ctx context.Context) ([]aim
 	return catalog.WorkflowChatModels(ctx)
 }
 
+func (s *AgentRuntimeService) SetWorkflowKnowledge(resolver workflow.KnowledgeResolver) {
+	s.workflowKnowledge = resolver
+}
+
 func (s *AgentRuntimeService) WorkflowAgentCatalog(ctx context.Context) (workflow.AgentCatalog, error) {
 	out := workflow.AgentCatalog{Tools: []workflow.AgentTool{}}
 	ac, err := runActor(ctx)
@@ -43,6 +47,32 @@ func (s *AgentRuntimeService) WorkflowAgentCatalog(ctx context.Context) (workflo
 	out.Releases, err = agentpkg.VisibleWorkflowReleases(ctx, s.db.WithContext(ctx), ac.PrincipalID)
 	if err != nil {
 		return out, err
+	}
+	if s.workflowKnowledge != nil {
+		out.Knowledge, err = s.workflowKnowledge.WorkflowKnowledge(ctx, "", nil)
+		if err != nil {
+			return out, err
+		}
+	}
+	byAgent := map[string][]workflow.KnowledgeOption{}
+	byAlias := map[string]int{}
+	for i := range out.Releases {
+		release := &out.Releases[i]
+		if _, ok := byAgent[release.AgentID]; !ok && s.workflowKnowledge != nil && len(out.Knowledge) > 0 {
+			byAgent[release.AgentID], err = s.workflowKnowledge.WorkflowKnowledge(ctx, release.AgentID, nil)
+			if err != nil {
+				return out, err
+			}
+		}
+		release.Knowledge = byAgent[release.AgentID]
+		if _, ok := byAlias[release.ModelAlias]; !ok && s.workflowModels != nil {
+			byAlias[release.ModelAlias] = 0
+			if model, e := s.workflowModels.Resolve(ctx, release.ModelAlias, aimodelruntime.ChatRequirements()); e == nil {
+				option, _ := aimodelruntime.ProjectChat(model)
+				byAlias[release.ModelAlias] = option.MaxImages
+			}
+		}
+		release.MaxImages = byAlias[release.ModelAlias]
 	}
 	if s.tools != nil {
 		registry := s.tools.Registry()
@@ -127,14 +157,22 @@ func (s *AgentRuntimeService) addWorkflowTool(ctx context.Context, ac *auth.Cont
 }
 
 func (s *AgentRuntimeService) ValidateWorkflowAgent(ctx context.Context, c workflow.AgentConfig) ([]string, error) {
-	spec, err := s.workflowSpec(ctx, c, "")
+	images := 0
+	if c.Arguments != nil && c.Mapping["references"] == "" {
+		for _, ref := range c.Arguments.References {
+			if ref.MediaType == "image" {
+				images++
+			}
+		}
+	}
+	spec, err := s.workflowSpec(ctx, c, "", images)
 	if err != nil {
 		return nil, err
 	}
 	return spec.tools, nil
 }
 
-func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.AgentConfig, alias string) (workflowAgentVersion, error) {
+func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.AgentConfig, alias string, images int) (workflowAgentVersion, error) {
 	var spec workflowAgentVersion
 	ac, err := runActor(ctx)
 	if err != nil || ac.Realm != auth.RealmTenant || s.workflowModels == nil {
@@ -145,7 +183,7 @@ func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.Agent
 			return spec, errWorkflowModel
 		}
 		spec.options = c.ChatOptions
-		if len(c.Tools) > 0 {
+		if len(c.Tools) > 0 || len(c.KnowledgeCodes) > 0 {
 			if s.tools == nil || s.tools.Registry().Refresh(ctx) != nil {
 				return spec, errWorkflowTool
 			}
@@ -155,12 +193,31 @@ func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.Agent
 				}
 			}
 		}
+		if len(c.KnowledgeCodes) > 0 {
+			registry := s.tools.Registry()
+			for _, id := range registry.DirectSlotIDs() {
+				def, ok := registry.Get(id)
+				if ok && s.workflowKnowledgeSlot(def.ID) && workflowToolAllowed(def) && def.VisibleToActor(ac) && registry.AllowsPersistedBinding(def.ID) {
+					spec.tools = append(spec.tools, def.ID)
+				}
+			}
+			if !slices.ContainsFunc(spec.tools, s.workflowKnowledgeSlot) {
+				return spec, errWorkflowTool
+			}
+			if err := s.checkWorkflowKnowledge(ctx, c, ""); err != nil {
+				return spec, err
+			}
+		}
 		if alias == "" && c.DynamicAlias() {
 			candidates, err := s.workflowModelsForActor(ctx)
 			if err != nil || len(candidates) == 0 {
 				return spec, errWorkflowModel
 			}
 			for _, model := range candidates {
+				if images > model.MaxImages {
+					err = errWorkflowVision
+					continue
+				}
 				err = model.Check(c.ChatOptions, len(spec.tools) > 0)
 				if err == nil {
 					return spec, nil
@@ -193,6 +250,12 @@ func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.Agent
 	model, err := aimodelruntime.ProjectChat(resolved)
 	if err != nil {
 		return spec, err
+	}
+	if images > model.MaxImages {
+		return spec, errWorkflowVision
+	}
+	if images > 0 && !slices.Contains(requirements.Features, aimodel.FeatureVision) {
+		requirements.Features = append(requirements.Features, aimodel.FeatureVision)
 	}
 	if err = model.Check(spec.options, spec.withTools()); err != nil {
 		return spec, err

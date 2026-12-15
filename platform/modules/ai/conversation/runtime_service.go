@@ -33,6 +33,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
@@ -49,14 +50,15 @@ const (
 )
 
 type AgentRuntimeService struct {
-	workflowAudit   audit.Recorder
-	workflowModels  aimodel.Resolver
-	workflowActions *action.Registry
-	db              tenantdata.GuardedDatabase
-	conversations   *ConversationService
-	sessions        *SessionService
-	invocations     *modelruntime.InvocationService
-	modelRuntime    interface {
+	workflowKnowledge workflow.KnowledgeResolver
+	workflowAudit     audit.Recorder
+	workflowModels    aimodel.Resolver
+	workflowActions   *action.Registry
+	db                tenantdata.GuardedDatabase
+	conversations     *ConversationService
+	sessions          *SessionService
+	invocations       *modelruntime.InvocationService
+	modelRuntime      interface {
 		NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error)
 	}
 	middleware         einoadapter.MiddlewareConfig

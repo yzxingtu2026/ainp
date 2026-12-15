@@ -84,8 +84,8 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		}
 	} else {
 		args, mapErr = x.inputs(ctx, n, parents, bindings)
-		if mapErr == nil && workflow.IsMediaNode(n) {
-			args, mapErr = x.pinMedia(ctx, args)
+		if mapErr == nil && (workflow.IsMediaNode(n) || n.Type == "agent") {
+			args, mapErr = x.pinMedia(ctx, n, args)
 		}
 		out = args
 	}

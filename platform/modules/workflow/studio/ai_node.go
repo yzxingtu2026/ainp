@@ -92,15 +92,29 @@ func (x *nodeRunner) aiPrincipals(ctx context.Context) (*auth.Context, *auth.Con
 	return ownerActor, actor, nil
 }
 
-func (x *nodeRunner) pinMedia(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+func (x *nodeRunner) pinMedia(ctx context.Context, n workflow.Node, args json.RawMessage) (json.RawMessage, error) {
 	var owner, actor *auth.Context
-	return workflow.PinMediaArguments(ctx, args, func(ctx context.Context, id string) (workflow.MediaRef, error) {
+	pin := workflow.PinMediaArguments
+	if n.Type == "agent" {
+		pin = workflow.PinAgentArguments
+	}
+	return pin(ctx, args, func(ctx context.Context, id string) (workflow.MediaRef, error) {
 		if owner == nil {
 			var err error
 			owner, actor, err = x.aiPrincipals(ctx)
 			if err != nil {
 				return workflow.MediaRef{}, err
 			}
+		}
+		if n.Type == "agent" {
+			info, err := workflow.AuthorizedMediaInfo(ctx, x.service.app.WorkflowInputAttachments, owner, actor, id)
+			if err != nil || info.Size <= 0 {
+				return workflow.MediaRef{}, auth.ErrAuthorizationInvalid
+			}
+			if info.Size > 10<<20 {
+				return workflow.MediaRef{}, workflow.ErrAgentAttachmentSize
+			}
+			return info.MediaRef, nil
 		}
 		return workflow.AuthorizedMedia(ctx, x.service.app.WorkflowAttachments, owner, actor, id)
 	})
@@ -207,6 +221,17 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		owner, actor, err := x.aiPrincipals(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if len(config.KnowledgeCodes) > 0 {
+			if _, err := x.service.app.WorkflowAgent.ValidateWorkflowAgent(auth.WithContext(ctx, owner), config); err != nil {
+				return nil, err
+			}
+		}
+		for _, ref := range request.References {
+			actual, err := workflow.AuthorizedMediaInfo(ctx, x.service.app.WorkflowInputAttachments, owner, actor, ref.AttachmentID)
+			if err != nil || actual.MediaRef != ref {
+				return nil, auth.ErrAuthorizationInvalid
+			}
 		}
 		return intersectActor(owner, actor, row.ID), nil
 	}

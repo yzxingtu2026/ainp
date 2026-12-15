@@ -55,7 +55,12 @@ export interface GenerationModel {
   modes: GenerationMode[];
   parameters: Record<string, Schema & { special?: number[]; pattern?: string }>;
 }
+export interface AgentKnowledge {
+  code: string;
+  name: string;
+}
 export interface AgentModel {
+  max_images?: number;
   alias: string;
   display_name: string;
   tools: boolean;
@@ -65,8 +70,9 @@ export interface AgentModel {
   default_thinking?: number;
 }
 export interface AgentCatalog {
+  knowledge?: AgentKnowledge[];
   models: AgentModel[];
-  releases: { code: string; name: string; version: number }[];
+  releases: { code: string; name: string; version: number; max_images?: number; knowledge?: AgentKnowledge[] }[];
   tools: { key: string; title: string }[];
 }
 export interface Catalog {

@@ -20,6 +20,7 @@ type ChatOptions struct {
 
 // ChatModelOption exposes the effective adapter/deployment intersection only.
 type ChatModelOption struct {
+	MaxImages      int     `json:"max_images" title:"可用图片数"`
 	Alias          string  `json:"alias" title:"模型别名"`
 	DisplayName    string  `json:"display_name" title:"显示名"`
 	Tools          bool    `json:"tools" title:"工具调用"`
@@ -51,6 +52,12 @@ func ProjectChat(m *aimodel.ResolvedModel) (ChatModelOption, error) {
 	}
 	if _, err := aimodel.ResolveContextBudget(m.Limits); err != nil {
 		return out, unavailable
+	}
+	if slices.Contains(m.Capabilities.InputModalities, aimodel.ModalityImage) && slices.Contains(m.Capabilities.Features, aimodel.FeatureVision) {
+		out.MaxImages = MaxNativeImagesPerRequest
+		if m.Limits.MaxInputImages > 0 {
+			out.MaxImages = int(min(int64(out.MaxImages), m.Limits.MaxInputImages))
+		}
 	}
 	out.Tools = slices.Contains(m.Capabilities.Features, aimodel.FeatureToolCalling)
 	out.MaxOutput = min(m.Limits.MaxOutputTokens, 1000000)
@@ -128,12 +135,13 @@ type ChatTarget struct {
 	provider, deployment, protocol, remote, endpoint string
 	limits                                           aimodel.Limits
 	features                                         []aimodel.Feature
+	inputs                                           []aimodel.Modality
 	thinking                                         any
 }
 type chatTargetKey struct{}
 
 func NewChatTarget(m *aimodel.ResolvedModel) *ChatTarget {
-	return &ChatTarget{m.ProviderID, m.DeploymentID, m.Protocol, m.RemoteModelID, m.BaseURL, m.Limits, slices.Clone(m.Capabilities.Features), m.Config["thinking_budget_tokens"]}
+	return &ChatTarget{m.ProviderID, m.DeploymentID, m.Protocol, m.RemoteModelID, m.BaseURL, m.Limits, slices.Clone(m.Capabilities.Features), slices.Clone(m.Capabilities.InputModalities), m.Config["thinking_budget_tokens"]}
 }
 func WithChatTarget(ctx context.Context, t *ChatTarget) context.Context {
 	return context.WithValue(ctx, chatTargetKey{}, t)

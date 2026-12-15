@@ -261,7 +261,9 @@ export function bindingIssue(
   const issue = bindingPathIssue(graph, catalog, target, path);
   if (issue || !targetSpec || targetSpec['x-ainp-task-data']) return issue;
   if (targetSpec.generation?.bindList)
-    return imageSourceSchema(pathSchema(graph, catalog, path)) ? undefined : 'workflow.bindingTypeMismatch';
+    return imageSourceSchema(pathSchema(graph, catalog, path), targetSpec.generation.agentImages !== undefined)
+      ? undefined
+      : 'workflow.bindingTypeMismatch';
   const sourceType = candidateType(pathSchema(graph, catalog, path));
   const targetType = candidateType(targetSpec);
   if (sourceType && targetType && sourceType !== targetType && !(sourceType === 'integer' && targetType === 'number'))
@@ -410,13 +412,15 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
       if (!validTemplates(owner[key])) return false;
     }
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
-    const validConfig = mediaNodeKind(node.type)
-      ? mediaConfigPortable(
-          node.config,
-          node.type === 'video.generate',
-          path => !bindingIssue(graph, catalog, node.id, path, input?.properties?.references)
-        )
-      : node.type === 'end' || node.type === 'branch' || portable(scanned);
+    const validConfig =
+      mediaNodeKind(node.type) || node.type === 'agent'
+        ? mediaConfigPortable(
+            node.config,
+            node.type === 'video.generate',
+            path => !bindingIssue(graph, catalog, node.id, path, input?.properties?.references),
+            node.type === 'agent'
+          )
+        : node.type === 'end' || node.type === 'branch' || portable(scanned);
     if (!type || !validConfig || !matches(type.config_schema, node.config)) return false;
     if (node.type === 'agent' && agentIssue(node.config, catalog.agent)) return false;
     if (node.type === 'trigger.manual') return validManualInput(node.config.input_schema);

@@ -2,6 +2,12 @@
 
 Conversation 可永久保留多张 canonical `input_image` 引用，但单次 Provider 请求仍受 `MaxNativeImagesPerRequest` 硬上限约束。ContextAssembler 在解析媒体前构造 Run 级原生图片工作集：当前触发消息优先，其余按最近 sequence 补足；未选中的历史图片不得调用 AssetResolver。每次 Run 从全部 canonical 图片/文档另投影只含 `source_sequence + attachment_id + attachment_revision + content_kind` 的 Manifest；它不含 Object Key、URL、token、base64、Provider file ID 或原始字节，ID 只是引用而非凭证。Model Runtime 继续独立执行相同硬上限，作为最终 fail-closed 边界。
 
+## 工作流智能体输入
+
+工作流按节点选择的 `arguments.references` 顺序固定版本。创建者和触发者须独立通过附件策略，工作流版本链接仅保留对象。实际模型需要同时具备图片输入模态与 vision，数量取部署声明和平台上限的较小值。校验后由 `AgentRequest.ModelRequest` 生成一条 user 消息，消息文本在前，后接有序的 `input_image` 和 `input_file`。
+
+`ConversationService.ExpandDocumentMessages` 只展开传入的文档，复用 DocumentResolver、SafeParser 和不可信来源标记。解析缓存局限于一次装配。每次 Eino 调用前由 `InvocationService.ResolveRequestImages` 授权并读取图片，调用结束清理字节。混合消息按原序转换，包括两张图片之间的文档。上下文压缩保留原任务，最终投影仍受单次模型窗口限制。节点不创建会话，也不装配历史附件或长期记忆。配置与回退见 [工作流智能体](workflow.md#图片说明书与知识库)。
+
 ## 稳定协议
 
 模型输入使用供应商无关的强类型 Content Part。可执行输入包括 `input_text`、`input_image`、canonical `input_file` 和工具结果；`input_audio`、`output_audio` 仍必须 fail-closed。模型输出与后续会话可使用 `output_text`、`tool_call`、`refusal`；`derived_text` 只能由服务端生成，必须携带来源且标记为不可信。

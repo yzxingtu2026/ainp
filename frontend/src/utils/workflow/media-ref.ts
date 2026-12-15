@@ -1,3 +1,4 @@
+import { workspaceAttachmentMimes, isWorkspaceAttachment } from '@/views/ai/workspace/modules/document-attachment';
 import { isObject, isMediaRef, portable } from './graph';
 import type { MediaKind, Schema, Values } from './graph';
 
@@ -71,10 +72,26 @@ export function validImageSource(value: unknown, video: boolean, paths = true): 
   );
 }
 
-export function imageSourceSchema(schema?: Schema): boolean {
+export function agentMediaRef(item: Api.Attachment.Item) {
+  if (!isWorkspaceAttachment(item)) return;
+  return mediaRef(item, mediaKindOf(item.content_type));
+}
+
+export function validAgentSource(value: unknown): value is MediaSource {
+  if (!isObject(value) || Object.hasOwn(value, 'role')) return false;
+  return (
+    validImageSource(value, false) ||
+    (isMediaRef(value, 'file') &&
+      (value.mime === undefined ||
+        workspaceAttachmentMimes.some(mime => !mime.startsWith('image/') && mime === value.mime)))
+  );
+}
+
+export function imageSourceSchema(schema?: Schema, allowFiles = false): boolean {
   const item = schema?.type === 'array' ? schema.items : schema;
   if (!item) return true;
-  if (item['x-ainp-media'] && item['x-ainp-media'] !== 'image') return false;
+  if (item['x-ainp-media'] && item['x-ainp-media'] !== 'image' && !(allowFiles && item['x-ainp-media'] === 'file'))
+    return false;
   if (!item.type || item.type === 'string') return true;
   return (
     item.type === 'object' &&
@@ -116,13 +133,21 @@ export function mediaFields(schema: Schema): Schema {
   };
 }
 
-export function mediaConfigPortable(config: Values, video: boolean, validPath: (path: string) => boolean) {
+export function mediaConfigPortable(
+  config: Values,
+  video: boolean,
+  validPath: (path: string) => boolean,
+  agent = false
+) {
   if (!isObject(config.arguments) || !Object.hasOwn(config.arguments, 'references')) return portable(config);
   const { references, ...rest } = config.arguments;
   return (
     portable({ ...config, arguments: rest }) &&
     Array.isArray(references) &&
     references.length > 0 &&
-    references.every(item => validImageSource(item, video) && (!('path' in item) || validPath(item.path)))
+    references.every(
+      item =>
+        (agent ? validAgentSource(item) : validImageSource(item, video)) && (!('path' in item) || validPath(item.path))
+    )
   );
 }

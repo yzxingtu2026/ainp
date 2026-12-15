@@ -565,6 +565,15 @@ declare namespace App {
         frameRatio: string;
         agentCustom: string;
         agentReference: string;
+        agentKnowledge: string;
+        agentKnowledgeHint: string;
+        agentKnowledgeBound: string;
+        agentKnowledgeMissing: string;
+        agentKnowledgeUnused: string;
+        agentKnowledgeEmpty: string;
+        agentKnowledgeHit: string;
+        agentMediaHint: string;
+        agentMediaInvalid: string;
         agentSwitch: string;
         agentOutputMode: string;
         agentText: string;

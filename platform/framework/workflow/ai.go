@@ -17,14 +17,20 @@ type AgentRuntime interface {
 	RunWorkflowAgent(context.Context, AgentRequest, func(*gorm.DB, AgentOutput) error) (AgentOutput, error)
 }
 type AgentOutput struct {
-	Text       string           `json:"text" title:"末轮文本"`
-	Structured json.RawMessage  `json:"structured,omitempty" title:"结构化结果"`
-	AgentRunID string           `json:"agent_run_id" title:"智能体运行标识"`
-	Usage      map[string]int64 `json:"usage,omitempty" title:"用量"`
+	Knowledge  *KnowledgeSummary `json:"knowledge,omitempty" title:"知识检索"`
+	Text       string            `json:"text" title:"末轮文本"`
+	Structured json.RawMessage   `json:"structured,omitempty" title:"结构化结果"`
+	AgentRunID string            `json:"agent_run_id" title:"智能体运行标识"`
+	Usage      map[string]int64  `json:"usage,omitempty" title:"用量"`
+}
+type agentSource struct {
+	MediaRef
+	Path string `json:"path,omitempty" title:"素材变量路径"`
 }
 type agentArguments struct {
-	ModelAlias string `json:"model_alias,omitempty" title:"语言模型"`
-	Message    string `json:"message,omitempty" title:"用户消息" x-ainp-multiline:"true"`
+	References []agentSource `json:"references,omitempty" title:"图片与文档"`
+	ModelAlias string        `json:"model_alias,omitempty" title:"语言模型"`
+	Message    string        `json:"message,omitempty" title:"用户消息" x-ainp-multiline:"true"`
 }
 type MediaRuntime interface {
 	Catalog(context.Context) ([]aimodelruntime.GenerationModel, error)
@@ -66,6 +72,7 @@ type MediaReference struct {
 	Role aimodelruntime.VideoReferenceRole `json:"role,omitempty" title:"图片角色"`
 }
 type AgentConfig struct {
+	KnowledgeCodes []string       `json:"knowledge_codes,omitempty" title:"知识库编码" validate:"omitempty,max=16"`
 	OutputMode     string         `json:"output_mode,omitempty" title:"输出模式" validate:"omitempty,oneof=text structured"`
 	OutputSchema   map[string]any `json:"output_schema,omitempty" title:"输出结构"`
 	Mode           string         `json:"mode,omitempty" title:"智能体模式" validate:"omitempty,oneof=custom reference"`

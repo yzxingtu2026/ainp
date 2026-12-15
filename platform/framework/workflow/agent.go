@@ -15,24 +15,30 @@ const AgentCustom = "custom"
 const AgentReference = "reference"
 
 type AgentCatalog struct {
-	Models   []aimodelruntime.ChatModelOption `json:"models" title:"语言模型"`
-	Releases []AgentRelease                   `json:"releases" title:"可见发布版本"`
-	Tools    []AgentTool                      `json:"tools" title:"可用工具"`
+	Knowledge []KnowledgeOption                `json:"knowledge,omitempty" title:"可用知识库"`
+	Models    []aimodelruntime.ChatModelOption `json:"models" title:"语言模型"`
+	Releases  []AgentRelease                   `json:"releases" title:"可见发布版本"`
+	Tools     []AgentTool                      `json:"tools" title:"可用工具"`
 }
 type AgentRelease struct {
-	Code    string `json:"code" title:"智能体编码"`
-	Name    string `json:"name" title:"名称"`
-	Version int    `json:"version" title:"版本号"`
+	AgentID    string            `json:"-"`
+	ModelAlias string            `json:"-"`
+	MaxImages  int               `json:"max_images" title:"可用图片数"`
+	Knowledge  []KnowledgeOption `json:"knowledge,omitempty" title:"可用知识库"`
+	Code       string            `json:"code" title:"智能体编码"`
+	Name       string            `json:"name" title:"名称"`
+	Version    int               `json:"version" title:"版本号"`
 }
 type AgentTool struct {
 	Key   string `json:"key" title:"工具名称"`
 	Title string `json:"title" title:"显示名称"`
 }
 
-// Only Message and ModelAlias can come from the untrusted binding layer.
+// Only Message, References and ModelAlias can come from the untrusted binding layer.
 // Refresh reloads the workflow principals before a tool is projected or used.
 type AgentRequest struct {
 	Config     AgentConfig
+	References []MediaRef `json:"-"`
 	Message    string
 	ModelAlias string
 	Refresh    func(context.Context) (*auth.Context, error)
@@ -43,6 +49,13 @@ func ReadAgent(n Node) (AgentConfig, error) {
 	raw, err := json.Marshal(n.Config)
 	if err != nil || json.Unmarshal(raw, &c) != nil {
 		return c, errors.New("智能体配置字段类型无效")
+	}
+	seenCodes := map[string]bool{}
+	for _, code := range c.KnowledgeCodes {
+		if !logicalID.MatchString(code) || seenCodes[code] || uuidValue.MatchString(code) {
+			return c, errors.New("knowledge_codes：请重新选择有效且不重复的知识库")
+		}
+		seenCodes[code] = true
 	}
 	if err := c.validateOutput(); err != nil {
 		return c, err
@@ -66,8 +79,8 @@ func ReadAgent(n Node) (AgentConfig, error) {
 		c.TimeoutSeconds = 120
 	}
 	for key, path := range c.Mapping {
-		if (key != "message" && (key != "model_alias" || c.Mode != AgentCustom)) || path == "" {
-			return c, errors.New("mapping：仅允许绑定用户消息及自定义模型别名")
+		if (key != "references" && key != "message" && (key != "model_alias" || c.Mode != AgentCustom)) || path == "" {
+			return c, errors.New("mapping：仅允许绑定素材、用户消息及自定义模型别名")
 		}
 	}
 	if c.Mode == AgentCustom {
@@ -112,12 +125,22 @@ func (c AgentConfig) Context(ctx context.Context, started time.Time) (context.Co
 func (c AgentConfig) Request(raw json.RawMessage) (AgentRequest, error) {
 	req := AgentRequest{Config: c}
 	var args struct {
-		Message json.RawMessage `json:"message"`
-		Alias   string          `json:"model_alias"`
+		References []MediaRef      `json:"references"`
+		Message    json.RawMessage `json:"message"`
+		Alias      string          `json:"model_alias"`
 	}
 	if json.Unmarshal(raw, &args) != nil {
 		return req, errors.New("model_alias：需要字符串类型的模型别名")
 	}
+	if len(args.References) > MaxAgentAttachments {
+		return req, errors.New("references：图片与文档合计最多 4 个，请减少素材")
+	}
+	for _, ref := range args.References {
+		if !uuidValue.MatchString(ref.AttachmentID) || !sha256Value.MatchString(ref.Revision) || !validAgentFormat(ref.MediaType, ref.MIME) {
+			return req, errors.New("references：素材版本或格式无效")
+		}
+	}
+	req.References = args.References
 	if c.Mode == AgentCustom {
 		if strings.TrimSpace(args.Alias) == "" || strings.TrimSpace(args.Alias) != args.Alias || (!c.DynamicAlias() && args.Alias != c.Arguments.ModelAlias) {
 			return req, errors.New("model_alias：请选择或绑定有效的语言模型")
@@ -164,6 +187,15 @@ func (r AgentRequest) ModelRequest(base, alias string, options aimodelruntime.Ch
 	}
 	req := aimodelruntime.GenerateRequest{ModelAlias: alias, Instructions: base, Temperature: options.Temperature, TopP: options.TopP, ReasoningEffort: options.ReasoningEffort, MaxOutputTokens: &maxOutput, TimeoutMS: 300000,
 		Messages: []aimodelruntime.Message{agentText(r.Message)}, Metadata: map[string]string{"agent_run_id": runID}}
+	for _, ref := range r.References {
+		part := aimodelruntime.ContentPart{AttachmentRevision: ref.Revision}
+		if ref.MediaType == "image" {
+			part.Type, part.ImageAttachmentID, part.ImageDetail = aimodelruntime.PartInputImage, ref.AttachmentID, aimodelruntime.ImageDetailAuto
+		} else {
+			part.Type, part.FileAttachmentID = aimodelruntime.PartInputFile, ref.AttachmentID
+		}
+		req.Messages[0].Content = append(req.Messages[0].Content, part)
+	}
 	if r.Config.OutputMode == AgentStructured {
 		raw, _ := json.Marshal(r.Config.OutputSchema)
 		req.StructuredOutput = &aimodelruntime.StructuredOutput{Name: "workflow_result", Schema: raw, Strict: true}
