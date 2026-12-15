@@ -29,7 +29,18 @@ type agentArguments struct {
 type MediaRuntime interface {
 	Catalog(context.Context) ([]aimodelruntime.GenerationModel, error)
 	Validate(context.Context, Node) error
-	Generate(context.Context, string, json.RawMessage) (MediaOutput, error)
+	Generate(context.Context, MediaRequest) (MediaOutput, error)
+}
+
+// MediaRequest is built from the admitted node and its resolved, pinned input.
+// Recovery and checkpoint controls are supplied by the runner, never the graph.
+type MediaRequest struct {
+	Kind              string
+	Arguments         MediaArguments
+	WaiveConfirmation bool            `json:"-"`
+	Resume            bool            `json:"-"`
+	ReturnedCount     int             `json:"-"`
+	RecordCount       func(int) error `json:"-"`
 }
 
 // The portable graph carries intent only. The tenant/model-specific constraints

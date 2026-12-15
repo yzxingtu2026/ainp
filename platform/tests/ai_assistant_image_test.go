@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
@@ -78,7 +79,7 @@ type generatedImageResolver struct{ images map[string][]byte }
 func (r generatedImageResolver) Resolve(_ context.Context, req aimodelruntime.AssetResolveRequest) (*aimodelruntime.ResolvedImage, error) {
 	data, ok := r.images[req.AttachmentID]
 	if !ok {
-		return nil, fmt.Errorf("not found")
+		return nil, errs.NewKey(errs.CodeNotFound, "attachment.not_found", "not found")
 	}
 	hash := sha256.Sum256(data)
 	return &aimodelruntime.ResolvedImage{AttachmentID: req.AttachmentID, Revision: hex.EncodeToString(hash[:]), MIME: "image/png", Data: append([]byte(nil), data...)}, nil

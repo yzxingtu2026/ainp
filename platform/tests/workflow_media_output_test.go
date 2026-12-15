@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"image"
-	"image/png"
 	"io"
 	"net/http"
 	"os"
@@ -33,16 +31,12 @@ func TestWorkflowMediaMeasuredImages(t *testing.T) {
 	svc.Image = imageRuntimeFunc(func(_ context.Context, r aimodelruntime.ImageGenerateRequest) (*aimodelruntime.ImageGenerateResponse, error) {
 		var res aimodelruntime.ImageGenerateResponse
 		for i := range r.N {
-			var buf bytes.Buffer
-			if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, i+2, i+3))); err != nil {
-				t.Fatal(err)
-			}
-			res.Images = append(res.Images, aimodelruntime.GeneratedImage{Data: buf.Bytes(), MediaType: "image/png"})
+			res.Images = append(res.Images, aimodelruntime.GeneratedImage{Data: batchPNG(t, i), MediaType: "image/png"})
 		}
 		return &res, nil
 	})
-	for _, n := range []int{1, 2} {
-		out, err := svc.Generate(ctx, "image.generate", json.RawMessage(fmt.Sprintf(`{"prompt":"fixture","n":%d,"size":"1024x1024"}`, n)))
+	for _, n := range []int{1, 2, 4} {
+		out, err := generateMedia(ctx, svc, "image.generate", json.RawMessage(fmt.Sprintf(`{"prompt":"fixture","n":%d,"size":"1024x1024"}`, n)))
 		if err != nil || out.Count != n || len(out.Images) != n || out.Media == nil || out.GeneratedAttachment != out.Images[0] || *out.Media != out.Images[0] {
 			t.Fatal("incorrect image count or first item", err)
 		}
@@ -84,6 +78,9 @@ func TestWorkflowMediaMeasuredImages(t *testing.T) {
 				t.Fatal("iteration order changed")
 			}
 		}
+		if n == 4 {
+			t.Logf("synthetic attachments: %s; iteration: %s", raw, end)
+		}
 		parents := workflow.Outputs{"draw": string(raw)}
 		mapping := map[string]any{"references": "$nodes/draw/images"}
 		args, err := workflow.Arguments(workflow.Node{Type: "image.generate", Config: map[string]any{"mapping": mapping}}, nil, parents)
@@ -115,7 +112,7 @@ func TestWorkflowMediaVideoAndLegacy(t *testing.T) {
 		return id, revision, nil
 	}
 	svc.LookupVideo = func(context.Context, string) (*aimodelruntime.ContentPart, error) { return saved, nil }
-	out, err := svc.Generate(ctx, "video.generate", json.RawMessage(`{"prompt":"fixture","model_alias":"ark","duration":5,"generate_audio":true}`))
+	out, err := generateMedia(ctx, svc, "video.generate", json.RawMessage(`{"prompt":"fixture","model_alias":"ark","duration":5,"generate_audio":true}`))
 	if err != nil || out.Duration == nil || *out.Duration != 1.25 || out.FPS == nil || *out.FPS <= 0 || out.HasAudio == nil || *out.HasAudio || out.Cover == nil || out.Cover.ID != out.AttachmentID || out.Cover.Variant != "thumb" || out.Width != 32 || out.Height != 24 || out.MIMEType != "video/mp4" || out.FileSize != int64(len(data)) {
 		t.Fatal("video should use stored metadata and source tracks", err)
 	}

@@ -138,7 +138,7 @@ const (
 	MaxImageTimeoutSeconds = 290
 )
 
-func imageTimeoutMS(ctx context.Context, settings *setting.Provider, tenant string) int64 {
+func ImageTimeoutMS(ctx context.Context, settings *setting.Provider, tenant string) int64 {
 	if settings != nil && tenant != "" {
 		if effective, err := settings.Get(ctx, tenant, TimeoutSettingKey); err == nil {
 			if seconds, ok := effective.Values["timeout_seconds"].(float64); ok {
@@ -230,15 +230,11 @@ func GenerateMeasured(ctx context.Context, settings *setting.Provider, assets ai
 	if taskID == "" || runtime == nil || save == nil || request.N < 1 || request.N > 16 {
 		return nil, errors.New("图片生成设置无效")
 	}
-	request.TimeoutMS = imageTimeoutMS(ctx, settings, auth.MustFromContext(ctx).TenantID)
+	request.TimeoutMS = ImageTimeoutMS(ctx, settings, auth.MustFromContext(ctx).TenantID)
 	items := make([]SavedImage, request.N)
 	found := 0
 	for i := range items {
-		key := TaskType + ":" + taskID
-		if i > 0 {
-			key += fmt.Sprintf(":%d", i)
-		}
-		id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(key)).String()
+		id := AttachmentID(taskID, i)
 		items[i].ID = id
 		if assets != nil {
 			purpose := "model_input"
@@ -289,7 +285,8 @@ func GenerateMeasured(ctx context.Context, settings *setting.Provider, assets ai
 		return nil, job.Permanent(errors.New("image response count mismatch"))
 	}
 	for i, img := range response.Images {
-		stored, err := storeImage(ctx, save, items[i].ID, img)
+		stored, err := StoreImage(ctx, save, items[i].ID, img)
+		clear(img.Data)
 		if err != nil {
 			return nil, err
 		}
@@ -298,13 +295,30 @@ func GenerateMeasured(ctx context.Context, settings *setting.Provider, assets ai
 	return items, nil
 }
 
-func storeImage(ctx context.Context, save SaveImage, id string, image aimodelruntime.GeneratedImage) (SavedImage, error) {
+// AttachmentID keeps the historical single-image identity at index zero.
+func AttachmentID(taskID string, index int) string {
+	key := TaskType + ":" + taskID
+	if index > 0 {
+		key += fmt.Sprintf(":%d", index)
+	}
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(key)).String()
+}
+
+func MeasureImage(image aimodelruntime.GeneratedImage) (SavedImage, error) {
 	if len(image.Data) == 0 || len(image.Data) > 10<<20 || !strings.HasPrefix(image.MediaType, "image/") {
 		return SavedImage{}, job.Permanent(fmt.Errorf("invalid image response"))
 	}
 	config, format, decodeErr := imagepkg.DecodeConfig(bytes.NewReader(image.Data))
 	if decodeErr != nil || config.Width < 1 || config.Height < 1 || config.Width > 8192 || config.Height > 8192 || int64(config.Width)*int64(config.Height) > 25_000_000 || !((format == "png" && image.MediaType == "image/png") || (format == "jpeg" && image.MediaType == "image/jpeg") || (format == "webp" && image.MediaType == "image/webp")) {
 		return SavedImage{}, job.Permanent(fmt.Errorf("generated image cannot be used as an attachment"))
+	}
+	return SavedImage{MIME: image.MediaType, Size: int64(len(image.Data)), Width: config.Width, Height: config.Height}, nil
+}
+
+func StoreImage(ctx context.Context, save SaveImage, id string, image aimodelruntime.GeneratedImage) (SavedImage, error) {
+	item, err := MeasureImage(image)
+	if err != nil {
+		return SavedImage{}, err
 	}
 	filename := "generated-image"
 	switch image.MediaType {
@@ -318,9 +332,9 @@ func storeImage(ctx context.Context, save SaveImage, id string, image aimodelrun
 		return SavedImage{}, job.Permanent(fmt.Errorf("unsupported generated image media type"))
 	}
 	storedID, revision, err := save(ctx, id, filename, image.MediaType, image.Data)
-	clear(image.Data)
 	if err != nil {
 		return SavedImage{}, job.ClassifiedRetryable("attachment_unavailable", "store", "Generated image could not be saved", errors.New("attachment store error"))
 	}
-	return SavedImage{storedID, revision, image.MediaType, int64(len(image.Data)), config.Width, config.Height}, nil
+	item.ID, item.Revision = storedID, revision
+	return item, nil
 }

@@ -490,6 +490,7 @@ function locateField(id: string, key: string) {
   const focus = () => {
     const target = document.querySelector(`.n-drawer [data-field-key=${CSS.escape(key)}]`);
     if (target) {
+      target.closest('details')?.setAttribute('open', '');
       target.scrollIntoView({ block: 'center', behavior: 'smooth' });
       target.classList.add('field-anchor');
       setTimeout(() => target.classList.remove('field-anchor'), 1700);

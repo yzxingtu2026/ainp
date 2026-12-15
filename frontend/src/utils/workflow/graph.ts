@@ -16,6 +16,8 @@ export interface Schema {
     labels?: string[];
     dynamic?: boolean;
     alias?: boolean;
+    advanced?: boolean;
+    allowTemplate?: boolean;
     conflict?: boolean;
     modes?: GenerationMode[];
     bindList?: boolean;

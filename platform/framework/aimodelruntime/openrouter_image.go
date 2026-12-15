@@ -150,8 +150,11 @@ func (a *OpenRouterImageAdapter) Generate(ctx context.Context, in ImageAdapterRe
 			Cost json.Number `json:"cost"`
 		} `json:"usage"`
 	}
-	if json.Unmarshal(body, &raw) != nil || len(raw.Data) != in.Request.N {
+	if json.Unmarshal(body, &raw) != nil {
 		return nil, &RuntimeError{Category: ErrorResponseMismatch, Stage: "response", Message: "invalid image response or image count"}
+	}
+	if err := in.Request.CheckImageCount(len(raw.Data)); err != nil {
+		return nil, err
 	}
 	out := &ImageGenerateResponse{Model: imageModelSummary(in.Request.ModelAlias, in.Model), ProviderRequestID: raw.ID}
 	for _, item := range raw.Data {

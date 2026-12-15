@@ -82,8 +82,12 @@ func (s *InvocationService) GenerateImage(ctx context.Context, req aimodelruntim
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond)
 	response, callErr := adapter.Generate(runCtx, aimodelruntime.ImageAdapterRequest{Request: req, Model: resolved})
 	cancel()
-	if callErr == nil && (response == nil || len(response.Images) != req.N) {
-		callErr = &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorResponseMismatch, Stage: "response", Message: "image response count mismatch"}
+	if callErr == nil {
+		count := 0
+		if response != nil {
+			count = len(response.Images)
+		}
+		callErr = req.CheckImageCount(count)
 	}
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer finishCancel()

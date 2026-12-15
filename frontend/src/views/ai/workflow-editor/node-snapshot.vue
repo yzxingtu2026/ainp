@@ -77,6 +77,14 @@ const aggregateNotes = computed(() => {
   }
   return notes;
 });
+const imageShortfall = computed(() => {
+  const output = props.record.output_json;
+  if (props.nodeType !== 'image.generate' || !isObject(output)) return null;
+  const { requested_count: requested, returned_count: returned, count } = output;
+  return typeof requested === 'number' && typeof returned === 'number' && returned < requested && returned === count
+    ? { requested, returned }
+    : null;
+});
 const json = ref(false);
 const duration = computed(() => motionDuration(debugDuration(props.record.started_at, props.record.finished_at)));
 const source = computed(() => ('trigger_source' in props.record ? String(props.record.trigger_source) : ''));
@@ -90,6 +98,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
 
 <template>
   <NAlert v-if="record.error" type="error" :title="$t('workflow.error')">{{ record.error }}</NAlert>
+  <NAlert v-if="imageShortfall" type="warning">{{ $t('workflow.imageShortfall', imageShortfall) }}</NAlert>
   <NSpace v-if="meta" align="center" size="small" class="snapshot-meta">
     <CodeTag v-if="record.status" code-set="workflow.run_status" :value="record.status" />
     <NTag v-if="source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>

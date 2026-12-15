@@ -50,14 +50,13 @@ func (s *Service) Validate(ctx context.Context, n workflow.Node) error {
 			delete(values, key)
 		}
 	}
-	_, _, err := s.prepare(ctx, n.Type, values, dynamic)
+	_, _, err := s.resolve(ctx, n.Type, values, dynamic)
 	return err
 }
 
-func (s *Service) prepare(ctx context.Context, kind string, values map[string]any, dynamic map[string]bool) (workflow.MediaArguments, *aimodelruntime.GenerationTarget, error) {
-	var args workflow.MediaArguments
+func (s *Service) resolve(ctx context.Context, kind string, values map[string]any, dynamic map[string]bool) (string, *aimodelruntime.GenerationTarget, error) {
 	if !authorized(ctx) {
-		return args, nil, unavailable
+		return "", nil, unavailable
 	}
 	req := aimodel.ImageRequirements(false)
 	switch kind {
@@ -65,20 +64,20 @@ func (s *Service) prepare(ctx context.Context, kind string, values map[string]an
 		req = aimodel.VideoRequirements(false)
 	case "image.generate":
 	default:
-		return args, nil, unavailable
+		return "", nil, unavailable
 	}
 	prompt, _ := values["prompt"].(string)
 	if !dynamic["prompt"] && (strings.TrimSpace(prompt) == "" || len(prompt) > 16000) {
-		return args, nil, errors.New("prompt：请填写非空提示词，最多 16000 字节")
+		return "", nil, errors.New("prompt：请填写非空提示词，最多 16000 字节")
 	}
 	value, explicit := values["model_alias"]
 	if (explicit || dynamic["model_alias"]) && !auth.MustFromContext(ctx).HasPermission(AliasPermission) {
-		return args, nil, unavailable
+		return "", nil, unavailable
 	}
 	if dynamic["model_alias"] {
 		models, err := s.Catalog(ctx)
 		if err != nil {
-			return args, nil, unavailable
+			return "", nil, unavailable
 		}
 		var reason error
 		for _, m := range models {
@@ -87,38 +86,33 @@ func (s *Service) prepare(ctx context.Context, kind string, values map[string]an
 			}
 			reason = checkFields(m, values, dynamic)
 			if reason == nil {
-				return args, nil, nil
+				return "", nil, nil
 			}
 		}
 		if reason != nil {
-			return args, nil, reason
+			return "", nil, reason
 		}
-		return args, nil, unavailable
+		return "", nil, unavailable
 	}
 	alias, _ := value.(string)
 	if !explicit {
 		alias = s.defaultAlias(ctx, req.ModelType)
 	}
 	if strings.TrimSpace(alias) == "" || strings.TrimSpace(alias) != alias {
-		return args, nil, unavailable
+		return "", nil, unavailable
 	}
 	resolved, err := s.Models.Resolve(ctx, alias, req)
 	if err != nil || resolved == nil || resolved.ModelType != req.ModelType {
-		return args, nil, unavailable
+		return "", nil, unavailable
 	}
 	model, target, err := aimodelruntime.ProjectGeneration(resolved)
 	if err != nil {
-		return args, nil, err
+		return "", nil, err
 	}
 	if err = checkFields(model, values, dynamic); err != nil {
-		return args, nil, err
+		return "", nil, err
 	}
-	raw, err := json.Marshal(values)
-	if err != nil || json.Unmarshal(raw, &args) != nil {
-		return args, nil, errors.New("参数类型无效，请按模型选项修改")
-	}
-	args.ModelAlias = alias
-	return args, target, nil
+	return alias, target, nil
 }
 
 func checkFields(model aimodelruntime.GenerationModel, values map[string]any, dynamic map[string]bool) error {
