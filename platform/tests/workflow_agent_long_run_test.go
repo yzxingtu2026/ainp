@@ -48,6 +48,9 @@ func TestWorkflowAgentLongRunParity(t *testing.T) {
 			if err := f.platform.App.ToolRegistry.RegisterSlot(slot); err != nil {
 				t.Fatal(err)
 			}
+			if err := f.platform.App.ToolRegistry.Refresh(f.ownerCtx); err != nil {
+				t.Fatal(err)
+			}
 			var turns atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
