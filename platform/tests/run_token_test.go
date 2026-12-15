@@ -217,9 +217,11 @@ func TestSandboxRunMigrationRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 0099's parent-run foreign key depends on the 0095 binding index, so roll
-	// back the newer iteration schema before exercising 0095's down script.
-	for _, stmt := range []string{up.SQL, up.SQL, string(iterationDown), string(down), string(down), up.SQL, iterationUp.SQL} {
+	// 0099's parent-run foreign key and 0102's converged agent-run foreign key
+	// depend on the 0095 binding index, so roll back the newer schemas before
+	// exercising 0095's down script.
+	dropAgentRunBinding := "ALTER TABLE ai_agent_runs DROP CONSTRAINT IF EXISTS fk_ai_agent_run_workflow_node"
+	for _, stmt := range []string{up.SQL, up.SQL, string(iterationDown), dropAgentRunBinding, string(down), string(down), up.SQL, iterationUp.SQL} {
 		if err := f.platform.DB.WithContext(context.Background()).Exec(stmt).Error; err != nil {
 			t.Fatal(err)
 		}
