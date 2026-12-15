@@ -107,10 +107,10 @@ func TestWorkflowManualMediaPrepareInput(t *testing.T) {
 	}
 	bad := []string{
 		`{}`, // missing required photo
-		`{"photo":{"attachment_id":"` + mediaID + `","revision":"` + strings.Repeat("1", 64) + `","media_type":"video"}}`, // kind mismatch
+		`{"photo":{"attachment_id":"` + mediaID + `","revision":"` + strings.Repeat("1", 64) + `","media_type":"video"}}`,                    // kind mismatch
 		`{"photo":{"attachment_id":"` + mediaID + `","revision":"` + strings.Repeat("1", 64) + `","media_type":"image","mime":"video/mp4"}}`, // forged mime
-		`{"photo":{"attachment_id":"` + mediaID + `","revision":"` + strings.Repeat("1", 64) + `","media_type":"image","url":"x"}}`, // extra field
-		`{"photo":` + mustJSON(kindRef(mediaID, "image", "image/png")) + `,"photos":[]}`, // below minItems
+		`{"photo":{"attachment_id":"` + mediaID + `","revision":"` + strings.Repeat("1", 64) + `","media_type":"image","url":"x"}}`,          // extra field
+		`{"photo":` + mustJSON(kindRef(mediaID, "image", "image/png")) + `,"photos":[]}`,                                                     // below minItems
 		`{"photo":` + mustJSON(kindRef(mediaID, "image", "image/png")) + `,"photos":[` + mustJSON(kindRef(mediaID, "image", "image/png")) + `,` + mustJSON(kindRef(mediaID, "image", "image/png")) + `,` + mustJSON(kindRef(mediaID, "image", "image/png")) + `,` + mustJSON(kindRef(mediaID, "image", "image/png")) + `]}`, // above maxItems
 	}
 	for _, input := range bad {
@@ -141,9 +141,9 @@ func TestWorkflowManualMediaStoryboardInput(t *testing.T) {
 		t.Fatalf("number type lost: %s", prepared)
 	}
 	for _, bad := range []string{
-		`{"product":` + mustJSON(kindRef(mediaID2, "image", "image/png")) + `,"shots":[{"camera":"推近","duration":3}]}`, // missing required scene
+		`{"product":` + mustJSON(kindRef(mediaID2, "image", "image/png")) + `,"shots":[{"camera":"推近","duration":3}]}`,  // missing required scene
 		`{"product":` + mustJSON(kindRef(mediaID2, "image", "image/png")) + `,"shots":[{"scene":"开场","duration":"3"}]}`, // duration not number
-		`{"product":` + mustJSON(kindRef(mediaID2, "image", "image/png")) + `,"shots":[]}`, // below minItems
+		`{"product":` + mustJSON(kindRef(mediaID2, "image", "image/png")) + `,"shots":[]}`,                              // below minItems
 	} {
 		if _, err := g.PrepareInput(json.RawMessage(bad)); err == nil {
 			t.Fatalf("accepted invalid storyboard: %s", bad)
