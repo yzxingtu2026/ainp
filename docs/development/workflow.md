@@ -199,6 +199,16 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 手输 `${$nodes/…}`，或输入完整裸路径后按回车或移出焦点，字符串输入框会将可解析的引用转为模板标签。仅接受路径的控件仍保存路径。节点段支持唯一的上游显示名或节点 ID，字段段支持字段名、中文 title 与数组下标。无法识别的输入保留在编辑草稿并显示选择引导，已保存模板中的失效来源会显示红色标签。复制节点时清除跨节点模板引用，复制整个循环体时将体内模板引用重定向到副本。
 
+#### 多行提示词编辑
+
+智能输入（`template-input.vue`）提供显式多行模式，由 Schema 标记 `x-ainp-multiline: true` 开启：后端 `framework/action/schema.go` 将 DTO 字符串字段的 `x-ainp-multiline:"true"` struct tag 投影进 JSON Schema，前端 `Schema` 类型同步识别并经 `schema-value.vue` 传入组件。`image.generate` / `video.generate` 的 `arguments.prompt` 首批接入；其他字段（含 agent 的 `message`）默认单行，行为不变。下游节点（D/E 等）在自己的 DTO 字段加同一 tag 即可复用，无需另维护变量语法。
+
+多行模式下：Enter 插入换行（支持连续空行与缩进），纯文本粘贴保留换行并统一 CRLF/CR 为 LF，自动折行、受控高度（超出滚动）；浏览器产生的 br/div 规范化为 LF 文本；中文输入法组合期间不插换行、不提交，候选确认不误插；组件级撤销/重做（Ctrl/Cmd+Z、Shift+Ctrl/Cmd+Z 或 Ctrl+Y）按序列化原文恢复值与光标。变量标签的 @ 级联、插入变量、整值绑定、转为模板、原子删除与失效引用提示沿用单行语义，作用域仍覆盖 `$input`、可达 `$nodes` 与循环体 `$item`/`$index`。放大编辑按钮打开模态草稿：确认经同一规范化/校验同步原字段，取消丢弃草稿不写原值；只读态仅可查看，禁止写入与确认。
+
+字数提示区分原文与替换后长度：原文按 Unicode 码点计数（与前端 `matches` 的 `maxLength` 单位一致）并附 UTF-8 字节数；样例数据可解析全部引用时追加替换后码点数。计数单位差异：前端 `maxLength` 数码点（`[...str].length`），后端 validator `max=16000` 数 rune，生成入口的 `len(prompt)` 数 UTF-8 字节（中文通常 3 字节），最严约束为字节；提示只展示差异，不改变前后端既有限值。节点调试面板用当前样例输入与上游 mock 输出对模板字段做本地渲染预览（`utils/workflow/template.ts` 的 `renderTemplatePreview`，语义对齐执行：整值表达式保留字符串、部分插值拼接标量、null 转空串），不发请求、不发起付费生成；抽屉的替换后字数取最近运行的样例（`$item` 值无运行样例时仅显示原文长度）。
+
+测试：`tests/workflow/form.test.ts` 多行块（粘贴/回车/IME/撤销重做/放大编辑/只读/字数提示）、`editor.test.ts` 关闭重开与删除节点回归（#242）、`template.node.test.ts` 纯函数；后端 `TestWorkflowTemplateMultilinePrompt`（段落保留与三种输入通道）与 `TestActionSchemaMultilineMarker`（tag 投影）。
+
 内部身份字段恒隐藏于配置面板（`catalog.ts` 的 `panelConfigSchema`）：action 的 `action_id`、connector.call 的 `connector_code/capability/fingerprint`（无论 capability 是否已解析）、agent 的 `agent_code/agent_version`；值保留在 config，compile 语义零改动，身份变更路径为重建节点。字段级 JSON 兜底不受影响（身份键不在 `arguments`）。测试见 `tests/workflow/panel-config.test.ts` 与 `panel-config.node.test.ts`。
 
 ### 动作事件节点面板

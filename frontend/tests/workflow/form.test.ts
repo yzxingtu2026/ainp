@@ -397,3 +397,205 @@ describe('workflow schema rendering', () => {
     expect(panel.emitted('change')?.at(-1)).toEqual([{ mapping: { amount: '' } }]);
   });
 });
+
+const multilineGlobal = {
+  components: { NButton, NForm, NFormItem, NInput, NInputNumber, NPopover, NSwitch, NTag, NTooltip },
+  stubs: {
+    NModal: {
+      props: ['show'],
+      template: '<section v-if="show" class="expand-modal"><slot /><slot name="footer" /></section>'
+    },
+    NSpace: { template: '<div><slot /></div>' }
+  }
+};
+function mountMultiline(value: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  return mount(SchemaForm, {
+    attachTo: document.body,
+    global: multilineGlobal,
+    props: {
+      value,
+      sources,
+      schema: { properties: { prompt: { type: 'string', 'x-ainp-multiline': true } } },
+      nodeId: 'sink',
+      ...extra
+    }
+  });
+}
+function pasteText(element: HTMLElement, text: string) {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.assign(event, { clipboardData: { getData: () => text } });
+  element.dispatchEvent(event);
+  return nextTick();
+}
+function typeText(element: HTMLElement, text: string) {
+  element.textContent = text;
+  element.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  return nextTick();
+}
+function caretOffset(element: HTMLElement) {
+  const selection = window.getSelection();
+  if (!selection?.rangeCount) return -1;
+  const range = selection.getRangeAt(0);
+  let count = 0;
+  for (const child of Array.from(element.childNodes)) {
+    if (child === range.startContainer) return count + range.startOffset;
+    count += (child.textContent ?? '').length;
+  }
+  return count;
+}
+
+describe('multiline smart input', () => {
+  it('preserves paragraphs, blank lines, indentation and variables across paste, save and reload', async () => {
+    const form = mountMultiline({ prompt: '' });
+    await nextTick();
+    const element = form.get('.template-editor').element as HTMLElement;
+    element.focus();
+    window.getSelection()!.collapse(element, 0);
+    await pasteText(element, '第一段：你好\r\n\r\n  第二段 ${$nodes/a/output}\r\n第三段 ${$input}');
+    const saved = '第一段：你好\n\n  第二段 ${$nodes/a/output}\n第三段 ${$input}';
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: saved }]);
+    await form.setProps({ value: { prompt: saved } });
+    await nextTick();
+    expect(element.textContent).toBe('第一段：你好\n\n  第二段 采集 · 结果\n第三段 运行输入');
+    expect(form.findAll('.template-chip')).toHaveLength(2);
+    form.unmount();
+    const reopened = mountMultiline({ prompt: saved });
+    await nextTick();
+    expect(reopened.get('.template-editor').element.textContent).toBe(
+      '第一段：你好\n\n  第二段 采集 · 结果\n第三段 运行输入'
+    );
+    expect(reopened.findAll('.template-chip')).toHaveLength(2);
+    reopened.unmount();
+  });
+  it('inserts newlines on Enter including consecutive blank lines, while single-line Enter still settles', async () => {
+    const form = mountMultiline({ prompt: '甲' });
+    await nextTick();
+    const input = form.get('.template-editor');
+    const element = input.element as HTMLElement;
+    element.focus();
+    window.getSelection()!.collapse(element.firstChild!, 1);
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '甲\n' }]);
+    await form.setProps({ value: { prompt: '甲\n' } });
+    await nextTick();
+    await nextTick();
+    await input.trigger('keydown', { key: 'Enter' });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '甲\n\n' }]);
+    form.unmount();
+    const single = mount(SchemaForm, {
+      attachTo: document.body,
+      global,
+      props: { value: {}, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+    });
+    await edit(single, '$nodes/a/output');
+    await single.get('.template-editor').trigger('keydown', { key: 'Enter' });
+    expect(single.emitted('change')?.at(-1)).toEqual([{ name: '${$nodes/a/output}' }]);
+    single.unmount();
+  });
+  it('never inserts a newline while the IME is composing and commits the composed text', async () => {
+    const form = mountMultiline({ prompt: '甲' });
+    await nextTick();
+    const input = form.get('.template-editor');
+    const element = input.element as HTMLElement;
+    element.focus();
+    await input.trigger('compositionstart');
+    await input.trigger('keydown', { key: 'Enter', isComposing: true });
+    expect(form.emitted('change')).toBeUndefined();
+    await typeText(element, '甲乙');
+    expect(form.emitted('change')).toBeUndefined();
+    await input.trigger('compositionend', { data: '乙' });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '甲乙' }]);
+    form.unmount();
+  });
+  it('undoes and redoes chip deletion and typing with the caret restored', async () => {
+    const saved = '前${$nodes/a/output}后';
+    const form = mountMultiline({ prompt: saved });
+    await nextTick();
+    const input = form.get('.template-editor');
+    const element = input.element as HTMLElement;
+    element.focus();
+    window.getSelection()!.collapse(element.lastChild!, 0);
+    await input.trigger('keydown', { key: 'Backspace' });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '前后' }]);
+    await form.setProps({ value: { prompt: '前后' } });
+    await nextTick();
+    await nextTick();
+    await input.trigger('keydown', { key: 'z', ctrlKey: true });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: saved }]);
+    await form.setProps({ value: { prompt: saved } });
+    await nextTick();
+    await nextTick();
+    await input.trigger('keydown', { key: 'z', ctrlKey: true, shiftKey: true });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '前后' }]);
+    await form.setProps({ value: { prompt: '前后' } });
+    await nextTick();
+    await nextTick();
+    expect(caretOffset(element)).toBe(1);
+    await typeText(element, '前后中文');
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '前后中文' }]);
+    await form.setProps({ value: { prompt: '前后中文' } });
+    await input.trigger('keydown', { key: 'z', ctrlKey: true });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '前后' }]);
+    await form.setProps({ value: { prompt: '前后' } });
+    await nextTick();
+    await input.trigger('keydown', { key: 'y', ctrlKey: true });
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '前后中文' }]);
+    form.unmount();
+  });
+  it('syncs the original field only on expand confirm, keeps it untouched on cancel and blocks read-only writes', async () => {
+    const form = mountMultiline({ prompt: '第一段' });
+    await nextTick();
+    await form.get('.smart-expand').trigger('click');
+    expect(form.find('.expand-modal').exists()).toBe(true);
+    const nested = form.findAllComponents({ name: 'TemplateInput' }).at(-1)!;
+    expect(nested.props('value')).toBe('第一段');
+    expect(nested.props('multiline')).toBe(true);
+    expect(nested.props('expandable')).toBe(false);
+    await typeText(form.get('.expand-modal .template-editor').element as HTMLElement, '第一段\n\n第二段');
+    expect(form.emitted('change')).toBeUndefined();
+    await form.get('.expand-cancel').trigger('click');
+    expect(form.find('.expand-modal').exists()).toBe(false);
+    expect(form.emitted('change')).toBeUndefined();
+    await form.get('.smart-expand').trigger('click');
+    await typeText(form.get('.expand-modal .template-editor').element as HTMLElement, '第一段\n\n第二段');
+    await form.get('.expand-confirm').trigger('click');
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '第一段\n\n第二段' }]);
+    await form.setProps({ value: { prompt: '第一段\n\n第二段' } });
+    await nextTick();
+    expect(form.find('.expand-modal').exists()).toBe(false);
+    expect(form.get('.template-editor').element.textContent).toBe('第一段\n\n第二段');
+    await form.setProps({ disabled: true });
+    expect(form.get('.template-editor').attributes('contenteditable')).toBe('false');
+    await form.get('.smart-expand').trigger('click');
+    expect(form.get('.expand-modal .template-editor').attributes('contenteditable')).toBe('false');
+    expect(form.get('.expand-confirm').attributes('disabled')).toBeDefined();
+    form.unmount();
+  });
+  it('separates raw and rendered length hints and keeps single-line fields unchanged', async () => {
+    const form = mountMultiline(
+      { prompt: '你好${$input/name}' },
+      { templateSample: { input: { name: '小明' } } }
+    );
+    await nextTick();
+    expect(form.get('.smart-length').text()).toContain('workflow.templateLength');
+    expect(form.get('.smart-length').text()).toContain('workflow.templateRenderedLength');
+    await form.setProps({ templateSample: undefined });
+    expect(form.get('.smart-length').text()).not.toContain('workflow.templateRenderedLength');
+    form.unmount();
+    const single = mount(SchemaForm, {
+      attachTo: document.body,
+      global,
+      props: { value: { name: '' }, sources, schema: { properties: { name: { type: 'string' } } }, nodeId: 'sink' }
+    });
+    await nextTick();
+    expect(single.find('.smart-expand').exists()).toBe(false);
+    expect(single.find('.smart-length').exists()).toBe(false);
+    expect(single.get('.template-editor').classes()).not.toContain('multiline');
+    const element = single.get('.template-editor').element as HTMLElement;
+    element.focus();
+    window.getSelection()!.collapse(element, 0);
+    await pasteText(element, '第一行\r\n第二行');
+    expect(single.emitted('change')?.at(-1)).toEqual([{ name: '第一行 第二行' }]);
+    single.unmount();
+  });
+});

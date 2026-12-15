@@ -2,18 +2,32 @@
 import { computed, h, nextTick, onBeforeUnmount, ref, render, watch, watchEffect } from 'vue';
 import { Icon } from '@iconify/vue';
 import { $t } from '@/locales';
-import { barePath, templateParts, templateReference } from '@/utils/workflow/template';
+import {
+  barePath,
+  normalizeNewlines,
+  renderTemplatePreview,
+  templateParts,
+  templateReference,
+  templateTextLength
+} from '@/utils/workflow/template';
+import type { TemplateSample } from '@/utils/workflow/template';
 import { outputTypeIcon } from './card-fields';
 import { pickerLabel, resolveTypedPath } from './labels';
 import type { BindingDisplay, PickerOption } from './labels';
 import SourceCascade from './source-cascade.vue';
 
-const props = defineProps<{
-  value: string;
-  options: PickerOption[];
-  display?: (path: string) => BindingDisplay;
-  disabled?: boolean;
-}>();
+const props = withDefaults(
+  defineProps<{
+    value: string;
+    options: PickerOption[];
+    display?: (path: string) => BindingDisplay;
+    disabled?: boolean;
+    multiline?: boolean;
+    expandable?: boolean;
+    sample?: TemplateSample;
+  }>(),
+  { expandable: true }
+);
 const emit = defineEmits<{ change: [value: string] }>();
 const editor = ref<HTMLElement>();
 const text = ref(props.value);
@@ -22,9 +36,21 @@ const open = ref(false);
 const anchor = ref<{ x: number; y: number }>();
 let insertion = { start: 0, end: 0 };
 const composing = ref(false);
+interface HistoryEntry {
+  value: string;
+  start: number;
+  end: number;
+}
+let history: HistoryEntry[] = [{ value: props.value, start: props.value.length, end: props.value.length }];
+let historyIndex = 0;
+let restoring = false;
 watch(
   () => props.value,
   value => {
+    if (value !== text.value) {
+      history = [{ value, start: value.length, end: value.length }];
+      historyIndex = 0;
+    }
     text.value = value;
     hint.value = false;
   }
@@ -52,8 +78,14 @@ const warning = computed(() => parts.value.find(p => p.binding?.issue)?.binding?
 // only the contents of the non-editable islands. Offsets use serialized text,
 // so labels, icons and translations never affect the insertion position.
 const chips = new Map<Node, string>();
-function raw(node: Node) {
-  return chips.get(node) ?? node.textContent ?? '';
+function raw(node: Node): string {
+  const chip = chips.get(node);
+  if (chip !== undefined) return chip;
+  if (props.multiline && node instanceof HTMLElement) {
+    if (node.tagName === 'BR') return '\n';
+    if (node.tagName === 'DIV' || node.tagName === 'P') return '\n' + Array.from(node.childNodes, raw).join('');
+  }
+  return node.textContent ?? '';
 }
 function read() {
   return Array.from(editor.value!.childNodes, raw).join('');
@@ -80,22 +112,28 @@ function selection() {
     end: offset(range.endContainer, range.endOffset)
   };
 }
-function place(index: number) {
+function place(start: number, end = start) {
   const root = editor.value!;
   const range = document.createRange();
   range.selectNodeContents(root);
   range.collapse(false);
-  let remaining = index;
+  let count = 0;
+  let started = false;
   for (const child of Array.from(root.childNodes)) {
     const size = raw(child).length;
-    if (remaining <= size) {
-      if (child.nodeType === Node.TEXT_NODE) range.setStart(child, remaining);
-      else if (remaining === 0) range.setStartBefore(child);
+    if (!started && start <= count + size) {
+      if (child.nodeType === Node.TEXT_NODE) range.setStart(child, start - count);
+      else if (start === count) range.setStartBefore(child);
       else range.setStartAfter(child);
-      range.collapse(true);
+      started = true;
+    }
+    if (started && end <= count + size) {
+      if (child.nodeType === Node.TEXT_NODE) range.setEnd(child, end - count);
+      else if (end === count) range.setEndBefore(child);
+      else range.setEndAfter(child);
       break;
     }
-    remaining -= size;
+    count += size;
   }
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(range);
@@ -115,6 +153,8 @@ watchEffect(() => {
     next === signature &&
     read() === text.value &&
     chips.size === bindings.length &&
+    (!props.multiline ||
+      Array.from(root.childNodes).every(child => child.nodeType === Node.TEXT_NODE || chips.has(child))) &&
     Array.from(chips.keys()).every(chip => chip.parentNode === root)
   )
     return;
@@ -138,14 +178,52 @@ watchEffect(() => {
   if (caret !== null) place(caret);
 });
 
-function commit(value: string, shouldSettle = false) {
+function record(caret?: { start: number; end: number }) {
+  if (!props.multiline || restoring) return;
+  const position =
+    caret ??
+    (document.activeElement === editor.value
+      ? selection()
+      : { start: text.value.length, end: text.value.length });
+  if (history[historyIndex]?.value === text.value) {
+    history[historyIndex] = { value: text.value, ...position };
+    return;
+  }
+  history = history.slice(0, historyIndex + 1);
+  history.push({ value: text.value, ...position });
+  historyIndex = history.length - 1;
+}
+function restore(entry: HistoryEntry) {
+  restoring = true;
+  commit(entry.value);
+  restoring = false;
+  editor.value?.focus();
+  void nextTick(() => {
+    if (editor.value) place(entry.start, entry.end);
+  });
+}
+function undo() {
+  if (historyIndex <= 0) return;
+  historyIndex -= 1;
+  restore(history[historyIndex]);
+}
+function redo() {
+  if (historyIndex >= history.length - 1) return;
+  historyIndex += 1;
+  restore(history[historyIndex]);
+}
+function commit(value: string, shouldSettle = false, caret?: { start: number; end: number }) {
   hint.value = false;
   text.value = value;
   if (barePath(value)) {
-    if (!shouldSettle) return;
+    if (!shouldSettle) {
+      record(caret);
+      return;
+    }
     const path = resolveTypedPath(props.options, value);
     if (!path || resolveBindingDisplay(path).issue || /[{}]/.test(path)) {
       hint.value = true;
+      record(caret);
       return;
     }
     text.value = templateReference(path);
@@ -158,6 +236,7 @@ function commit(value: string, shouldSettle = false) {
       })
       .join('');
   }
+  record(caret);
   if (warning.value || parts.value.some(part => !part.binding && part.text.includes('${'))) {
     hint.value = shouldSettle || Boolean(warning.value);
     return;
@@ -188,10 +267,11 @@ function input(event: Event) {
 }
 function replace(start: number, end: number, value: string) {
   if (props.disabled) return;
-  commit(text.value.slice(0, start) + value + text.value.slice(end));
+  const position = { start: start + value.length, end: start + value.length };
+  commit(text.value.slice(0, start) + value + text.value.slice(end), false, position);
   editor.value?.focus();
   void nextTick(() => {
-    if (editor.value) place(start + value.length);
+    if (editor.value) place(position.start, position.end);
   });
 }
 function insert(path: string) {
@@ -201,9 +281,26 @@ function insert(path: string) {
 function keydown(event: KeyboardEvent) {
   if (composing.value || event.isComposing || props.disabled) return;
   if (event.key === 'Escape') open.value = false;
+  if (props.multiline && (event.ctrlKey || event.metaKey) && !event.altKey) {
+    const key = event.key.toLowerCase();
+    if (key === 'z') {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (key === 'y') {
+      event.preventDefault();
+      redo();
+      return;
+    }
+  }
   if (event.key === 'Enter') {
     event.preventDefault();
-    settle();
+    if (props.multiline) {
+      const { start, end } = selection();
+      replace(start, end, '\n');
+    } else settle();
   }
   if (event.key !== 'Backspace' && event.key !== 'Delete') return;
   const { start, end } = selection();
@@ -226,17 +323,40 @@ function beforeInput(event: InputEvent) {
 }
 function paste(event: ClipboardEvent) {
   const { start, end } = selection();
-  replace(start, end, (event.clipboardData?.getData('text/plain') ?? '').replace(/[\r\n]+/g, ' '));
+  const clipboard = normalizeNewlines(event.clipboardData?.getData('text/plain') ?? '');
+  replace(start, end, props.multiline ? clipboard : clipboard.replace(/\n+/g, ' '));
 }
+const expanded = ref(false);
+const expandedText = ref('');
+const expandInput = ref<{ flush: () => string }>();
+function openExpand() {
+  settle();
+  expandedText.value = text.value;
+  expanded.value = true;
+}
+function confirmExpand() {
+  const value = expandInput.value?.flush() ?? expandedText.value;
+  expanded.value = false;
+  commit(value, true);
+}
+const length = computed(() => templateTextLength(text.value));
+const rendered = computed(() => (props.multiline ? renderTemplatePreview(text.value, props.sample) : undefined));
+defineExpose({
+  flush: () => {
+    settle();
+    return text.value;
+  }
+});
 </script>
 
 <template>
-  <div class="template-input">
+  <div class="template-input" :class="{ multiline }">
     <div
       ref="editor"
       class="template-editor"
-      :class="{ issue: warning || hint }"
+      :class="{ issue: warning || hint, multiline }"
       role="textbox"
+      :aria-multiline="multiline || undefined"
       :aria-label="$t('workflow.literalPlaceholder')"
       :data-placeholder="$t('workflow.literalPlaceholder')"
       :contenteditable="!disabled"
@@ -252,32 +372,81 @@ function paste(event: ClipboardEvent) {
       "
       @focusout="settle"
     />
-    <NPopover
-      :show="open"
-      trigger="manual"
-      placement="bottom-start"
-      :x="anchor?.x"
-      :y="anchor?.y"
-      :width="360"
-      @clickoutside="open = false"
-    >
-      <template #trigger>
-        <NButton
-          class="smart-insert"
-          size="small"
-          quaternary
-          :disabled="disabled"
-          :title="$t('workflow.insertVariable')"
-          :aria-label="$t('workflow.insertVariable')"
-          @mousedown.prevent
-          @click="open ? (open = false) : showPicker()"
-        >
-          <Icon icon="mdi:variable" />
-        </NButton>
-      </template>
-      <SourceCascade :options="options" @select="insert" @close="open = false" />
-    </NPopover>
+    <div class="smart-actions">
+      <NButton
+        v-if="multiline && expandable"
+        class="smart-expand"
+        size="small"
+        quaternary
+        :title="$t('workflow.expandEdit')"
+        :aria-label="$t('workflow.expandEdit')"
+        @mousedown.prevent
+        @click="openExpand"
+      >
+        <Icon icon="mdi:arrow-expand" />
+      </NButton>
+      <NPopover
+        :show="open"
+        trigger="manual"
+        placement="bottom-start"
+        :x="anchor?.x"
+        :y="anchor?.y"
+        :width="360"
+        @clickoutside="open = false"
+      >
+        <template #trigger>
+          <NButton
+            class="smart-insert"
+            size="small"
+            quaternary
+            :disabled="disabled"
+            :title="$t('workflow.insertVariable')"
+            :aria-label="$t('workflow.insertVariable')"
+            @mousedown.prevent
+            @click="open ? (open = false) : showPicker()"
+          >
+            <Icon icon="mdi:variable" />
+          </NButton>
+        </template>
+        <SourceCascade :options="options" @select="insert" @close="open = false" />
+      </NPopover>
+    </div>
     <small v-if="hint || warning" class="smart-hint">{{ $t(hint ? 'workflow.pathGuidance' : warning!) }}</small>
+    <small v-if="multiline" class="smart-length">
+      {{ $t('workflow.templateLength', { chars: length.chars, bytes: length.bytes }) }}
+      <template v-if="rendered !== undefined">
+        · {{ $t('workflow.templateRenderedLength', { chars: [...rendered].length }) }}
+      </template>
+    </small>
+    <NModal
+      v-if="multiline && expandable"
+      v-model:show="expanded"
+      preset="card"
+      display-directive="if"
+      :title="$t('workflow.expandEdit')"
+      style="width: min(720px, 92vw)"
+    >
+      <TemplateInput
+        ref="expandInput"
+        class="template-expanded"
+        :value="expandedText"
+        :options="options"
+        :display="display"
+        :disabled="disabled"
+        :sample="sample"
+        multiline
+        :expandable="false"
+        @change="value => (expandedText = value)"
+      />
+      <template #footer>
+        <NSpace justify="end">
+          <NButton class="expand-cancel" @click="expanded = false">{{ $t('common.cancel') }}</NButton>
+          <NButton class="expand-confirm" type="primary" :disabled="disabled" @click="confirmExpand">
+            {{ $t('common.confirm') }}
+          </NButton>
+        </NSpace>
+      </template>
+    </NModal>
   </div>
 </template>
 
@@ -289,6 +458,14 @@ function paste(event: ClipboardEvent) {
   gap: 4px;
   width: 100%;
 }
+.template-input.multiline {
+  align-items: start;
+}
+.smart-actions {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
 .template-editor {
   min-height: 34px;
   padding: 4px 9px;
@@ -299,6 +476,17 @@ function paste(event: ClipboardEvent) {
   white-space: pre;
   line-height: 24px;
   scrollbar-width: thin;
+}
+.template-editor.multiline {
+  min-height: 82px;
+  max-height: 200px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.template-expanded :deep(.template-editor.multiline) {
+  min-height: 320px;
+  max-height: 60vh;
 }
 .template-editor:focus {
   border-color: rgb(var(--primary-color));
@@ -337,5 +525,9 @@ function paste(event: ClipboardEvent) {
 }
 .smart-hint {
   grid-column: 1 / -1;
+}
+.smart-length {
+  grid-column: 1 / -1;
+  opacity: 0.65;
 }
 </style>

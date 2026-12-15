@@ -24,7 +24,7 @@ type agentArguments struct {
 	Message string `json:"message,omitempty" title:"输入消息"`
 }
 type mediaArguments struct {
-	Prompt string `json:"prompt,omitempty" validate:"omitempty,max=16000" title:"生成提示词"`
+	Prompt string `json:"prompt,omitempty" validate:"omitempty,max=16000" title:"生成提示词" x-ainp-multiline:"true"`
 }
 type agentConfig struct {
 	MessageTemplate string            `json:"message_template,omitempty" title:"输入模板（用 {{message}} 引用消息）"`

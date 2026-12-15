@@ -609,6 +609,11 @@ declare namespace App {
         pickSource: string;
         insertVariable: string;
         appendVariable: string;
+        expandEdit: string;
+        templateLength: string;
+        templateRenderedLength: string;
+        renderPreview: string;
+        renderPreviewUnavailable: string;
         literalPlaceholder: string;
         pathGuidance: string;
         arrayItem: string;
