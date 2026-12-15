@@ -87,3 +87,5 @@ Fetch 重新查询成功任务，立即从 `output.video_url` 下载 MP4（供�
 `VideoGenerateRequest.Observe` 是可选的服务端同步回调，JSON、模型请求与 adapter 均不携带它。`RunVideoTask` 在 Submit 前等待提交意图写入，收到句柄后等待 `submitted` 写入再首次 Poll。后续仅在状态改变时通知，忽略生成中回退到排队的旧状态。Poll 同时返回供应商终态和错误时，先记录明确的失败、取消或过期。成功后先记录下载，再 Fetch。共享视频执行器在调用附件服务前记录保存阶段。观察失败立即停止后续步骤，运行时原有 Abort 和 Invocation 收尾路径仍生效。
 
 工作流沿用 `VideoInvocationID(tenantID, taskID)` 和 `VideoAttachmentID(taskID)`，由 Workflow Worker 将节点运行 ID 注入平台 taskID。`VideoTaskHandle.TaskID` 专指供应商任务 ID。两者的核对方法、阶段图、迁移与查询权限见[工作流视频任务](./workflow.md#视频任务关联与异常核对)。助手不传观察回调，沿用原来的确认、超时、后台任务恢复和附件复用行为。
+
+[三分镜验收记录](../guides/workflow-product-acceptance.md)按轮核对首帧原始字节、动态 Alias、整数秒数、显式关闭音频和水印、提交计数及附件顺序。测试替身的任务标识用于关联测试记录，费用以实际 Invocation 和供应商账单为准。

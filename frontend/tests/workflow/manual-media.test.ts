@@ -1,14 +1,27 @@
-import { mount } from '@vue/test-utils';
+import { flushPromises, mount } from '@vue/test-utils';
 import { NButton, NForm, NFormItem, NInput, NInputNumber, NSwitch } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
-import { matches } from '@/utils/workflow/graph';
+import { fromCanvas, matches, toCanvas } from '@/utils/workflow/graph';
 import type { Graph, Schema } from '@/utils/workflow/graph';
 import { manualInput, validManualInput } from '@/utils/workflow/manual-input';
 import { mediaRef, validMediaValue } from '@/utils/workflow/media-ref';
 import { bindingLabel, pickerTree } from '@/views/ai/workflow-editor/labels';
-import { bindingIssue, describe as describeNode, pathSchema } from '@/views/ai/workflow-editor/catalog';
-import type { Catalog } from '@/service/api/workflows';
+import {
+  bindingIssue,
+  describe as describeNode,
+  endOutputSchema,
+  pathSchema,
+  scopedBody,
+  validDraft
+} from '@/views/ai/workflow-editor/catalog';
+import type { Catalog, GenerationModel } from '@/service/api/workflows';
 import storyboardSample from '../../../platform/tests/testdata/workflow/storyboard-v1.json';
+import productGraph from '../../../platform/tests/testdata/workflow/product/graph.json';
+import productInput from '../../../platform/tests/testdata/workflow/product/shots.json';
+import generationModels from '../../../platform/tests/testdata/workflow/generation.json';
+import { prepareAttachmentDownload } from '@/service/api';
+import RunInput from '@/views/ai/workflow-editor/run-input.vue';
+import { catalog as iterationCatalog } from './iteration-fixture';
 import MediaField from '@/views/ai/workflow-editor/media-field.vue';
 import ManualPanel from '@/views/ai/workflow-editor/manual-trigger-panel.vue';
 
@@ -209,5 +222,99 @@ describe('storyboard sample editor bindings', () => {
     expect(bindingIssue(body, sampleCatalog, 'draw', '$item/photo')).toBeUndefined();
     expect(bindingIssue(body, sampleCatalog, 'draw', '$item/scene')).toBeUndefined();
     expect(pathSchema(body, sampleCatalog, '$item/duration')?.type).toBe('number');
+  });
+});
+
+describe('product storyboard handoff', () => {
+  const storyGraph = productGraph as unknown as Graph;
+  const models: Catalog = {
+    ...iterationCatalog,
+    media_models: generationModels as unknown as GenerationModel[],
+    node_types: [
+      ...iterationCatalog.node_types,
+      ...(['image', 'video'] as const).map(kind => ({
+        id: `${kind}.generate`,
+        title: kind,
+        category: 'test',
+        config_schema: { type: 'object', properties: { arguments: { type: 'object' } } },
+        output_schema: {
+          type: 'object',
+          properties: {
+            media: { type: 'object', 'x-ainp-media': kind, properties: { attachment_id: { type: 'string' } } },
+            duration: { type: 'number' }
+          }
+        }
+      }))
+    ]
+  };
+
+  it('preserves the graph, loop scope and video list through a canvas round trip', () => {
+    const canvas = toCanvas(storyGraph);
+    const reopened = fromCanvas(canvas.nodes, canvas.edges);
+    expect(validDraft(reopened, models)).toBe(true);
+    const loop = reopened.nodes.find(node => node.id === 'loop')!;
+    const body = scopedBody(reopened, loop, models);
+    expect(body.nodes.map(node => node.config)).toEqual(
+      scopedBody(storyGraph, storyGraph.nodes[1], models).nodes.map(node => node.config)
+    );
+    expect(bindingIssue(body, models, 'draw', '$input/shots/0/photos')).toBeTruthy();
+    expect(pathSchema(body, models, '$item/photos')?.items?.['x-ainp-media']).toBe('image');
+    expect(endOutputSchema(reopened, models)?.properties?.clips.items?.['x-ainp-media']).toBe('video');
+  });
+
+  it('pastes the shot list and pins the same product in all three pickers with a second detail image', async () => {
+    const product = {
+      id,
+      sha256: revision,
+      content_type: 'image/png',
+      original_name: 'product.png',
+      status: 'ready',
+      size: 100
+    };
+    const detail = {
+      ...product,
+      id: '20a2cc9d-e194-40ad-95e3-82d018d3e615',
+      sha256: '2'.repeat(64),
+      original_name: 'detail.png'
+    };
+    vi.mocked(prepareAttachmentDownload).mockImplementation(
+      async key =>
+        ({
+          data: { attachment: key === id ? product : detail },
+          error: null
+        }) as unknown as Awaited<ReturnType<typeof prepareAttachmentDownload>>
+    );
+    const view = mount(RunInput, {
+      global: {
+        components: { NButton, NForm, NFormItem, NInput, NInputNumber, NSwitch },
+        stubs: { NPopover: { template: '<div><slot /></div>' }, SourceCascade: true }
+      },
+      props: { catalog: models, contract: manualInput(storyGraph), value: { input: {} } }
+    });
+    const last = () => view.emitted('change')!.at(-1)![0] as { input: typeof productInput };
+    await view.get('.mode-json').trigger('click');
+    await view.get('textarea').setValue(JSON.stringify(productInput));
+    await view.setProps({ value: last() });
+    await view.get('.mode-structured').trigger('click');
+    await flushPromises();
+    expect(view.emitted('valid')?.at(-1)).toEqual([false]);
+    const pickers = view.findAllComponents({ name: 'AttachmentPicker' });
+    expect(pickers).toHaveLength(3);
+    for (const [index, picker] of pickers.entries()) {
+      picker.vm.$emit('confirm', index === 1 ? [product, detail] : [product]);
+      await view.setProps({ value: last() });
+      await flushPromises();
+    }
+    expect(view.emitted('valid')?.at(-1)).toEqual([true]);
+    expect(last().input.shots).toEqual(
+      productInput.shots.map((shot, index) => ({
+        ...shot,
+        photos: [
+          ref('image', 'image/png'),
+          ...(index === 1 ? [{ ...ref('image', 'image/png'), attachment_id: detail.id, revision: detail.sha256 }] : [])
+        ]
+      }))
+    );
+    view.unmount();
   });
 });

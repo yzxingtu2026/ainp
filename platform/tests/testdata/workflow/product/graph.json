@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {
+      "id": "start", "type": "trigger.manual", "name": "商品分镜表", "position": {"x": 0, "y": 80},
+      "config": {
+        "input_schema": {
+          "type": "object", "required": ["shots"],
+          "properties": {
+            "shots": {
+              "type": "array", "title": "分镜（按成片顺序）", "minItems": 3, "maxItems": 3,
+              "items": {
+                "type": "object", "title": "分镜",
+                "required": ["scene", "camera", "duration", "video_model", "photos"],
+                "properties": {
+                  "scene": {"type": "string", "title": "画面"},
+                  "camera": {"type": "string", "title": "运镜"},
+                  "duration": {"type": "integer", "title": "时长（秒）"},
+                  "video_model": {"type": "string", "title": "视频模型别名"},
+                  "photos": {
+                    "type": "array", "title": "商品正面图，可追加细节图",
+                    "x-ainp-media": "image", "minItems": 1, "maxItems": 2
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "loop", "type": "iteration", "name": "按分镜顺序生成", "position": {"x": 360, "y": 0},
+      "config": {
+        "input": "$input/shots", "on_item_error": "fail",
+        "graph": {
+          "nodes": [
+            {
+              "id": "draw", "type": "image.generate", "name": "绘制商品首帧", "position": {"x": 24, "y": 40},
+              "config": {
+                "waive_confirmation": true,
+                "arguments": {
+                  "model_alias": "image-b", "watermark": false,
+                  "prompt": "保持参考图中杯身和日出图案一致。\n${$item/scene}",
+                  "references": [{"path": "$item/photos"}]
+                }
+              }
+            },
+            {
+              "id": "clip", "type": "video.generate", "name": "首帧生成视频", "position": {"x": 380, "y": 40},
+              "config": {
+                "waive_confirmation": true,
+                "arguments": {
+                  "prompt": "${$item/scene}\n运镜：${$item/camera}",
+                  "references": [{"role": "first_frame", "path": "$nodes/draw/media"}],
+                  "watermark": false, "generate_audio": false
+                },
+                "mapping": {"model_alias": "$item/video_model", "duration": "$item/duration"}
+              }
+            }
+          ],
+          "edges": [{"source": "draw", "target": "clip"}]
+        },
+        "output": {"clips": "$nodes/clip/media", "frames": "$nodes/draw/media", "durations": "$nodes/clip/duration"}
+      }
+    },
+    {
+      "id": "end", "type": "end", "name": "交付剪辑素材", "position": {"x": 1210, "y": 80},
+      "config": {"mapping": {"clips": "$nodes/loop/clips", "frames": "$nodes/loop/frames", "durations": "$nodes/loop/durations"}}
+    }
+  ],
+  "edges": [{"source": "start", "target": "loop"}, {"source": "loop", "target": "end"}]
+}
