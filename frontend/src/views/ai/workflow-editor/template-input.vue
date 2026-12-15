@@ -78,7 +78,11 @@ const warning = computed(() => parts.value.find(p => p.binding?.issue)?.binding?
 // only the contents of the non-editable islands. Offsets use serialized text,
 // so labels, icons and translations never affect the insertion position.
 const chips = new Map<Node, string>();
+// Chromium drops one trailing newline from a text node as soon as the caret
+// types/composes at its end. An empty non-editable anchor keeps the newline.
+let multilineAnchor: HTMLElement | null = null;
 function raw(node: Node): string {
+  if (node === multilineAnchor) return '';
   const chip = chips.get(node);
   if (chip !== undefined) return chip;
   if (props.multiline && node instanceof HTMLElement) {
@@ -154,7 +158,11 @@ watchEffect(() => {
     read() === text.value &&
     chips.size === bindings.length &&
     (!props.multiline ||
-      Array.from(root.childNodes).every(child => child.nodeType === Node.TEXT_NODE || chips.has(child))) &&
+      (Array.from(root.childNodes).every(
+        child => child.nodeType === Node.TEXT_NODE || chips.has(child) || child === multilineAnchor
+      ) &&
+        (!text.value.endsWith('\n') ||
+          (multilineAnchor !== null && multilineAnchor.parentNode === root)))) &&
     Array.from(chips.keys()).every(chip => chip.parentNode === root)
   )
     return;
@@ -162,6 +170,7 @@ watchEffect(() => {
   const caret = document.activeElement === root ? selection().start : null;
   release();
   root.replaceChildren();
+  multilineAnchor = null;
   for (const { text: value, binding } of parts.value) {
     if (!binding) {
       root.append(document.createTextNode(value));
@@ -174,6 +183,12 @@ watchEffect(() => {
     chips.set(chip, value);
     render(h('span', [h(Icon, { icon: outputTypeIcon(binding.type) }), binding.label]), chip);
     root.append(chip);
+  }
+  if (props.multiline && text.value.endsWith('\n')) {
+    multilineAnchor = document.createElement('span');
+    multilineAnchor.className = 'template-anchor';
+    multilineAnchor.setAttribute('contenteditable', 'false');
+    root.append(multilineAnchor);
   }
   if (caret !== null) place(caret);
 });

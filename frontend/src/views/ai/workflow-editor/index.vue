@@ -1675,6 +1675,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
         :width="410"
         :to="workspaceEl"
         :show-mask="false"
+        :mask-closable="false"
         :block-scroll="false"
         :auto-focus="false"
         @update:show="

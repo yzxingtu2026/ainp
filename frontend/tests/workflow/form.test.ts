@@ -492,6 +492,19 @@ describe('multiline smart input', () => {
     expect(single.emitted('change')?.at(-1)).toEqual([{ name: '${$nodes/a/output}' }]);
     single.unmount();
   });
+  it('keeps consecutive blank lines when typing or composing after a trailing newline', async () => {
+    const form = mountMultiline({ prompt: '甲\n\n' });
+    await nextTick();
+    const element = form.get('.template-editor').element as HTMLElement;
+    expect(element.lastElementChild?.className).toBe('template-anchor');
+    expect(element.textContent).toBe('甲\n\n');
+    (element.firstChild as Text).data = '甲\n\n乙';
+    element.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await nextTick();
+    expect(form.emitted('change')?.at(-1)).toEqual([{ prompt: '甲\n\n乙' }]);
+    expect(form.get('.template-editor').element.lastElementChild?.className).toBe('template-anchor');
+    form.unmount();
+  });
   it('never inserts a newline while the IME is composing and commits the composed text', async () => {
     const form = mountMultiline({ prompt: '甲' });
     await nextTick();
