@@ -125,8 +125,13 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 	}
 	var video workflow.GeneratedAttachment
 	var props workflow.VideoProperties
+	var stage aimodelruntime.VideoStage
 	request := aimodelruntime.VideoGenerateRequest{
-		Target: target, Observe: req.ObserveVideo, ModelAlias: args.ModelAlias, Prompt: args.Prompt,
+		Observe: func(ctx context.Context, event aimodelruntime.VideoTaskEvent) error {
+			stage = event.Stage
+			return req.ObserveVideo.Record(ctx, event)
+		},
+		Target: target, ModelAlias: args.ModelAlias, Prompt: args.Prompt,
 		Resolution: args.Resolution, Ratio: args.Ratio, GenerateAudio: args.GenerateAudio, Watermark: args.Watermark,
 	}
 	if args.Duration != nil {
@@ -166,14 +171,7 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 				return saved, nil
 			}
 		}
-		var re *aimodelruntime.RuntimeError
-		if errors.As(err, &re) && re.Stage == "resolve" {
-			return workflow.MediaOutput{}, errors.New("model_alias：模型或授权已变更，请刷新后重新选择")
-		}
-		if len(args.References) > 0 {
-			return workflow.MediaOutput{}, errors.New("媒体生成失败，请核对 references 图片的访问权限、版本、格式和尺寸及任务状态")
-		}
-		return out, errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_check"))
+		return out, videoFailure(ctx, err, stage)
 	}
 	return s.videoOutput(ctx, video, props)
 }
@@ -203,4 +201,35 @@ func (s *Service) videoOutput(ctx context.Context, video workflow.GeneratedAttac
 		}
 	}
 	return workflow.VideoOutput(video, props)
+}
+
+// Only project controlled messages. Provider errors can contain transport details.
+func videoFailure(ctx context.Context, err error, last aimodelruntime.VideoStage) error {
+	category, stage, _ := job.ErrorFacts(err)
+	var re *aimodelruntime.RuntimeError
+	if errors.As(err, &re) {
+		stage = re.Stage
+	}
+	key := "workflow.video_check"
+	// Some adapters return a generic response/transport error during Fetch.
+	// The last observation identifies the operation without inspecting raw text.
+	if last == aimodelruntime.StageDownloading {
+		key = "workflow.video_download"
+	}
+	switch stage {
+	case "resolve":
+		key = "workflow.video_model"
+		if category == "attachment_unavailable" {
+			key = "workflow.video_reference"
+		}
+	case "lookup":
+		key = "workflow.video_lookup"
+	case "request":
+		key = "workflow.video_parameters"
+	case "fetch", "download":
+		key = "workflow.video_download"
+	case "store":
+		key = "workflow.video_store"
+	}
+	return errors.New(i18n.T(i18n.FromCtx(ctx), key))
 }

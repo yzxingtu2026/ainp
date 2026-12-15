@@ -132,9 +132,8 @@ func prepareBailianVideoIntent(req VideoGenerateRequest) (VideoGenerateRequest, 
 			// Canonical bytes keep runtime input-byte accounting correct for DataURL.
 			req.References[i].Data, req.References[i].MediaType = data, mediaType
 			req.References[i].DataURL = ""
-			cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-			if err != nil || cfg.Width < 240 || cfg.Height < 240 || cfg.Width > 8000 || cfg.Height > 8000 || cfg.Width > 8*cfg.Height || cfg.Height > 8*cfg.Width {
-				return invalid("百炼视频参考图宽高须在 240–8000px、宽高比 1:8～8:1，格式为 JPEG/PNG/BMP/WEBP，大小不超过 20MB")
+			if err := validateBailianFrame(data); err != nil {
+				return req, err
 			}
 		}
 	}
@@ -155,4 +154,12 @@ func prepareBailianVideoIntent(req VideoGenerateRequest) (VideoGenerateRequest, 
 		req.Watermark = &off
 	}
 	return req, nil
+}
+
+func validateBailianFrame(data []byte) error {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width < 240 || cfg.Height < 240 || cfg.Width > 8000 || cfg.Height > 8000 || cfg.Width > 8*cfg.Height || cfg.Height > 8*cfg.Width {
+		return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "百炼视频参考图宽高须在 240–8000px、宽高比 1:8～8:1，格式为 JPEG/PNG/BMP/WEBP，大小不超过 20MB"}
+	}
+	return nil
 }

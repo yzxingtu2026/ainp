@@ -135,3 +135,37 @@ describe('versioned workflow images', () => {
     wrapper.unmount();
   });
 });
+
+it('writes slot roles into the single references list for attachments and upstream bindings', async () => {
+  const wrapper = mount(MediaField, {
+    global: {
+      ...global,
+      stubs: { ...global.stubs, NPopover: { template: '<div><slot name="trigger"/><slot/></div>' } }
+    },
+    props: {
+      spec: { ...spec, generation: { bindList: true, roles: ['first_frame', 'last_frame', 'reference_image'] } },
+      value: undefined,
+      options: []
+    }
+  });
+  const first = wrapper.get('[data-role="first_frame"]');
+  await first.findAll('button')[1].trigger('click');
+  first.getComponent({ name: 'SourceCascade' }).vm.$emit('select', '$nodes/draw/media');
+  const refs = [{ path: '$nodes/draw/media', role: 'first_frame' }];
+  expect(wrapper.emitted('change')?.[0]).toEqual([refs]);
+  await wrapper.setProps({ value: refs });
+  expect(wrapper.find('[data-role="reference_image"]').exists()).toBe(false);
+  await wrapper.get('[data-role="last_frame"] button').trigger('click');
+  wrapper.getComponent({ name: 'AttachmentPicker' }).vm.$emit('confirm', [item]);
+  expect(wrapper.emitted('change')?.[1]).toEqual([[...refs, { ...sample, role: 'last_frame' }]]);
+  await wrapper.setProps({ value: undefined });
+  await wrapper.get('[data-role="reference_image"] button').trigger('click');
+  wrapper.getComponent({ name: 'AttachmentPicker' }).vm.$emit('confirm', [item, { ...item, id: 'second' }]);
+  expect(wrapper.emitted('change')?.[2]).toEqual([
+    [
+      { ...sample, role: 'reference_image' },
+      { ...sample, attachment_id: 'second', role: 'reference_image' }
+    ]
+  ]);
+  wrapper.unmount();
+});

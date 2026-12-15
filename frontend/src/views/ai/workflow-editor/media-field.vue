@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch, watchEffect } from 'vue';
 import { Icon } from '@iconify/vue';
-import AppSelect from '@/components/common/app-select.vue';
 import AttachmentPicker from '@/components/common/attachment-picker.vue';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import { useAttachmentGridThumbs } from '@/hooks/business/attachment';
@@ -46,6 +45,17 @@ const sources = computed(() =>
   })
 );
 const limit = computed(() => (multiple.value ? (props.spec.maxItems ?? props.spec.maximum ?? Infinity) : 1));
+// The active slot is only picker state. The graph stores one ordered references list.
+const activeRole = ref<ImageRole>();
+const addSlots = computed(() => {
+  if (!props.spec.generation?.roles) return [{ value: undefined, label: '' }];
+  const current = sources.value.map(row => row?.role);
+  return roles.value.filter(({ value }) => {
+    if (value === 'first_frame') return !current.length || (current.length === 1 && current[0] === 'last_frame');
+    if (value === 'last_frame') return current.length === 1 && current[0] === 'first_frame';
+    return current.every(role => role === 'reference_image');
+  });
+});
 const picker = ref(false);
 const variable = ref(false);
 const replace = ref<number | null>(null);
@@ -109,20 +119,22 @@ function update(next: unknown[]) {
   if (props.disabled) return;
   emit('change', next.length ? (multiple.value ? next : next[0]) : undefined);
 }
-function openPicker(index: number | null) {
+function roleLabel(role?: ImageRole) {
+  return role ? $t(`workflow.mediaRole.${role}`) : undefined;
+}
+function openPicker(index: number | null, role?: ImageRole) {
   if (props.disabled) return;
   replace.value = index;
+  activeRole.value = role;
   picker.value = true;
 }
 function add(added: MediaSource[]) {
   if (props.disabled || !added.length) return;
   const next = [...rows.value];
-  const start = replace.value ?? next.length;
-  const withRoles = added.map((source, i) => {
-    if (!roles.value.length) return source;
-    const role = sources.value[start + i]?.role ?? roles.value[start + i]?.value ?? roles.value[0].value;
-    return { ...source, role };
-  });
+  const start = replace.value ?? (activeRole.value === 'first_frame' ? 0 : next.length);
+  const role = replace.value === null ? activeRole.value : sources.value[start]?.role;
+  if (role && role !== 'reference_image' && added.length !== 1) return;
+  const withRoles = added.map(source => (role ? { ...source, role } : source));
   next.splice(start, replace.value === null ? 0 : 1, ...withRoles);
   if (next.length <= limit.value) update(next);
 }
@@ -134,8 +146,10 @@ function bind(path: string) {
   replace.value = null;
   add([{ path }]);
 }
-function setRole(index: number, role: ImageRole) {
-  update(rows.value.map((row, i) => (i === index ? { ...sources.value[i], role } : row)));
+function openVariable(role?: ImageRole) {
+  activeRole.value = role;
+  replace.value = null;
+  variable.value = true;
 }
 </script>
 
@@ -159,7 +173,7 @@ function setRole(index: number, role: ImageRole) {
           <Icon icon="mdi:swap-horizontal" />
         </NButton>
         <NButton
-          v-if="multiple"
+          v-if="multiple && (!sources[index]?.role || sources[index]?.role === 'reference_image')"
           size="tiny"
           :disabled="disabled || !index"
           :title="$t('workflow.moveUp')"
@@ -168,7 +182,7 @@ function setRole(index: number, role: ImageRole) {
           <Icon icon="mdi:arrow-up" />
         </NButton>
         <NButton
-          v-if="multiple"
+          v-if="multiple && (!sources[index]?.role || sources[index]?.role === 'reference_image')"
           size="tiny"
           :disabled="disabled || index === rows.length - 1"
           :title="$t('workflow.moveDown')"
@@ -185,43 +199,39 @@ function setRole(index: number, role: ImageRole) {
           <Icon icon="mdi:close" />
         </NButton>
       </div>
-      <AppSelect
-        v-if="roles.length"
-        size="small"
-        :disabled="disabled"
-        :options="roles"
-        :value="sources[index]?.role ?? null"
-        @update:value="role => setRole(index, role as ImageRole)"
-      />
+      <span v-if="sources[index]?.role">{{ roleLabel(sources[index]?.role) }}</span>
       <small v-if="row.invalid" role="alert" class="text-error">
         {{ row.issue ? $t(row.issue) : $t('workflow.mediaExpired') }}
       </small>
     </div>
-    <div v-if="rows.length < limit" class="controls">
-      <NButton dashed size="small" :disabled="disabled" @click="openPicker(null)">
-        {{ $t(kind === 'image' ? 'workflow.mediaChoose' : 'workflow.mediaChooseMaterial') }}
-      </NButton>
-      <NPopover
-        v-if="options"
-        :show="variable"
-        trigger="manual"
-        :width="360"
-        placement="bottom-start"
-        @clickoutside="variable = false"
-      >
-        <template #trigger>
-          <NButton size="small" :disabled="disabled" @click="variable = !variable">
-            {{ $t('workflow.mediaVariable') }}
-          </NButton>
-        </template>
-        <SourceCascade :options="options" @select="bind" @close="variable = false" />
-      </NPopover>
-    </div>
+    <template v-if="rows.length < limit">
+      <div v-for="slot in addSlots" :key="slot.value ?? 'media'" class="controls" :data-role="slot.value">
+        <strong v-if="slot.label">{{ slot.label }}</strong>
+        <NButton dashed size="small" :disabled="disabled" @click="openPicker(null, slot.value)">
+          {{ $t(kind === 'image' ? 'workflow.mediaChoose' : 'workflow.mediaChooseMaterial') }}
+        </NButton>
+        <NPopover
+          v-if="options"
+          :show="variable && activeRole === slot.value"
+          trigger="manual"
+          :width="360"
+          placement="bottom-start"
+          @clickoutside="variable = false"
+        >
+          <template #trigger>
+            <NButton size="small" :disabled="disabled" @click="openVariable(slot.value)">
+              {{ $t('workflow.mediaVariable') }}
+            </NButton>
+          </template>
+          <SourceCascade :options="options" @select="bind" @close="variable = false" />
+        </NPopover>
+      </div>
+    </template>
     <small class="hint">{{ $t(generation ? 'workflow.generationReferences' : 'workflow.mediaInputHint') }}</small>
     <AttachmentPicker
       v-if="!disabled"
       v-model:show="picker"
-      :multiple="multiple && replace === null"
+      :multiple="multiple && replace === null && (!activeRole || activeRole === 'reference_image')"
       :max-count="replace === null ? limit - rows.length : 1"
       :allowed-ext="mediaExtensions[kind]"
       :allowed-mime="mediaFormats[kind]"

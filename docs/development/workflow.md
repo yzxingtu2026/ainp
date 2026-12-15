@@ -598,7 +598,7 @@ OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求�
 | `ratio` 字符串 | 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；2.5 首帧模式限 adaptive 或省略 | 文生支持前五种，默认 16:9；有首帧必须省略 |
 | `generate_audio` 布尔 | 默认 true | 无，协议未接入显式音频开关 |
 | `watermark` 布尔 | 默认 false | 默认 false |
-| `references` 图片列表 | 首帧、首尾帧或一张独立参考图 | 首帧或首尾帧，不支持独立参考图 |
+| `references` 图片列表 | 首帧、首尾帧或 1–9 张有序参考图，受部署 max_input_images 限制 | 首帧或首尾帧，不支持独立参考图 |
 
 #### MediaRef 与有序绑定（图版本 1）
 
@@ -614,9 +614,9 @@ OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求�
 | 输入 | 手动触发字段声明 `{"type":"array","title":"商品图片","x-ainp-media":"image"}`，单项用 `object`；`x-ainp-media` 可为 image/video/audio/file，列表可附 `minItems`/`maxItems`/`x-ainp-max-bytes`。媒体输入没有固定默认值。运行表单在确认选择时固定版本，入队前按触发者身份核对真实附件。 |
 | 生成结果 | `$nodes/draw/media` 为首项，`$nodes/draw/images` 为有序图片列表，`$nodes/draw/images/0` 为首图，尾接 `/attachment_id` 或 `/revision` 可读取单字段。旧版 `attachment_id`、`count` 保留。 |
 | 整体绑定 | `"mapping":{"references":"$nodes/draw/images"}` 优先于同名常量，也可指向单个对象或旧 ID。旧字符串 ID 或仅有 `attachment_id` 的旧对象在节点输入落库前通过授权查询固定版本。旧对象若已携带 revision，必须匹配。 |
-| 有序组合 | `"arguments":{"references":[{"path":"$input/photos/0"},{"path":"$nodes/draw/images"}]}` 按行展开一层，保留重复项和组内顺序。固定图片直接插入 MediaRef。路径只解释一次，来源值中的 path 不会再次执行。布尔、数字与数组维持原始 JSON 类型。 |
+| 有序组合 | `"arguments":{"references":[{"path":"$input/photos/0"},{"path":"$nodes/draw/images"}]}` 按行展开一层，保留重复项和组内顺序。固定图片直接插入 MediaRef。视频在展开后检查重复附件。路径只解释一次，来源值中的 path 不会再次执行。布尔、数字与数组维持原始 JSON 类型。 |
 | 循环 | 图片列表的当前项用 `{"path":"$item"}`，分镜中的图片用 `{"path":"$item/photo"}`。体内只允许当前项和直接前驱，主图只允许运行输入和可达上游。数组下标从 0 开始。 |
-| 视频角色 | `{"path":"$nodes/draw/media","role":"first_frame"}`。每项角色唯一，last_frame 依赖 first_frame，reference_image 与首尾帧互斥。整组绑定视频帧时来源需带角色。展开后按当前模型再次校验数量、角色和画幅。 |
+| 视频角色 | `{"path":"$nodes/draw/media","role":"first_frame"}`。首帧、尾帧各限一张，按 first_frame、last_frame 排列。多图槽把每项标为 reference_image，可绑定整个 images 数组并按原顺序展开。同一附件不得重复，参考图不能与首尾帧混用。整组绑定视频帧时来源需带角色。展开后按当前模型再次校验数量、角色和画幅。 |
 
 **授权与失败边界**
 
@@ -637,6 +637,8 @@ OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求�
 素材上传复用公共附件选择器与上传队列：上传中/失败重试/取消由上传组件处理，只有 `ready` 附件能确认选入，未完成上传不会写入残缺值；运行表单支持预览、替换、上移/下移、移除与取消。运行输入中的素材引用只是 Run 快照里的稳定 MediaRef，不创建 `attachment_links` 资源绑定（只有图版本里的固定生成参考图经 `syncMedia` 绑定/释放）。因此取消或校验失败的运行不会留下永久孤儿引用；已上传但未选入的附件仍归用户附件中心，按既有临时附件清理策略（默认 24 小时）回收，不新增清理逻辑。运行开始后引用版本固定，附件被删除或撤权时消费节点重新鉴权失败并给出可定位原因，不静默切换最新版本。默认附件上传策略新增常见音频格式（mp3/wav/ogg/m4a/flac），租户自定义策略沿用其原有配置。
 
 图片组件等待图片落库。视频组件在当前工作流 worker 内提交任务、按间隔轮询至终态并获取附件；工作流在附件可用后进入下游节点，轮询不另派 worker job。视频使用租户视频任务超时设置（60–3600 秒），取消和失败会终止等待。节点运行标识作为生成附件的稳定任务标识，worker 恢复时不会重新提交结果未知的付费任务。
+
+可导入[上游图片接视频示例](../../platform/tests/testdata/workflow/image-to-video-v1.json)。它使用租户默认模型，视频模型需支持图片输入。在「首帧 → 添加变量」选择 `$nodes/draw/media`（或 `$nodes/draw/images/0`），结束节点映射 `$nodes/clip/media` 和实测时长。示例结果中的 `clip.attachment_id` 与 `clip.revision` 可用于 `media_resolve`，返回当前用户有权获取的 `url`。批量分镜可在迭代体绑定 `$item`；方舟多图参考槽可直接绑定 `$nodes/draw/images`。执行前勾选付费授权，运行详情可检查任务阶段并从有权限的结果视图打开原文件。
 
 ### 串行迭代（图版本 1）
 

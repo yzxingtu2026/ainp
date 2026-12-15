@@ -33,7 +33,7 @@ func arkVideoBody(value string) *http.Response {
 }
 
 func TestArkVideoContentRolesDefaultsAndEndpoint(t *testing.T) {
-	for _, roles := range [][]aimodelruntime.VideoReferenceRole{nil, {aimodelruntime.VideoFirstFrame}, {aimodelruntime.VideoFirstFrame, aimodelruntime.VideoLastFrame}, {aimodelruntime.VideoReferenceImage}} {
+	for _, roles := range [][]aimodelruntime.VideoReferenceRole{nil, {aimodelruntime.VideoFirstFrame}, {aimodelruntime.VideoFirstFrame, aimodelruntime.VideoLastFrame}, {aimodelruntime.VideoReferenceImage, aimodelruntime.VideoReferenceImage}} {
 		t.Run(fmt.Sprint(roles), func(t *testing.T) {
 			in := arkVideoInput()
 			for _, role := range roles {
