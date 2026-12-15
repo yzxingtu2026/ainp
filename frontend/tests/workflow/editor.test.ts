@@ -1408,3 +1408,41 @@ it('projects body children, focuses the existing canvas, scopes the palette and 
     wrapper.unmount();
   }
 });
+
+it('keeps iteration template labels scoped to the closing drawer until unmount', async () => {
+  const { catalog, example } = await import('./iteration-fixture');
+  const graph = example();
+  const body = graph.nodes.find(n => n.id === 'loop')!.config.graph as Graph;
+  const text = '批量更新-${$item/id}';
+  body.nodes[0].config.arguments = { description: text };
+  const actions = structuredClone(catalog.actions);
+  actions[1].input_schema = { properties: { id: { type: 'string' }, description: { type: 'string' } } };
+  api.get.mockResolvedValue({
+    data: { code: 'orders', revision: 1, version: { id: 'v', status: 'draft', graph_json: graph } }
+  });
+  api.catalog.mockResolvedValue({ data: { ...catalog, actions } });
+  const drawer = defineComponent({ emits: ['update:show'], setup: (_, ctx) => () => h('div', ctx.slots.default?.()) });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, VueFlow: flow, NDrawer: drawer } } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(flow);
+    const loopChild = (canvas.props('nodes') as CanvasNode[]).find(n => n.parentId === 'loop')!;
+    const open = () => canvas.vm.$emit('node-double-click', { node: loopChild });
+    open();
+    await nextTick();
+    const input = wrapper.getComponent({ name: 'TemplateInput' });
+    const display = input.props('display');
+    const before = display('$item/id');
+    expect(before.label).toContain('Account ID');
+    wrapper.getComponent(drawer).vm.$emit('update:show', false);
+    // The leaving drawer can still render chips after the selection is cleared.
+    expect(display('$item/id')).toEqual(before);
+    await nextTick();
+    expect(wrapper.find('.template-editor').exists()).toBe(false);
+    open();
+    await nextTick();
+    expect(wrapper.getComponent({ name: 'TemplateInput' }).props('value')).toBe(text);
+  } finally {
+    wrapper.unmount();
+  }
+});
