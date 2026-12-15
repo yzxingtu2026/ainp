@@ -502,7 +502,7 @@ LEFT JOIN attachments a ON a.tenant_id = n.tenant_id AND a.id = n.video_task->>'
 WHERE n.tenant_id = $1 AND n.run_id = $2 AND n.id = $3 AND n.video_task IS NOT NULL;
 ```
 
-**详情投影**。`workflow.node_run_list` 和 `workflow.node_run_latest` 在节点上返回可选的 `video`。同时有节点列表权限的调用者可在 `workflow.run_get` 读取 `video_tasks[]`，每项增加 `node_id`、`node_run_id` 和适用的 `parent_run_id`、`item_index`。耗时单位为毫秒，活跃任务按查询时刻计算，终态按完成时间冻结。终态为瞬时事件，当前阶段耗时为 0。示例为脱敏后的节点片段。
+**详情投影**。`workflow.node_run_list` 和 `workflow.node_run_latest` 在节点上返回可选的 `video`。同时有节点列表权限的调用者可在 `workflow.run_get` 读取 `video_tasks[]`，每项增加 `node_id`、`node_run_id` 和适用的 `parent_run_id`、`item_index`。三个入口的 `video.history` / `video_tasks[].history` 都按发生顺序返回 `{stage, started_at, finished_at?}`；进行中阶段没有 `finished_at`，终态阶段的结束时间与节点 `finished_at` 一致。旧行 `video_task` 为空时不返回 `video`，运行级 `video_tasks` 为空。耗时单位为毫秒，活跃任务按查询时刻计算，终态按完成时间冻结。终态为瞬时事件，当前阶段耗时为 0。示例为脱敏后的节点片段。
 
 ```json
 {
@@ -510,6 +510,10 @@ WHERE n.tenant_id = $1 AND n.run_id = $2 AND n.id = $3 AND n.video_task IS NOT N
   "item_index": 1,
   "video": {
     "stage": "unknown",
+    "history": [
+      {"stage": "submitting", "started_at": "2026-12-15T10:12:00Z", "finished_at": "2026-12-15T10:12:02Z"},
+      {"stage": "unknown", "started_at": "2026-12-15T10:12:02Z", "finished_at": "2026-12-15T10:12:14Z"}
+    ],
     "error_category": "interrupted",
     "started_at": "2026-12-15T10:12:00Z",
     "finished_at": "2026-12-15T10:12:14Z",
