@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
@@ -182,5 +183,86 @@ func TestWorkflowTemplateDebugWorkers(t *testing.T) {
 		if run.Status != studio.Succeeded || index < 0 || json.Unmarshal(rows[index].InputJSON, &args) != nil || args.Keyword != "alice" {
 			t.Fatalf("%s: %+v, %+v", verb, run, rows)
 		}
+	}
+}
+
+func TestWorkflowTemplateMultilinePrompt(t *testing.T) {
+	r := new(wf.Registry)
+	if err := wf.RegisterBuiltins(r); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"image.generate", "video.generate"} {
+		var found bool
+		for _, n := range r.List() {
+			if n.ID != id {
+				continue
+			}
+			found = true
+			var schema struct {
+				Properties struct {
+					Arguments struct {
+						Properties struct {
+							Prompt struct {
+								MaxLength int  `json:"maxLength"`
+								Multiline bool `json:"x-ainp-multiline"`
+							} `json:"prompt"`
+						} `json:"properties"`
+					} `json:"arguments"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(n.ConfigSchema, &schema); err != nil {
+				t.Fatal(err)
+			}
+			prompt := schema.Properties.Arguments.Properties.Prompt
+			if !prompt.Multiline || prompt.MaxLength != 16000 {
+				t.Fatalf("%s prompt schema: %+v", id, prompt)
+			}
+		}
+		if !found {
+			t.Fatal(id, "not registered")
+		}
+	}
+	prompt := "第一段：你好，世界。\n\n  第二段缩进 ${$item/id}\n第三段 ${$index} 结束"
+	n := wf.Node{Type: "video.generate", Config: map[string]any{"arguments": map[string]any{"prompt": prompt}}}
+	scope := &wf.ItemScope{Item: json.RawMessage(`{"id":42}`), Index: 3}
+	got, err := wf.Arguments(n, nil, nil, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var args struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := json.Unmarshal(got, &args); err != nil {
+		t.Fatal(err)
+	}
+	if args.Prompt != "第一段：你好，世界。\n\n  第二段缩进 42\n第三段 3 结束" {
+		t.Fatalf("paragraphs lost: %q", args.Prompt)
+	}
+	n.Config["arguments"] = map[string]any{"prompt": "固定文本\n\n第二段"}
+	if got, err := wf.Arguments(n, nil, nil); err != nil || string(got) != `{"prompt":"固定文本\n\n第二段"}` {
+		t.Fatal(string(got), err)
+	}
+	n.Config["arguments"] = map[string]any{"prompt": "${$item/id}"}
+	if got, err := wf.Arguments(n, nil, nil, scope); err != nil || string(got) != `{"prompt":42}` {
+		t.Fatal(string(got), err)
+	}
+}
+
+func TestActionSchemaMultilineMarker(t *testing.T) {
+	type dto struct {
+		Prompt string `json:"prompt" validate:"omitempty,max=16000" x-ainp-multiline:"true"`
+		Plain  string `json:"plain" validate:"omitempty"`
+	}
+	var schema struct {
+		Properties map[string]struct {
+			MaxLength int  `json:"maxLength"`
+			Multiline bool `json:"x-ainp-multiline"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(action.SchemaFor[dto](), &schema); err != nil {
+		t.Fatal(err)
+	}
+	if !schema.Properties["prompt"].Multiline || schema.Properties["prompt"].MaxLength != 16000 || schema.Properties["plain"].Multiline {
+		t.Fatalf("%+v", schema.Properties)
 	}
 }

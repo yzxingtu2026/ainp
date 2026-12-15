@@ -2,6 +2,7 @@
 import { fields, isObject, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
 import type { BindingDisplay, PickerOption } from './labels';
+import type { TemplateSample } from '@/utils/workflow/template';
 import SmartField from './smart-field.vue';
 
 const props = defineProps<{
@@ -16,6 +17,7 @@ const props = defineProps<{
   bindings?: Record<string, BindingDisplay>;
   dragActive?: boolean;
   dropTarget?: { key: string; valid: boolean } | null;
+  templateSample?: TemplateSample;
 }>();
 const emit = defineEmits<{
   fieldValid: [key: string, valid: boolean];
@@ -74,6 +76,7 @@ function dropClass(key: string) {
           :options="!templateKeys || templateKeys.includes(field.key) ? sources : undefined"
           :template-only="Boolean(templateKeys)"
           :display="display"
+          :sample="templateSample"
           :disabled="disabled"
           @valid="valid => emit('fieldValid', field.key, valid)"
           @change="item => update(field.key, item)"

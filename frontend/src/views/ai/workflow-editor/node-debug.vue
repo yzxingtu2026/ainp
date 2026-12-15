@@ -5,6 +5,7 @@ import type { Catalog, Run } from '@/service/api/workflows';
 import type { Graph, Values } from '@/utils/workflow/graph';
 import { isObject, readJson, writeJson } from '@/utils/workflow/graph';
 import { debugParents, debugPrefill } from '@/utils/workflow/node-debug';
+import { renderTemplatePreview, templateFields } from '@/utils/workflow/template';
 import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { describe } from './catalog';
@@ -31,6 +32,23 @@ const busy = ref(false),
   noHistory = ref(false);
 const upstreamValid = ref<Record<string, boolean>>({});
 const mocksValid = computed(() => parents.value.every(node => upstreamValid.value[node.id] !== false));
+const previews = computed(() => {
+  const target = props.graph.nodes.find(node => node.id === props.nodeId);
+  if (!target) return [];
+  const sample = { input: form.value.input, nodes: upstream.value };
+  const rows: { field: string; text?: string }[] = [];
+  function collect(value: unknown, field: string) {
+    if (typeof value === 'string') {
+      if (value.includes('${')) rows.push({ field, text: renderTemplatePreview(value, sample) });
+    } else if (Array.isArray(value)) {
+      value.forEach((item, index) => collect(item, `${field}[${index}]`));
+    } else if (isObject(value)) {
+      for (const [key, child] of Object.entries(value)) collect(child, `${field}.${key}`);
+    }
+  }
+  for (const [owner, key] of templateFields(target.type, target.config)) collect(owner[key], key);
+  return rows;
+});
 let disposed = false;
 let key = crypto.randomUUID(),
   payload = '';
@@ -142,6 +160,14 @@ onScopeDispose(() => {
         />
       </section>
     </NForm>
+    <section v-if="previews.length" class="render-preview">
+      <h4>{{ $t('workflow.renderPreview') }}</h4>
+      <div v-for="row in previews" :key="row.field" class="preview-row">
+        <small>{{ row.field }}</small>
+        <pre v-if="row.text !== undefined">{{ row.text }}</pre>
+        <small v-else class="preview-missing">{{ $t('workflow.renderPreviewUnavailable') }}</small>
+      </div>
+    </section>
     <NButton
       class="execute"
       type="primary"
@@ -165,5 +191,16 @@ section,
 h4 {
   font-size: 12px;
   font-weight: 600;
+}
+.preview-row pre {
+  padding: 4px 8px;
+  border: 1px solid #8993a540;
+  border-radius: 4px;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.preview-missing {
+  opacity: 0.65;
 }
 </style>

@@ -4,6 +4,7 @@ import { Icon } from '@iconify/vue';
 import type { Schema } from '@/utils/workflow/graph';
 import { $t } from '@/locales';
 import { barePath, templateReference } from '@/utils/workflow/template';
+import type { TemplateSample } from '@/utils/workflow/template';
 import { outputTypeIcon } from './card-fields';
 import { resolveTypedPath } from './labels';
 import type { BindingDisplay, PickerOption } from './labels';
@@ -20,6 +21,7 @@ const props = defineProps<{
   binding?: BindingDisplay;
   options?: PickerOption[];
   disabled?: boolean;
+  sample?: TemplateSample;
 }>();
 const emit = defineEmits<{
   valid: [valid: boolean];
@@ -139,6 +141,7 @@ function select(path: string) {
         :value="draft ?? value"
         :template-options="referenceOnly ? undefined : options"
         :display="display"
+        :template-sample="sample"
         :disabled="disabled"
         :placeholder="
           referenceOnly ? $t('workflow.pickSource') : bindable ? $t('workflow.literalPlaceholder') : undefined
