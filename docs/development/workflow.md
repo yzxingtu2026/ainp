@@ -149,6 +149,8 @@ branch 配置示例：
 
 ## 调度、检查点与恢复
 
+业务等待、跨进程恢复和有界循环的隔离验证见[工作流执行架构](./workflow-execution-architecture.md)。其中的暂停状态与恢复代次是后续设计，当前发布版本仍按下述 DAG 契约执行。
+
 启动在同一事务内固定版本、保存输入并写入 workflow.run_requested.v1。Outbox 消费者以 Run ID 为幂等键投递 workflow.execute（default 队列、单次任务一小时、最多五次尝试）。运行状态通过 workflow.run_status 状态机推进，终态和 workflow.run_changed.v1 事件同事务提交。run_get、run_list、node_run_list 提供租户隔离的轮询读取。取消立即记录终态，正在运行的节点收到上下文取消信号。
 
 Eino compose 按 DAG 编译，分支使用 GraphBranch，节点通过 framework/workflow.NodeExecutor 调用。各执行轮次结束后，Eino 将序列化的检查点写入同一 PostgreSQL 的 workflow_runs.checkpoint。Worker 将成功的主图节点输出保存在本次运行的注册表内。解析路径时优先读取直接前驱，再查注册表。重启时从同租户、同一 Run 的成功主图 NodeRun 回填注册表，然后从检查点继续；节点运行由租户、Run 和节点标识唯一确定。若 NodeRun 已成功而检查点尚未写入，恢复时直接使用其输出。Job 的重试序号参与状态及检查点条件更新，过期 worker 无法覆盖新尝试的结果。
