@@ -67,6 +67,9 @@ func execute(ctx context.Context, c Config, cred Credential, fixedOrigin bool) (
 	}
 	redactor := cred.redactor()
 	client := http.Client{Transport: credentialTransport{cred}, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if len(c.MediaURLs) > 0 {
+			return errRecipient
+		}
 		if fixedOrigin {
 			original, _ := Origin(via[0].URL.String())
 			targetOrigin, e := Origin(req.URL.String())
@@ -97,7 +100,13 @@ func execute(ctx context.Context, c Config, cred Credential, fixedOrigin bool) (
 		resp, e := client.Do(req)
 		if e == nil {
 			var result Result
-			result, e = readResult(resp, cred, redactor)
+			if len(c.MediaURLs) > 0 {
+				// A recipient can reflect the token, even encoded or truncated.
+				// No response content or headers may cross this boundary.
+				result = Result{StatusCode: resp.StatusCode, Headers: http.Header{}, Body: ""}
+			} else {
+				result, e = readResult(resp, cred, redactor)
+			}
 			resp.Body.Close()
 			if e == nil && (resp.StatusCode < c.SuccessMin || resp.StatusCode > c.SuccessMax) {
 				e = fmt.Errorf("HTTP 响应状态码 %d 超出成功范围", resp.StatusCode)

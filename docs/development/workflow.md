@@ -333,9 +333,9 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ### 媒体字段渲染与纯 URL 查看器适配
 
-快照树（`snapshot-tree.ts`/`snapshot-tree.vue`）对字符串字段自动识别媒体：http(s) URL 命中扩展名白名单（图片 png/jpg/jpeg/gif/webp/bmp/svg；视频 mp4/webm/mov/m4v，query/fragment 不参与判定），或来源节点为 `image.generate`/`video.generate` 且字段名为 `url`（presigned 无扩展名场景）。纯逻辑在 `src/utils/workflow/media.ts`。图片行内懒加载缩略，视频为图标 + 时长占位；加载失败回退普通链接不阻塞树渲染。点击缩略经 `mediaPreviewSource` 适配为 `AttachmentUrlSource {url, name, contentType}`（name 取字段路径用户语言 title），复用公共 `attachment-preview.vue` 内置查看器（图片缩放/拖拽、video 播放），不新建第二套查看器。`useAttachmentPreview.open` 接受 URL 描述符：直接 fetch 成 blob、沿用 50MiB 上限与错误态，响应 content-type 优先、描述符兜底；下载复用 blob。媒体缩略与查看器在面板、检查器与运行详情同一渲染组件生效。不做 URL 内容嗅探/proxy。
+快照树（`snapshot-tree.ts`/`snapshot-tree.vue`）对字符串字段自动识别媒体：http(s) URL 命中扩展名白名单（图片 png/jpg/jpeg/gif/webp/bmp/svg；视频 mp4/webm/mov/m4v，query/fragment 不参与判定），或按 Schema 标记、同级 `mime_type` / `mime` / `media_type` 和生成节点类型识别无扩展名的 `url`。优先预览附件，供应商 `original_url` 不自动加载。纯逻辑在 `src/utils/workflow/media.ts`。图片行内懒加载缩略，视频为图标 + 时长占位；加载失败回退普通链接不阻塞树渲染。点击缩略经 `mediaPreviewSource` 适配为 `AttachmentUrlSource {url, name, contentType}`（name 取字段路径用户语言 title），复用公共 `attachment-preview.vue` 内置查看器（图片缩放/拖拽、video 播放），不新建第二套查看器。`useAttachmentPreview.open` 接受 URL 描述符：直接 fetch 成 blob、沿用 50MiB 上限与错误态，响应 content-type 优先、描述符兜底；下载复用 blob。媒体缩略与查看器在面板、检查器与运行详情同一渲染组件生效。不做 URL 内容嗅探/proxy。
 
-附件 ID 媒体：`image.generate`/`video.generate` 输出 `attachment_id`（UUID），`describe` 在其 output schema 的 `attachment_id` 字段打前端派生标记 `x-ainp-media: image|video`（`Schema` 可选字段，仅前端派生 schema 使用，不改后端契约）。快照树对命中该标记或媒体节点自身 `attachment_id` 字段的 UUID 值渲染附件缩略：`fetchAttachment` 去重拉元数据后经 `useAttachmentGridThumbs` 限并发加载 thumb 变体并回收 Object URL，thumb 未就绪显示类型图标占位；点击以附件 ID 打开同一 `attachment-preview.vue` 查看器（preview 事件类型为 `string | AttachmentUrlSource`）。end 映射字段的标记经 `pathSchema` 传递到运行输出 schema，运行详情因此与检查器/吸附面板一致地缩略媒体。
+附件 ID 媒体：`image.generate`/`video.generate` 输出 `attachment_id`（UUID），`describe` 在其 output schema 的 `attachment_id` 字段打前端派生标记 `x-ainp-media: image|video`（生成节点由后端 Schema 标记，前端兼容旧目录）。快照树对命中该标记或媒体节点自身 `attachment_id` 字段的 UUID 值渲染附件缩略：`fetchAttachment` 去重拉元数据后经 `useAttachmentGridThumbs` 限并发加载 thumb 变体并回收 Object URL，thumb 未就绪显示类型图标占位；点击以附件 ID 打开同一 `attachment-preview.vue` 查看器（preview 事件类型为 `string | AttachmentUrlSource`）。end 映射字段的标记经 `pathSchema` 传递到运行输出 schema，运行详情因此与检查器/吸附面板一致地缩略媒体。
 
 ## 节点检查器与运行时间线
 
@@ -374,6 +374,53 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 | `{"model":"clip-a","seconds":-1}`，clip-a 为方舟 2.5 | 提交 clip-a，智能时长，关闭音频与水印 |
 | `{"model":"clip-b","seconds":5}`，clip-b 为百炼 | `generate_audio` 不支持，删除该字段后才能提交 |
 | `{"model":"","seconds":5}` 或未知别名 | 提示修正 `model_alias`，不调用默认模型 |
+
+#### 生成结果和原文件交付
+
+图和运行记录只保存附件事实。两种生成节点都有 `media`，包含首项的稳定引用与原文件元数据。旧的 `$nodes/draw/attachment_id` 路径继续可用。只有 ID 的历史记录仍能按节点类型预览和重新鉴权，不回填当时未知的版本或尺寸。图片列表可直接传给参考图参数，绑定时去掉展示字段并重新固定有权访问的版本。
+
+| 路径（相对于生成节点） | 来源与单位 |
+| --- | --- |
+| `attachment_id`、`revision` | 平台原附件 ID 和原文件 SHA-256。图片取第一项。 |
+| `media_type`、`mime_type`、`mime` | 素材类别和实际媒体格式。保留引用中的 `mime`，与 `mime_type` 一致。 |
+| `file_size` | 保存的原文件字节数。 |
+| `width`、`height` | 原图解码头或视频容器的宽高，单位为像素。 |
+| `images`、`count` | 仅图片，按生成响应顺序保存。数量取成功保存的列表长度。可迭代 `$nodes/draw/images`，在体内读 `$item/revision`，或直接取 `$nodes/draw/images/0/width`。 |
+| `duration`、`fps`、`has_audio` | 仅视频，依次为容器时长（秒）、视频轨平均帧率（帧/秒）、是否含音轨。无法确认时为 null，包括幂等复用时未保留的轨道信息。 |
+| `cover` | 仅视频，已有就绪封面时为 `{"id":"<视频附件标识>","variant":"thumb"}`，可直接传给附件下载准备接口。异步生成的封面可在交付时查询 `thumb_available`。 |
+
+结束节点配置 `{"mapping":{"product":"$nodes/draw/images/0"}}` 后，持久化的 Run 输出如下。
+
+```json
+{
+  "product": {
+    "attachment_id": "10a2cc9d-e194-40ad-95e3-82d018d3e615",
+    "revision": "1111111111111111111111111111111111111111111111111111111111111111",
+    "media_type": "image", "mime": "image/png", "mime_type": "image/png",
+    "file_size": 42800, "width": 640, "height": 480
+  }
+}
+```
+
+将 `product` 中的 `attachment_id`、`revision` 发给 `POST /api/v1/workflows/media_resolve`。旧结果可只传 ID。返回信封的 `data` 示例使用占位符，真实临时链接不得复制进图、日志或工单。
+
+```json
+{
+  "attachment_id": "10a2cc9d-e194-40ad-95e3-82d018d3e615",
+  "revision": "1111111111111111111111111111111111111111111111111111111111111111",
+  "media_type": "image", "mime": "image/png", "mime_type": "image/png",
+  "file_size": 42800, "thumb_available": true,
+  "url": "<原文件短期下载地址>", "url_expires_at": "2027-01-05T09:15:00Z",
+  "original_url": null, "original_url_expires_at": null,
+  "original_url_reason": "供应商仅返回文件或无法重新提供原始地址"
+}
+```
+
+- 每次解析都要求 `workflow.run_get` 和当前附件下载权。跨租户、已撤权、版本不符或未就绪都不能签发。下载有效期和已签发链接的撤销边界见[附件协议](./attachments.md)。结构化树中的链接按钮只在点击时申请，复制后显示过期时间。过期后重新点击或重调 API。
+- 原文件 `url` 使用已配置的 HTTPS 后端规范地址（`mcp.base_url` 的 origin）。缺少 HTTPS 公网配置时返回 API 相对路径，由客户端按后端地址解析。第三方交付前应确认该配置指向当前平台，网关访问日志必须省略查询字符串。没有新增环境变量或表迁移。
+- `original_url` 只允许可信协议实现 `workflow.OriginalURLProvider` 后为当前授权版本即时取得。仅图片、明确允许外传、有效 HTTPS 地址和未来到期时间同时成立才返回。现有图片适配器仅交付字节，视频协议禁止交付供应商 URL。无来源、过期或禁止时两项地址信息均为 null，原因见 `original_url_reason`。
+- 交付 Action 不向智能体或工作流动作节点开放。变量树、普通插值、脚本、连接器、结束映射和迭代只处理持久字段，不能直接读 `/url` 或 `/original_url`。NodeRun、Run、历史、调试预填、检查点和导出均无需持有凭据。模型调用摘要也不记录交付地址。
+- 需要把原文件交给第三方时，在 HTTP 节点使用固定 HTTPS 目标、`body_type=json` 和顶层请求字段，例如 `{"file":{"$media_url":"${$nodes/draw/media}"}}`。字段值必须是单个引用表达式，支持 `images/0`、`$item` 或旧附件 ID。只有保存的配置能声明该操作。运行时分别校验创建者和触发者的当前访问权及版本，发送前才把 `file` 换成平台原文件链接。没有 HTTPS 后端地址时停止交付。该模式拒绝重定向，忽略响应头和正文，仅保留状态码、耗时，避免回显签名。编辑态 HTTP 预览不签发，可使用实际节点调试。请只交付给可信接收方，持有地址的人在有效期内可下载。
 
 #### 工作流生成参数矩阵
 

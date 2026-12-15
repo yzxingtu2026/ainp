@@ -9,6 +9,7 @@ import (
 // VideoMetadata contains only measured container properties. No media payload
 // or address can be represented here.
 type VideoMetadata struct {
+	ThumbReady bool   `json:"-"` // current attachment variant, never sent to the model
 	MediaType  string `json:"media_type"`
 	SizeBytes  int64  `json:"size_bytes"`
 	DurationMS int64  `json:"duration_ms,omitempty"`

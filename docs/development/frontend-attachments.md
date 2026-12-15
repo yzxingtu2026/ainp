@@ -141,3 +141,5 @@ Demo：`/demo/attachments`（选择器主路径）。
 工作流的 MediaField 复用 AttachmentPicker、缩略图轮询、受限并发加载和 AttachmentPreview。多选按勾选顺序返回。回显用已鉴权的 download prepare 核对 ID、摘要和媒体格式，仅使用响应里的附件元数据。缩略图未就绪显示图标，用户明确预览时才下载原图。禁止把整个 prepare 响应写入图。
 
 取消选择不会改动字段。取消传输或关闭上传面板由共享队列中止请求，pending/failed 按原 expires_at 清理，重试重新 prepare。已完成的 ready 上传保留在「我的上传」，取消选择或从草稿移除不会删除用户文件。只有保存图才建立工作流版本链接。示例和权限矩阵见[工作流媒体契约](workflow.md#mediaref-与有序绑定图版本-1)。
+
+工作流快照通过附件 ID 复用缩略图与查看器。有 `workflow.run_get` 权限的调用者可按需复制原文件临时链接。每次点击都提交当前 ID 和已有 revision，按统一附件传输基址解析相对路径，仅提示本地化过期时间。禁止把链接写回快照或缓存到 Store。已有附件时优先走附件链路，无扩展名的历史 URL 可按 MIME 或媒体类型识别，供应商来源不自动预览。

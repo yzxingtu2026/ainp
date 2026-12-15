@@ -101,6 +101,9 @@ func (s *Service) Generate(ctx context.Context, kind string, raw json.RawMessage
 	}
 	ctx, cancel := context.WithTimeout(job.WithTaskID(ctx, ac.WorkflowNodeRunID), timeout)
 	defer cancel()
+	var images []imagegeneration.SavedImage
+	var video workflow.GeneratedAttachment
+	var props workflow.VideoProperties
 	if kind == "image.generate" {
 		request := aimodelruntime.ImageGenerateRequest{Target: target, ModelAlias: args.ModelAlias, Prompt: args.Prompt, Size: args.Size, AspectRatio: args.AspectRatio, N: 1, OutputFormat: args.OutputFormat, Background: args.Background, Watermark: args.Watermark}
 		if args.N != nil {
@@ -110,15 +113,7 @@ func (s *Service) Generate(ctx context.Context, kind string, raw json.RawMessage
 		for _, r := range args.References {
 			refs = append(refs, imagegeneration.Reference{AttachmentID: r.AttachmentID, Revision: r.Revision})
 		}
-		var ids []string
-		ids, err = imagegeneration.Generate(ctx, s.Settings, s.Assets, s.Image, s.SaveImage, ac.WorkflowNodeRunID, request, refs)
-		if len(ids) > 0 {
-			out.AttachmentID = ids[0]
-		}
-		out.Count = len(ids)
-		for _, id := range ids {
-			out.Images = append(out.Images, workflow.GeneratedAttachment{AttachmentID: id})
-		}
+		images, err = imagegeneration.GenerateMeasured(ctx, s.Settings, s.Assets, s.Image, s.SaveImage, ac.WorkflowNodeRunID, request, refs)
 	} else {
 		request := aimodelruntime.VideoGenerateRequest{Target: target, ModelAlias: args.ModelAlias, Prompt: args.Prompt, Resolution: args.Resolution, Ratio: args.Ratio, GenerateAudio: args.GenerateAudio, Watermark: args.Watermark}
 		if args.Duration != nil {
@@ -129,9 +124,21 @@ func (s *Service) Generate(ctx context.Context, kind string, raw json.RawMessage
 			refs = append(refs, videogeneration.Reference{AttachmentID: r.AttachmentID, Revision: r.Revision, Role: r.Role})
 		}
 		slot := videogeneration.New(s.Settings, s.Assets, nil)
+		save := s.SaveVideo
+		if save != nil {
+			save = func(ctx context.Context, id, name, mime string, data []byte) (string, string, error) {
+				stored, revision, err := s.SaveVideo(ctx, id, name, mime, data)
+				if err == nil {
+					video.MediaRef = workflow.MediaRef{AttachmentID: stored, Revision: revision, MediaType: "video", MIME: mime}
+					video.FileSize = int64(len(data))
+					props = videoTracks(data)
+				}
+				return stored, revision, err
+			}
+		}
 		var ref string
-		ref, _, err = slot.Generate(ctx, s.Video, s.LookupVideo, s.SaveVideo, request, refs, timeout)
-		out.AttachmentID, _ = strings.CutPrefix(ref, "attachment:")
+		ref, _, err = slot.Generate(ctx, s.Video, s.LookupVideo, save, request, refs, timeout)
+		video.AttachmentID, _ = strings.CutPrefix(ref, "attachment:")
 	}
 	if ctx.Err() != nil {
 		return workflow.MediaOutput{}, errors.New("媒体生成已超时或取消")
@@ -146,26 +153,38 @@ func (s *Service) Generate(ctx context.Context, kind string, raw json.RawMessage
 		}
 		return workflow.MediaOutput{}, errors.New("媒体生成失败，请检查模型设置及任务状态")
 	}
-	if out.AttachmentID == "" {
-		return out, errors.New("生成任务缺少附件结果")
-	}
-	if s.LookupMedia != nil {
-		for i, item := range out.Images {
-			ref, err := s.LookupMedia(ctx, item.AttachmentID)
-			if err != nil || ref.MediaType != "image" || ref.Revision == "" {
-				return workflow.MediaOutput{}, errors.New("生成图片版本不可用")
+	if kind == "image.generate" {
+		items := make([]workflow.GeneratedAttachment, len(images))
+		for i, img := range images {
+			ref := workflow.MediaRef{AttachmentID: img.ID, Revision: img.Revision, MediaType: "image", MIME: img.MIME}
+			if s.LookupMedia != nil {
+				ref, err = s.LookupMedia(ctx, img.ID)
+				if err != nil || ref.AttachmentID != img.ID || ref.MediaType != "image" || ref.MIME != img.MIME || ref.Revision == "" {
+					return out, errors.New("生成图片版本不可用")
+				}
 			}
-			out.Images[i] = ref
+			items[i] = workflow.GeneratedAttachment{MediaRef: ref, Width: img.Width, Height: img.Height, FileSize: img.Size}
 		}
-		if len(out.Images) > 0 {
-			out.Media = &out.Images[0]
-		} else {
-			ref, err := s.LookupMedia(ctx, out.AttachmentID)
-			if err != nil || ref.MediaType != "video" || ref.Revision == "" {
-				return workflow.MediaOutput{}, errors.New("生成视频版本不可用")
-			}
-			out.Media = &ref
+		return workflow.ImageOutput(items)
+	}
+	part, err := s.LookupVideo(ctx, video.AttachmentID)
+	if err != nil || part == nil && video.Revision == "" {
+		return out, errors.New("生成视频版本不可用")
+	}
+	if part != nil {
+		v := part.Video
+		if v == nil || part.VideoAttachmentID != video.AttachmentID || part.AttachmentRevision == "" || video.Revision != "" && video.Revision != part.AttachmentRevision {
+			return out, errors.New("生成视频元数据不可用")
+		}
+		video.MediaType, video.MIME, video.Revision = "video", v.MediaType, part.AttachmentRevision
+		video.Width, video.Height, video.FileSize = v.Width, v.Height, v.SizeBytes
+		if v.ThumbReady {
+			props.Cover = &workflow.VideoCover{ID: video.AttachmentID, Variant: "thumb"}
+		}
+		if v.DurationMS > 0 {
+			seconds := float64(v.DurationMS) / 1000
+			props.Duration = &seconds
 		}
 	}
-	return out, nil
+	return workflow.VideoOutput(video, props)
 }

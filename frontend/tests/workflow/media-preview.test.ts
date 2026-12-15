@@ -4,6 +4,13 @@ import SnapshotTree from '@/views/ai/workflow-editor/snapshot-tree.vue';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import type { Schema } from '@/utils/workflow/graph';
 
+const { resolveMedia, copyPlainText } = vi.hoisted(() => ({
+  resolveMedia: vi.fn(),
+  copyPlainText: vi.fn(async () => true)
+}));
+vi.mock('@/service/api/workflows', () => ({ workflows: { resolveMedia } }));
+vi.mock('@/components/ai/clipboard', () => ({ copyPlainText }));
+vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: () => true }) }));
 vi.mock('@iconify/vue', () => ({ Icon: { render: () => null } }));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@/service/api', () => ({
@@ -22,6 +29,32 @@ const schema: Schema = {
 };
 
 describe('snapshot media thumbnails', () => {
+  it('resolves a fresh original on each explicit copy without putting links into history or markup', async () => {
+    const value = {
+      attachment_id: '11111111-2222-3333-4444-555555555555',
+      revision: 'a'.repeat(64),
+      mime_type: 'image/png'
+    };
+    const wrapper = mount(SnapshotTree, { props: { value }, global: treeGlobal });
+    expect(resolveMedia).not.toHaveBeenCalled();
+    const button = wrapper.get('[aria-label="workflow.resultPanel.copyOriginal"]');
+    for (const marker of ['first', 'second']) {
+      const url = `https://files.example.invalid/original?token=${marker}`;
+      resolveMedia.mockResolvedValueOnce({ data: { url, url_expires_at: '2027-01-01T00:00:00Z' } });
+      await button.trigger('click');
+      await flushPromises();
+      expect(resolveMedia).toHaveBeenLastCalledWith(value.attachment_id, value.revision);
+      expect(copyPlainText).toHaveBeenLastCalledWith(url);
+      expect(wrapper.html()).not.toContain(marker);
+      expect(value).not.toHaveProperty('url');
+    }
+    resolveMedia.mockResolvedValueOnce({ error: true });
+    await button.trigger('click');
+    await flushPromises();
+    expect(copyPlainText).toHaveBeenCalledTimes(2);
+    wrapper.unmount();
+  });
+
   it('renders a lazy image thumbnail and opens the viewer descriptor with the field title', async () => {
     const wrapper = mount(SnapshotTree, {
       props: { value: { cover: 'https://cdn.example.com/a.png?sig=1' }, schema },

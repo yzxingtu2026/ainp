@@ -161,6 +161,11 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		if err != nil {
 			return err
 		}
+		if x.mediaGraph {
+			if err := workflow.CheckMediaSnapshot(encoded); err != nil {
+				return err
+			}
+		}
 		current := tx.Model(&WorkflowRun{}).Select("id").Where("id=? AND worker_attempt=? AND status=?", x.run.ID, x.run.WorkerAttempt, Running)
 		result := tx.Model(&WorkflowNodeRun{}).Where("id=? AND run_id IN (?) AND status=?", row.ID, current, Running).Update("output_json", json.RawMessage(encoded))
 		if result.Error != nil {
