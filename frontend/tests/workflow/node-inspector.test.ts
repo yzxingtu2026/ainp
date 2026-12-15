@@ -119,3 +119,16 @@ it('never queries the latest record without the node_run_latest permission', asy
     wrapper.unmount();
   }
 });
+
+it('keeps the selected run when a later run of the same node is returned', async () => {
+  api.nodeLatest.mockResolvedValue({ data: latest });
+  const wrapper = make({ activeRun: { id: 'older' } as Run, live: { ...latest, id: 'older-node', run_id: 'older' } });
+  try {
+    await flushPromises();
+    expect(wrapper.getComponent(snapshotStub).props('record').id).toBe('older-node');
+    await wrapper.setProps({ live: null });
+    expect(wrapper.findComponent(snapshotStub).exists()).toBe(false);
+  } finally {
+    wrapper.unmount();
+  }
+});

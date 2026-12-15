@@ -14,6 +14,11 @@ import (
 const AgentCustom = "custom"
 const AgentReference = "reference"
 
+// ErrRunCancelled is returned by Refresh when the parent workflow has persisted cancellation.
+var ErrRunCancelled = errors.New("工作流已取消")
+
+var ErrAgentReferences = errors.New("references：素材不可用、格式不符或超出解析限制，请检查版本并减少素材")
+
 type AgentCatalog struct {
 	Knowledge []KnowledgeOption                `json:"knowledge,omitempty" title:"可用知识库"`
 	Models    []aimodelruntime.ChatModelOption `json:"models" title:"语言模型"`

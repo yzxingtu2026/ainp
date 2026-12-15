@@ -14,6 +14,7 @@ import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
 import type { GraphNode } from '@/utils/workflow/graph';
 import CodeTag from '@/components/common/code-tag.vue';
 import SnapshotTree from './snapshot-tree.vue';
+import AgentHistory from './agent-history.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -116,6 +117,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
 
 <template>
   <NAlert v-if="record.error" type="error" :title="$t('workflow.error')">{{ record.error }}</NAlert>
+  <AgentHistory v-if="record.agent" :key="record.id" :agent="record.agent" />
   <NAlert v-if="knowledgeStatus" type="info">{{ $t(knowledgeStatus) }}</NAlert>
   <NAlert v-if="imageShortfall" type="warning">{{ $t('workflow.imageShortfall', imageShortfall) }}</NAlert>
   <NSpace v-if="record.video" align="center" size="small" class="video-stage">

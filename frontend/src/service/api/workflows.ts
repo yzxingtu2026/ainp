@@ -126,7 +126,32 @@ export interface VideoStagePeriod {
   started_at: string;
   finished_at?: string;
 }
+export interface AgentExecution {
+  id: string;
+  status: string;
+  compactions: number;
+  steps?: {
+    index: number;
+    type: 'model' | 'tool_execute';
+    status: string;
+    tool_id?: string;
+    started_at?: string;
+    finished_at?: string;
+  }[];
+  models?: {
+    id: string;
+    alias?: string;
+    status: string;
+    started_at: string;
+    finished_at?: string;
+    input_tokens?: number;
+    output_tokens?: number;
+    cost_usd?: string;
+  }[];
+}
+
 export interface Snapshot {
+  agent?: AgentExecution;
   video?: VideoProgress;
   skipped_sources?: string[];
   id: string;
@@ -154,6 +179,7 @@ export interface NodeRunLatest extends NodeRun {
   run_input: unknown;
 }
 export interface NodeRun extends Snapshot {
+  run_id?: string;
   parent_run_id?: string | null;
   item_index?: number | null;
   node_id: string;

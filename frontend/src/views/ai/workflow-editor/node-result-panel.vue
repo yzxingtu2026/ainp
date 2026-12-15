@@ -43,13 +43,15 @@ const loading = ref(false);
 const debugRun = ref<Run | null>(null);
 const debugRecord = ref<NodeRun | null>(null);
 let generation = 0;
+let pollGeneration = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let autoExpandEmitted = false;
 const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
 const info = computed(() => (target.value ? describe(target.value, props.catalog, props.graph) : undefined));
-/** Only the most recent run feeds the panel; history stays in the inspector. */
+/** While inspecting a run, use records from that execution only. */
 const record = computed(() => {
   const rows = [props.live, debugRecord.value, latest.value].filter((row): row is NodeRun => Boolean(row));
+  if (props.activeRun) return rows.find(row => row.run_id === props.activeRun?.id) ?? null;
   if (!rows.length) return null;
   return rows.reduce((best, row) =>
     (Date.parse(row.started_at ?? '') || 0) > (Date.parse(best.started_at ?? '') || 0) ? row : best
@@ -101,7 +103,7 @@ async function refresh() {
     const { data } = await workflows.nodeLatest(props.code, props.nodeId);
     if (current === generation) {
       latest.value = data ?? null;
-      if (!autoExpandEmitted && !props.expanded && latest.value?.status === 'failed') {
+      if (!autoExpandEmitted && !props.expanded && record.value?.status === 'failed') {
         autoExpandEmitted = true;
         emit('autoExpand');
       }
@@ -111,22 +113,34 @@ async function refresh() {
   }
 }
 async function poll(id: string) {
-  const current = generation;
+  const current = pollGeneration;
   const status = await workflows.status(id);
   const nodes = await workflows.nodes(id);
-  if (current !== generation || debugRun.value?.id !== id) return;
+  if (current !== pollGeneration || debugRun.value?.id !== id) return;
   if (status.data) debugRun.value = status.data;
   if (nodes.data) debugRecord.value = nodes.data.items.find(row => row.node_id === props.nodeId) ?? null;
   if (status.data && runActive(status.data)) timer = setTimeout(() => void poll(id), 1000);
   else emit('finished', debugRecord.value, debugRun.value?.status ?? 'failed');
 }
 function started(run: Run) {
+  pollGeneration++;
   clearTimeout(timer);
   debugRun.value = run;
   debugRecord.value = null;
   emit('started', run);
   void poll(run.id);
 }
+watch(
+  () => props.activeRun?.id,
+  id => {
+    if (id && debugRun.value && id !== debugRun.value.id) {
+      pollGeneration++;
+      clearTimeout(timer);
+      debugRun.value = null;
+      debugRecord.value = null;
+    }
+  }
+);
 watch(
   () => props.activeRun?.status,
   (status, previous) => {
@@ -140,8 +154,10 @@ watch(
   }
 );
 watch(
-  () => props.code + props.nodeId,
+  [() => props.code, () => props.nodeId],
   () => {
+    pollGeneration++;
+    clearTimeout(timer);
     latest.value = null;
     debugRun.value = null;
     debugRecord.value = null;
@@ -152,6 +168,7 @@ watch(
 );
 onScopeDispose(() => {
   generation++;
+  pollGeneration++;
   clearTimeout(timer);
 });
 </script>

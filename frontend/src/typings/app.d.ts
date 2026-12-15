@@ -569,6 +569,13 @@ declare namespace App {
         agentKnowledgeHint: string;
         agentKnowledgeBound: string;
         agentKnowledgeMissing: string;
+        agentExecution: string;
+        agentModelStep: string;
+        agentToolStep: string;
+        agentLedger: string;
+        agentCompactions: string;
+        agentMeters: string;
+        agentUnknown: string;
         agentKnowledgeUnused: string;
         agentKnowledgeEmpty: string;
         agentKnowledgeHit: string;

@@ -215,6 +215,12 @@ func TestWorkflowAgentPermissionAndCapabilities(t *testing.T) {
 // Exercise the actual ADK bridge and its per-turn options, including zero
 // temperature and multiple genuine summarizer round trips, without a provider.
 func TestWorkflowAgentAutonomousTurns(t *testing.T) {
+	for _, mode := range []string{"workflow", "standalone"} {
+		t.Run(mode, func(t *testing.T) { exerciseAgentTurns(t, mode) })
+	}
+}
+
+func exerciseAgentTurns(t *testing.T, mode string) {
 	var turns, summaries atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
@@ -250,7 +256,7 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 				fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"done\"}\n\n")
 			}
 		}
-		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":96,\"output_tokens\":12,\"total_tokens\":108}}}\n\ndata: [DONE]\n\n")
 	}))
 	defer server.Close()
 	resolved := workflowChatModel(aimodel.ProtocolOpenAI, aimodel.FeatureToolCalling, aimodel.FeatureReasoning)
@@ -270,8 +276,21 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 	req := request.ModelRequest("contract", "chat", cfg.ChatOptions, 4096, "run")
 	tool := aimodelruntime.ToolDefinition{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}
 	calls, compactions := 0, 0
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	start := time.Now()
+	jobTimeout := conversation.AgentRunJobDefinition().Timeout
+	if mode == "workflow" {
+		jobTimeout = time.Hour
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), start.Add(jobTimeout))
 	defer cancel()
+	if mode == "workflow" {
+		var stop context.CancelFunc
+		ctx, stop = cfg.Context(ctx, start)
+		defer stop()
+	}
+	now := start
+	var totalTokens int64
+	const window = 2000
 	estimator := conversation.NewContextCompactionService(nil, nil, nil)
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		estimate := req
@@ -280,7 +299,10 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 		if err != nil {
 			return false, err
 		}
-		turn, err := einoadapter.RunAgentTurn(ctx, base.(einoadapter.RuntimeModel), req, []aimodelruntime.ToolDefinition{tool}, einoadapter.MiddlewareConfig{ContextWindowTokens: 4800, CheckModelWindow: true, UsageBaselineTokens: tokens, OnSummary: func(_ context.Context, event einoadapter.SummaryEvent) error {
+		turn, err := einoadapter.RunAgentTurn(ctx, base.(einoadapter.RuntimeModel), req, []aimodelruntime.ToolDefinition{tool}, einoadapter.MiddlewareConfig{ContextWindowTokens: window, CheckModelWindow: true, UsageBaselineTokens: tokens, OnSummary: func(_ context.Context, event einoadapter.SummaryEvent) error {
+			if event.AfterTokens >= tokens {
+				return errors.New("summary did not reduce context")
+			}
 			compactions++
 			return workflow.ApplyAgentSummary(&req, event.Summary)
 		}}, einoadapter.TurnCallbacks{AfterModel: func(_ context.Context, resp aimodelruntime.GenerateResponse) error {
@@ -299,6 +321,14 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 		if err != nil {
 			return false, err
 		}
+		now = now.Add(7 * time.Second)
+		if deadline, set := ctx.Deadline(); !set || !now.Before(deadline) {
+			return false, errors.New("simulated task expired")
+		}
+		if turn.Response.Usage.TotalTokens == nil {
+			return false, errors.New("missing fixture usage")
+		}
+		totalTokens += *turn.Response.Usage.TotalTokens
 		if turn.Response.FinishReason == aimodelruntime.FinishToolCall {
 			return true, nil
 		}
@@ -307,8 +337,8 @@ func TestWorkflowAgentAutonomousTurns(t *testing.T) {
 		}
 		return false, nil
 	})
-	t.Logf("turns=%d tools=%d compactions=%d summaries=%d", turns.Load(), calls, compactions, summaries.Load())
-	if err != nil || calls != 105 || turns.Load() != 106 || compactions < 2 || summaries.Load() < 2 {
+	t.Logf("turns=%d tools=%d compactions=%d summaries=%d turn_tokens=%d window=%d simulated=%s", turns.Load(), calls, compactions, summaries.Load(), totalTokens, window, now.Sub(start))
+	if err != nil || calls != 105 || turns.Load() != 106 || compactions <= 10 || int(summaries.Load()) != compactions || totalTokens <= window || now.Sub(start) <= 600*time.Second {
 		t.Fatalf("turns=%d tools=%d compactions=%d summaries=%d err=%v", turns.Load(), calls, compactions, summaries.Load(), err)
 	}
 }

@@ -25,9 +25,9 @@ import (
 )
 
 var (
-	errWorkflowVision      = errors.New("references：当前模型不支持图片或图片数量超过模型上限")
-	errWorkflowAttachments = errors.New("references：素材不可用、格式不符或超出解析限制，请检查版本并减少素材")
-	errWorkflowWindow      = errors.New("references：输入超出模型上下文窗口，请减少素材或选择更大窗口的模型")
+	errWorkflowVision = errors.New("references：当前模型不支持图片或图片数量超过模型上限")
+
+	errWorkflowWindow = errors.New("references：输入超出模型上下文窗口，请减少素材或选择更大窗口的模型")
 )
 
 func (s *AgentRuntimeService) workflowKnowledgeSlot(id string) bool {
@@ -250,7 +250,9 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	}
 	if callErr == nil {
 		output.Text = text
-		output.Usage = map[string]int64{"input_tokens": run.InputTokens, "output_tokens": run.OutputTokens}
+		output.Usage, callErr = s.workflowUsage(finish, &run)
+	}
+	if callErr == nil {
 		callErr = s.commitTerminal(finish, &run, "completed", "", "", true, terminalDecision(&run, "completed", "", ""), func(tx *gorm.DB) error { return save(tx, output) })
 		if callErr == nil {
 			return output, nil
@@ -265,7 +267,7 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	} else if errors.Is(callErr, errWorkflowModel) {
 		summary = errWorkflowModel.Error()
 	}
-	for _, safe := range []error{errWorkflowAttachments, errWorkflowWindow, workflow.ErrKnowledgeDenied, workflow.ErrKnowledgeUnavailable} {
+	for _, safe := range []error{workflow.ErrAgentReferences, errWorkflowWindow, workflow.ErrKnowledgeDenied, workflow.ErrKnowledgeUnavailable} {
 		if errors.Is(callErr, safe) {
 			summary = safe.Error()
 			break
@@ -274,7 +276,7 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		category, summary = "timeout", "智能体执行超时"
 	}
-	if errors.Is(ctx.Err(), context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) || errors.Is(callErr, workflow.ErrRunCancelled) {
 		if err := s.terminalLike(finish, &run, "cancelled", "cancelled", "", true); err != nil {
 			return output, errors.New("智能体取消状态保存失败")
 		}
@@ -296,7 +298,8 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		return "", err
 	}
 	budget := spec.budget
-	model, err := s.modelRuntime.NewChatModel(aimodelruntime.WithChatTarget(ctx, spec.target), spec.version.ModelAlias, spec.features...)
+	ctx = aimodelruntime.WithChatTarget(ctx, spec.target)
+	model, err := s.modelRuntime.NewChatModel(ctx, spec.version.ModelAlias, spec.features...)
 	if err != nil {
 		return "", err
 	}
@@ -337,11 +340,11 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	req := request.ModelRequest(effective.Text, spec.version.ModelAlias, spec.options, maxOutput, run.ID)
 	if len(request.References) > 0 {
 		if s.conversations == nil || s.invocations == nil {
-			return "", errWorkflowAttachments
+			return "", workflow.ErrAgentReferences
 		}
 		req.Messages, err = s.conversations.ExpandDocumentMessages(ctx, req.Messages)
 		if err != nil {
-			return "", errWorkflowAttachments
+			return "", workflow.ErrAgentReferences
 		}
 	}
 	if spec.agent.ID != "" {
@@ -362,11 +365,15 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 			return false, err
 		}
 		var err error
+		ctx, err = s.refreshWorkflowScope(ctx, nodeCtx, request, run, req.ToolScopeID)
+		if err != nil {
+			return false, err
+		}
+		resolved, err := s.workflowModels.Resolve(ctx, spec.version.ModelAlias, aimodel.CapabilityRequirements{ModelType: aimodel.ModelTypeChat, Features: spec.features})
+		if err != nil || aimodelruntime.CheckChatTarget(ctx, resolved) != nil {
+			return false, errWorkflowModel
+		}
 		if withTools {
-			ctx, err = s.refreshWorkflowScope(ctx, nodeCtx, request, run, scope.ID)
-			if err != nil {
-				return false, err
-			}
 			_, definitions, err = s.tools.ProjectModelTools(ctx, scope.ID)
 			if errors.Is(err, workflow.ErrKnowledgeDenied) || errors.Is(err, workflow.ErrKnowledgeUnavailable) {
 				return false, err
@@ -387,7 +394,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		if len(request.References) > 0 {
 			release, err := s.invocations.ResolveRequestImages(ctx, &req)
 			if err != nil {
-				return false, errWorkflowAttachments
+				return false, workflow.ErrAgentReferences
 			}
 			defer release()
 		}
@@ -579,11 +586,17 @@ func (s *AgentRuntimeService) workflowToolResult(ctx context.Context, scope, run
 }
 
 func (s *AgentRuntimeService) refreshWorkflowScope(ctx, nodeCtx context.Context, request workflow.AgentRequest, run *AgentRun, scopeID string) (context.Context, error) {
-	if request.Refresh == nil || ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
+		return ctx, err
+	}
+	if request.Refresh == nil {
+		if scopeID == "" {
+			return ctx, nil
+		}
 		return ctx, errWorkflowTool
 	}
 	actor, err := request.Refresh(ctx)
-	if errors.Is(err, workflow.ErrKnowledgeDenied) || errors.Is(err, workflow.ErrKnowledgeUnavailable) {
+	if errors.Is(err, workflow.ErrRunCancelled) || errors.Is(err, workflow.ErrAgentReferences) || errors.Is(err, workflow.ErrKnowledgeDenied) || errors.Is(err, workflow.ErrKnowledgeUnavailable) {
 		return ctx, err
 	}
 	if err != nil || actor == nil || actor.TenantID != run.TenantID || actor.PrincipalID != run.UserID || actor.AuthVersion != run.AuthVersion {
@@ -605,6 +618,9 @@ func (s *AgentRuntimeService) refreshWorkflowScope(ctx, nodeCtx context.Context,
 		if _, err := s.workflowVersion(ctx, request.Config); err != nil {
 			return ctx, err
 		}
+	}
+	if scopeID == "" {
+		return ctx, nil
 	}
 	now := s.now()
 	result := s.db.WithContext(ctx).Model(&tooling.ToolScope{}).Where("id=? AND agent_run_id=? AND expires_at>?", scopeID, run.ID, now).Update("expires_at", workflow.ToolExpiry(nodeCtx, now))
