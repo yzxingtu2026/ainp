@@ -182,6 +182,10 @@ func TestWorkflowVideoPostgresAcrossProcesses(t *testing.T) {
 			if string(node.VideoTask.Stage) != tc.after || node.FinishedAt == nil || node.VideoTask.InvocationID != inv.ID {
 				t.Fatal("missing terminal task")
 			}
+			periods := node.VideoTask.History
+			if len(periods) == 0 || periods[len(periods)-1].FinishedAt == nil || !periods[len(periods)-1].FinishedAt.Equal(*node.FinishedAt) {
+				t.Fatal("terminal video period does not end with node")
+			}
 			if tc.after == "completed" {
 				var out workflow.MediaOutput
 				if json.Unmarshal(node.OutputJSON, &out) != nil || out.AttachmentID != task.AttachmentID || out.Revision == "" || node.VideoTask.AttachmentRevision != out.Revision {
@@ -207,6 +211,71 @@ func TestWorkflowVideoPostgresAcrossProcesses(t *testing.T) {
 				}
 				if !bytes.Contains(reply.Data, []byte(tc.after)) || !bytes.Contains(reply.Data, []byte("elapsed_ms")) {
 					t.Fatal("missing stage or elapsed time", verb)
+				}
+				var progress studio.VideoProgress
+				switch verb {
+				case "run_get":
+					var result struct {
+						VideoTasks []studio.VideoNodeProgress `json:"video_tasks"`
+					}
+					if err := json.Unmarshal(reply.Data, &result); err != nil || len(result.VideoTasks) != 1 {
+						t.Fatal("run history projection", err)
+					}
+					progress = result.VideoTasks[0].VideoProgress
+				case "node_run_list":
+					var result struct {
+						Items []studio.WorkflowNodeRun `json:"items"`
+					}
+					if err := json.Unmarshal(reply.Data, &result); err != nil {
+						t.Fatal("node history projection", err)
+					}
+					found := false
+					for i := range result.Items {
+						if result.Items[i].NodeID == "generate" && result.Items[i].Video != nil {
+							progress, found = *result.Items[i].Video, true
+						}
+					}
+					if !found {
+						t.Fatal("node history projection missing")
+					}
+				case "node_run_latest":
+					var result studio.NodeRunLatest
+					if err := json.Unmarshal(reply.Data, &result); err != nil || result.Video == nil {
+						t.Fatal("latest node history projection", err)
+					}
+					progress = *result.Video
+				}
+				if len(progress.History) != len(periods) || tc.after == "completed" && len(progress.History) < 5 {
+					t.Fatal("incomplete video history", verb, len(progress.History), len(periods))
+				}
+				for i, period := range progress.History {
+					if period.Stage != periods[i].Stage || !period.StartedAt.Equal(periods[i].StartedAt) ||
+						period.FinishedAt == nil || !period.FinishedAt.Equal(*periods[i].FinishedAt) {
+						t.Fatal("video history order or times", verb, i)
+					}
+				}
+			}
+			if tc.after == "completed" {
+				limited := *auth.MustFromContext(f.ownerCtx)
+				limited.Permissions = []string{"workflow.run_get"}
+				raw, _ := json.Marshal(studio.RunRequest{RunID: id})
+				result, err := a.Actions.Invoke(auth.WithContext(t.Context(), &limited), "workflow.run_get", raw)
+				if err != nil || len(result.(studio.WorkflowRun).VideoTasks) != 0 {
+					t.Fatal("run_get bypassed node history permission", err)
+				}
+				if err := db.Model(&studio.WorkflowNodeRun{}).Where("id=?", node.ID).Update("video_task", nil).Error; err != nil {
+					t.Fatal("clear legacy video task", err)
+				}
+				for _, verb := range []string{"run_get", "node_run_list", "node_run_latest"} {
+					var req any = studio.RunRequest{RunID: id}
+					if verb == "node_run_latest" {
+						req = map[string]string{"code": "video", "node_id": "generate"}
+					}
+					reply := f.post(videoAPI+verb, videoAdmin, req)
+					f.expect(reply, "")
+					if bytes.Contains(reply.Data, []byte(`"video":`)) || bytes.Contains(reply.Data, []byte(`"video_tasks":`)) {
+						t.Fatal("legacy row returned video history", verb)
+					}
 				}
 			}
 		})
@@ -269,6 +338,10 @@ func TestWorkflowVideoPostgresAttempts(t *testing.T) {
 		var node studio.WorkflowNodeRun
 		if err := db.First(&node, "run_id=? AND node_id=?", runID, "generate").Error; err != nil || node.VideoTask == nil || node.VideoTask.Stage != expected || len(adapter.Submissions) != 1 || adapter.FetchCalls != 0 {
 			t.Fatal("late worker overwrote terminal state", err)
+		}
+		if node.FinishedAt == nil || len(node.VideoTask.History) == 0 || node.VideoTask.History[len(node.VideoTask.History)-1].FinishedAt == nil ||
+			!node.VideoTask.History[len(node.VideoTask.History)-1].FinishedAt.Equal(*node.FinishedAt) {
+			t.Fatal("terminal video period does not end with node", cancel)
 		}
 	}
 }

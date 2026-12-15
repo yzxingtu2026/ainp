@@ -36,11 +36,19 @@ type videoPeriod struct {
 
 type VideoProgress struct {
 	Stage          aimodelruntime.VideoStage `json:"stage" title:"阶段"`
+	History        []VideoStagePeriod        `json:"history" title:"已发生阶段"`
 	StartedAt      time.Time                 `json:"started_at" title:"提交开始时间"`
 	FinishedAt     *time.Time                `json:"finished_at,omitempty" title:"任务结束时间"`
 	ElapsedMS      int64                     `json:"elapsed_ms" title:"累计耗时（毫秒）"`
 	StageElapsedMS int64                     `json:"stage_elapsed_ms" title:"当前阶段耗时（毫秒）"`
 	ErrorCategory  string                    `json:"error_category,omitempty" title:"错误分类"`
+}
+
+// VideoStagePeriod contains only the display facts from a private checkpoint.
+type VideoStagePeriod struct {
+	Stage      aimodelruntime.VideoStage `json:"stage" title:"阶段"`
+	StartedAt  time.Time                 `json:"started_at" title:"开始时间"`
+	FinishedAt *time.Time                `json:"finished_at,omitempty" title:"结束时间"`
 }
 
 type VideoNodeProgress struct {
@@ -59,7 +67,11 @@ func (t *videoTask) progress(now time.Time) *VideoProgress {
 	if last.FinishedAt != nil {
 		now = *last.FinishedAt
 	}
-	return &VideoProgress{Stage: t.Stage, StartedAt: t.History[0].StartedAt, FinishedAt: last.FinishedAt,
+	history := make([]VideoStagePeriod, 0, len(t.History))
+	for _, period := range t.History {
+		history = append(history, VideoStagePeriod{Stage: period.Stage, StartedAt: period.StartedAt, FinishedAt: period.FinishedAt})
+	}
+	return &VideoProgress{Stage: t.Stage, History: history, StartedAt: t.History[0].StartedAt, FinishedAt: last.FinishedAt,
 		ElapsedMS:      max(0, now.Sub(t.History[0].StartedAt).Milliseconds()),
 		StageElapsedMS: max(0, now.Sub(last.StartedAt).Milliseconds()), ErrorCategory: t.ErrorCategory}
 }
@@ -162,6 +174,14 @@ func (x *nodeRunner) writeVideo(ctx context.Context, id string, fields map[strin
 
 func (n *WorkflowNodeRun) saveVideo(tx *gorm.DB, fields map[string]any) error {
 	if n.VideoTask != nil {
+		for i := range n.VideoTask.History {
+			period := &n.VideoTask.History[i]
+			period.StartedAt = period.StartedAt.Truncate(time.Microsecond)
+			if period.FinishedAt != nil {
+				finished := period.FinishedAt.Truncate(time.Microsecond)
+				period.FinishedAt = &finished
+			}
+		}
 		raw, err := json.Marshal(n.VideoTask)
 		if err != nil {
 			return err
@@ -179,7 +199,8 @@ func (x *nodeRunner) finishVideo(ctx context.Context, id string, fields map[stri
 		if t == nil {
 			return nil // legacy recovery, preflight failure or custom MediaRuntime
 		}
-		now := fields["finished_at"].(time.Time)
+		now := fields["finished_at"].(time.Time).Truncate(time.Microsecond)
+		fields["finished_at"] = now
 		switch {
 		case failure == nil:
 			var result workflow.MediaOutput
@@ -190,6 +211,11 @@ func (x *nodeRunner) finishVideo(ctx context.Context, id string, fields map[stri
 			t.advance(aimodelruntime.StageCompleted, "", now)
 		case t.terminal():
 			// Preserve explicit provider failures across a crash before node commit.
+			// The final period ends with the node, even when the provider reported
+			// its terminal state before the node transaction committed.
+			if len(t.History) > 0 {
+				t.History[len(t.History)-1].FinishedAt = &now
+			}
 		case errors.Is(failure, aimodelruntime.ErrVideoCheckpoint):
 			t.advance(aimodelruntime.StageUnknown, "checkpoint_failed", now)
 		case resumed:
