@@ -30,9 +30,11 @@ const emit = defineEmits<{
 const { hasAuth } = useAuth();
 const latest = ref<NodeRunLatest | null>(null);
 const target = computed(() => props.graph.nodes.find(node => node.id === props.nodeId));
-const snapshot = computed(() =>
-  target.value?.type === 'iteration' ? (props.live ?? latest.value) : (latest.value ?? props.live)
-);
+const snapshot = computed(() => {
+  const run = props.activeRun;
+  if (!run) return props.live ?? latest.value;
+  return [props.live, latest.value].find(row => row?.run_id === run.id) ?? null;
+});
 const historicalChildren = ref<NodeRun[]>([]);
 const loading = ref(false);
 let generation = 0;
@@ -67,9 +69,10 @@ async function refresh() {
   }
 }
 watch(
-  () => props.nodeId,
+  [() => props.code, () => props.nodeId],
   () => {
     latest.value = null;
+    historicalChildren.value = [];
     void refresh();
   },
   { immediate: true }

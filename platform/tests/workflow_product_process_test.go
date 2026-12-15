@@ -18,7 +18,9 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/host"
+	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/workflowmedia"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
 
@@ -32,22 +34,55 @@ func installProductProvider(t *testing.T, a *app.App) *productProvider {
 }
 
 func TestWorkflowProductAcrossProcesses(t *testing.T) {
+	testProductAcrossProcesses(t, false)
+}
+
+func TestWorkflowProductAgentAcrossProcesses(t *testing.T) {
+	testProductAcrossProcesses(t, true)
+}
+
+func configureProductAgents(t *testing.T, f *sandboxExecFixture) *productChat {
+	t.Helper()
+	model := serveProductChat(t)
+	seedWorkflowChatCapabilities(t, f, true, true)
+	if err := f.fresh().Model(&modelruntime.Provider{}).Where("code=?", "test-provider").Update("base_url", model.server.URL).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fresh().Model(&agentpkg.Agent{}).Where("id=?", "agent-exec").Updates(map[string]any{"code": "product-copy", "contract_key": "", "contract_version": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return model
+}
+
+func saveProductPhoto(t *testing.T, f *sandboxExecFixture, name string) workflow.MediaRef {
+	t.Helper()
+	id, revision, err := f.platform.App.CreateGeneratedImage(f.ownerCtx, uuid.NewString(), name, "image/png", productFile(t, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return workflow.MediaRef{AttachmentID: id, Revision: revision, MediaType: "image", MIME: "image/png"}
+}
+
+func testProductAcrossProcesses(t *testing.T, agents bool) {
 	f := workflowModelFixture(t)
 	token := workflowOwnerToken(t, f)
 	grantWorkflowChat(t, f)
 	a := f.platform.App
 	p := installProductProvider(t, a)
-	save := func(name string) workflow.MediaRef {
-		t.Helper()
-		id, revision, err := a.CreateGeneratedImage(f.ownerCtx, uuid.NewString(), name, "image/png", productFile(t, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return workflow.MediaRef{AttachmentID: id, Revision: revision, MediaType: "image", MIME: "image/png"}
+	photo := saveProductPhoto(t, f, "product.png")
+	var input any
+	graphFile := "graph.json"
+	debugNode := "loop"
+	var model *productChat
+	if agents {
+		input = map[string]any{"photos": []workflow.MediaRef{photo}, "brief": productBrief}
+		graphFile, debugNode = "agent-graph.json", "analysis"
+		model = configureProductAgents(t, f)
+	} else {
+		input = productStory(t, photo, saveProductPhoto(t, f, "detail.png"))
 	}
-	input := productStory(t, save("product.png"), save("detail.png"))
 	const code = "product-story"
-	graph := json.RawMessage(productFile(t, "graph.json"))
+	graph := json.RawMessage(productFile(t, graphFile))
 	f.expect(f.post(videoAPI+"create", videoAdmin, map[string]any{"code": code, "name": "商品分镜", "enabled": true, "graph_json": graph}), "")
 	var ids []string
 	for _, verb := range []string{"draft_run", "node_debug", "run"} {
@@ -58,7 +93,7 @@ func TestWorkflowProductAcrossProcesses(t *testing.T) {
 			body["revision"] = 1
 		}
 		if verb == "node_debug" {
-			body["node_id"] = "loop"
+			body["node_id"] = debugNode
 		}
 		reply := f.post(videoAPI+verb, token, body)
 		f.expect(reply, "")
@@ -73,16 +108,34 @@ func TestWorkflowProductAcrossProcesses(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestWorkflowProductWorkerProcess$")
 	cmd.Env = append(os.Environ(), "WORKFLOW_PRODUCT_SCHEMA="+f.schema, "WORKFLOW_PRODUCT_ROOT="+a.Config.Storage.Local.RootDir, "WORKFLOW_PRODUCT_RUNS="+strings.Join(ids, ","))
+	if agents {
+		cmd.Env = append(cmd.Env, "WORKFLOW_PRODUCT_MODE=agent")
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal("isolated product worker", err)
+	}
+	if agents && model.calls.Load() != 10 {
+		t.Fatalf("model calls %d, want 4+2+4", model.calls.Load())
 	}
 	for i, id := range ids {
 		reply := f.post(videoAPI+"run_get", videoAdmin, studio.RunRequest{RunID: id})
 		f.expect(reply, "")
 		var run studio.WorkflowRun
-		if json.Unmarshal(reply.Data, &run) != nil || run.Status != studio.Succeeded || len(run.VideoTasks) != 3 || workflow.CheckMediaSnapshot(reply.Data) != nil || bytes.Contains(reply.Data, []byte("provider_task_id")) {
+		if json.Unmarshal(reply.Data, &run) != nil || run.Status != studio.Succeeded || workflow.CheckMediaSnapshot(reply.Data) != nil || bytes.Contains(reply.Data, []byte("provider_task_id")) {
 			t.Fatal("incomplete or unsafe run history", i, run.Status)
+		}
+		if agents {
+			checkProductAgentHistory(t, f, id, run.TriggerSource == studio.NodeDebug)
+			if run.TriggerSource == studio.NodeDebug {
+				if len(run.VideoTasks) != 0 {
+					t.Fatal("debug started downstream media")
+				}
+				continue
+			}
+		}
+		if len(run.VideoTasks) != 3 {
+			t.Fatal("missing video tasks", len(run.VideoTasks))
 		}
 		result := run.OutputJSON
 		if run.TriggerSource == studio.NodeDebug {
@@ -147,13 +200,20 @@ func TestWorkflowProductWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	for _, id := range strings.Split(os.Getenv("WORKFLOW_PRODUCT_RUNS"), ",") {
+	for index, id := range strings.Split(os.Getenv("WORKFLOW_PRODUCT_RUNS"), ",") {
 		p := installProductProvider(t, server.App)
+		want := 3
+		if os.Getenv("WORKFLOW_PRODUCT_MODE") == "agent" {
+			useDirectorPrompts(p)
+			if index == 1 {
+				want = 0
+			}
+		}
 		for attempt := 1; attempt <= 2; attempt++ {
 			if err := deliverWorkflowVideo(ctx, server.App, id, attempt); err != nil {
 				t.Fatal("product workflow delivery", err)
 			}
-			p.checkCalls(t, 3)
+			p.checkCalls(t, want)
 		}
 	}
 }

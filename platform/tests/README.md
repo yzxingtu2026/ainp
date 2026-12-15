@@ -87,3 +87,12 @@ go test ./tests -count=1 -v -run '^TestWorkflow(ProductAcrossProcesses|VideoPost
 `ProductAcrossProcesses` 在随机 schema 下启动 HTTP 测试服务，通过附件服务创建两张合成图，发起草稿、迭代节点调试、发布和手动运行。子进程重开 Host，共享本地附件根目录，对每个 Run 直接投递同一个注册的工作流 Job 两次。每个 Run 应只有 3 次生图、3 次视频提交。父进程检查历史、任务与文件顺序、鉴权和三段下载字节。该测试替换模型目录和生成 Runtime，未覆盖 Redis 实际出队、真实模型计量或浏览器。另跑 VideoPostgresAcrossProcesses 验证 Invocation、强制退出与重投。子进程参数由测试自动传递，不要单独运行 helper 或配置为生产变量。
 
 PNG 和 MP4 已入库。可在独立 Python 环境安装 `Pillow==13.0.0`、`imageio-ffmpeg==0.8.2`，执行 `python3 testdata/workflow/product/render.py` 重建。脚本会覆盖合成图片和三段视频，编码器版本不同可能改变摘要。对新素材须核对顺序、时长和文件版本，再更新离线输出样例。仅检查解码时可在 `platform/` 执行 `for f in testdata/workflow/product/clip-*.mp4; do ffmpeg -i "$f" -f null - || exit 1; done`。
+
+二期模板、版本与异常矩阵见[商品智能体工作流](../../docs/guides/workflow-product-agent.md)。在 `platform/` 运行下列命令，使用确定性替身。
+
+```sh
+go test ./tests -count=1 -v -run '^TestWorkflow(ProductAgentGraph|AgentAutonomousTurns|VideoFailureWindows)$'
+go test ./tests -count=1 -v -run '^TestWorkflow(ProductAgentAcrossProcesses|ProductAgentStops|AgentLongRunParity|VideoPostgresAcrossProcesses|VideoPostgresAttempts)$'
+```
+
+第二组命令需要隔离的 PostgreSQL 和 Redis。`ProductAgentAcrossProcesses` 在 HTTP 服务进程创建草稿、调试与正式运行，独立 Worker 加载相同数据库并重复投递。聊天请求仅发往测试进程的回环 SSE 服务；生图与视频复用一期的字节校验替身。`ProductAgentStops` 在模型响应期间注入取消、撤权和模型失效。`AgentLongRunParity` 走会话 Start/Execute 与工作流引用节点各自的生产入口，断言真实持久化的工具次数、Token 与压缩记录。未配置测试实例时检查子用例的 SKIP。

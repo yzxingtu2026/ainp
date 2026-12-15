@@ -133,5 +133,9 @@ func (s *Service) NodeRunLatest(ctx context.Context, req NodeLatestRequest) (any
 		return nil, translateDB(err)
 	}
 	row.Video = row.VideoTask.progress(time.Now().UTC())
-	return NodeRunLatest{WorkflowNodeRun: row, TriggerSource: run.TriggerSource, RunInput: run.InputJSON}, nil
+	rows := []WorkflowNodeRun{row}
+	if err := s.attachAgentHistory(ctx, row.RunID, rows); err != nil {
+		return nil, err
+	}
+	return NodeRunLatest{WorkflowNodeRun: rows[0], TriggerSource: run.TriggerSource, RunInput: run.InputJSON}, nil
 }

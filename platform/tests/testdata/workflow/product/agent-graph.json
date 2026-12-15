@@ -1,0 +1,268 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {
+      "id": "start",
+      "type": "trigger.manual",
+      "position": {
+        "x": 0,
+        "y": 16
+      },
+      "config": {
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "photos": {
+              "type": "array",
+              "title": "商品图片",
+              "x-ainp-media": "image",
+              "minItems": 1,
+              "maxItems": 2
+            },
+            "brief": {
+              "type": "string",
+              "title": "宣传要求"
+            }
+          },
+          "required": [
+            "photos",
+            "brief"
+          ]
+        }
+      },
+      "name": "上传商品图与宣传要求"
+    },
+    {
+      "id": "analysis",
+      "name": "分析商品图",
+      "type": "agent",
+      "config": {
+        "mode": "custom",
+        "tools": [
+          "action:system.attachment_policy_get"
+        ],
+        "arguments": {
+          "model_alias": "fake-chat",
+          "references": [
+            {
+              "path": "$input/photos"
+            }
+          ],
+          "message": "先调用附件上传策略查询，核对本次交付允许的素材格式。分析图中商品的外观、纹样、色彩，结合宣传要求写出可见卖点。只返回商品分析与创作要求。宣传要求：${$input/brief}"
+        },
+        "output_mode": "text"
+      },
+      "position": {
+        "x": 340,
+        "y": 16
+      }
+    },
+    {
+      "id": "copy",
+      "name": "撰写营销文案",
+      "type": "agent",
+      "config": {
+        "mode": "reference",
+        "agent_code": "product-copy",
+        "agent_version": 1,
+        "arguments": {
+          "message": "根据以下商品分析和宣传要求，撰写短片营销文案。保留商品外观细节。\n${$nodes/analysis/text}"
+        },
+        "output_mode": "text"
+      },
+      "position": {
+        "x": 680,
+        "y": 16
+      }
+    },
+    {
+      "id": "director",
+      "type": "agent",
+      "position": {
+        "x": 1020,
+        "y": 16
+      },
+      "config": {
+        "mode": "custom",
+        "arguments": {
+          "model_alias": "fake-chat",
+          "message": "将这份文案编排为三条分镜。按顺序使用 4、5、6 秒，每条 image_prompt 写出商品外观、纹样与画面，video_prompt 写出镜头运动。\n${$nodes/copy/text}"
+        },
+        "output_mode": "structured",
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "title": "标题"
+            },
+            "total_duration": {
+              "type": "integer",
+              "title": "总时长"
+            },
+            "scenes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "title": "序号"
+                  },
+                  "duration": {
+                    "type": "integer",
+                    "title": "时长"
+                  },
+                  "image_prompt": {
+                    "type": "string",
+                    "title": "画面提示词"
+                  },
+                  "video_prompt": {
+                    "type": "string",
+                    "title": "运镜提示词"
+                  },
+                  "narration": {
+                    "type": "string",
+                    "title": "旁白"
+                  },
+                  "audio": {
+                    "type": "boolean",
+                    "title": "字段 audio"
+                  }
+                },
+                "required": [
+                  "index",
+                  "duration",
+                  "image_prompt",
+                  "video_prompt",
+                  "narration",
+                  "audio"
+                ],
+                "additionalProperties": false
+              },
+              "title": "分镜列表"
+            }
+          },
+          "required": [
+            "title",
+            "total_duration",
+            "scenes"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "name": "编排三条分镜"
+    },
+    {
+      "id": "loop",
+      "type": "iteration",
+      "position": {
+        "x": 1360,
+        "y": 16
+      },
+      "config": {
+        "input": "$nodes/director/structured/scenes",
+        "graph": {
+          "nodes": [
+            {
+              "id": "draw",
+              "type": "image.generate",
+              "position": {
+                "x": 16,
+                "y": 16
+              },
+              "config": {
+                "waive_confirmation": true,
+                "arguments": {
+                  "model_alias": "image-b",
+                  "watermark": false
+                },
+                "mapping": {
+                  "prompt": "$item/image_prompt"
+                }
+              },
+              "name": "绘制首帧"
+            },
+            {
+              "id": "clip",
+              "type": "video.generate",
+              "position": {
+                "x": 360,
+                "y": 16
+              },
+              "config": {
+                "waive_confirmation": true,
+                "arguments": {
+                  "model_alias": "ark",
+                  "references": [
+                    {
+                      "path": "$nodes/draw/media",
+                      "role": "first_frame"
+                    }
+                  ],
+                  "generate_audio": false,
+                  "watermark": false
+                },
+                "mapping": {
+                  "prompt": "$item/video_prompt",
+                  "duration": "$item/duration"
+                }
+              },
+              "name": "生成视频"
+            }
+          ],
+          "edges": [
+            {
+              "source": "draw",
+              "target": "clip"
+            }
+          ]
+        },
+        "output": {
+          "clips": "$nodes/clip/media",
+          "frames": "$nodes/draw/media",
+          "durations": "$nodes/clip/duration"
+        }
+      },
+      "name": "按分镜依次生成首帧和视频"
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "position": {
+        "x": 2100,
+        "y": 16
+      },
+      "config": {
+        "mapping": {
+          "clips": "$nodes/loop/clips",
+          "frames": "$nodes/loop/frames",
+          "durations": "$nodes/loop/durations"
+        }
+      },
+      "name": "交付有序素材"
+    }
+  ],
+  "edges": [
+    {
+      "source": "start",
+      "target": "analysis"
+    },
+    {
+      "source": "analysis",
+      "target": "copy"
+    },
+    {
+      "source": "copy",
+      "target": "director"
+    },
+    {
+      "source": "director",
+      "target": "loop"
+    },
+    {
+      "source": "loop",
+      "target": "end"
+    }
+  ]
+}

@@ -218,6 +218,17 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		return nil, err
 	}
 	request.Refresh = func(ctx context.Context) (*auth.Context, error) {
+		var current WorkflowRun
+		if err := x.service.db.WithContext(ctx).Select("status", "worker_attempt").First(&current, "id=?", row.RunID).Error; err != nil {
+			return nil, err
+		}
+		if current.Status == Cancelled {
+			return nil, workflow.ErrRunCancelled
+		}
+		if current.Status != Running || current.WorkerAttempt != x.run.WorkerAttempt {
+			return nil, errors.New("工作流运行状态已变化")
+		}
+
 		owner, actor, err := x.aiPrincipals(ctx)
 		if err != nil {
 			return nil, err
@@ -230,7 +241,7 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		for _, ref := range request.References {
 			actual, err := workflow.AuthorizedMediaInfo(ctx, x.service.app.WorkflowInputAttachments, owner, actor, ref.AttachmentID)
 			if err != nil || actual.MediaRef != ref {
-				return nil, auth.ErrAuthorizationInvalid
+				return nil, workflow.ErrAgentReferences
 			}
 		}
 		return intersectActor(owner, actor, row.ID), nil

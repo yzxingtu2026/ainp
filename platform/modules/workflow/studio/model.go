@@ -81,6 +81,8 @@ type WorkflowRun struct {
 func (WorkflowRun) TableName() string { return "workflow_runs" }
 
 type WorkflowNodeRun struct {
+	Agent *workflow.AgentExecution `gorm:"-" json:"agent,omitempty" title:"智能体执行记录"`
+
 	VideoTask      *videoTask     `gorm:"serializer:json;type:jsonb" json:"-"`
 	Revision       int64          `json:"-"`
 	Video          *VideoProgress `gorm:"-" json:"video,omitempty" title:"视频任务阶段"`

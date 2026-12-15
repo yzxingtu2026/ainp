@@ -60,10 +60,11 @@ func productStory(t *testing.T, product, detail workflow.MediaRef) productInput 
 // Both test topologies use the same byte-checking provider. No network fallback.
 type productProvider struct {
 	fakeVideoRuntime
-	story         productInput
-	frames, clips [3][]byte
-	draws         int
-	failDownload  bool
+	story                      productInput
+	imagePrompts, videoPrompts [3]string
+	frames, clips              [3][]byte
+	draws                      int
+	failDownload               bool
 }
 
 func productService(t *testing.T) (context.Context, *workflowmedia.Service, *productProvider) {
@@ -76,7 +77,9 @@ func productService(t *testing.T) (context.Context, *workflowmedia.Service, *pro
 		fakeVideoRuntime: fakeVideoRuntime{new(aimodelruntime.FakeVideoAdapter), models["ark"]},
 		story:            productStory(t, ref(mediaID, "product.png"), ref(mediaID2, "detail.png")),
 	}
-	for i := range p.frames {
+	for i, shot := range p.story.Shots {
+		p.imagePrompts[i] = "保持参考图中杯身和日出图案一致。\n" + shot.Scene
+		p.videoPrompts[i] = shot.Scene + "\n运镜：" + shot.Camera
 		p.frames[i] = productFile(t, fmt.Sprintf("frame-%d.png", i+1))
 		p.clips[i] = productFile(t, fmt.Sprintf("clip-%d.mp4", i+1))
 	}
@@ -92,7 +95,7 @@ func (p *productProvider) draw(_ context.Context, r aimodelruntime.ImageGenerate
 		return nil, errors.New("unexpected image call")
 	}
 	shot := p.story.Shots[i]
-	if r.ModelAlias != "image-b" || r.Prompt != "保持参考图中杯身和日出图案一致。\n"+shot.Scene || r.N != 1 || r.Watermark == nil || *r.Watermark || len(r.References) != len(shot.Photos) {
+	if r.ModelAlias != "image-b" || r.Prompt != p.imagePrompts[i] || r.N != 1 || r.Watermark == nil || *r.Watermark || len(r.References) != len(shot.Photos) {
 		return nil, errors.New("unexpected image parameters")
 	}
 	for j, ref := range r.References {
@@ -109,7 +112,7 @@ func (p *productProvider) Submit(ctx context.Context, r aimodelruntime.VideoGene
 		return aimodelruntime.VideoTaskHandle{}, errors.New("unexpected submit")
 	}
 	shot := p.story.Shots[i]
-	if r.ModelAlias != shot.Model || r.Prompt != shot.Scene+"\n运镜："+shot.Camera || r.Duration != shot.Duration ||
+	if r.ModelAlias != shot.Model || r.Prompt != p.videoPrompts[i] || r.Duration != shot.Duration ||
 		r.GenerateAudio == nil || *r.GenerateAudio || r.Watermark == nil || *r.Watermark ||
 		len(r.References) != 1 || r.References[0].Role != "first_frame" || !bytes.Equal(r.References[0].Data, p.frames[i]) {
 		return aimodelruntime.VideoTaskHandle{}, errors.New("incorrect video or first frame")

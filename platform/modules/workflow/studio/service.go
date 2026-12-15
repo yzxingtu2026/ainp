@@ -455,5 +455,27 @@ func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error
 	for i := range rows.Items {
 		rows.Items[i].Video = rows.Items[i].VideoTask.progress(now)
 	}
+	if err := s.attachAgentHistory(ctx, req.RunID, rows.Items); err != nil {
+		return nil, err
+	}
 	return rows, nil
+}
+
+func (s *Service) attachAgentHistory(ctx context.Context, runID string, rows []WorkflowNodeRun) error {
+	reader, ok := s.app.WorkflowAgent.(workflow.AgentHistoryReader)
+	if !ok || len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, len(rows))
+	for i := range rows {
+		ids[i] = rows[i].ID
+	}
+	records, err := reader.WorkflowAgentHistory(ctx, runID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		rows[i].Agent = records[rows[i].ID]
+	}
+	return nil
 }
