@@ -434,6 +434,8 @@ onScopeDispose(() => {
                     :records="records"
                     :node="iterationNode(record.node_id)!"
                     :catalog="catalog"
+                    @copy="emit('copy', $event)"
+                    @preview="emit('preview', $event)"
                   />
                   <NodeSnapshot
                     v-if="expandedNodes.has(record.id)"

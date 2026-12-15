@@ -341,13 +341,17 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 附件 ID 媒体：`image.generate`/`video.generate` 输出 `attachment_id`（UUID），`describe` 在其 output schema 的 `attachment_id` 字段打前端派生标记 `x-ainp-media: image|video`（生成节点由后端 Schema 标记，前端兼容旧目录）。快照树对命中该标记或媒体节点自身 `attachment_id` 字段的 UUID 值渲染附件缩略：`fetchAttachment` 去重拉元数据后经 `useAttachmentGridThumbs` 限并发加载 thumb 变体并回收 Object URL，thumb 未就绪显示类型图标占位；点击以附件 ID 打开同一 `attachment-preview.vue` 查看器（preview 事件类型为 `string | AttachmentUrlSource`）。end 映射字段的标记经 `pathSchema` 传递到运行输出 schema，运行详情因此与检查器/吸附面板一致地缩略媒体。
 
+有序图片组：`images` 数组展开后，每个数组项行按返回顺序直接携带缩略与「复制原文件」操作——对象项取其 `attachment_id`（同级 `mime_type`/`revision` 参与判定），早期仅含 ID 的数组项经目录标记的 items schema 识别。项行仍可展开查看 revision、尺寸等字段，子行与项行共用同一附件元数据，不重复拉取。逐张点击缩略即按序打开同一查看器，不新建第二套媒体查看器。
+
 ## 节点检查器与运行时间线
 
 结果面板的「在检查器查看历史」打开检查器弹窗（悬浮工具条和右键菜单的「检查器」仍打开配置抽屉）。检查器经 `workflow.node_run_latest` 展示该节点最近一次记录：状态/来源徽标（发布/草稿/节点调试）、起止时间、耗时与错误，输入/输出为 schema 驱动的结构化树；无记录时显示空态与调试引导。检查器内嵌「节点调试」入口（只读或草稿不可用时禁用），点击关闭弹窗并把结果面板展开为输入态；调试运行经运行面板的轮询链路回显：run-panel 的 snapshot 事件携带当前 Run，编辑器据此驱动检查器在运行进行中刷新最近记录。
 
 `NodeSnapshot` 升级为单一结构化组件，在检查器、结果面板与运行详情中复用：输入/输出按 schema 树展示（字段 title/类型/嵌套折叠/复制取值路径/媒体缩略，无 schema 时按值推断），「结构化 | JSON」为节头右侧 segmented 切换（输入/输出节头各一组，共享同一状态），错误置顶，状态/来源/耗时徽标可选（`meta`）；耗时统一经 `run-motion.ts` 的 `motionDuration`（<1000ms 显示 ms，否则 `x.x s`）。纯逻辑沉淀在 `src/views/ai/workflow-editor/snapshot-tree.ts`（snapshotRows）与 `src/utils/workflow/run-timeline.ts`（runTimeline 按 started_at 排序、缺失时间稳定置底）。
 
-运行历史 tab 为主从双栏运行工作台（`run-panel.vue`）：顶部「手动运行」紧凑卡（标题 + 副标题，未启用/未发布为卡内 warning 提示条，RunInput 能力不变）；下方左列约 340px 运行记录 + 右列自适应运行报告，总宽 1080px 居中，容器 <900px 回落上下堆叠。列表行 = 状态图标（成功绿勾/失败红叉/运行中 spinner/排队灰点）+ 相对化时间（`formatRelativeDayTime`）+ 来源胶囊（手动/草稿试运行/节点调试/助手/动作事件/工作流六种全标）+ 人类可读耗时；UUID 不再出现在列表，整行可点、键盘可达（role/tabindex/Enter/Space）、选中态左侧主题色条；来源筛选并入工具行，刷新为 ghost 图标按钮，空态带引导文案，>20 条保留分页。详情为报告式头部：标题「运行详情」，元信息 = 状态点胶囊 + 来源 tag + 版本 badge（草稿/发布 vN，解析不到回落「已发布」）+ 开始时间 + 耗时；运行 ID 仅留「复制运行 ID」图标按钮（tooltip + toast），界面不直接显示完整 ID；运行中保留取消按钮，失败摘要 Alert 保留。节点时间线行 = 节点类型图标（`node-icons.ts`）+ 状态点 + 耗时，整行 header 可点展开 I/O（chevron 旋转），迭代逐轮时间线行为不变。run 级输出 schema 经 `endOutputSchema`（catalog.ts，end 映射 + pathSchema 派生）传入，媒体缩略生效；无 end/无映射回落无 schema 结构化树。各区块按 `workflow.run`/`run_list`/`run_get`/`node_run_list`/`run_cancel` 现有 hasAuth 条件渲染。视觉套用 `editor-tokens.scss`（圆角 12/软阴影/细描边/150–200ms 微动效），暗色模式同步，内部滚动区走统一 scrollbar mixin。不新增后端接口与轮询/取消/幂等逻辑，无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts`、`run-panel.test.ts`、`run-history.node.test.ts` 与 `media-preview.test.ts`。
+视频任务阶段展示以服务端事实为准：`NodeSnapshot` 显示当前阶段（`workflow.video_stage` CodeTag）、视频总耗时与进行中任务的当前阶段耗时，`error_category` 映射为 `workflow.videoError.*` 脱敏文案，`unknown` 阶段额外显示「结果未知」警告，提示稍后刷新确认、勿直接重新提交以免重复付费。「已发生阶段」折叠列表按 `video.history` 逐条渲染阶段、开始/结束时间与阶段耗时，进行中阶段无结束时间；未观测阶段不显示，旧记录无 `history` 时不渲染列表，不推算百分比，终态耗时由服务端冻结。结果面板折叠条与运行详情节点行同样显示当前阶段徽标。纯逻辑在 `src/utils/workflow/video-stage.ts`（videoStageHistory/videoErrorKey）。同步生图节点没有阶段事实，仅展示真实可得的状态与耗时。切换 Run、取消与卸载沿用 generation 守卫与定时器清理，调试轮询在卸载后不再重排，旧响应不覆盖当前选择。
+
+运行历史 tab 为主从双栏运行工作台（`run-panel.vue`）：顶部「手动运行」紧凑卡（标题 + 副标题，未启用/未发布为卡内 warning 提示条，RunInput 能力不变）；下方左列约 340px 运行记录 + 右列自适应运行报告，总宽 1080px 居中，容器 <900px 回落上下堆叠。列表行 = 状态图标（成功绿勾/失败红叉/运行中 spinner/排队灰点）+ 相对化时间（`formatRelativeDayTime`）+ 来源胶囊（手动/草稿试运行/节点调试/助手/动作事件/工作流六种全标）+ 人类可读耗时；UUID 不再出现在列表，整行可点、键盘可达（role/tabindex/Enter/Space）、选中态左侧主题色条；来源筛选并入工具行，刷新为 ghost 图标按钮，空态带引导文案，>20 条保留分页。详情为报告式头部：标题「运行详情」，元信息 = 状态点胶囊 + 来源 tag + 版本 badge（草稿/发布 vN，解析不到回落「已发布」）+ 开始时间 + 耗时；运行 ID 仅留「复制运行 ID」图标按钮（tooltip + toast），界面不直接显示完整 ID；运行中保留取消按钮，失败摘要 Alert 保留。节点时间线行 = 节点类型图标（`node-icons.ts`）+ 状态点 + 耗时，整行 header 可点展开 I/O（chevron 旋转），迭代逐轮时间线行为不变。run 级输出 schema 经 `endOutputSchema`（catalog.ts，end 映射 + pathSchema 派生）传入，媒体缩略生效；无 end/无映射回落无 schema 结构化树。各区块按 `workflow.run`/`run_list`/`run_get`/`node_run_list`/`run_cancel` 现有 hasAuth 条件渲染。视觉套用 `editor-tokens.scss`（圆角 12/软阴影/细描边/150–200ms 微动效），暗色模式同步，内部滚动区走统一 scrollbar mixin。不新增后端接口与轮询/取消/幂等逻辑，无新增环境变量。前端测试见 `tests/workflow/snapshot-tree.test.ts`、`snapshot-tree.node.test.ts`、`node-inspector.test.ts`、`run-panel.test.ts`、`run-history.node.test.ts`、`media-preview.test.ts` 与 `video-stage.node.test.ts`。
 
 ### 智能体节点
 
@@ -525,6 +529,8 @@ WHERE n.tenant_id = $1 AND n.run_id = $2 AND n.id = $3 AND n.video_task IS NOT N
 
 错误分类包括 `submit_unknown`、`poll_unknown`、`interrupted`、`checkpoint_failed`、`provider_failed`、`expired`、`cancelled`、`download_failed`、`attachment_failed`。展示使用 `workflow.video_stage` 和实际耗时，不推算百分比。阶段记录不包含请求、提示词、原始响应、链接、凭据或媒体字节。已有工作流输入和输出快照继续遵循原有权限和媒体安全检查。
 
+前端按同一契约投影：`video.history` 渲染「已发生阶段」列表（阶段、起止时间、阶段耗时），`error_category` 映射 `workflow.videoError.*` 脱敏文案（未知分类回落通用失败提示），`unknown` 阶段显示「结果未知」警告并引导稍后刷新确认，不诱导重新付费提交。旧行无 `video` 时不显示阶段区块。
+
 **升级与回退**。维护窗口内暂停新提交、排空在途工作并停旧 Worker，备份后用 `ainp-migrate up` 执行 `0103_workflow_video_task.sql`，检查 `status` 后同步升级 API 和 Worker。新安装由 Host 执行同一迁移。新增按租户与 Invocation、租户与 Run 的部分索引和阶段 CHECK。旧行 `video_task` 为空、`revision` 为 0，不推测历史阶段。旧成功记录继续读取原输出，旧在途记录也只核验已有附件。没有新增环境变量。回退先停止接单和 Worker，核对在途任务，优先保留新增列并回退二进制。仅在尚无视频任务记录的隔离回退演练中使用 `platform/migrations/down/0103_workflow_video_task.sql`，有记录时脚本拒绝删列。需要恢复完整旧结构时使用升级前备份，并先核对备份后的所有付费任务，禁止直接重放或手改迁移账本。
 
 #### 生成结果和原文件交付
@@ -673,7 +679,7 @@ OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求�
 
 从容器左侧入口连接第一个子节点。体内通过「循环项」绑定当前元素的字段，通过「循环序号」读取从零开始的下标。配置「逐项收集的字段」后，下游可按字段和数组下标选择聚合结果。移动容器会带动子节点；复制会生成新的节点 ID 并保留体内绑定，删除后可撤销整个循环。
 
-运行时容器显示当前轮数和输入项数。在运行详情或节点检查器展开「逐轮记录」可查看该轮执行的节点、输入与输出。继续、终止和失败跳过的轮次显示占位原因，保留与输入相同的下标。
+运行时容器显示已执行轮数和输入项数；分母未知（无 `input_length` 且绑定值不是数组）时只显示已执行数，不显示虚假总数。在运行详情或节点检查器展开「逐轮记录」可查看该轮执行的节点、输入与输出。轮次状态按执行事实区分：完成、失败、失败跳过、继续、终止、运行中、用户取消（轮内存在 cancelled 记录）与未执行（无任何记录）；继续、终止和失败跳过的轮次显示占位原因，保留与输入相同的下标。轮内节点快照的媒体预览与复制事件转发到同一查看器，逐轮检查不触发额外生成请求。
 
 ### 分支汇合的变量聚合
 

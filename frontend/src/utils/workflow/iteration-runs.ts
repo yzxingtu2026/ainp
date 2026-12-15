@@ -9,6 +9,8 @@ export const roundLabels = {
   continued: 'workflow.iterationContinued',
   broken: 'workflow.iterationBroken',
   running: 'workflow.statusRunning',
+  cancelled: 'workflow.statusCancelled',
+  pending: 'workflow.iterationPending',
   completed: 'workflow.iterationCompleted'
 } as const;
 
@@ -37,11 +39,15 @@ export function iterationRounds(parent: NodeRun, records: NodeRun[], body: Graph
           ? 'broken'
           : controls.includes('iteration.continue')
             ? 'continued'
-            : parent.status === 'failed' && index === count - 1
-              ? 'failed'
-              : parent.status === 'running' && index === count - 1
-                ? 'running'
-                : 'completed';
+            : rows.some(r => r.status === 'cancelled')
+              ? 'cancelled'
+              : parent.status === 'failed' && index === count - 1
+                ? 'failed'
+                : parent.status === 'running' && index === count - 1
+                  ? 'running'
+                  : rows.length === 0
+                    ? 'pending'
+                    : 'completed';
     return {
       index,
       rows,
@@ -77,5 +83,6 @@ export function iterationProgress(
     const key = part.replaceAll('~1', '/').replaceAll('~0', '~');
     value = Array.isArray(value) ? value[Number(key)] : isObject(value) ? value[key] : undefined;
   }
-  return executed + '/' + (summary.input_length ?? (Array.isArray(value) ? value.length : '…'));
+  const total = summary.input_length ?? (Array.isArray(value) ? value.length : null);
+  return total == null ? String(executed) : executed + '/' + total;
 }

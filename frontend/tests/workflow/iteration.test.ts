@@ -47,3 +47,35 @@ it('shows collapsed per-round records and distinguishes a control placeholder fr
   await rounds[1].trigger('toggle');
   expect(rounds[1].get('details').get('summary').text()).toContain('iteration.break');
 });
+
+it('labels cancelled and unexecuted rounds and forwards media events from round snapshots', async () => {
+  const loop = example().nodes[2];
+  const parent = record('loop', { status: 'cancelled', input_json: { executed: 3, input_length: 9 } });
+  const records = [
+    record('detail', { parent_run_id: parent.id, item_index: 0 }),
+    record('detail', { parent_run_id: parent.id, item_index: 1, status: 'cancelled' })
+  ];
+  const snapshotStub = {
+    props: ['record', 'nodeType'],
+    emits: ['copy', 'preview'],
+    template: '<button class="snapshot-media" @click="$emit(\'preview\', \'attachment-id\')">media</button>'
+  };
+  const wrapper = mount(Timeline, {
+    props: { parent, records, node: loop, catalog },
+    global: { stubs: { NTag: { template: '<span><slot /></span>' }, NodeSnapshot: snapshotStub } }
+  });
+  const timeline = wrapper.get<HTMLDetailsElement>('details');
+  timeline.element.open = true;
+  await timeline.trigger('toggle');
+  const rounds = wrapper.findAll('.round');
+  expect(rounds).toHaveLength(3);
+  expect(rounds[1].text()).toContain('workflow.statusCancelled');
+  expect(rounds[2].text()).toContain('workflow.iterationPending');
+  (rounds[0].element as HTMLDetailsElement).open = true;
+  await rounds[0].trigger('toggle');
+  const row = rounds[0].get('details');
+  (row.element as HTMLDetailsElement).open = true;
+  await row.trigger('toggle');
+  await row.get('.snapshot-media').trigger('click');
+  expect(wrapper.emitted('preview')?.[0]).toEqual(['attachment-id']);
+});

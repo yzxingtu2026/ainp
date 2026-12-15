@@ -60,7 +60,10 @@ export function snapshotRows(
     for (const [segment, item, child, label] of entries) {
       const path = parent + '/' + segment;
       const expandable = (isObject(item) && Object.keys(item).length > 0) || (Array.isArray(item) && item.length > 0);
-      const media = rowMedia(item, segment, nodeType, child, isObject(current) ? current : undefined);
+      const media =
+        rowMedia(item, segment, nodeType, child, isObject(current) ? current : undefined) ??
+        (isObject(item) ? rowMedia(item.attachment_id, 'attachment_id', nodeType, child, item) : null);
+      const preview = valuePreview(item);
       rows.push({
         path,
         label,
@@ -69,7 +72,8 @@ export function snapshotRows(
         expandable,
         help: child?.description,
         ...(media ? { media } : {}),
-        ...valuePreview(item)
+        ...(preview.preview !== undefined ? { preview: preview.preview } : {}),
+        ...(preview.badge !== undefined && !media ? { badge: preview.badge } : {})
       });
       if (expandable && expanded.has(path)) walk(item, child, path, depth + 1);
     }

@@ -13,6 +13,7 @@ import { panelSource, panelState } from '@/utils/workflow/result-panel';
 import { describe } from './catalog';
 import NodeDebug from './node-debug.vue';
 import NodeSnapshot from './node-snapshot.vue';
+import CodeTag from '@/components/common/code-tag.vue';
 
 const props = defineProps<{
   code: string;
@@ -110,9 +111,10 @@ async function refresh() {
   }
 }
 async function poll(id: string) {
+  const current = generation;
   const status = await workflows.status(id);
   const nodes = await workflows.nodes(id);
-  if (debugRun.value?.id !== id) return;
+  if (current !== generation || debugRun.value?.id !== id) return;
   if (status.data) debugRun.value = status.data;
   if (nodes.data) debugRecord.value = nodes.data.items.find(row => row.node_id === props.nodeId) ?? null;
   if (status.data && runActive(status.data)) timer = setTimeout(() => void poll(id), 1000);
@@ -174,6 +176,7 @@ onScopeDispose(() => {
       <i v-else class="result-dot" :class="tone" />
       <span v-if="input" class="result-title">{{ $t('workflow.resultPanel.debugTitle') }}</span>
       <span v-else-if="statusLabel" class="result-title">{{ statusLabel }}</span>
+      <CodeTag v-if="record?.video" code-set="workflow.video_stage" :value="record.video.stage" />
       <NTag v-if="sourceTag" size="tiny" :bordered="false" class="result-source">
         {{ $t(sourceKeys[sourceTag]) }}
       </NTag>
