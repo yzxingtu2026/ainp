@@ -172,3 +172,5 @@ MCP `system.attachment_upload_prepare` Tool 为完成原始字节传输而返回
 ### 工作流版本引用
 
 `workflow.version` 的 `references` 由工作流保存事务经 ResourceLinker 按版本 ID 维护。仅内部版本操作可绑定、解绑，普通绑定接口不可修改。相同版本重复选图只建立一个链接，图中顺序与重复项不变。版本链接实现 `attachment.RetentionPolicy`，阻止误删，下载鉴权忽略这种链接。没有其他链接时仍限上传者，有其他链接时仍执行原资源策略。工作流生成节点通过 `WorkflowMediaRef` 读取获授权的最小元数据，实际读取原图仍走 AssetResolver。详见[工作流媒体契约](workflow.md#mediaref-与有序绑定图版本-1)。
+
+工作流手动输入的素材引用通过 `WorkflowInputMediaRef` 按触发者身份读取获授权附件的真实类型、版本与字节大小（image/video/audio 之外的就绪附件归为 `file`），供入队前校验数量与大小上限；它不创建资源链接。默认上传策略在 image/video/文档格式之外新增常见音频格式（audio/mpeg、audio/wav、audio/ogg、audio/mp4、audio/flac，对应 .mp3/.wav/.ogg/.m4a/.flac），租户自定义策略沿用原有配置。

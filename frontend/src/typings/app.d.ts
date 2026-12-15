@@ -529,6 +529,12 @@ declare namespace App {
         manualRequired: string;
         manualDefault: string;
         manualDescription: string;
+        manualCountMin: string;
+        manualCountMax: string;
+        manualMaxBytes: string;
+        manualItems: string;
+        manualSubfields: string;
+        manualSubfieldAdd: string;
         manualKeyInvalid: string;
         manualTitleInvalid: string;
         manualMissing: string;
@@ -564,6 +570,9 @@ declare namespace App {
         mediaExpired: string;
         generationReferences: string;
         mediaRole: Record<'first_frame' | 'last_frame' | 'reference_image', string>;
+        mediaType: Record<'image' | 'images' | 'video' | 'videos' | 'audio' | 'audios' | 'file' | 'files', string>;
+        mediaChooseMaterial: string;
+        mediaInputHint: string;
         generationDefault: string;
         generationConflict: string;
         clearParameter: string;

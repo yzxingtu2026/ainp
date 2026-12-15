@@ -274,6 +274,25 @@ const local: App.I18n.Schema = {
     generationReferences:
       'Images are used in order. Only authorized attachments are supported. External URLs are disabled.',
     mediaRole: { first_frame: 'First frame', last_frame: 'Last frame', reference_image: 'Reference image' },
+    mediaType: {
+      image: 'Image',
+      images: 'Image list',
+      video: 'Video',
+      videos: 'Video list',
+      audio: 'Audio',
+      audios: 'Audio list',
+      file: 'File',
+      files: 'File list'
+    },
+    mediaChooseMaterial: 'Upload or select material',
+    mediaInputHint:
+      'Materials are used in order. Only authorized attachments are supported. External URLs are disabled.',
+    manualCountMin: 'Min count',
+    manualCountMax: 'Max count',
+    manualMaxBytes: 'Max size per attachment (bytes)',
+    manualItems: 'Item fields (optional)',
+    manualSubfields: 'Sub-fields (optional)',
+    manualSubfieldAdd: 'Add sub-field',
     generationDefault: 'Default is {value}',
     generationConflict: 'The setting “{value}” is unavailable. Edit or clear it, or switch models.',
     clearParameter: 'Clear setting',

@@ -75,7 +75,8 @@ export function rowMedia(value: unknown, key: string, nodeType?: string, schema?
     return { kind, url: value, contentType: kind === 'image' ? 'image/*' : 'video/*' };
   if (attachmentIdPattern.test(value)) {
     const marked = schema?.['x-ainp-media'] ?? (key === 'attachment_id' ? kind : null);
-    if (marked) return { kind: marked, attachmentId: value, contentType: marked === 'image' ? 'image/*' : 'video/*' };
+    if (marked === 'image' || marked === 'video')
+      return { kind: marked, attachmentId: value, contentType: marked === 'image' ? 'image/*' : 'video/*' };
   }
   return null;
 }

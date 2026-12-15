@@ -18,11 +18,21 @@ import (
 type MediaRef struct {
 	AttachmentID string `json:"attachment_id" title:"附件标识" validate:"required"`
 	Revision     string `json:"revision" title:"附件版本" validate:"required"`
-	MediaType    string `json:"media_type" title:"素材类型" validate:"required,oneof=image video audio"`
+	MediaType    string `json:"media_type" title:"素材类型" validate:"required,oneof=image video audio file"`
 	MIME         string `json:"mime,omitempty" title:"媒体格式"`
 }
 
 type MediaLookup func(context.Context, string) (MediaRef, error)
+
+// MediaInfo adds the authoritative byte size to a MediaRef so manual input can
+// enforce a declared per-attachment size limit before a run starts. Size is
+// read from the attachment service, never supplied by the caller.
+type MediaInfo struct {
+	MediaRef
+	Size int64
+}
+
+type MediaInfoLookup func(context.Context, string) (MediaInfo, error)
 
 func IsMediaNode(n Node) bool { return n.Type == "image.generate" || n.Type == "video.generate" }
 
@@ -377,6 +387,23 @@ func AuthorizedMedia(ctx context.Context, lookup MediaLookup, owner, actor *auth
 	second, err := lookup(auth.WithContext(ctx, actor), id)
 	if err != nil || first != second || second.AttachmentID != id {
 		return MediaRef{}, auth.ErrAuthorizationInvalid
+	}
+	return second, nil
+}
+
+// AuthorizedMediaInfo mirrors AuthorizedMedia for the size-aware input lookup.
+// Both principals must independently see the same attachment facts.
+func AuthorizedMediaInfo(ctx context.Context, lookup MediaInfoLookup, owner, actor *auth.Context, id string) (MediaInfo, error) {
+	if lookup == nil || owner == nil || actor == nil || !owner.Authenticated || !actor.Authenticated || owner.Realm != auth.RealmTenant || actor.Realm != auth.RealmTenant || owner.TenantID == "" || owner.TenantID != actor.TenantID || owner.PrincipalID == "" || actor.PrincipalID == "" {
+		return MediaInfo{}, auth.ErrAuthorizationInvalid
+	}
+	first, err := lookup(auth.WithContext(ctx, owner), id)
+	if err != nil {
+		return MediaInfo{}, err
+	}
+	second, err := lookup(auth.WithContext(ctx, actor), id)
+	if err != nil || first != second || second.AttachmentID != id {
+		return MediaInfo{}, auth.ErrAuthorizationInvalid
 	}
 	return second, nil
 }

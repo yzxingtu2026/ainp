@@ -99,6 +99,10 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 手动触发节点可在 `config.input_schema` 声明工作流输入。根类型为 `object`，`properties` 最多 32 个顶层字段，`required` 按字段名列出。字段名须符合可移植逻辑标识规则，每个字段提供中文 `title`，可选 `description`、同类型的 `default`。支持 string、number、integer、boolean、object 和 array，后两类接受 JSON 值。图格式仍为 v1。
 
+字段可用 `x-ainp-media` 声明为素材字段，取值 `image`、`video`、`audio`、`file`：单项用 `object`，有序多项用 `array`。素材字段没有固定默认值，也不能再声明 `items`/`properties`/`required`；其值固定为 MediaRef（见下）。列表可用 `minItems`/`maxItems`（0–64）声明数量，`x-ainp-max-bytes` 声明单附件字节上限；数量限制同样适用于普通 array。普通 object/array 可用 `properties`/`required`（object）或 `items`（array）声明子字段，嵌套最多 4 层、每层最多 32 个子字段，子字段类型与顶层一致（含素材单项），结构化字段不支持固定默认值。借此可声明结构化分镜数组：`items` 为 object，子字段含画面（string）、运镜（string）、时长（number）与图片引用（`x-ainp-media: image` 的 object），业务用户无需手写附件内部 ID。
+
+入队前服务端先按声明校验必填、类型、数量与 MediaRef 形状，再对每个素材引用按触发者当前身份调用附件服务（`WorkflowInputMediaRef`）核对真实内容类型、固定版本、MIME 与字节大小；跨租户、撤权、删除、未就绪、版本失效、伪造 MIME、超量超大小都在执行前失败。运行开始即固定引用版本，生成节点消费时仍按创建者与触发者双方重新鉴权（见 MediaRef 授权边界）。`file` 指 image/video/audio 之外的任意就绪附件。旧字符串、JSON、数组与无 Schema 输入保持兼容。
+
 编辑器从同一结构派生手动运行表单、`$input` 与触发节点的输出字段。已发布运行与助手读取发布版本，草稿试运行和节点调试读取对应草稿。入队前按字段校验必填项与类型，缺失的可选字段使用默认值，实际生效的输入保存在 Run 快照中。未声明结构时使用自由对象。`workflow.get` 和 `workflow.list` 返回发布版本的 `input_schema`，未发布或未定义时返回 null。助手调用 `workflow.run` 前可先用 `workflow.get` 读取契约。
 
 手动触发时，worker 从持久化 Run 恢复触发账号、会话、授权版本和客户端，再加载 owner 当前权限。每个 Action 节点只获得发布版本中该节点声明的 Action ID 与对应权限。事件触发使用 owner 的身份和授权版本。助手调用 `action:workflow.run` 的确认仍由 Tool Runtime 执行。
@@ -410,8 +414,8 @@ OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求�
 
 | 场景 | 写法或行为 |
 | --- | --- |
-| 单值 | `MediaRef` 含 `attachment_id`（UUID）、`revision`（原始附件 SHA-256 小写十六进制）、`media_type`（image、video 或 audio），可附 `mime`。中文标题及列表 Schema 由 `workflow.MediaSchema` 生成。当前参考图只允许 image，格式为 JPEG、PNG、GIF、WebP。 |
-| 输入 | 手动触发字段声明 `{"type":"array","title":"商品图片","x-ainp-media":"image"}`，单项用 `object`。媒体输入没有固定默认值。运行表单在确认选择时固定版本。 |
+| 单值 | `MediaRef` 含 `attachment_id`（UUID）、`revision`（原始附件 SHA-256 小写十六进制）、`media_type`（image、video、audio 或 file），可附 `mime`。中文标题及列表 Schema 由 `workflow.MediaSchema` 生成。生成参考图只允许 image，格式为 JPEG、PNG、GIF、WebP；手动输入素材另支持 video、audio、file。 |
+| 输入 | 手动触发字段声明 `{"type":"array","title":"商品图片","x-ainp-media":"image"}`，单项用 `object`；`x-ainp-media` 可为 image/video/audio/file，列表可附 `minItems`/`maxItems`/`x-ainp-max-bytes`。媒体输入没有固定默认值。运行表单在确认选择时固定版本，入队前按触发者身份核对真实附件。 |
 | 生成结果 | `$nodes/draw/media` 为首项，`$nodes/draw/images` 为有序图片列表，`$nodes/draw/images/0` 为首图，尾接 `/attachment_id` 或 `/revision` 可读取单字段。旧版 `attachment_id`、`count` 保留。 |
 | 整体绑定 | `"mapping":{"references":"$nodes/draw/images"}` 优先于同名常量，也可指向单个对象或旧 ID。旧字符串 ID 或仅有 `attachment_id` 的旧对象在节点输入落库前通过授权查询固定版本。旧对象若已携带 revision，必须匹配。 |
 | 有序组合 | `"arguments":{"references":[{"path":"$input/photos/0"},{"path":"$nodes/draw/images"}]}` 按行展开一层，保留重复项和组内顺序。固定图片直接插入 MediaRef。路径只解释一次，来源值中的 path 不会再次执行。布尔、数字与数组维持原始 JSON 类型。 |
@@ -429,6 +433,12 @@ OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求�
 | 直接填入 URL、传输令牌、Base64 或额外字段 | 拒绝作为 MediaRef。未找到面向工作流且带授权的外链导入入口，编辑器禁用 URL 来源。需先通过附件上传得到授权引用。 |
 
 仅运行时读取字节。生成节点不记录临时链接、对象键和媒体字节，媒体图还会在运行输入、调试模拟值和节点快照写入前拦截传输字段、数据 URI 和带签名的链接。工作流不构造对话消息，助手工具仍使用原有会话检查。未新增数据库迁移或环境变量。
+
+**结构化分镜样例与素材生命周期**
+
+[分镜 v1 样例](../../platform/tests/testdata/workflow/storyboard-v1.json) 声明共同商品图（`product`，image 单项）与有序分镜数组（`shots`，`items` 含画面/运镜/时长/图片引用）。主图 `cover` 节点用 `$input/product` 消费共同商品图；迭代节点按 `$input/shots` 逐轮执行，循环体保留原有作用域，用 `$item/photo` 取当前分镜图片（上传一次的商品图可选入各分镜的 `photo`），并以 `${$item/scene}`、`${$item/camera}`、`${$item/duration}` 投影画面/运镜/时长，数字保留类型。循环体只引用 `$item`/`$index` 与体内直接前驱，不引用体外节点。该样例可直接导入编辑器并通过编译，作为 J（#253）模板的最小结构化输入。
+
+素材上传复用公共附件选择器与上传队列：上传中/失败重试/取消由上传组件处理，只有 `ready` 附件能确认选入，未完成上传不会写入残缺值；运行表单支持预览、替换、上移/下移、移除与取消。运行输入中的素材引用只是 Run 快照里的稳定 MediaRef，不创建 `attachment_links` 资源绑定（只有图版本里的固定生成参考图经 `syncMedia` 绑定/释放）。因此取消或校验失败的运行不会留下永久孤儿引用；已上传但未选入的附件仍归用户附件中心，按既有临时附件清理策略（默认 24 小时）回收，不新增清理逻辑。运行开始后引用版本固定，附件被删除或撤权时消费节点重新鉴权失败并给出可定位原因，不静默切换最新版本。默认附件上传策略新增常见音频格式（mp3/wav/ogg/m4a/flac），租户自定义策略沿用其原有配置。
 
 图片组件等待图片落库。视频组件在当前工作流 worker 内提交任务、按间隔轮询至终态并获取附件；工作流在附件可用后进入下游节点，轮询不另派 worker job。视频使用租户视频任务超时设置（60–3600 秒），取消和失败会终止等待。节点运行标识作为生成附件的稳定任务标识，worker 恢复时不会重新提交结果未知的付费任务。
 

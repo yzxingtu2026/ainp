@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {"id":"start","type":"trigger.manual","position":{"x":0,"y":0},"config":{"input_schema":{
+      "type":"object",
+      "properties":{
+        "product":{"type":"object","title":"商品图","x-ainp-media":"image"},
+        "shots":{"type":"array","title":"分镜","minItems":1,"maxItems":8,"items":{
+          "type":"object","title":"分镜","required":["scene","duration"],
+          "properties":{
+            "scene":{"type":"string","title":"画面"},
+            "camera":{"type":"string","title":"运镜"},
+            "duration":{"type":"number","title":"时长"},
+            "photo":{"type":"object","title":"图片","x-ainp-media":"image"}
+          }
+        }}
+      },
+      "required":["product","shots"]
+    }}},
+    {"id":"cover","type":"image.generate","position":{"x":1,"y":0},"config":{
+      "waive_confirmation":true,
+      "arguments":{"model_alias":"image-b","prompt":"生成商品主图","watermark":false,
+        "references":[{"path":"$input/product"}]}
+    }},
+    {"id":"loop","type":"iteration","position":{"x":1,"y":1},"config":{
+      "input":"$input/shots",
+      "output":{"clips":"$nodes/draw/media"},
+      "graph":{
+        "nodes":[{"id":"draw","type":"image.generate","position":{"x":0,"y":0},"config":{
+          "waive_confirmation":true,
+          "arguments":{"model_alias":"image-b","prompt":"画面：${$item/scene}；运镜：${$item/camera}；时长：${$item/duration}","watermark":false,
+            "references":[{"path":"$item/photo"}]}
+        }}],
+        "edges":[]
+      }
+    }},
+    {"id":"end","type":"end","position":{"x":2,"y":0},"config":{"mapping":{"cover":"$nodes/cover/media","clips":"$nodes/loop/clips"}}}
+  ],
+  "edges":[{"source":"start","target":"cover"},{"source":"start","target":"loop"},{"source":"cover","target":"end"},{"source":"loop","target":"end"}]
+}
