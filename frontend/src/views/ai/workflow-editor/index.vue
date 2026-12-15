@@ -445,10 +445,12 @@ const configTemplates = computed(() => {
   if (kind && argumentTemplateNodes.includes(kind) && configSchema.value.properties?.arguments) return ['arguments'];
   return undefined;
 });
-function templateDisplay(path: string) {
-  const context = selectedContext.value!;
-  return bindingDisplay(context.graph, catalog.value, context.node.id, path);
-}
+// Chips can still render while the drawer leaves after selection is cleared.
+const templateDisplay = computed(() => {
+  const context = selectedContext.value;
+  if (!context) return undefined;
+  return (path: string) => bindingDisplay(context.graph, catalog.value, context.node.id, path);
+});
 function convertBinding(key: string, text: string) {
   const config = selected.value!.config;
   const args = isObject(config.arguments) ? config.arguments : {};
