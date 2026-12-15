@@ -30,6 +30,7 @@ const baseStubs = {
   NPagination: { template: '<div class="pager" />' },
   NTimelineItem: timelineItem,
   NButton: { template: '<button><slot /></button>' },
+  CodeTag: { props: ['codeSet', 'value'], template: '<i class="code-tag">{{ value }}</i>' },
   ButtonIcon: {
     props: ['icon', 'tooltipContent'],
     template: '<button class="button-icon" :title="tooltipContent" @click="$emit(\'click\')"><slot /></button>'
@@ -340,5 +341,149 @@ it('selects runs by keyboard, labels all six sources and copies the run id with 
   } finally {
     wrapper.unmount();
     window.$message = undefined as never;
+  }
+});
+
+it('projects the video stage lifecycle without percentages and freezes the terminal duration', async () => {
+  vi.useFakeTimers();
+  const graph = {
+    schema_version: 1,
+    nodes: [{ id: 'clip', type: 'video.generate', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  const detail: Detail = {
+    code: 'orders',
+    name: 'Orders',
+    description: '',
+    enabled: true,
+    revision: 1,
+    published_version_id: 'v',
+    version: { id: 'v', number: 1, status: 'published', graph_json: graph }
+  };
+  const base: Run = {
+    id: 'run',
+    version_id: 'v',
+    trigger_source: 'manual',
+    status: 'running',
+    started_at: '2026-12-11T00:00:00Z',
+    input_json: {},
+    output_json: null
+  };
+  const stages = ['queued', 'generating', 'downloading', 'saving'];
+  let step = 0;
+  const recordAt = (index: number) => {
+    const done = index >= stages.length;
+    return {
+      id: 'nr',
+      node_id: 'clip',
+      status: done ? 'succeeded' : 'running',
+      started_at: '2026-12-11T00:00:00Z',
+      ...(done ? { finished_at: '2026-12-11T00:00:04Z' } : {}),
+      input_json: {},
+      output_json: null,
+      video: {
+        stage: done ? 'completed' : stages[index],
+        started_at: '2026-12-11T00:00:00Z',
+        elapsed_ms: done ? 4000 : index * 1000,
+        stage_elapsed_ms: done ? 0 : 500,
+        ...(done ? { finished_at: '2026-12-11T00:00:04Z' } : {})
+      }
+    };
+  };
+  api.runs.mockResolvedValue({ data: { items: [base], total: 1 } });
+  api.status.mockImplementation(() => {
+    const current = step;
+    step += 1;
+    const done = current >= stages.length;
+    return Promise.resolve({
+      data: {
+        ...base,
+        status: done ? 'succeeded' : 'running',
+        ...(done ? { finished_at: '2026-12-11T00:00:04Z' } : {})
+      }
+    });
+  });
+  api.nodes.mockImplementation(() =>
+    Promise.resolve({ data: { items: [recordAt(Math.min(step - 1, stages.length))], total: 1 } })
+  );
+  const wrapper = mount(RunPanel, {
+    props: { detail, catalog: { actions: [], node_types: [] }, active: true, started: base },
+    global: { stubs: baseStubs }
+  });
+  try {
+    await flushPromises();
+    for (const stage of stages) {
+      expect(wrapper.get('.code-tag').text()).toBe(stage);
+      expect(wrapper.text()).not.toContain('%');
+      await vi.advanceTimersByTimeAsync(1000);
+    }
+    expect(wrapper.get('.code-tag').text()).toBe('completed');
+    expect(wrapper.get('.node-duration').text()).toBe('4.0 s');
+    expect(wrapper.text()).not.toContain('%');
+    const calls = api.status.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(api.status.mock.calls.length).toBe(calls);
+    expect(wrapper.get('.node-duration').text()).toBe('4.0 s');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('rejects stale run responses after switching runs and stops polling on unmount', async () => {
+  vi.useFakeTimers();
+  const graph = {
+    schema_version: 1,
+    nodes: [{ id: 'step', type: 'action', config: {}, position: { x: 0, y: 0 } }],
+    edges: []
+  };
+  const detail: Detail = {
+    code: 'orders',
+    name: 'Orders',
+    description: '',
+    enabled: true,
+    revision: 1,
+    published_version_id: 'v',
+    version: { id: 'v', number: 1, status: 'published', graph_json: graph }
+  };
+  const runA: Run = {
+    id: 'a',
+    version_id: 'v',
+    trigger_source: 'manual',
+    status: 'running',
+    started_at: '2026-12-11T00:00:00Z',
+    input_json: {},
+    output_json: null
+  };
+  const runB: Run = { ...runA, id: 'b', started_at: '2026-12-11T01:00:00Z' };
+  api.runs.mockResolvedValue({ data: { items: [runA, runB], total: 2 } });
+  let resolveA: (value: { data: Run }) => void = () => {};
+  const deferred = new Promise<{ data: Run }>(resolve => {
+    resolveA = resolve;
+  });
+  api.status.mockImplementation((id: string) => (id === 'a' ? deferred : Promise.resolve({ data: runB })));
+  api.nodes.mockImplementation((id: string) =>
+    Promise.resolve({
+      data: { items: [{ id: 'nr-' + id, node_id: 'step', status: 'running', started_at: runA.started_at }], total: 1 }
+    })
+  );
+  const wrapper = mount(RunPanel, {
+    props: { detail, catalog: { actions: [], node_types: [] }, active: true, started: runA },
+    global: { stubs: baseStubs }
+  });
+  try {
+    await flushPromises();
+    await wrapper.findAll('.run-row')[1].trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted('snapshot')?.at(-1)?.[3]).toEqual(runB);
+    resolveA({ data: { ...runA, status: 'failed', error: 'stale response' } });
+    await flushPromises();
+    expect(wrapper.text()).not.toContain('stale response');
+    expect(wrapper.findAll('.run-row')[1].classes()).toContain('active');
+    expect(wrapper.emitted('snapshot')?.at(-1)?.[3]).toEqual(runB);
+  } finally {
+    wrapper.unmount();
+    const calls = api.status.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(api.status.mock.calls.length).toBe(calls);
   }
 });

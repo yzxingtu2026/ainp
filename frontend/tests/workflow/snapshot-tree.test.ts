@@ -79,6 +79,73 @@ describe('node snapshot', () => {
     expect(wrapper.text()).not.toContain('workflow.videoElapsed');
   });
 
+  it('renders observed stage history with times, sanitized failure reason and the unknown-result hint', async () => {
+    const video = {
+      stage: 'unknown',
+      started_at: '2026-12-15T10:12:00Z',
+      finished_at: '2026-12-15T10:12:14Z',
+      elapsed_ms: 14000,
+      stage_elapsed_ms: 0,
+      error_category: 'interrupted',
+      history: [
+        { stage: 'submitting', started_at: '2026-12-15T10:12:00Z', finished_at: '2026-12-15T10:12:02Z' },
+        { stage: 'unknown', started_at: '2026-12-15T10:12:02Z', finished_at: '2026-12-15T10:12:14Z' }
+      ]
+    };
+    const wrapper = mount(NodeSnapshot, {
+      props: { nodeType: 'video.generate', record: { ...record, video }, meta: false },
+      global
+    });
+    expect(wrapper.text()).toContain('workflow.videoError.interrupted');
+    expect(wrapper.text()).toContain('workflow.videoUnknownHint');
+    const items = wrapper.get('.stage-history').findAll('li');
+    expect(items).toHaveLength(2);
+    expect(items[0].text()).toContain('submitting');
+    expect(items[0].text()).toContain('2026-12-15 10:12');
+    expect(items[0].text()).toContain('2.0 s');
+    expect(items[1].text()).toContain('12.0 s');
+    expect(wrapper.text()).not.toContain('generating');
+    expect(wrapper.text()).not.toContain('%');
+    await wrapper.setProps({
+      record: {
+        ...record,
+        video: { ...video, stage: 'cancelled', error_category: 'cancelled', history: video.history }
+      }
+    });
+    expect(wrapper.text()).toContain('workflow.videoError.cancelled');
+    expect(wrapper.text()).not.toContain('workflow.videoUnknownHint');
+    await wrapper.setProps({
+      record: {
+        ...record,
+        video: { stage: 'queued', started_at: record.started_at, elapsed_ms: 100, stage_elapsed_ms: 100 }
+      }
+    });
+    expect(wrapper.find('.stage-history').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('workflow.videoError');
+  });
+
+  it('marks the in-progress stage row without an end time or duration', () => {
+    const video = {
+      stage: 'generating',
+      started_at: '2026-12-15T10:12:00Z',
+      elapsed_ms: 5000,
+      stage_elapsed_ms: 3000,
+      history: [
+        { stage: 'submitting', started_at: '2026-12-15T10:12:00Z', finished_at: '2026-12-15T10:12:02Z' },
+        { stage: 'generating', started_at: '2026-12-15T10:12:02Z' }
+      ]
+    };
+    const wrapper = mount(NodeSnapshot, {
+      props: { nodeType: 'video.generate', record: { ...record, status: 'running', video }, meta: false },
+      global
+    });
+    const items = wrapper.get('.stage-history').findAll('li');
+    expect(items[1].text()).toContain('workflow.stageRunning');
+    expect(items[1].text()).not.toContain('2026-12-15 10:12:14');
+    expect(wrapper.text()).toContain('workflow.stageElapsed');
+    expect(wrapper.text()).not.toContain('%');
+  });
+
   it('distinguishes a short supplier response from incomplete storage', async () => {
     const output_json = { requested_count: 4, returned_count: 2, count: 2 };
     const wrapper = mount(NodeSnapshot, {

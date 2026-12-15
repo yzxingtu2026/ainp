@@ -113,6 +113,12 @@ export interface VideoProgress {
   elapsed_ms: number;
   stage_elapsed_ms: number;
   error_category?: string;
+  history?: VideoStagePeriod[];
+}
+export interface VideoStagePeriod {
+  stage: string;
+  started_at: string;
+  finished_at?: string;
 }
 export interface Snapshot {
   video?: VideoProgress;

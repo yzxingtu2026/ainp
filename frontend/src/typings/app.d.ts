@@ -355,6 +355,7 @@ declare namespace App {
         iterationBroken: string;
         iterationContinued: string;
         iterationCompleted: string;
+        iterationPending: string;
         iterationInputLength: string;
         iterationExecuted: string;
         nodeDebug: string;
@@ -623,6 +624,21 @@ declare namespace App {
         imageChoices: string;
         videoElapsed: string;
         stageElapsed: string;
+        stageHistory: string;
+        stageRunning: string;
+        videoUnknownHint: string;
+        videoError: {
+          submitUnknown: string;
+          pollUnknown: string;
+          interrupted: string;
+          checkpointFailed: string;
+          providerFailed: string;
+          expired: string;
+          cancelled: string;
+          downloadFailed: string;
+          attachmentFailed: string;
+          generic: string;
+        };
         imageShortfall: string;
         generationDefault: string;
         generationConflict: string;

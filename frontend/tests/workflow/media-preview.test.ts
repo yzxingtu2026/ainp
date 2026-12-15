@@ -140,6 +140,71 @@ describe('snapshot media thumbnails', () => {
     expect(plain.find('.tree-thumb').exists()).toBe(false);
     expect(plain.text()).toContain('11111111-2222-3333');
   });
+
+  it('shows ordered image groups as per-item thumbnails and opens each original in order', async () => {
+    const ids = [1, 2, 3, 4].map(n => `11111111-2222-3333-4444-${String(n).padStart(12, '0')}`);
+    const value = {
+      images: ids.map((id, index) => ({
+        attachment_id: id,
+        revision: String(index).repeat(64),
+        mime_type: 'image/png'
+      }))
+    };
+    const groupSchema: Schema = {
+      type: 'object',
+      properties: {
+        images: {
+          type: 'array',
+          title: '生成图片',
+          items: {
+            type: 'object',
+            title: '生成图片',
+            'x-ainp-media': 'image',
+            properties: { attachment_id: { type: 'string', 'x-ainp-media': 'image' } }
+          }
+        }
+      }
+    };
+    const wrapper = mount(SnapshotTree, { props: { value, schema: groupSchema }, global: treeGlobal });
+    await flushPromises();
+    await wrapper.get('.tree-toggle').trigger('click');
+    await flushPromises();
+    const thumbs = wrapper.findAll('.tree-thumb.image');
+    expect(thumbs).toHaveLength(4);
+    for (const [index, thumb] of thumbs.entries()) {
+      await thumb.trigger('click');
+      expect(wrapper.emitted('preview')?.[index]).toEqual([ids[index]]);
+    }
+    expect(wrapper.findAll('[aria-label="workflow.resultPanel.copyOriginal"]')).toHaveLength(4);
+    await wrapper.findAll('.tree-toggle')[1].trigger('click');
+    await flushPromises();
+    expect(wrapper.findAll('.tree-thumb.image')).toHaveLength(5);
+    wrapper.unmount();
+  });
+
+  it('keeps legacy id-only image arrays viewable in order through the marked item schema', async () => {
+    const ids = [1, 2, 3, 4].map(n => `11111111-2222-3333-4444-${String(n).padStart(12, '0')}`);
+    const wrapper = mount(SnapshotTree, {
+      props: {
+        value: { images: ids },
+        nodeType: 'image.generate',
+        schema: {
+          type: 'object',
+          properties: {
+            images: { type: 'array', items: { type: 'string', 'x-ainp-media': 'image' } }
+          }
+        }
+      },
+      global: treeGlobal
+    });
+    await flushPromises();
+    await wrapper.get('.tree-toggle').trigger('click');
+    const thumbs = wrapper.findAll('.tree-thumb.image');
+    expect(thumbs).toHaveLength(4);
+    await thumbs[3].trigger('click');
+    expect(wrapper.emitted('preview')?.[0]).toEqual([ids[3]]);
+    wrapper.unmount();
+  });
 });
 
 describe('attachment viewer url adapter', () => {

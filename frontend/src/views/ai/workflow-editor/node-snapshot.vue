@@ -6,6 +6,8 @@ import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { isObject, writeJson } from '@/utils/workflow/graph';
 import { debugDuration } from '@/utils/workflow/node-debug';
 import { motionDuration } from '@/utils/workflow/run-motion';
+import { videoErrorKey, videoStageHistory } from '@/utils/workflow/video-stage';
+import { formatDateTime } from '@/utils/datetime';
 import { $t } from '@/locales';
 import { bodyOf } from '@/utils/workflow/iteration';
 import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
@@ -87,6 +89,8 @@ const imageShortfall = computed(() => {
 });
 const json = ref(false);
 const duration = computed(() => motionDuration(debugDuration(props.record.started_at, props.record.finished_at)));
+const stageRows = computed(() => videoStageHistory(props.record.video));
+const errorKey = computed(() => videoErrorKey(props.record.video?.error_category));
 const source = computed(() => ('trigger_source' in props.record ? String(props.record.trigger_source) : ''));
 function emptyOutput(value: unknown) {
   if (value === null || value === undefined) return true;
@@ -105,7 +109,24 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
     <small v-if="!record.video.finished_at">
       {{ $t('workflow.stageElapsed') }} {{ motionDuration(record.video.stage_elapsed_ms) }}
     </small>
+    <NTag v-if="errorKey" size="small" type="error">{{ $t(errorKey) }}</NTag>
   </NSpace>
+  <NAlert v-if="record.video?.stage === 'unknown'" type="warning" class="video-unknown">
+    {{ $t('workflow.videoUnknownHint') }}
+  </NAlert>
+  <details v-if="stageRows.length" class="stage-history">
+    <summary>{{ $t('workflow.stageHistory') }} ({{ stageRows.length }})</summary>
+    <ol>
+      <li v-for="row in stageRows" :key="row.stage + row.startedAt">
+        <CodeTag code-set="workflow.video_stage" :value="row.stage" />
+        <small :title="$t('workflow.startedAt')">{{ formatDateTime(row.startedAt) }}</small>
+        <small :title="$t('workflow.finishedAt')">
+          {{ row.finishedAt ? formatDateTime(row.finishedAt) : $t('workflow.stageRunning') }}
+        </small>
+        <small v-if="row.durationMs !== null" class="stage-duration">{{ motionDuration(row.durationMs) }}</small>
+      </li>
+    </ol>
+  </details>
   <NSpace v-if="meta" align="center" size="small" class="snapshot-meta">
     <CodeTag v-if="record.status" code-set="workflow.run_status" :value="record.status" />
     <NTag v-if="source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>
@@ -186,6 +207,26 @@ h4 {
 }
 .snapshot-meta {
   margin-top: 8px;
+}
+.stage-history {
+  margin-top: 6px;
+}
+.stage-history summary {
+  cursor: pointer;
+}
+.stage-history ol {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.stage-history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+}
+.stage-duration {
+  opacity: 0.65;
 }
 .snapshot-head {
   display: flex;

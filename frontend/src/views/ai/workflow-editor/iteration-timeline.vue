@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import type { Catalog, NodeRun } from '@/service/api/workflows';
 import type { GraphNode } from '@/utils/workflow/graph';
+import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { bodyOf } from '@/utils/workflow/iteration';
 import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
 import { $t } from '@/locales';
@@ -9,6 +10,7 @@ import { nodeTitle } from './node-title';
 import NodeSnapshot from './node-snapshot.vue';
 
 const props = defineProps<{ parent: NodeRun; records: NodeRun[]; node: GraphNode; catalog: Catalog }>();
+const emit = defineEmits<{ copy: [path: string]; preview: [source: string | AttachmentUrlSource] }>();
 const body = computed(() => bodyOf(props.node.config));
 const rounds = computed(() => iterationRounds(props.parent, props.records, body.value));
 const names = computed(() => new Map(body.value.nodes.map(n => [n.id, nodeTitle(n, props.catalog)])));
@@ -23,6 +25,8 @@ const tones = {
   continued: 'warning',
   broken: 'error',
   running: 'info',
+  cancelled: 'default',
+  pending: 'default',
   completed: 'success'
 } as const;
 </script>
@@ -50,7 +54,13 @@ const tones = {
         @toggle="toggle(row.id, $event)"
       >
         <summary>{{ names.get(row.node_id) ?? row.node_id }}</summary>
-        <NodeSnapshot v-if="expanded.has(row.id)" :record="row" :node-type="body.nodes.find(n => n.id === row.node_id)?.type" />
+        <NodeSnapshot
+          v-if="expanded.has(row.id)"
+          :record="row"
+          :node-type="body.nodes.find(n => n.id === row.node_id)?.type"
+          @copy="emit('copy', $event)"
+          @preview="emit('preview', $event)"
+        />
       </details>
     </details>
   </details>

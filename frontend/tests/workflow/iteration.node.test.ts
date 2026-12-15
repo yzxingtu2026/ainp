@@ -129,6 +129,33 @@ test('round outcomes respect control precedence, skip reasons and real null outp
   assert.equal(iterationProgress(parent, rows, loop, {}, null), '4/9');
 });
 
+test('cancelled and unexecuted rounds stay factual and unknown denominators show only the executed count', () => {
+  const loop = example().nodes[2],
+    body = bodyOf(loop.config);
+  const parent = record('loop', {
+    status: 'cancelled',
+    input_json: { input_length: 9, executed: 3 }
+  });
+  const rows = [
+    record('detail', { parent_run_id: parent.id, item_index: 0 }),
+    record('detail', { parent_run_id: parent.id, item_index: 1, status: 'cancelled' })
+  ];
+  const rounds = iterationRounds(parent, rows, body);
+  assert.deepEqual(
+    rounds.map(r => r.status),
+    ['completed', 'cancelled', 'pending']
+  );
+  assert.equal(iterationProgress(parent, rows, loop, {}, null), '3/9');
+  const unknown = record('loop', { input_json: { executed: 4 } });
+  assert.equal(iterationProgress(unknown, [], loop, {}, null), '4');
+  const failed = record('loop', { status: 'failed', input_json: { executed: 2 } });
+  const failedRounds = iterationRounds(failed, [record('detail', { parent_run_id: failed.id, item_index: 0 })], body);
+  assert.deepEqual(
+    failedRounds.map(r => r.status),
+    ['completed', 'failed']
+  );
+});
+
 test('template scopes survive serialization and block invalid nested draft references', () => {
   const graph = example();
   const body = bodyOf(graph.nodes[2].config);

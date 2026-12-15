@@ -126,6 +126,8 @@ onScopeDispose(() => {
         :records="live ? (children ?? []) : historicalChildren"
         :node="target"
         :catalog="catalog"
+        @copy="emit('copy', $event)"
+        @preview="emit('preview', $event)"
       />
       <NodeSnapshot
         :record="snapshot"

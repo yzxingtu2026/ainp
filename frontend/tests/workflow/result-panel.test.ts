@@ -26,6 +26,7 @@ const stubs = {
   NTag: box,
   NAlert: box,
   NButton: { template: '<button><slot /></button>' },
+  CodeTag: { props: ['codeSet', 'value'], template: '<i class="code-tag">{{ value }}</i>' },
   NodeSnapshot: snapshotStub,
   NodeDebug: debugStub
 };
@@ -136,6 +137,48 @@ it('shows a collapsed skipped bar without records and the skip hint when expande
   } finally {
     wrapper.unmount();
   }
+});
+
+it('shows the current video stage on the collapsed bar', async () => {
+  api.nodeLatest.mockResolvedValue({ data: null });
+  const wrapper = make({
+    live: {
+      ...live,
+      status: 'running',
+      finished_at: undefined,
+      error: undefined,
+      video: { stage: 'generating', started_at: live.started_at, elapsed_ms: 5000, stage_elapsed_ms: 2000 }
+    } as NodeRun
+  });
+  try {
+    await flushPromises();
+    const bar = wrapper.get('[data-testid="result-panel-bar"]');
+    expect(bar.find('.code-tag').text()).toBe('generating');
+    expect(wrapper.text()).toContain('workflow.statusRunning');
+  } finally {
+    wrapper.unmount();
+  }
+});
+
+it('stops an in-flight debug poll from rescheduling after unmount', async () => {
+  vi.useFakeTimers();
+  api.nodeLatest.mockResolvedValue({ data: null });
+  let resolveStatus: (value: { data: Run }) => void = () => {};
+  const deferred = new Promise<{ data: Run }>(resolve => {
+    resolveStatus = resolve;
+  });
+  api.status.mockReturnValue(deferred);
+  api.nodes.mockResolvedValue({ data: { items: [] } });
+  const wrapper = make({ expanded: true, input: true });
+  await flushPromises();
+  await wrapper.get('.start').trigger('click');
+  await flushPromises();
+  expect(api.status).toHaveBeenCalledTimes(1);
+  wrapper.unmount();
+  resolveStatus({ data: { id: 'r', status: 'running' } as Run });
+  await flushPromises();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(api.status).toHaveBeenCalledTimes(1);
 });
 
 it('runs the debug input state, polls to completion and emits finished for the accordion decision', async () => {
