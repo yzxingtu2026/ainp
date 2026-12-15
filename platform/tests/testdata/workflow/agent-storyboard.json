@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {
+      "id": "start",
+      "type": "trigger.manual",
+      "position": {
+        "x": 0,
+        "y": 16
+      },
+      "config": {}
+    },
+    {
+      "id": "director",
+      "type": "agent",
+      "position": {
+        "x": 320,
+        "y": 16
+      },
+      "config": {
+        "mode": "custom",
+        "arguments": {
+          "model_alias": "fake-chat",
+          "message": "为咖啡杯策划三条分镜，给出画面、运镜、时长、旁白和是否生成音频。"
+        },
+        "output_mode": "structured",
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "title": "标题"
+            },
+            "total_duration": {
+              "type": "integer",
+              "title": "总时长"
+            },
+            "scenes": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "title": "序号"
+                  },
+                  "duration": {
+                    "type": "integer",
+                    "title": "时长"
+                  },
+                  "image_prompt": {
+                    "type": "string",
+                    "title": "画面提示词"
+                  },
+                  "video_prompt": {
+                    "type": "string",
+                    "title": "运镜提示词"
+                  },
+                  "narration": {
+                    "type": "string",
+                    "title": "旁白"
+                  },
+                  "audio": {
+                    "type": "boolean",
+                    "title": "字段 audio"
+                  }
+                },
+                "required": [
+                  "index",
+                  "duration",
+                  "image_prompt",
+                  "video_prompt",
+                  "narration",
+                  "audio"
+                ],
+                "additionalProperties": false
+              },
+              "title": "分镜列表"
+            }
+          },
+          "required": [
+            "title",
+            "total_duration",
+            "scenes"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "id": "loop",
+      "type": "iteration",
+      "position": {
+        "x": 650,
+        "y": 16
+      },
+      "config": {
+        "input": "$nodes/director/structured/scenes",
+        "graph": {
+          "nodes": [
+            {
+              "id": "draw",
+              "type": "image.generate",
+              "position": {
+                "x": 16,
+                "y": 16
+              },
+              "config": {
+                "waive_confirmation": true,
+                "arguments": {
+                  "model_alias": "image-b"
+                },
+                "mapping": {
+                  "prompt": "$item/image_prompt"
+                }
+              }
+            },
+            {
+              "id": "clip",
+              "type": "video.generate",
+              "position": {
+                "x": 360,
+                "y": 16
+              },
+              "config": {
+                "waive_confirmation": true,
+                "arguments": {
+                  "model_alias": "video-b",
+                  "references": [
+                    {
+                      "path": "$nodes/draw/media",
+                      "role": "first_frame"
+                    }
+                  ]
+                },
+                "mapping": {
+                  "prompt": "$item/video_prompt",
+                  "duration": "$item/duration",
+                  "generate_audio": "$item/audio"
+                }
+              }
+            }
+          ],
+          "edges": [
+            {
+              "source": "draw",
+              "target": "clip"
+            }
+          ]
+        },
+        "output": {
+          "durations": "$nodes/clip/duration"
+        }
+      }
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "position": {
+        "x": 1450,
+        "y": 16
+      },
+      "config": {
+        "mapping": {
+          "durations": "$nodes/loop/durations"
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "start",
+      "target": "director"
+    },
+    {
+      "source": "director",
+      "target": "loop"
+    },
+    {
+      "source": "loop",
+      "target": "end"
+    }
+  ]
+}

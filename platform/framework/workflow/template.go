@@ -143,6 +143,9 @@ func (b *NodeBindings) ResolveTemplateValue(value any, input json.RawMessage, pa
 // ValidateTemplatePaths checks references against the same scope as mapping.
 // HTTP retains its original diagnostics and optional offline scope check.
 func ValidateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, scopedBindings bool, lang string) error {
+	return validateTemplatePaths(n, parents, scope, scopedBindings, lang, nil)
+}
+func validateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, scopedBindings bool, lang string, exists func(string) bool) error {
 	var visit func(string, any) error
 	visit = func(field string, value any) error {
 		switch v := value.(type) {
@@ -153,7 +156,7 @@ func ValidateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, sc
 				if !scopedBindings && !(path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/")) {
 					continue
 				}
-				if !ValidPath(path, scope) || mapped && !parents[source] {
+				if !ValidPath(path, scope) || mapped && !parents[source] || exists != nil && !exists(path) {
 					if n.Type == "http" {
 						return IterationError(lang, "path", n.ID, path)
 					}

@@ -29,6 +29,7 @@ export interface Schema {
   type?: string;
   enum?: unknown[];
   required?: string[];
+  additionalProperties?: boolean;
   properties?: Record<string, Schema>;
   items?: Schema;
   minLength?: number;
@@ -127,6 +128,7 @@ export function matches(spec: Schema, value: unknown): boolean {
     case 'object':
       return (
         isObject(value) &&
+        (spec.additionalProperties !== false || Object.keys(value).every(key => Object.hasOwn(spec.properties ?? {}, key))) &&
         (spec.required ?? []).every(k => Object.hasOwn(value, k)) &&
         fields(spec).every(f => !Object.hasOwn(value, f.key) || matches(f.spec, value[f.key]))
       );

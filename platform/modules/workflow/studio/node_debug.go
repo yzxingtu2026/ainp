@@ -74,17 +74,11 @@ func (s *Service) debugNode(ctx context.Context, g workflow.Graph, debug NodeDeb
 			return target, errs.ValidationKey("workflow.debug_upstream_invalid", "模拟输出只能来自可到达目标节点的上游")
 		}
 	}
-	if err := s.nodes.ValidateMediaPaths(g, target, parents, nil, s.actionOutputSchema); err != nil {
-		return target, err
-	}
-	if err := workflow.ValidateTemplatePaths(target, parents, nil, true, i18n.FromCtx(ctx)); err != nil {
+	if err := s.nodes.ValidateBindings(g, target, parents, nil, s.actionOutputSchema, i18n.FromCtx(ctx)); err != nil {
 		return target, err
 	}
 	if target.Type == "aggregate" {
 		return target, s.nodes.ValidateAggregate(g, target, parents, s.actionOutputSchema, i18n.FromCtx(ctx))
-	}
-	if target.Type == "branch" {
-		return target, workflow.ValidateBranchPaths(target, parents, i18n.FromCtx(ctx))
 	}
 	return target, nil
 }

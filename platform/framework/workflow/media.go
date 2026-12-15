@@ -362,13 +362,7 @@ func (r *Registry) ValidateMediaPaths(g Graph, n Node, parents map[string]bool, 
 		if !ValidPath(path, scope) || mapped && !parents[source] {
 			return fmt.Errorf("节点 %s %s：来源不可达 (%s)", n.ID, field, path)
 		}
-		schema, ok := lookup.path(path)
-		if path == "$index" {
-			schema = map[string]any{"type": "integer"}
-		}
-		if scope != nil && (path == "$item" || strings.HasPrefix(path, "$item/")) {
-			schema, ok = descendSchema(scope.Schema, strings.Split(path, "/")[1:], false)
-		}
+		schema, ok := lookup.scopedPath(path, scope)
 		if field == "references" || strings.HasPrefix(field, "references[") {
 			if !ok || !imageSource(schema) {
 				return fmt.Errorf("节点 %s %s：需要图片、附件标识或其列表 (%s)", n.ID, field, path)

@@ -5,6 +5,7 @@ import { $t } from '@/locales';
 import type { Catalog } from '@/service/api/workflows';
 import type { Values } from '@/utils/workflow/graph';
 import { agentIssue, switchAgentMode } from './agent';
+import AgentOutput from './agent-output.vue';
 import TemplateInput from './template-input.vue';
 
 const props = defineProps<{ value: Values; catalog?: Catalog; disabled?: boolean }>();
@@ -88,6 +89,7 @@ function set(key: string, value: unknown) {
         <small>{{ $t(value.mode ? 'workflow.agentNoDeadline' : 'workflow.agentLegacyTimeout') }}</small>
       </div>
     </NFormItem>
+    <AgentOutput :value="value" :disabled="disabled" @change="v => emit('change', v)" />
     <NAlert v-if="issue" type="warning" class="mb-3">{{ $t(issue) }}</NAlert>
   </NForm>
 </template>

@@ -45,6 +45,9 @@ func TestWorkflowAgentCustomAcrossProcesses(t *testing.T) {
 	const admin = "dev:tenant-a:user-a:*"
 	const code = "custom-agent"
 	cfg := map[string]any{"mode": "custom", "system_prompt": "fixed\n\nnode", "temperature": 0, "max_output_tokens": 321, "mapping": map[string]any{"model_alias": "$input/alias"}, "arguments": map[string]any{"message": "task:\n${$input/request}"}}
+	storyboard, _ := storyboardAgent(t)
+	cfg["output_mode"] = workflow.AgentStructured
+	cfg["output_schema"] = storyboard.Nodes[1].Config["output_schema"]
 	graph := workflowModelGraph("agent", cfg)
 	f.expect(f.post("/api/v1/workflows/create", admin, map[string]any{"code": code, "name": code, "enabled": true, "graph_json": graph}), "")
 	var ids []string
@@ -67,6 +70,8 @@ func TestWorkflowAgentCustomAcrossProcesses(t *testing.T) {
 		ids = append(ids, run.ID)
 	}
 	cfg["system_prompt"] = "new draft"
+	cfg["output_mode"] = workflow.AgentText
+	delete(cfg, "output_schema")
 	f.expect(f.post("/api/v1/workflows/update", admin, map[string]any{"code": code, "revision": 2, "graph_json": graph}), "")
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -96,6 +101,11 @@ func TestWorkflowAgentCustomAcrossProcesses(t *testing.T) {
 		if err := db.First(&row, "id=?", *runs[0].WorkflowNodeRunID).Error; err != nil || row.Status != studio.Succeeded || !strings.Contains(string(row.OutputJSON), runs[0].ID) {
 			t.Fatal("missing result", err)
 		}
+		var output workflow.AgentOutput
+		var result struct{ Scenes []struct{ Duration int } }
+		if json.Unmarshal(row.OutputJSON, &output) != nil || output.Text != directorScenes || json.Unmarshal(output.Structured, &result) != nil || len(result.Scenes) != 3 || result.Scenes[1].Duration != 5 {
+			t.Fatal("missing structured result in published, draft or debug snapshot")
+		}
 	}
 }
 
@@ -116,7 +126,7 @@ func TestWorkflowAgentCustomWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	adapter := &scriptedStreamAdapter{responses: [][]aimodelruntime.StreamEvent{execFinalEvents("done")}}
+	adapter := &scriptedStreamAdapter{responses: [][]aimodelruntime.StreamEvent{execFinalEvents(directorScenes)}}
 	p.App.WorkflowAgent.(*ai.AgentRuntimeService).SetModelRuntime(migratedRuntimeModelFactory{source: adapter})
 	handler, ok := p.App.Jobs.Registry.Handler(studio.RunJobType)
 	def, registered := p.App.Jobs.Registry.Definition(studio.RunJobType)
@@ -135,7 +145,7 @@ func TestWorkflowAgentCustomWorkerProcess(t *testing.T) {
 			t.Fatal("duplicate model calls")
 		}
 		req := adapter.requests[i]
-		if req.ModelAlias != "fake-chat" || req.Instructions != "fixed\n\nnode" || req.Temperature == nil || *req.Temperature != 0 || req.MaxOutputTokens == nil || *req.MaxOutputTokens != 321 || req.EnableTools || req.ToolScopeID != "" || req.Messages[0].Content[0].Text != "task:\n"+[]string{"draft_run", "node_debug", "run"}[i] {
+		if req.ModelAlias != "fake-chat" || !strings.HasPrefix(req.Instructions, "fixed\n\nnode\n\n") || req.StructuredOutput == nil || !strings.Contains(string(req.StructuredOutput.Schema), "scenes") || req.Temperature == nil || *req.Temperature != 0 || req.MaxOutputTokens == nil || *req.MaxOutputTokens != 321 || req.EnableTools || req.ToolScopeID != "" || req.Messages[0].Content[0].Text != "task:\n"+[]string{"draft_run", "node_debug", "run"}[i] {
 			t.Fatal("model request did not match frozen node")
 		}
 	}
@@ -174,5 +184,24 @@ func TestWorkflowAgentCustomActionScope(t *testing.T) {
 				t.Fatal("unexpected tool invocation", count, err)
 			}
 		})
+	}
+}
+
+func TestWorkflowAgentRejectsInvalidOutputBeforeCommit(t *testing.T) {
+	f := workflowModelFixture(t)
+	token := workflowOwnerToken(t, f)
+	grantWorkflowChat(t, f)
+	seedWorkflowChat(t, f, false)
+	graph, _ := storyboardAgent(t)
+	bad := strings.Replace(directorScenes, `"duration": 5`, `"duration": "5"`, 1)
+	adapter := &scriptedStreamAdapter{responses: [][]aimodelruntime.StreamEvent{execFinalEvents(bad), execFinalEvents(directorScenes)}}
+	f.platform.App.WorkflowAgent.(*ai.AgentRuntimeService).SetModelRuntime(migratedRuntimeModelFactory{source: adapter})
+	run, node, err := executeModelWorkflow(t, f, token, "agent", graph.Nodes[1].Config, "")
+	if err == nil || node.Status != studio.Failed || !strings.Contains(node.Error, "scenes[1].duration") || adapter.calls != 1 || strings.Contains(string(node.OutputJSON), "structured") {
+		t.Fatal("invalid output retried or checkpointed", node.Status, node.Error, adapter.calls)
+	}
+	var agent ai.AgentRun
+	if err := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx).First(&agent, "workflow_run_id=?", run.ID).Error; err != nil || agent.Status != "failed" {
+		t.Fatal("invalid output must fail agent", err)
 	}
 }
