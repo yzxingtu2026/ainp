@@ -41,7 +41,9 @@ func arkVideoParameterError(message string) *RuntimeError {
 	return &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: message}
 }
 
-func prepareArkVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedModel) (VideoGenerateRequest, error) {
+var arkRatios = []string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"}
+
+func arkVideoLimits(model *aimodel.ResolvedModel) ([]string, int, bool, error) {
 	// Endpoint IDs conceal the model family. A deployment can pin the family;
 	// otherwise unsupported/unknown families fail closed rather than guessing.
 	family, _ := model.Config["video_model_family"].(string)
@@ -52,18 +54,26 @@ func prepareArkVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedMode
 	is25 := family == "seedance-2-5" || strings.HasPrefix(family, "seedance-2-5-")
 	is20 := family == "seedance-2-0" || strings.HasPrefix(family, "seedance-2-0-")
 	if !is25 && !is20 {
-		return req, &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "resolve", Message: "请选择 Seedance 2.5/2.0 系列；Endpoint ID 须在 config.video_model_family 指定模型档位。"}
+		return nil, 0, false, &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "resolve", Message: "请选择 Seedance 2.5/2.0 系列；Endpoint ID 须在 config.video_model_family 指定模型档位。"}
 	}
 	resolutions := []string{"480p", "720p", "1080p", "4k"}
 	if strings.Contains(family, "flash") || strings.Contains(family, "fast") || strings.Contains(family, "mini") {
 		resolutions = resolutions[:2]
 	}
-	if req.Resolution != "" && !slices.Contains(resolutions, req.Resolution) {
-		return req, arkVideoParameterError("当前 Seedance 档位的 resolution 仅支持 " + strings.Join(resolutions, "、") + "，请降低分辨率或切换模型。")
-	}
 	maxDuration := 15
 	if is25 {
 		maxDuration = 30
+	}
+	return resolutions, maxDuration, is25, nil
+}
+
+func prepareArkVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedModel) (VideoGenerateRequest, error) {
+	resolutions, maxDuration, is25, err := arkVideoLimits(model)
+	if err != nil {
+		return req, err
+	}
+	if req.Resolution != "" && !slices.Contains(resolutions, req.Resolution) {
+		return req, arkVideoParameterError("当前 Seedance 档位的 resolution 仅支持 " + strings.Join(resolutions, "、") + "，请降低分辨率或切换模型。")
 	}
 	if req.Duration != 0 && req.Duration != -1 && (req.Duration < 4 || req.Duration > maxDuration) {
 		message := "Seedance 2.0 的 duration 须为 4–15 秒或 -1（智能时长）。"
@@ -72,7 +82,7 @@ func prepareArkVideoIntent(req VideoGenerateRequest, model *aimodel.ResolvedMode
 		}
 		return req, arkVideoParameterError(message)
 	}
-	if req.Ratio != "" && !slices.Contains([]string{"16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"}, req.Ratio) {
+	if req.Ratio != "" && !slices.Contains(arkRatios, req.Ratio) {
 		return req, arkVideoParameterError("ratio 须为 16:9、4:3、1:1、3:4、9:16、21:9 或 adaptive。")
 	}
 	var first, last, reference bool

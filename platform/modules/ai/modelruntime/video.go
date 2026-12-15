@@ -64,6 +64,9 @@ func (s *InvocationService) SubmitVideo(ctx context.Context, req aimodelruntime.
 	if !ok {
 		return aimodelruntime.VideoTaskHandle{}, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorModelProtocolUnsupported, Stage: "resolve", Message: "video provider protocol is not supported"}
 	}
+	if err := req.Target.Check(resolved); err != nil {
+		return aimodelruntime.VideoTaskHandle{}, err
+	}
 	if resolved.Limits.MaxInputImages > 0 && int64(len(req.References)) > resolved.Limits.MaxInputImages {
 		return aimodelruntime.VideoTaskHandle{}, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInputTooLarge, Stage: "resolve", Message: "reference count exceeds deployment max_input_images"}
 	}

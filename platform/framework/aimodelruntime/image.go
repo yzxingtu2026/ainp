@@ -24,6 +24,7 @@ type ImageReference struct {
 }
 
 type ImageGenerateRequest struct {
+	Target       *GenerationTarget `json:"-"`
 	ModelAlias   string            `json:"model_alias"`
 	Prompt       string            `json:"prompt"`
 	References   []ImageReference  `json:"references,omitempty"`

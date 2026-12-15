@@ -345,7 +345,52 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 
 ### 图片和视频生成节点
 
-`image.generate` 和 `video.generate` 是独立工作流组件。发布时需在节点显式设置 `waive_confirmation: true` 授权付费生成，`arguments.prompt` 或 `mapping.prompt` 提供提示词。组件复用租户默认图片或视频模型、受控附件存储及原有生成执行器。成功输出为 `{"attachment_id":"…"}`，后续节点可通过 `$nodes/<节点>/attachment_id` 引用。
+`image.generate` 和 `video.generate` 均要求 `waive_confirmation: true` 授权付费生成。提示词由 `arguments.prompt` 或 `mapping.prompt` 提供。未设置 `model_alias` 的旧图继续使用当前租户的默认模型，保留原有授权。显式选择或绑定别名要求 `ai.alias_list`，发布时检查创建者，工作流执行时使用创建者与触发者的实时权限交集。没有该权限时目录不返回模型列表。别名缺失、类型错误、已停用、空字符串、null 或无权限均不会触发显式选择的回退。
+
+`workflow.node_catalog.media_models` 仅提供业务别名、显示名、种类、默认标记、参数和模式。编辑器按这些规则显示选项。切换时保留已有参数和映射，冲突项可清除或改回原模型。可选参数清除时删除键，显式 false 原样发送。数值 0 保留到校验，本期各协议的数量和秒数都不接受显式 0。未提供默认值的字段省略后交由模型决定。凭据、端点、Deployment ID、Metadata、任务超时和供应商私有选项均不可配置。
+
+配置示例使用完整变量绑定，`mapping` 优先于同名常量。发布时检查已知字段和可行组合；执行时用解析出的完整值复核权限和当前能力。下表中示例别名由租户自行配置。
+
+```json
+{
+  "waive_confirmation": true,
+  "arguments": {"prompt": "纸船驶过湖面", "generate_audio": false, "watermark": false},
+  "mapping": {"model_alias": "$input/model", "duration": "$input/seconds"}
+}
+```
+
+| 运行输入 | 实际调用 |
+| --- | --- |
+| `{"model":"clip-a","seconds":-1}`，clip-a 为方舟 2.5 | 提交 clip-a，智能时长，关闭音频与水印 |
+| `{"model":"clip-b","seconds":5}`，clip-b 为百炼 | `generate_audio` 不支持，删除该字段后才能提交 |
+| `{"model":"","seconds":5}` 或未知别名 | 提示修正 `model_alias`，不调用默认模型 |
+
+#### 工作流生成参数矩阵
+
+表中“无”表示适配器不传该字段或该模式尚未接入。显式传入时工作流拒绝，即使值为 false。图像和视频均要求文本输入、对应媒体输出及生成能力。参考素材仅接受有权限且版本匹配的图片，数量还受 Deployment 的 `max_input_images` 限制，缺图片输入模态时只提供文本模式。
+
+| 图片字段 | generations 默认档 | 方舟兼容档 | 百炼兼容档 | OpenRouter 图像 |
+| --- | --- | --- | --- | --- |
+| `size` 字符串 | 正整数宽x高，兼容 * | 同左 | 同左 | 目录 `resolution` 枚举 |
+| `aspect_ratio` 字符串 | 无 | 无 | 无 | 目录同名枚举 |
+| `n` 整数 | 1–4，默认 1 | 无，只产一张 | 1–4，默认 1 | 目录范围与 1–16 取交集，默认 1；未声明时只省略 |
+| `output_format` 字符串 | png、jpeg、webp | png、jpeg | 无，固定 png | 目录枚举与可存储的 png、jpeg、webp 取交集 |
+| `background` 字符串 | auto、transparent、opaque | 同左 | 无 | 无 |
+| `watermark` 布尔 | 无 | 默认 false | 默认 false | 无 |
+| `references` 图片列表 | 官方 openai 无 edits；兼容 generations 最多 4 张 | 最多 4 张 | 最多 4 张 | `input_references` 范围与 1–16 取交集 |
+
+OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求时不投影该模型。未知枚举和缺失范围不推测。图片输出保留顶层首张 `attachment_id`，可按 `images[i].attachment_id` 读取各张，`count` 为实际保存数量。单图或视频下游原有的 `$nodes/<节点>/attachment_id` 仍有效。
+
+| 视频字段 | 方舟 2.0 / 2.5 | 百炼 |
+| --- | --- | --- |
+| `resolution` 字符串 | 480p、720p、1080p、4k；flash、fast、mini 仅前两档 | 720P、1080P，默认 1080P |
+| `duration` 整数秒 | 4–15 / 4–30，另支持 -1 智能时长 | 2–15，默认 5 |
+| `ratio` 字符串 | 16:9、4:3、1:1、3:4、9:16、21:9、adaptive；2.5 首帧模式限 adaptive 或省略 | 文生支持前五种，默认 16:9；有首帧必须省略 |
+| `generate_audio` 布尔 | 默认 true | 无，协议未接入显式音频开关 |
+| `watermark` 布尔 | 默认 false | 默认 false |
+| `references` 图片列表 | 首帧、首尾帧或一张独立参考图 | 首帧或首尾帧，不支持独立参考图 |
+
+`mapping.references` 整值绑定非空数组，每项含 `attachment_id`、`revision`，视频项另含 `role`。角色不重复，`last_frame` 依赖 `first_frame`，`reference_image` 与首尾帧互斥。当前编辑器复用上游列表绑定，不把临时 URL、图片数据或固定附件 ID 写进可移植配置。附件读取经 AssetResolver 复核授权和版本。参考视频、音频、供应商私有请求体尚未接入。
 
 图片组件等待图片落库。视频组件在当前工作流 worker 内提交任务、按间隔轮询至终态并获取附件；工作流在附件可用后进入下游节点，轮询不另派 worker job。视频使用租户视频任务超时设置（60–3600 秒），取消和失败会终止等待。节点运行标识作为生成附件的稳定任务标识，worker 恢复时不会重新提交结果未知的付费任务。
 

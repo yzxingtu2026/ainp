@@ -197,73 +197,105 @@ func Executor(settings *setting.Provider, assets aimodelruntime.AssetResolver, r
 		if strings.TrimSpace(alias) == "" {
 			return "", "", job.Permanent(fmt.Errorf("default image model is not configured"))
 		}
-		timeoutMS := imageTimeoutMS(ctx, settings, ac.TenantID)
-		taskID := lookup(ctx)
-		if taskID == "" {
-			return "", "", job.Permanent(fmt.Errorf("task id unavailable"))
-		}
-		id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(TaskType+":"+taskID)).String()
-		if assets != nil {
-			if existing, lookupErr := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: id, Purpose: "model_input"}); lookupErr == nil {
-				clear(existing.Data)
-				return "attachment:" + id, "图片已生成，可用 attachment_id 引用", nil
-			}
-		}
-		request := aimodelruntime.ImageGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Size: input.Size, AspectRatio: input.AspectRatio, OutputFormat: input.OutputFormat, Background: input.Background, Watermark: input.Watermark, N: 1, TimeoutMS: timeoutMS}
-		for _, ref := range input.References {
-			if assets == nil {
-				return "", "", job.Permanent(fmt.Errorf("reference image resolver unavailable"))
-			}
-			asset, err := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "image_reference"})
-			if err != nil || asset.Revision != ref.Revision {
-				return "", "", job.Permanent(fmt.Errorf("reference image unavailable or revision changed"))
-			}
-			request.References = append(request.References, aimodelruntime.ImageReference{Data: asset.Data, MediaType: asset.MIME})
-		}
-		defer func() {
-			for _, ref := range request.References {
-				clear(ref.Data)
-			}
-		}()
-		response, err := runtime.Generate(ctx, request)
+		request := aimodelruntime.ImageGenerateRequest{ModelAlias: alias, Prompt: input.Prompt, Size: input.Size, AspectRatio: input.AspectRatio, OutputFormat: input.OutputFormat, Background: input.Background, Watermark: input.Watermark, N: 1}
+		ids, err := Generate(ctx, settings, assets, runtime, save, lookup(ctx), request, input.References)
 		if err != nil {
-			var runtimeErr *aimodelruntime.RuntimeError
-			if errors.As(err, &runtimeErr) {
-				summary := FailureSummary(string(runtimeErr.Category), len(input.References))
-				if runtimeErr.Retryable {
-					return "", "", job.ClassifiedRetryable(string(runtimeErr.Category), runtimeErr.Stage, summary, errors.New("image runtime error"))
-				}
-				return "", "", job.ClassifiedPermanent(string(runtimeErr.Category), runtimeErr.Stage, summary, errors.New("image runtime error"))
-			}
-			return "", "", job.ClassifiedRetryable("generation_failed", "execute", FailureSummary("generation_failed", len(input.References)), errors.New("image runtime error"))
+			return "", "", err
 		}
-		if response == nil || len(response.Images) != 1 {
-			return "", "", job.Permanent(fmt.Errorf("image response is empty"))
-		}
-		image := response.Images[0]
-		if len(image.Data) == 0 || len(image.Data) > 10<<20 || !strings.HasPrefix(image.MediaType, "image/") {
-			return "", "", job.Permanent(fmt.Errorf("invalid image response"))
-		}
-		config, format, decodeErr := imagepkg.DecodeConfig(bytes.NewReader(image.Data))
-		if decodeErr != nil || config.Width < 1 || config.Height < 1 || config.Width > 8192 || config.Height > 8192 || int64(config.Width)*int64(config.Height) > 25_000_000 || !((format == "png" && image.MediaType == "image/png") || (format == "jpeg" && image.MediaType == "image/jpeg") || (format == "webp" && image.MediaType == "image/webp")) {
-			return "", "", job.Permanent(fmt.Errorf("generated image cannot be used as an attachment"))
-		}
-		filename := "generated-image"
-		switch image.MediaType {
-		case "image/png":
-			filename += ".png"
-		case "image/jpeg":
-			filename += ".jpg"
-		case "image/webp":
-			filename += ".webp"
-		default:
-			return "", "", job.Permanent(fmt.Errorf("unsupported generated image media type"))
-		}
-		storedID, _, err := save(ctx, id, filename, image.MediaType, image.Data)
-		clear(image.Data)
-		if err != nil {
-			return "", "", job.ClassifiedRetryable("attachment_unavailable", "store", "Generated image could not be saved", errors.New("attachment store error"))
-		}
-		return "attachment:" + storedID, "图片已生成，可用 attachment_id 引用", nil
+		return "attachment:" + ids[0], "图片已生成，可用 attachment_id 引用", nil
 	}
+}
+
+// Generate shares attachment validation and storage without extending the assistant tool input.
+func Generate(ctx context.Context, settings *setting.Provider, assets aimodelruntime.AssetResolver, runtime aimodelruntime.ImageRuntime, save SaveImage, taskID string, request aimodelruntime.ImageGenerateRequest, references []Reference) ([]string, error) {
+	if taskID == "" || runtime == nil || save == nil || request.N < 1 || request.N > 16 {
+		return nil, errors.New("图片生成设置无效")
+	}
+	request.TimeoutMS = imageTimeoutMS(ctx, settings, auth.MustFromContext(ctx).TenantID)
+	ids := make([]string, request.N)
+	found := 0
+	for i := range ids {
+		key := TaskType + ":" + taskID
+		if i > 0 {
+			key += fmt.Sprintf(":%d", i)
+		}
+		ids[i] = uuid.NewSHA1(uuid.NameSpaceURL, []byte(key)).String()
+		if assets != nil {
+			if existing, err := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ids[i], Purpose: "model_input"}); err == nil && existing != nil {
+				clear(existing.Data)
+				found++
+			}
+		}
+	}
+	if found == len(ids) {
+		return ids, nil
+	}
+	if found > 0 {
+		return nil, job.Permanent(errors.New("部分图片已保存，请核对结果"))
+	}
+	for _, ref := range references {
+		if assets == nil {
+			return nil, job.Permanent(fmt.Errorf("reference image resolver unavailable"))
+		}
+		asset, err := assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: ref.AttachmentID, Purpose: "image_reference"})
+		if err != nil || asset == nil || asset.Revision != ref.Revision {
+			return nil, job.Permanent(fmt.Errorf("reference image unavailable or revision changed"))
+		}
+		defer clear(asset.Data)
+		request.References = append(request.References, aimodelruntime.ImageReference{Data: asset.Data, MediaType: asset.MIME})
+	}
+	response, err := runtime.Generate(ctx, request)
+	if err != nil {
+		var runtimeErr *aimodelruntime.RuntimeError
+		if errors.As(err, &runtimeErr) {
+			if request.Target != nil {
+				return nil, err
+			}
+			summary := FailureSummary(string(runtimeErr.Category), len(references))
+			if runtimeErr.Retryable {
+				return nil, job.ClassifiedRetryable(string(runtimeErr.Category), runtimeErr.Stage, summary, errors.New("image runtime error"))
+			}
+			return nil, job.ClassifiedPermanent(string(runtimeErr.Category), runtimeErr.Stage, summary, errors.New("image runtime error"))
+		}
+		return nil, job.ClassifiedRetryable("generation_failed", "execute", FailureSummary("generation_failed", len(references)), errors.New("image runtime error"))
+	}
+
+	if response == nil || len(response.Images) != len(ids) {
+		return nil, job.Permanent(errors.New("image response count mismatch"))
+	}
+	for i, img := range response.Images {
+		stored, err := storeImage(ctx, save, ids[i], img)
+		if err != nil {
+			return nil, err
+		}
+		ids[i] = stored
+	}
+	return ids, nil
+}
+
+func storeImage(ctx context.Context, save SaveImage, id string, image aimodelruntime.GeneratedImage) (string, error) {
+	if len(image.Data) == 0 || len(image.Data) > 10<<20 || !strings.HasPrefix(image.MediaType, "image/") {
+		return "", job.Permanent(fmt.Errorf("invalid image response"))
+	}
+	config, format, decodeErr := imagepkg.DecodeConfig(bytes.NewReader(image.Data))
+	if decodeErr != nil || config.Width < 1 || config.Height < 1 || config.Width > 8192 || config.Height > 8192 || int64(config.Width)*int64(config.Height) > 25_000_000 || !((format == "png" && image.MediaType == "image/png") || (format == "jpeg" && image.MediaType == "image/jpeg") || (format == "webp" && image.MediaType == "image/webp")) {
+		return "", job.Permanent(fmt.Errorf("generated image cannot be used as an attachment"))
+	}
+	filename := "generated-image"
+	switch image.MediaType {
+	case "image/png":
+		filename += ".png"
+	case "image/jpeg":
+		filename += ".jpg"
+	case "image/webp":
+		filename += ".webp"
+	default:
+		return "", job.Permanent(fmt.Errorf("unsupported generated image media type"))
+	}
+	storedID, _, err := save(ctx, id, filename, image.MediaType, image.Data)
+	clear(image.Data)
+	if err != nil {
+		return "", job.ClassifiedRetryable("attachment_unavailable", "store", "Generated image could not be saved", errors.New("attachment store error"))
+	}
+	return storedID, nil
 }

@@ -7,6 +7,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
@@ -90,6 +91,9 @@ func videoImageMediaType(data []byte) string {
 	return mediaType
 }
 
+var bailianResolutions = []string{"720P", "1080P"}
+var bailianRatios = []string{"16:9", "9:16", "1:1", "4:3", "3:4"}
+
 func prepareBailianVideoIntent(req VideoGenerateRequest) (VideoGenerateRequest, error) {
 	invalid := func(message string) (VideoGenerateRequest, error) {
 		return req, &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: message}
@@ -97,7 +101,7 @@ func prepareBailianVideoIntent(req VideoGenerateRequest) (VideoGenerateRequest, 
 	if req.Resolution == "" {
 		req.Resolution = "1080P"
 	}
-	if req.Resolution != "720P" && req.Resolution != "1080P" {
+	if !slices.Contains(bailianResolutions, req.Resolution) {
 		return invalid("百炼视频 resolution 仅支持 720P 或 1080P")
 	}
 	if req.Duration == 0 {
@@ -140,11 +144,9 @@ func prepareBailianVideoIntent(req VideoGenerateRequest) (VideoGenerateRequest, 
 	if first {
 		req.Ratio = "" // i2v derives the ratio from its first frame.
 	} else {
-		switch req.Ratio {
-		case "":
+		if req.Ratio == "" {
 			req.Ratio = "16:9"
-		case "16:9", "9:16", "1:1", "4:3", "3:4":
-		default:
+		} else if !slices.Contains(bailianRatios, req.Ratio) {
 			return invalid("百炼文生视频 ratio 仅支持 16:9、9:16、1:1、4:3、3:4")
 		}
 	}

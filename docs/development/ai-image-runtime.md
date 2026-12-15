@@ -67,3 +67,7 @@ func (s *Service) GenerateProductImage(ctx context.Context, alias, prompt string
 ## 调用事实与测试
 
 Provider 调用前建立 `ai_model_invocations` 的 `running` 行，`mode=image`。终态和 `ai.model_invocation.finished.v1` 通过同一事务写入，只存模型标识、安全分类、状态、时延、输入图片数量/字节和 Provider 报告的 Usage；`cost_usd` 使用 PostgreSQL `numeric` 保留 OpenRouter 精确值。禁止保存 Prompt、图片、凭证或原始响应。默认协议夹具与下游契约测试在 `platform/tests`。真实兼容端点测试使用 `AINP_TEST_IMAGE_BASE_URL`、`AINP_TEST_IMAGE_MODEL`、`AINP_TEST_IMAGE_API_KEY`；可选 `AINP_TEST_IMAGE_EDIT_MODEL` 测图生图。OpenRouter 测试使用 `AINP_TEST_OPENROUTER_API_KEY`、`AINP_TEST_OPENROUTER_IMAGE_MODEL`，模型支持参考图时再测图生图。变量未设置时跳过。密钥放 Gitea Actions Secrets，其他变量放 Variables，由 PM/运维注入审查工作流。
+
+## 工作流参数校验
+
+`aimodelruntime.ProjectGeneration` 从实际图像 profile 或 OpenRouter 参数目录生成[工作流字段矩阵](./workflow.md#工作流生成参数矩阵)。工作流在调用前拒绝适配器会丢弃的显式字段。助手的默认模型、单图和确认策略保持原样。工作流通过共享的生成与存储函数按顺序保存返回图片，首张沿用原任务标识，后续图片按任务标识与序号派生附件 ID。已部分保存时禁止以首张代替整批或自动重复付费。

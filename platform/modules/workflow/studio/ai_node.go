@@ -28,7 +28,7 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node) error {
 	literal, _ := args[key].(string)
 	path, _ := mapping[key].(string)
 	if strings.TrimSpace(literal) == "" && path == "" {
-		return fmt.Errorf("模型节点需要设置或映射 %s", key)
+		return fmt.Errorf("节点 %s：需要设置或映射 %s", n.ID, key)
 	}
 	switch n.Type {
 	case "agent":
@@ -43,6 +43,9 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node) error {
 		}
 		if n.Config["waive_confirmation"] != true {
 			return errors.New("请显式授权工作流执行付费生成")
+		}
+		if err := s.app.WorkflowMedia.Validate(ctx, n); err != nil {
+			return fmt.Errorf("节点 %s：%w", n.ID, err)
 		}
 	}
 	return nil
@@ -101,19 +104,18 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 	if err != nil {
 		return nil, err
 	}
-	var input struct {
-		Message string `json:"message"`
-		Prompt  string `json:"prompt"`
-	}
-	if err = json.Unmarshal(row.InputJSON, &input); err != nil {
-		return nil, errors.New("模型节点输入格式无效")
-	}
 	if n.Type != "agent" {
-		out, err := x.service.app.WorkflowMedia(ctx, n.Type, input.Prompt)
+		out, err := x.service.app.WorkflowMedia.Generate(ctx, n.Type, row.InputJSON)
 		if err != nil {
 			return nil, err
 		}
 		return json.Marshal(out)
+	}
+	var input struct {
+		Message string `json:"message"`
+	}
+	if err = json.Unmarshal(row.InputJSON, &input); err != nil {
+		return nil, errors.New("模型节点输入格式无效")
 	}
 	if strings.TrimSpace(input.Message) == "" {
 		return nil, errors.New("智能体节点缺少输入消息")

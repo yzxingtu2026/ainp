@@ -735,6 +735,10 @@ func (s *Service) Resolve(ctx context.Context, code string, req aimodel.Capabili
 	if e = s.db.WithContext(ctx).Where("id=? AND status=?", d.ProviderID, enabled).First(&p).Error; e != nil {
 		return nil, errs.New(errs.CodeNotFound, "enabled provider not found")
 	}
+	return s.resolveDeployment(ctx, tid, d, p, req)
+}
+
+func (s *Service) resolveDeployment(ctx context.Context, tid string, d Deployment, p Provider, req aimodel.CapabilityRequirements) (*aimodel.ResolvedModel, error) {
 	pt, ok := s.types.Get(p.Protocol)
 	if !ok {
 		return nil, errs.New(errs.CodeValidation, "provider protocol is unavailable")
@@ -748,7 +752,7 @@ func (s *Service) Resolve(ctx context.Context, code string, req aimodel.Capabili
 	if json.Unmarshal(d.CapabilitiesJSON, &declared) != nil || json.Unmarshal(d.LimitsJSON, &limits) != nil {
 		return nil, errs.New(errs.CodeValidation, "deployment metadata is invalid")
 	}
-	if e = aimodel.ValidateDeploymentLimits(aimodel.ModelType(d.ModelType), d.Status, limits); e != nil {
+	if e := aimodel.ValidateDeploymentLimits(aimodel.ModelType(d.ModelType), d.Status, limits); e != nil {
 		return nil, deploymentLimitsError(e)
 	}
 	effective := aimodel.Intersect(pt.Capabilities, declared)

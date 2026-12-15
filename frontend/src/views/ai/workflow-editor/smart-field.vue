@@ -134,7 +134,9 @@ function select(path: string) {
       </NButton>
     </div>
     <div v-else class="smart-editor">
+      <small v-if="spec.generation?.bindList">{{ $t('workflow.generationReferences') }}</small>
       <SchemaValue
+        v-else
         :spec="spec"
         :value="draft ?? value"
         :template-options="referenceOnly ? undefined : options"

@@ -40,6 +40,9 @@ func (s *InvocationService) GenerateImage(ctx context.Context, req aimodelruntim
 		}
 		return nil, &aimodelruntime.RuntimeError{Category: category, Stage: "resolve", Message: "image model configuration is unavailable", Cause: err}
 	}
+	if err := req.Target.Check(resolved); err != nil {
+		return nil, err
+	}
 	if resolved.Limits.MaxInputImages > 0 && int64(len(req.References)) > resolved.Limits.MaxInputImages {
 		return nil, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInputTooLarge, Stage: "resolve", Message: "reference count exceeds deployment max_input_images"}
 	}
