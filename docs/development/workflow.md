@@ -423,6 +423,36 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 | `{"model":"clip-b","seconds":5}`，clip-b 为百炼 | `generate_audio` 不支持，删除该字段后才能提交 |
 | `{"model":"","seconds":5}` 或未知别名 | 提示修正 `model_alias`，不调用默认模型 |
 
+#### 图片请求映射与恢复
+
+发布、草稿试运行、单节点调试和迭代体使用同一套参数解析。节点先替换模板、合并整值映射并固定参考图版本，再由 `workflow.NewMediaRequest` 构造 `MediaRequest`。接入新媒体节点的执行器应复用该边界。只有图中的 `waive_confirmation: true` 可以授权生成，运行输入不能设置授权、恢复状态或请求体。工作流在调用时按当前别名重新校验能力，显式不支持的参数会阻止调用。
+
+| 图片节点字段 | ImageGenerateRequest | 绑定与缺省行为 |
+| --- | --- | --- |
+| `model_alias` | `ModelAlias`、服务端解析的 `Target` | 固定或整值绑定，省略时读取租户默认模型 |
+| `prompt` | `Prompt` | 保留换行、空行和缩进。替换后必须非空，最多 16000 字节 |
+| `references` | `References[].Data`、`MediaType` | 固定图片、列表或循环项，按顺序读授权原图。省略即文生图 |
+| `size`、`aspect_ratio` | `Size`、`AspectRatio` | 支持字符串模板，如 `${$input/width}x1024`。取值按模型目录校验 |
+| `n` | `N` | 数量缺省 1。整值绑定保留整数，不接收字符串数字 |
+| `output_format`、`background` | `OutputFormat`、`Background` | 高级参数，可选固定枚举或字符串模板，省略沿用适配器默认值 |
+| `watermark` | `Watermark` | 高级参数，清除表示未指定，关闭表示显式布尔值 false |
+
+下图使用合成模型目录并排渲染两个编辑器表单，展开高级参数。左侧生成四张分镜，右侧绑定运行输入中的商品图列表。
+
+![工作流图片节点配置示例](images/workflow-image-generation.png)
+
+图片节点先在运行中的 `output_json` 记录供应商实际返回数，再逐张校验并保存。写入受当前 worker 尝试号和运行状态约束。首图沿用原附件 ID，后续按同一节点运行 ID 和从 1 开始的后续序号派生。不同循环项使用各自的节点运行 ID。
+
+| 结果 | 下游和恢复行为 |
+| --- | --- |
+| 请求 4 张，返回并保存 4 张 | `requested_count=4`、`returned_count=4`、`count=4`，按响应顺序迭代 `images` |
+| 请求 4 张，返回并保存 2 张 | 节点成功，显示少返回提示，实际迭代 2 项，不补发请求 |
+| 返回空批次或超过请求数量 | 节点失败，不向下游交付 |
+| 第 3 张校验或保存失败 | 继续保存第 4 张，节点失败。可在失败快照预览已保存的 1、2、4，错误指出失败序号，不交给下游 |
+| worker 恢复 | 重新按稳定 ID 鉴权并读取原图。只有完整覆盖已记录的返回数才能成功。旧节点无返回数时须覆盖全部请求数。缺图、查询失败或结果未知均不重新调用模型 |
+
+无需新增环境变量或数据库迁移。旧版本无法恢复新写入的在途计数，回退前应等待在途工作流结束。
+
 #### 生成结果和原文件交付
 
 图和运行记录只保存附件事实。两种生成节点都有 `media`，包含首项的稳定引用与原文件元数据。旧的 `$nodes/draw/attachment_id` 路径继续可用。只有 ID 的历史记录仍能按节点类型预览和重新鉴权，不回填当时未知的版本或尺寸。图片列表可直接传给参考图参数，绑定时去掉展示字段并重新固定有权访问的版本。
@@ -433,6 +463,7 @@ workflow.run_list 接受可选 trigger_source，服务端先过滤再分页。�
 | `media_type`、`mime_type`、`mime` | 素材类别和实际媒体格式。保留引用中的 `mime`，与 `mime_type` 一致。 |
 | `file_size` | 保存的原文件字节数。 |
 | `width`、`height` | 原图解码头或视频容器的宽高，单位为像素。 |
+| `requested_count`、`returned_count` | 仅图片，分别表示请求和供应商实际返回的张数，旧快照可缺省。 |
 | `images`、`count` | 仅图片，按生成响应顺序保存。数量取成功保存的列表长度。可迭代 `$nodes/draw/images`，在体内读 `$item/revision`，或直接取 `$nodes/draw/images/0/width`。 |
 | `duration`、`fps`、`has_audio` | 仅视频，依次为容器时长（秒）、视频轨平均帧率（帧/秒）、是否含音轨。无法确认时为 null，包括幂等复用时未保留的轨道信息。 |
 | `cover` | 仅视频，已有就绪封面时为 `{"id":"<视频附件标识>","variant":"thumb"}`，可直接传给附件下载准备接口。异步生成的封面可在交付时查询 `thumb_available`。 |

@@ -3,7 +3,10 @@ import { NButton, NForm, NFormItem, NInput, NSwitch } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
 import AppSelect from '@/components/common/app-select.vue';
 import type { GenerationModel } from '@/service/api/workflows';
+import { matches } from '@/utils/workflow/graph';
 import { generationInput } from '@/views/ai/workflow-editor/generation';
+import SchemaValue from '@/views/ai/workflow-editor/schema-value.vue';
+import TemplateInput from '@/views/ai/workflow-editor/template-input.vue';
 import SchemaForm from '@/views/ai/workflow-editor/schema-form.vue';
 import fixture from '../../../platform/tests/testdata/workflow/generation.json';
 
@@ -37,6 +40,48 @@ describe('workflow generation catalog shared with the runtime', () => {
     await wrapper.setProps({ schema, value });
     expect(wrapper.text()).not.toContain('workflow.generationConflict');
     expect(wrapper.get('[data-field-key="n"]').getComponent(AppSelect).props('value')).toBe(1);
+  });
+
+  it('keeps common image controls visible and opens advanced settings for conflicts', async () => {
+    const value = { prompt: '商品图\n\n  正面', n: 4, output_format: 'png' };
+    const schema = image(value);
+    const wrapper = mount(SchemaForm, { global, props: { schema, value } });
+    const advanced = wrapper.get('details');
+    expect(advanced.attributes('open')).toBeUndefined();
+    expect(advanced.find('[data-field-key="output_format"]').exists()).toBe(true);
+    expect(advanced.find('[data-field-key="n"]').exists()).toBe(false);
+    const changed = { ...value, output_format: 'svg' };
+    await wrapper.setProps({ value: changed, schema: image(changed) });
+    expect(wrapper.get('details').attributes('open')).toBeDefined();
+  });
+
+  it('retains templates for string choices and pixel sizes without weakening number and boolean types', () => {
+    const value = { prompt: '多行\n${$item/scene}', size: '${$item/width}x1024', output_format: '${$item/format}' };
+    const schema = image(value);
+    expect(matches(schema, value)).toBe(true);
+    expect(schema.properties?.size.generation?.conflict).toBe(false);
+    expect(schema.properties?.output_format.generation?.allowTemplate).toBe(true);
+    expect(schema.properties?.output_format.generation?.conflict).toBe(false);
+    expect(image({ n: '4' }).properties?.n.generation?.conflict).toBe(true);
+    expect(image({ model_alias: 'image-b', watermark: 'false' }).properties?.watermark.generation?.conflict).toBe(true);
+    expect(image({ model_alias: 'image-b', watermark: false }).properties?.watermark.generation?.conflict).toBe(false);
+  });
+
+  it('switches an image enum to template editing and clears the binding on return to choices', async () => {
+    const spec = image({}).properties!.output_format;
+    const wrapper = mount(SchemaValue, {
+      props: { spec, value: 'png', templateOptions: [] },
+      global: { ...global, stubs: { TemplateInput: true } }
+    });
+    expect(wrapper.findComponent(AppSelect).exists()).toBe(true);
+    await wrapper.get('.generation-template').trigger('click');
+    wrapper.getComponent(TemplateInput).vm.$emit('change', '${$input/format}');
+    expect(wrapper.emitted('change')?.[0]).toEqual(['${$input/format}']);
+    await wrapper.setProps({ value: '${$input/format}' });
+    await wrapper.get('.generation-template').trigger('click');
+    expect(wrapper.emitted('change')?.[1]).toEqual([undefined]);
+    await wrapper.setProps({ value: undefined });
+    expect(wrapper.findComponent(AppSelect).exists()).toBe(true);
   });
 
   it('projects discovery enums, preserves zero for validation and never falls back for a stale alias', () => {

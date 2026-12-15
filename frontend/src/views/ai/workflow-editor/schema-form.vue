@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { $t } from '@/locales';
 import { fields, isObject, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
@@ -48,6 +49,12 @@ function invalid(field: ReturnType<typeof fields>[number]) {
   const value = props.value[field.key];
   return value === undefined ? field.required : !matches(field.spec, value);
 }
+const groups = computed(() => {
+  const all = fields(props.schema);
+  const basic = all.filter(field => !field.spec.generation?.advanced);
+  const advanced = all.filter(field => field.spec.generation?.advanced);
+  return [{ advanced: false, fields: basic }, ...(advanced.length ? [{ advanced: true, fields: advanced }] : [])];
+});
 function dropClass(key: string) {
   if (!props.dragActive || props.dropTarget?.key !== key) return '';
   return props.dropTarget.valid ? 'drop-ok' : 'drop-bad';
@@ -56,77 +63,90 @@ function dropClass(key: string) {
 
 <template>
   <NForm :disabled="disabled" label-placement="top">
-    <NFormItem
-      v-for="field in fields(schema)"
-      :key="field.key"
-      :data-field-key="field.key"
-      :label="field.label"
-      :required="field.required"
-      :validation-status="invalid(field) ? 'error' : undefined"
+    <component
+      :is="group.advanced ? 'details' : 'div'"
+      v-for="group in groups"
+      :key="String(group.advanced)"
+      :open="group.advanced && group.fields.some(invalid) ? true : undefined"
     >
-      <div
-        class="w-full field-drop"
-        :class="dropClass(field.key)"
-        :data-bind-node="sources && !templateKeys ? nodeId : undefined"
-        :data-bind-key="sources && !templateKeys ? field.key : undefined"
+      <summary v-if="group.advanced" class="generation-advanced">{{ $t('workflow.imageAdvanced') }}</summary>
+      <NFormItem
+        v-for="field in group.fields"
+        :key="field.key"
+        :data-field-key="field.key"
+        :label="field.label"
+        :required="field.required"
+        :validation-status="invalid(field) ? 'error' : undefined"
       >
-        <SmartField
-          :spec="editorSpec(field)"
-          :value="value[field.key]"
-          :path="mapping?.[field.key]"
-          :binding="bindings?.[field.key]"
-          :options="!templateKeys || templateKeys.includes(field.key) ? sources : undefined"
-          :template-only="Boolean(templateKeys)"
-          :display="display"
-          :sample="templateSample"
-          :disabled="disabled"
-          @valid="valid => emit('fieldValid', field.key, valid)"
-          @change="item => update(field.key, item)"
-          @bind="path => emit('bind', field.key, path)"
-          @convert="path => emit('convert', field.key, path)"
-          @to-template="text => emit('toTemplate', field.key, text)"
-          @unbind="emit('unbind', field.key)"
-        />
-        <template v-if="field.spec.generation">
-          <small v-if="field.spec.generation.dynamic">{{ $t('workflow.runtimeModel') }}</small>
-          <div v-if="field.spec.generation.modes?.length" class="generation-modes">
-            <small v-for="mode in field.spec.generation.modes" :key="mode.title">
-              {{ mode.title }}
-              <template v-if="mode.max_images">{{ mode.min_images }}–{{ mode.max_images }}</template>
-              {{ mode.roles?.join(' + ') }}
-              <template v-if="mode.ratio === 'omit'">{{ $t('workflow.frameRatio') }}</template>
-              <template v-else-if="mode.ratio">ratio={{ mode.ratio }}</template>
+        <div
+          class="w-full field-drop"
+          :class="dropClass(field.key)"
+          :data-bind-node="sources && !templateKeys ? nodeId : undefined"
+          :data-bind-key="sources && !templateKeys ? field.key : undefined"
+        >
+          <SmartField
+            :spec="editorSpec(field)"
+            :value="value[field.key]"
+            :path="mapping?.[field.key]"
+            :binding="bindings?.[field.key]"
+            :options="!templateKeys || templateKeys.includes(field.key) ? sources : undefined"
+            :template-only="Boolean(templateKeys)"
+            :display="display"
+            :sample="templateSample"
+            :disabled="disabled"
+            @valid="valid => emit('fieldValid', field.key, valid)"
+            @change="item => update(field.key, item)"
+            @bind="path => emit('bind', field.key, path)"
+            @convert="path => emit('convert', field.key, path)"
+            @to-template="text => emit('toTemplate', field.key, text)"
+            @unbind="emit('unbind', field.key)"
+          />
+          <template v-if="field.spec.generation">
+            <small v-if="field.spec.generation.dynamic">{{ $t('workflow.runtimeModel') }}</small>
+            <div v-if="field.spec.generation.modes?.length" class="generation-modes">
+              <small v-for="mode in field.spec.generation.modes" :key="mode.title">
+                {{ mode.title }}
+                <template v-if="mode.max_images">{{ mode.min_images }}–{{ mode.max_images }}</template>
+                {{ mode.roles?.join(' + ') }}
+                <template v-if="mode.ratio === 'omit'">{{ $t('workflow.frameRatio') }}</template>
+                <template v-else-if="mode.ratio">ratio={{ mode.ratio }}</template>
+              </small>
+            </div>
+            <small v-if="field.spec.default !== undefined">
+              {{
+                $t('workflow.generationDefault', {
+                  value:
+                    typeof field.spec.default === 'boolean'
+                      ? $t(field.spec.default ? 'workflow.generationOn' : 'workflow.generationOff')
+                      : String(field.spec.default)
+                })
+              }}
             </small>
-          </div>
-          <small v-if="field.spec.default !== undefined">
-            {{
-              $t('workflow.generationDefault', {
-                value:
-                  typeof field.spec.default === 'boolean'
-                    ? $t(field.spec.default ? 'workflow.generationOn' : 'workflow.generationOff')
-                    : String(field.spec.default)
-              })
-            }}
-          </small>
-          <div v-if="field.spec.generation.conflict" class="text-error">
-            {{ $t('workflow.generationConflict', { value: String(mapping?.[field.key] ?? value[field.key]) }) }}
-            <NButton
-              v-if="!mapping?.[field.key]"
-              size="tiny"
-              :disabled="disabled"
-              @click="update(field.key, undefined)"
-            >
-              {{ $t('workflow.clearParameter') }}
-            </NButton>
-          </div>
-        </template>
-        <small v-if="field.help">{{ field.help }}</small>
-      </div>
-    </NFormItem>
+            <div v-if="field.spec.generation.conflict" class="text-error">
+              {{ $t('workflow.generationConflict', { value: String(mapping?.[field.key] ?? value[field.key]) }) }}
+              <NButton
+                v-if="!mapping?.[field.key]"
+                size="tiny"
+                :disabled="disabled"
+                @click="update(field.key, undefined)"
+              >
+                {{ $t('workflow.clearParameter') }}
+              </NButton>
+            </div>
+          </template>
+          <small v-if="field.help">{{ field.help }}</small>
+        </div>
+      </NFormItem>
+    </component>
   </NForm>
 </template>
 
 <style>
+.generation-advanced {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
 .generation-modes {
   display: flex;
   flex-wrap: wrap;

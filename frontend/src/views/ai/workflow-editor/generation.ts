@@ -1,6 +1,7 @@
 import type { GenerationModel } from '@/service/api/workflows';
 import { isObject, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
+import { templateParts } from '@/utils/workflow/template';
 import type { MediaKind } from '@/utils/workflow/media';
 
 function parameterSchema(field: GenerationModel['parameters'][string]): Schema {
@@ -54,7 +55,9 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
     ...Object.keys(args),
     ...Object.keys(mapping)
   ]);
-  for (const key of keys) {
+  const imageOrder = ['references', 'size', 'aspect_ratio', 'n', 'output_format', 'background', 'watermark'];
+  const ordered = kind === 'image' ? [...new Set([...imageOrder.filter(key => keys.has(key)), ...keys])] : keys;
+  for (const key of ordered) {
     if (key === 'model_alias' || key === 'prompt') continue;
     const fields = candidates.flatMap(m => {
       if (!Object.hasOwn(m.parameters, key)) return [];
@@ -70,9 +73,12 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
     const field = fields.length ? choices(fields.map(parameterSchema)) : { ...base.properties?.[key] };
     const value = args[key];
     const bound = Object.hasOwn(mapping, key);
+    const allowTemplate = kind === 'image' && field.type === 'string';
+    const templated = allowTemplate && typeof value === 'string' && templateParts(value).some(part => part.path);
     const conflict =
       !fields.length ||
       (!bound &&
+        !templated &&
         value !== undefined &&
         !fields.some(item => {
           if (!matches(parameterSchema(item), value)) return false;
@@ -92,7 +98,14 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
         items: base.properties?.references?.items,
         generation: { conflict, bindList: true, roles }
       };
-    } else properties[key] = { ...field, generation: { conflict } };
+    } else {
+      const advanced = kind === 'image' && ['output_format', 'background', 'watermark'].includes(key);
+      properties[key] = {
+        ...field,
+        enum: templated && field.enum ? [...field.enum, value] : field.enum,
+        generation: { conflict, advanced, allowTemplate }
+      };
+    }
   }
   return { ...base, properties, required: ['prompt'] };
 }

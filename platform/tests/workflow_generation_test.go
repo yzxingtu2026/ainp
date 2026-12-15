@@ -141,7 +141,7 @@ func TestWorkflowGenerationAliasBinding(t *testing.T) {
 		}
 		return result, nil
 	})
-	out, err := svc.Generate(ctx, "image.generate", json.RawMessage(`{"prompt":"test","n":2,"size":"1024x1024"}`))
+	out, err := generateMedia(ctx, svc, "image.generate", json.RawMessage(`{"prompt":"test","n":2,"size":"1024x1024"}`))
 	if err != nil || out.Count != 2 || len(out.Images) != 2 || out.Images[0].AttachmentID != out.AttachmentID || out.Images[0].AttachmentID == out.Images[1].AttachmentID || calls[0].ModelAlias != "image-a" {
 		t.Fatal("default or count", err)
 	}
@@ -161,7 +161,7 @@ func TestWorkflowGenerationAliasBinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = svc.Generate(ctx, n.Type, raw)
+		_, err = generateMedia(ctx, svc, n.Type, raw)
 		if (err == nil) != (alias == "image-b") {
 			t.Fatal(alias, err)
 		}
@@ -174,17 +174,17 @@ func TestWorkflowGenerationAliasBinding(t *testing.T) {
 		t.Fatal("static unsupported field", err)
 	}
 	delete(models, "image-b")
-	if _, err := svc.Generate(ctx, n.Type, json.RawMessage(`{"prompt":"test","model_alias":"image-b"}`)); err == nil || len(calls) != 2 {
+	if _, err := generateMedia(ctx, svc, n.Type, json.RawMessage(`{"prompt":"test","model_alias":"image-b"}`)); err == nil || len(calls) != 2 {
 		t.Fatal("disabled alias fell back")
 	}
 	auth.MustFromContext(ctx).Permissions = nil
 	if list, _ := svc.Catalog(ctx); len(list) > 0 {
 		t.Fatal("unauthorized projection")
 	}
-	if _, err := svc.Generate(ctx, n.Type, json.RawMessage(`{"prompt":"test","model_alias":"image-a"}`)); err == nil || len(calls) != 2 {
+	if _, err := generateMedia(ctx, svc, n.Type, json.RawMessage(`{"prompt":"test","model_alias":"image-a"}`)); err == nil || len(calls) != 2 {
 		t.Fatal("unauthorized explicit alias")
 	}
-	if _, err := svc.Generate(ctx, n.Type, json.RawMessage(`{"prompt":"legacy"}`)); err != nil || len(calls) != 3 {
+	if _, err := generateMedia(ctx, svc, n.Type, json.RawMessage(`{"prompt":"legacy"}`)); err != nil || len(calls) != 3 {
 		t.Fatal("legacy tenant default", err)
 	}
 }
@@ -220,7 +220,7 @@ func TestWorkflowGenerationRejectsBeforePayment(t *testing.T) {
 		{"video", "video-default", "ratio", `"ratio":"16:9","references":[{"role":"first_frame","attachment_id":"id","revision":"rev"}]`},
 	} {
 		raw := json.RawMessage(`{"prompt":"test","model_alias":"` + tc.alias + `",` + tc.fragment + `}`)
-		if _, err := svc.Generate(ctx, tc.kind+".generate", raw); err == nil || !strings.Contains(err.Error(), tc.field) {
+		if _, err := generateMedia(ctx, svc, tc.kind+".generate", raw); err == nil || !strings.Contains(err.Error(), tc.field) {
 			t.Errorf("expected field %s for %s: %v", tc.field, raw, err)
 		}
 	}
@@ -228,7 +228,7 @@ func TestWorkflowGenerationRejectsBeforePayment(t *testing.T) {
 		t.Fatal("invalid requests reached paid runtime")
 	}
 	for _, raw := range []string{`{"prompt":"test","watermark":false}`, `{"prompt":"test","model_alias":"ark","duration":-1,"generate_audio":false,"watermark":false}`} {
-		if _, err := svc.Generate(ctx, "video.generate", json.RawMessage(raw)); err != nil {
+		if _, err := generateMedia(ctx, svc, "video.generate", json.RawMessage(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -282,7 +282,7 @@ func TestWorkflowGenerationReferenceRecheck(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = svc.Generate(ctx, node.Type, raw)
+		_, err = generateMedia(ctx, svc, node.Type, raw)
 		if (err == nil) != (rev == frame.Revision) {
 			t.Fatal("reference revision", err)
 		}
@@ -290,4 +290,12 @@ func TestWorkflowGenerationReferenceRecheck(t *testing.T) {
 	if len(adapter.Submissions) != 1 || len(adapter.Submissions[0].Request.References) != 1 || adapter.Submissions[0].Request.References[0].Role != aimodelruntime.VideoReferenceImage {
 		t.Fatal("wrong reference or paid submission count")
 	}
+}
+
+func generateMedia(ctx context.Context, svc workflow.MediaRuntime, kind string, raw json.RawMessage) (workflow.MediaOutput, error) {
+	req, err := workflow.NewMediaRequest(workflow.Node{Type: kind, Config: map[string]any{"waive_confirmation": true}}, raw)
+	if err != nil {
+		return workflow.MediaOutput{}, err
+	}
+	return svc.Generate(ctx, req)
 }

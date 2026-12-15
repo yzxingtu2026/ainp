@@ -33,9 +33,11 @@ type VideoProperties struct {
 
 type MediaOutput struct {
 	GeneratedAttachment
-	Media  *GeneratedAttachment  `json:"media,omitempty" title:"生成素材（首项）"`
-	Images []GeneratedAttachment `json:"images,omitempty" title:"生成图片（按返回顺序）"`
-	Count  int                   `json:"count,omitempty" title:"实际图片数量（张）"`
+	Media          *GeneratedAttachment  `json:"media,omitempty" title:"生成素材（首项）"`
+	Images         []GeneratedAttachment `json:"images,omitempty" title:"生成图片（按返回顺序）"`
+	Count          int                   `json:"count,omitempty" title:"实际图片数量（张）"`
+	RequestedCount int                   `json:"requested_count,omitempty" title:"请求图片数量（张）"`
+	ReturnedCount  int                   `json:"returned_count,omitempty" title:"供应商返回数量（张）"`
 	*VideoProperties
 }
 
@@ -88,6 +90,8 @@ func mediaOutputSchema(kind string) json.RawMessage {
 	} else {
 		delete(fields, "images")
 		delete(fields, "count")
+		delete(fields, "requested_count")
+		delete(fields, "returned_count")
 		cover := fields["cover"].(map[string]any)["properties"].(map[string]any)
 		cover["variant"].(map[string]any)["enum"] = []string{"thumb"}
 	}

@@ -24,6 +24,8 @@ type ImageReference struct {
 }
 
 type ImageGenerateRequest struct {
+	// AllowFewer is an execution policy, never a provider or user-supplied field.
+	AllowFewer   bool              `json:"-"`
 	Target       *GenerationTarget `json:"-"`
 	ModelAlias   string            `json:"model_alias"`
 	Prompt       string            `json:"prompt"`
@@ -36,6 +38,18 @@ type ImageGenerateRequest struct {
 	Watermark    *bool             `json:"watermark,omitempty"`
 	TimeoutMS    int64             `json:"timeout_ms,omitempty"`
 	Metadata     map[string]string `json:"metadata,omitempty"`
+}
+
+// CheckImageCount keeps exact-count semantics for callers without a partial-result policy.
+func (r ImageGenerateRequest) CheckImageCount(count int) error {
+	if count > 0 && (count == r.N || r.AllowFewer && count < r.N) {
+		return nil
+	}
+	stage := "response"
+	if count == 0 && r.AllowFewer {
+		stage = "empty_response"
+	}
+	return &RuntimeError{Category: ErrorResponseMismatch, Stage: stage, Message: "image response count mismatch"}
 }
 
 type GeneratedImage struct {

@@ -149,6 +149,7 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 
 	extension, custom := x.service.nodes.Extension(n.Type)
 	failure := mapErr
+	var partialImages json.RawMessage
 	var summary workflow.IterationSummary
 	if loop != nil && failure == nil {
 		summary, out, failure = loop(ctx, x.run.InputJSON, parents, row.ID)
@@ -167,6 +168,9 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		switch n.Type {
 		case "agent", "image.generate", "video.generate":
 			out, failure = x.aiNode(ctx, n, row, resumed)
+			if n.Type == "image.generate" && failure != nil && len(out) > 0 && workflow.CheckMediaSnapshot(out) == nil {
+				partialImages = out
+			}
 		}
 	}
 	if resumed && n.Type == "connector.call" {
@@ -208,6 +212,9 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		}
 		fields["status"] = Failed
 		fields["output_json"] = nil
+		if len(partialImages) > 0 {
+			fields["output_json"] = partialImages
+		}
 		fields["error"] = failure.Error()
 	}
 	current := db.Model(&WorkflowRun{}).Select("id").Where("id = ? AND status = ? AND worker_attempt = ?", x.run.ID, Running, x.run.WorkerAttempt)

@@ -603,6 +603,10 @@ declare namespace App {
         mediaType: Record<'image' | 'images' | 'video' | 'videos' | 'audio' | 'audios' | 'file' | 'files', string>;
         mediaChooseMaterial: string;
         mediaInputHint: string;
+        imageAdvanced: string;
+        imageTemplate: string;
+        imageChoices: string;
+        imageShortfall: string;
         generationDefault: string;
         generationConflict: string;
         clearParameter: string;

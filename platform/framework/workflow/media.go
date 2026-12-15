@@ -297,6 +297,42 @@ var mediaArgumentTypes = func() map[string]any {
 	return schema["properties"].(map[string]any)
 }()
 
+// NewMediaRequest rejects explicit nulls, empty values and unknown fields before
+// decoding into the typed contract, so they cannot silently become defaults.
+func NewMediaRequest(n Node, raw json.RawMessage) (MediaRequest, error) {
+	req := MediaRequest{Kind: n.Type, WaiveConfirmation: n.Config["waive_confirmation"] == true}
+	if !IsMediaNode(n) || !req.WaiveConfirmation {
+		return req, fmt.Errorf("请显式授权工作流执行付费生成")
+	}
+	var values map[string]json.RawMessage
+	if json.Unmarshal(raw, &values) != nil || values == nil {
+		return req, fmt.Errorf("生成参数格式无效")
+	}
+	for key, value := range values {
+		if mediaArgumentTypes[key] == nil || string(value) == "null" || string(value) == `""` {
+			return req, fmt.Errorf("%s：生成参数无效，请检查或移除该字段", key)
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req.Arguments); err != nil {
+		if field, ok := err.(*json.UnmarshalTypeError); ok {
+			return req, fmt.Errorf("%s：生成参数类型无效", field.Field)
+		}
+		return req, fmt.Errorf("references：生成参数含无效字段")
+	}
+	if _, present := values["references"]; present && len(req.Arguments.References) == 0 {
+		return req, fmt.Errorf("references：素材列表为空")
+	}
+	// Older video inputs carry only the ID, revision and role.
+	for i := range req.Arguments.References {
+		if req.Arguments.References[i].MediaType == "" {
+			req.Arguments.References[i].MediaType = "image"
+		}
+	}
+	return req, nil
+}
+
 // ValidateMediaPaths uses the same reachability set as normal bindings. A
 // script without a schema defers type checks to PinMediaArguments.
 func (r *Registry) ValidateMediaPaths(g Graph, n Node, parents map[string]bool, scope *ItemScope, actions ActionSchema) error {

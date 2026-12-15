@@ -211,12 +211,15 @@ func TestWorkflowMediaSnapshotAndModelBoundaries(t *testing.T) {
 		return &aimodelruntime.ImageGenerateResponse{Images: []aimodelruntime.GeneratedImage{{Data: bytes.Clone(workflowPNG(t)), MediaType: "image/png"}}}, nil
 	})
 	svc.LookupMedia = func(_ context.Context, id string) (workflow.MediaRef, error) { return fixtureImage(id), nil }
+	svc.SaveImage = func(_ context.Context, id, _, _ string, _ []byte) (string, string, error) {
+		return id, fixtureImage(id).Revision, nil
+	}
 	asset, _ := svc.Assets.Resolve(ctx, aimodelruntime.AssetResolveRequest{AttachmentID: mediaID})
 	ref := fixtureImage(mediaID)
 	ref.Revision = asset.Revision
 	for _, refs := range [][]workflow.MediaRef{{ref, ref}, {fixtureImage(mediaID)}, {ref}} {
 		raw, _ := json.Marshal(map[string]any{"prompt": "test", "model_alias": "image-b", "references": refs})
-		out, err := svc.Generate(ctx, "image.generate", raw)
+		out, err := generateMedia(ctx, svc, "image.generate", raw)
 		if len(refs) == 1 && refs[0] == ref {
 			if err != nil || out.Media == nil || *out.Media != out.Images[0] || out.Media.Revision == "" {
 				t.Fatal(out, err)

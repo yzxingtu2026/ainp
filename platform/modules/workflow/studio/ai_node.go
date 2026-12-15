@@ -130,7 +130,7 @@ func intersectActor(ownerActor, actor *auth.Context, nodeID string) *auth.Contex
 }
 
 func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNodeRun, resumed bool) (json.RawMessage, error) {
-	if resumed {
+	if resumed && n.Type != "image.generate" {
 		if n.Type == "agent" && len(row.OutputJSON) > 0 && string(row.OutputJSON) != "null" && string(row.OutputJSON) != "{}" {
 			return row.OutputJSON, nil
 		}
@@ -152,11 +152,36 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		return nil, err
 	}
 	if n.Type != "agent" {
-		out, err := x.service.app.WorkflowMedia.Generate(ctx, n.Type, row.InputJSON)
+		req, err := workflow.NewMediaRequest(n, row.InputJSON)
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(out)
+		if n.Type == "image.generate" {
+			req.Resume = resumed
+			if resumed && len(row.OutputJSON) > 0 {
+				var checkpoint workflow.MediaOutput
+				if json.Unmarshal(row.OutputJSON, &checkpoint) != nil {
+					return nil, errors.New("图片结果清单无效")
+				}
+				req.ReturnedCount = checkpoint.ReturnedCount
+			}
+			req.RecordCount = func(count int) error {
+				raw, err := json.Marshal(map[string]int{"returned_count": count})
+				if err != nil {
+					return err
+				}
+				return x.checkpointAI(x.service.db.WithContext(ctx), row.ID, raw)
+			}
+		}
+		out, failure := x.service.app.WorkflowMedia.Generate(ctx, req)
+		if failure != nil && out.Count == 0 {
+			return nil, failure
+		}
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return nil, err
+		}
+		return raw, failure
 	}
 	config, err := workflow.ReadAgent(n)
 	if err != nil {
@@ -185,15 +210,7 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 				return err
 			}
 		}
-		current := tx.Model(&WorkflowRun{}).Select("id").Where("id=? AND worker_attempt=? AND status=?", x.run.ID, x.run.WorkerAttempt, Running)
-		result := tx.Model(&WorkflowNodeRun{}).Where("id=? AND run_id IN (?) AND status=?", row.ID, current, Running).Update("output_json", json.RawMessage(encoded))
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return errors.New("工作流节点已结束")
-		}
-		return nil
+		return x.checkpointAI(tx, row.ID, encoded)
 	})
 	if err != nil {
 		if out.AgentRunID != "" {
@@ -202,4 +219,16 @@ func (x *nodeRunner) aiNode(ctx context.Context, n workflow.Node, row WorkflowNo
 		return nil, err
 	}
 	return json.Marshal(out)
+}
+
+func (x *nodeRunner) checkpointAI(tx *gorm.DB, nodeID string, encoded json.RawMessage) error {
+	current := tx.Model(&WorkflowRun{}).Select("id").Where("id=? AND worker_attempt=? AND status=?", x.run.ID, x.run.WorkerAttempt, Running)
+	result := tx.Model(&WorkflowNodeRun{}).Where("id=? AND run_id IN (?) AND status=?", nodeID, current, Running).Update("output_json", json.RawMessage(encoded))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("工作流节点已结束")
+	}
+	return nil
 }

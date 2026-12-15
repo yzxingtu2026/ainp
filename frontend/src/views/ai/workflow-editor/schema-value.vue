@@ -20,6 +20,7 @@ import {
   valueKinds
 } from '@/utils/workflow/schema-value';
 import type { ValueKind } from '@/utils/workflow/schema-value';
+import { templateParts } from '@/utils/workflow/template';
 import type { TemplateSample } from '@/utils/workflow/template';
 import { $t } from '@/locales';
 import TemplateInput from './template-input.vue';
@@ -49,6 +50,18 @@ const props = withDefaults(
 );
 const emit = defineEmits<{ change: [value: unknown]; valid: [valid: boolean] }>();
 
+const templateMode = ref(false);
+const templateChoice = computed(() =>
+  Boolean(props.spec.generation?.allowTemplate && props.spec.enum && props.templateOptions)
+);
+const hasVariable = computed(
+  () => typeof props.value === 'string' && templateParts(props.value).some(part => part.path)
+);
+const editingTemplate = computed(() => templateChoice.value && (templateMode.value || hasVariable.value));
+function toggleTemplate() {
+  templateMode.value = !editingTemplate.value;
+  if (!templateMode.value && (hasVariable.value || !props.spec.enum?.includes(props.value))) commit(undefined);
+}
 const complex = computed(() => isComplex(props.spec));
 const forcedJson = computed(() => unsupported(props.spec));
 const kind = computed(() => complexKind(props.spec));
@@ -115,6 +128,11 @@ watch(
 watch(forcedJson, forced => {
   if (forced) mode.value = 'json';
 });
+
+function templateInput(text: string) {
+  if (!props.spec.type) scalarInput(text);
+  else commit(props.spec.generation?.allowTemplate && !text ? undefined : text);
+}
 
 function scalarInput(text: string) {
   if (!text.trim()) return commit(undefined);
@@ -212,7 +230,7 @@ function empty() {
   />
   <div v-else-if="!complex" class="schema-value">
     <AppSelect
-      v-if="spec.enum"
+      v-if="spec.enum && !editingTemplate"
       clearable
       :disabled="disabled"
       :value="spec.enum.indexOf(value) < 0 ? null : spec.enum.indexOf(value)"
@@ -245,7 +263,7 @@ function empty() {
     />
     <TemplateInput
       v-else-if="
-        (templateOptions?.length || (templateOptions && spec['x-ainp-multiline'])) &&
+        (templateOptions?.length || (templateOptions && (spec['x-ainp-multiline'] || editingTemplate))) &&
         (spec.type === 'string' || (!spec.type && (value == null || typeof value === 'string')))
       "
       :options="templateOptions"
@@ -254,7 +272,7 @@ function empty() {
       :disabled="disabled"
       :multiline="spec['x-ainp-multiline']"
       :sample="templateSample"
-      @change="text => (spec.type ? commit(text) : scalarInput(text))"
+      @change="templateInput"
     />
     <NInput
       v-else-if="spec.type === 'string'"
@@ -271,6 +289,16 @@ function empty() {
       :value="typeof value === 'string' ? String(value) : writeJson(value, true)"
       @update:value="scalarInput"
     />
+    <NButton
+      v-if="templateChoice"
+      class="generation-template"
+      size="tiny"
+      text
+      :disabled="disabled"
+      @click="toggleTemplate"
+    >
+      {{ $t(editingTemplate ? 'workflow.imageChoices' : 'workflow.imageTemplate') }}
+    </NButton>
   </div>
   <div v-else class="schema-value complex">
     <header class="head">

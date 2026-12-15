@@ -126,8 +126,8 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, &RuntimeError{Category: ErrorResponseMismatch, Stage: "response", Message: "invalid image response", Cause: err}
 	}
-	if len(raw.Data) != in.Request.N {
-		return nil, &RuntimeError{Category: ErrorResponseMismatch, Stage: "response", Message: "image response count mismatch"}
+	if err := in.Request.CheckImageCount(len(raw.Data)); err != nil {
+		return nil, err
 	}
 	out := &ImageGenerateResponse{Model: imageModelSummary(in.Request.ModelAlias, in.Model), ProviderRequestID: raw.ID}
 	for _, item := range raw.Data {

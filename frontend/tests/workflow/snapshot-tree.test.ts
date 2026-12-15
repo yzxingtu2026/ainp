@@ -56,6 +56,18 @@ describe('snapshot tree', () => {
 });
 
 describe('node snapshot', () => {
+  it('distinguishes a short supplier response from incomplete storage', async () => {
+    const output_json = { requested_count: 4, returned_count: 2, count: 2 };
+    const wrapper = mount(NodeSnapshot, {
+      props: { nodeType: 'image.generate', record: { ...record, status: 'succeeded', error: '', output_json } },
+      global
+    });
+    expect(wrapper.text()).toContain('workflow.imageShortfall');
+    await wrapper.setProps({ record: { ...record, output_json: { ...output_json, count: 1 } } });
+    expect(wrapper.text()).not.toContain('workflow.imageShortfall');
+    expect(wrapper.text()).toContain('boom');
+  });
+
   it('shows why a skipped reference resolved to null in both snapshot modes', async () => {
     const path = '$nodes/detail/id';
     const wrapper = mount(NodeSnapshot, {
