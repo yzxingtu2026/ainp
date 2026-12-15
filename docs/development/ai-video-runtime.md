@@ -23,7 +23,7 @@ VideoAdapterRegistry 已注册独立协议 `ark_video` 与 `dashscope_video`；�
 
 未指定 duration（0）时沿用供应商默认值。ratio 接受 `16:9`、`4:3`、`1:1`、`3:4`、`9:16`、`21:9`、`adaptive`；2.5 首帧/首尾帧缺省补 `adaptive`，显式指定其他比例则拒绝并给出中文引导。`generate_audio` 默认显式发送 true，`watermark` 默认显式发送 false；保留调用方显式值。
 
-参考图每张只接受 `Data` 字节、`DataURL`（小写 MIME 且与内容匹配）或 `URL`（HTTPS 公网）之一，按 `first_frame` / `last_frame` / `reference_image` 投影为 `content.image_url`。尾帧须搭配首帧，不可将 reference_image 与首尾帧混用。URL 和 data-URL 与字节一样不进入 JSON 持久化投影；调用方只从授权附件解析得到临时引用。首期不开放视频/音频参考、编辑、延长、draft、callback、tools、return_last_frame 等私有参数。
+参考图每张只接受 `Data` 字节、`DataURL`（小写 MIME 且与内容匹配）或 `URL`（HTTPS 公网）之一，按 `first_frame` / `last_frame` / `reference_image` 投影为 `content.image_url`。方舟多图参考支持 1–9 张有序的 `reference_image`，部署的 `max_input_images` 可进一步收紧数量。尾帧须搭配首帧，独立参考图与首尾帧互斥。URL 和 data-URL 与字节一样不进入 JSON 持久化投影；调用方只从授权附件解析得到临时引用。首期不开放视频/音频参考、编辑、延长、draft、callback、tools、return_last_frame 等私有参数。
 
 Poll 只查询一次；任务排队后的 `InvalidParameter.TaskTypeConstraint/TaskTypeMismatch` 等异步错误，与 HTTP 错误使用同一静态中文分类引导。真人人脸素材限制提示更换素材或使用方舟平台授权机制；`ModelNotOpen` 提示开通模型（余额 >200 元或符合要求的节省计划/资源包）；expired 提示重新提交。原始错误正文、签名 URL 不进入摘要或日志。
 
@@ -78,7 +78,7 @@ Fetch 重新查询成功任务，立即从 `output.video_url` 下载 MP4（供�
 
 ## 工作流参数校验
 
-[工作流字段矩阵](./workflow.md#工作流生成参数矩阵)复用方舟模型档位与百炼枚举。可用模式由参考图角色组合、图片输入能力和实际数量上限决定。工作流显式检查首帧与比例冲突、独立参考图与首尾帧互斥，按指针传递音频和水印开关。助手工具仍只接受原有输入，工作流经同一视频任务执行逻辑完成提交、轮询、获取和附件存储。
+[工作流字段矩阵](./workflow.md#工作流生成参数矩阵)复用方舟模型档位与百炼枚举。可用模式由参考图角色组合、图片输入能力和实际数量上限决定。百炼标准模型 ID `wan2.7-t2v` 仅展示文生视频，`wan2.7-i2v` 要求首帧；网关别名按已声明的输入能力投影。工作流显式检查首帧与比例冲突、独立参考图与首尾帧互斥，按指针传递音频和水印开关。助手工具仍只接受原有输入，工作流经同一视频任务执行逻辑完成提交、轮询、获取和附件存储。
 
 工作流视频结果只保留[附件引用与实测字段](./workflow.md#生成结果和原文件交付)。容器时长从毫秒转换成秒。新保存时按视频轨时间基与采样时间表计算平均帧率，按轨道类型判断音轨，缺失时留空。已有封面通过同一附件的 thumb 变体引用，不新增首尾帧提取。供应商原始地址不存储、不交付，平台原文件链接单独鉴权签发。
 

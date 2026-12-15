@@ -212,6 +212,13 @@ func (s *Slot) generate(ctx context.Context, runtime aimodelruntime.VideoRuntime
 		defer clear(asset.Data)
 		req.References = append(req.References, aimodelruntime.VideoReference{Role: reference.Role, Data: asset.Data, MediaType: asset.MIME})
 	}
+	// Workflow references have just been resolved to bytes. Check their actual
+	// format and model constraints before recording a submitting checkpoint.
+	if workflowRequest != nil {
+		if err := req.Validate(); err != nil {
+			return "", "", err
+		}
+	}
 	response, err := aimodelruntime.RunVideoTask(ctx, runtime, req, timeout, 5*time.Second)
 	if err != nil {
 		if errors.Is(err, aimodelruntime.ErrVideoCheckpoint) {

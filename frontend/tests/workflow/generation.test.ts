@@ -130,3 +130,24 @@ describe('workflow generation catalog shared with the runtime', () => {
     expect(config.arguments.model_alias).toBe('video-default');
   });
 });
+
+it('checks video frame order, repeated sources and mode-specific ratios before publishing', () => {
+  const first = { path: '$nodes/draw/media', role: 'first_frame' };
+  const last = { path: '$nodes/draw/images/1', role: 'last_frame' };
+  function video(references: unknown[], ratio?: string, model_alias = 'ark') {
+    return generationInput('video', { arguments: { model_alias, references, ...(ratio && { ratio }) } }, base, models)
+      .properties!;
+  }
+  expect(video([first, last]).ratio.enum).toEqual(['adaptive']);
+  expect(video([first], '16:9').ratio.generation?.conflict).toBe(true);
+  expect(video([last, first]).references.generation?.conflict).toBe(true);
+  expect(video([last]).references.generation?.conflict).toBe(true);
+  const ref = { path: '$nodes/draw/images', role: 'reference_image' };
+  expect(video([ref], '16:9').references.generation?.conflict).toBe(false);
+  for (const rows of [
+    [ref, ref],
+    [first, ref]
+  ])
+    expect(video(rows).references.generation?.conflict).toBe(true);
+  expect(video([ref], undefined, 'video-default').references.generation?.conflict).toBe(true);
+});

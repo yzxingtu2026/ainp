@@ -1,6 +1,6 @@
 import type { GenerationModel } from '@/service/api/workflows';
 import { isObject, matches } from '@/utils/workflow/graph';
-import type { Schema, Values } from '@/utils/workflow/graph';
+import type { GenerationMode, Schema, Values } from '@/utils/workflow/graph';
 import { templateParts } from '@/utils/workflow/template';
 import type { MediaKind } from '@/utils/workflow/media';
 
@@ -23,6 +23,21 @@ function choices(fields: Schema[]): Schema {
     ? Array.from(new Set(fields.flatMap(field => field.enum ?? [])))
     : undefined;
   return { type: first.type, title: first.title, enum: values };
+}
+
+// A path may expand to several images at run time. Its declared role and
+// position are already known, and the server rechecks the expanded list.
+function videoModes(model: GenerationModel, refs: unknown, mapped: boolean): GenerationMode[] {
+  if (mapped) return model.modes.filter(mode => mode.min_images > 0);
+  if (refs === undefined) return model.modes.filter(mode => mode.min_images === 0);
+  if (!Array.isArray(refs) || !refs.length || !refs.every(isObject)) return [];
+  const sources = refs.map(ref => ref.path ?? ref.attachment_id);
+  if (new Set(sources).size !== refs.length) return [];
+  return model.modes.filter(mode => {
+    if (refs.length < mode.min_images || refs.length > mode.max_images) return false;
+    if (mode.roles?.[0] === 'reference_image') return refs.every(ref => ref.role === 'reference_image');
+    return refs.length === mode.roles?.length && refs.every((ref, index) => ref.role === mode.roles?.[index]);
+  });
 }
 
 export function generationInput(kind: MediaKind, config: Values, base: Schema, models: GenerationModel[]): Schema {
@@ -61,19 +76,20 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
     if (key === 'model_alias' || key === 'prompt') continue;
     const fields = candidates.flatMap(m => {
       if (!Object.hasOwn(m.parameters, key)) return [];
-      if (
-        key === 'ratio' &&
-        (mapping.references || args.references) &&
-        !m.modes.some(mode => mode.min_images && mode.ratio !== 'omit')
-      )
-        return [];
-      return [m.parameters[key]];
+      const parameter = m.parameters[key];
+      if (kind !== 'video' || key !== 'ratio') return [parameter];
+      const modes = videoModes(m, args.references, Boolean(mapping.references));
+      if (!modes.length || modes.every(mode => mode.ratio === 'omit')) return [];
+      if (modes.every(mode => mode.ratio)) {
+        return [{ ...parameter, enum: parameter.enum?.filter(ratio => modes.some(mode => mode.ratio === ratio)) }];
+      }
+      return [parameter];
     });
     if (!fields.length && !Object.hasOwn(args, key) && !Object.hasOwn(mapping, key)) continue;
     const field = fields.length ? choices(fields.map(parameterSchema)) : { ...base.properties?.[key] };
     const value = args[key];
     const bound = Object.hasOwn(mapping, key);
-    const allowTemplate = kind === 'image' && field.type === 'string';
+    const allowTemplate = field.type === 'string';
     const templated = allowTemplate && typeof value === 'string' && templateParts(value).some(part => part.path);
     const conflict =
       !fields.length ||
@@ -96,7 +112,12 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
         type: 'array',
         maximum: Math.max(0, ...fields.map(item => item.maximum ?? 0)),
         items: base.properties?.references?.items,
-        generation: { conflict, bindList: true, roles }
+        generation: {
+          conflict:
+            conflict || (kind === 'video' && !bound && !candidates.some(m => videoModes(m, value, false).length)),
+          bindList: true,
+          roles
+        }
       };
     } else {
       const advanced = kind === 'image' && ['output_format', 'background', 'watermark'].includes(key);
@@ -107,5 +128,6 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
       };
     }
   }
-  return { ...base, properties, required: ['prompt'] };
+  const needsFrame = candidates.length > 0 && candidates.every(m => m.modes.every(mode => mode.min_images > 0));
+  return { ...base, properties, required: needsFrame ? ['prompt', 'references'] : ['prompt'] };
 }

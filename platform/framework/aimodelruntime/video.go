@@ -19,6 +19,8 @@ const (
 	VideoReferenceImage VideoReferenceRole = "reference_image"
 )
 
+const maxVideoReferenceImages = 9
+
 type VideoReference struct {
 	Role      VideoReferenceRole `json:"role"`
 	Data      []byte             `json:"-"`
@@ -48,17 +50,23 @@ func (r VideoGenerateRequest) Validate() error {
 	if strings.TrimSpace(r.ModelAlias) == "" || strings.TrimSpace(r.Prompt) == "" || len(r.Prompt) > 16000 {
 		return invalid("model_alias and prompt are required and prompt must be at most 16000 characters")
 	}
-	if len(r.References) > 3 || r.Duration < -1 || r.Duration > 60 || len(r.Resolution) > 32 || len(r.Ratio) > 32 {
+	if len(r.References) > maxVideoReferenceImages || r.Duration < -1 || r.Duration > 60 || len(r.Resolution) > 32 || len(r.Ratio) > 32 {
 		return invalid("video intent exceeds supported limits")
 	}
 	seen := map[VideoReferenceRole]bool{}
 	for _, ref := range r.References {
-		if ref.Role != VideoFirstFrame && ref.Role != VideoLastFrame && ref.Role != VideoReferenceImage || seen[ref.Role] {
+		if ref.Role != VideoFirstFrame && ref.Role != VideoLastFrame && ref.Role != VideoReferenceImage || (ref.Role != VideoReferenceImage && seen[ref.Role]) {
 			return invalid("invalid or duplicate video reference role")
 		}
 		seen[ref.Role] = true
-		if _, _, err := decodeVideoReference(ref); err != nil {
+		data, _, err := decodeVideoReference(ref)
+		if err != nil {
 			return err
+		}
+		if r.Target != nil && r.Target.protocol == aimodel.ProtocolDashScopeVideo && len(data) > 0 {
+			if err := validateBailianFrame(data); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

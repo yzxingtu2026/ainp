@@ -192,7 +192,7 @@ func (g *GenerationModel) image(m *aimodel.ResolvedModel) bool {
 func (g *GenerationModel) video(m *aimodel.ResolvedModel) bool {
 	p := g.Parameters
 	frameRatio := ""
-	reference := false
+	imageLimit := 2
 	switch m.Protocol {
 	case aimodel.ProtocolDashScopeVideo:
 		if detectVideoProfile(m) != "bailian" {
@@ -217,21 +217,28 @@ func (g *GenerationModel) video(m *aimodel.ResolvedModel) bool {
 		if adaptiveFrames {
 			frameRatio = "adaptive"
 		}
-		reference = true
+		imageLimit = maxVideoReferenceImages
 	default:
 		return false
 	}
 	p["watermark"] = flag("水印", false)
-	g.Modes = []GenerationMode{{Title: "文生视频"}}
-	if high := maxReferences(m, 2); high > 0 {
+	// Named Wan deployments select a task type at the provider. Gateways
+	// with opaque model IDs use their declared input capabilities.
+	if m.Protocol != aimodel.ProtocolDashScopeVideo || m.RemoteModelID != "wan2.7-i2v" {
+		g.Modes = []GenerationMode{{Title: "文生视频"}}
+	}
+	if m.Protocol == aimodel.ProtocolDashScopeVideo && m.RemoteModelID == "wan2.7-t2v" {
+		return true
+	}
+	if high := maxReferences(m, imageLimit); high > 0 {
 		p["references"] = GenerationParameter{Title: "参考图片", Type: "array", Minimum: 1, Maximum: high}
 		g.Modes = append(g.Modes, GenerationMode{"首帧", 1, 1, []VideoReferenceRole{VideoFirstFrame}, frameRatio})
-		if high == 2 {
+		if high >= 2 {
 			g.Modes = append(g.Modes, GenerationMode{"首尾帧", 2, 2, []VideoReferenceRole{VideoFirstFrame, VideoLastFrame}, frameRatio})
 		}
-		if reference {
-			g.Modes = append(g.Modes, GenerationMode{"参考图", 1, 1, []VideoReferenceRole{VideoReferenceImage}, ""})
+		if m.Protocol == aimodel.ProtocolArkVideo {
+			g.Modes = append(g.Modes, GenerationMode{"多图参考", 1, high, []VideoReferenceRole{VideoReferenceImage}, ""})
 		}
 	}
-	return true
+	return len(g.Modes) > 0
 }

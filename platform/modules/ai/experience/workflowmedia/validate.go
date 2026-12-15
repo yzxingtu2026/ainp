@@ -31,7 +31,7 @@ func (s *Service) Validate(ctx context.Context, n workflow.Node) error {
 		dynamic[key] = true
 		delete(values, key)
 	}
-	if refs, ok := values["references"].([]any); ok {
+	if refs, ok := values["references"].([]any); ok && n.Type != "video.generate" {
 		for _, v := range refs {
 			row, _ := v.(map[string]any)
 			if _, bound := row["path"]; bound {
@@ -116,8 +116,12 @@ func (s *Service) resolve(ctx context.Context, kind string, values map[string]an
 }
 
 func checkFields(model aimodelruntime.GenerationModel, values map[string]any, dynamic map[string]bool) error {
-	if dynamic["references"] && (dynamic["ratio"] || values["ratio"] != nil) && !slices.ContainsFunc(model.Modes, func(m aimodelruntime.GenerationMode) bool { return m.MinImages > 0 && m.Ratio != "omit" }) {
+	if model.Kind == aimodel.ModelTypeVideo && (dynamic["references"] || values["references"] != nil) && (dynamic["ratio"] || values["ratio"] != nil) && !slices.ContainsFunc(model.Modes, func(m aimodelruntime.GenerationMode) bool { return m.MinImages > 0 && m.Ratio != "omit" }) {
 		return errors.New("ratio：当前模型使用参考图时由首帧决定画幅，请移除宽高比")
+	}
+	if model.Kind == aimodel.ModelTypeVideo && !dynamic["references"] && values["references"] == nil &&
+		!slices.ContainsFunc(model.Modes, func(m aimodelruntime.GenerationMode) bool { return m.MinImages == 0 }) {
+		return errors.New("references：当前模型需要首帧图片")
 	}
 	for _, key := range slices.Sorted(maps.Keys(dynamic)) {
 		if key == "model_alias" || key == "prompt" {
@@ -160,7 +164,7 @@ func checkFields(model aimodelruntime.GenerationModel, values map[string]any, dy
 				return fmt.Errorf("%s：请输入 %d–%d 的整数%s", key, field.Minimum, field.Maximum, extra)
 			}
 		case "array":
-			if err := checkReferences(model, v, values["ratio"]); err != nil {
+			if err := checkReferences(model, v, values["ratio"], dynamic != nil); err != nil {
 				return err
 			}
 		default:
@@ -174,17 +178,23 @@ func unsupported(key string) error {
 	return fmt.Errorf("%s：当前模型不支持此参数，请移除或切换模型", key)
 }
 
-func checkReferences(model aimodelruntime.GenerationModel, value, ratio any) error {
+func checkReferences(model aimodelruntime.GenerationModel, value, ratio any, draft bool) error {
 	list, ok := value.([]any)
 	if !ok || len(list) == 0 {
 		return errors.New("references：请绑定非空图片列表，或移除此参数")
 	}
 	var roles []aimodelruntime.VideoReferenceRole
+	seen := map[string]bool{}
 	for i, item := range list {
 		ref, _ := item.(map[string]any)
 		id, _ := ref["attachment_id"].(string)
 		rev, _ := ref["revision"].(string)
-		if strings.TrimSpace(id) == "" || strings.TrimSpace(rev) == "" {
+		path, bound := ref["path"].(string)
+		if draft && bound && model.Kind == aimodel.ModelTypeVideo {
+			if path == "" || len(ref) != 2 {
+				return fmt.Errorf("references[%d]：请选择图片变量并指定角色", i)
+			}
+		} else if strings.TrimSpace(id) == "" || strings.TrimSpace(rev) == "" {
 			return errors.New("references：请绑定带 attachment_id 与 revision 的授权图片")
 		}
 		fields := len(ref)
@@ -207,22 +217,34 @@ func checkReferences(model aimodelruntime.GenerationModel, value, ratio any) err
 			continue
 		}
 		role, _ := ref["role"].(string)
-		if fields != 3 || role == "" || slices.Contains(roles, aimodelruntime.VideoReferenceRole(role)) {
-			return errors.New("references.role：请为每张图片选择不重复的角色")
+		source := id
+		if bound {
+			source = path
 		}
+		if role == "" || !bound && fields != 3 || seen[source] {
+			return fmt.Errorf("references[%d]：请指定图片角色，同一素材不能重复使用", i)
+		}
+		seen[source] = true
 		roles = append(roles, aimodelruntime.VideoReferenceRole(role))
 	}
 	for _, mode := range model.Modes {
-		if len(list) < mode.MinImages || len(list) > mode.MaxImages || len(roles) != len(mode.Roles) {
+		if len(list) < mode.MinImages || len(list) > mode.MaxImages {
 			continue
 		}
-		if !slices.ContainsFunc(roles, func(role aimodelruntime.VideoReferenceRole) bool { return !slices.Contains(mode.Roles, role) }) {
-			if mode.Ratio != "" && ratio != nil && (mode.Ratio == "omit" || ratio != mode.Ratio) {
-				return errors.New("ratio：首帧决定画幅，请清除宽高比设置")
-			}
-			return nil
+		// Frame slots are ordered and unique. An independent reference slot
+		// accepts a list and repeats its role without reordering the images.
+		matches := slices.Equal(roles, mode.Roles)
+		if len(mode.Roles) == 1 && mode.Roles[0] == aimodelruntime.VideoReferenceImage {
+			matches = !slices.ContainsFunc(roles, func(r aimodelruntime.VideoReferenceRole) bool { return r != aimodelruntime.VideoReferenceImage })
 		}
+		if !matches {
+			continue
+		}
+		if mode.Ratio != "" && ratio != nil && (mode.Ratio == "omit" || ratio != mode.Ratio) {
+			return errors.New("ratio：首帧决定画幅，请清除宽高比设置")
+		}
+		return nil
 	}
 	field := model.Parameters["references"]
-	return fmt.Errorf("references：请使用 %d–%d 张模型支持的图片，尾帧需搭配首帧，参考图不能与首尾帧混用", field.Minimum, field.Maximum)
+	return fmt.Errorf("references：请使用 %d–%d 张模型支持的图片，尾帧必须排在首帧之后，参考图不能与首尾帧混用", field.Minimum, field.Maximum)
 }
