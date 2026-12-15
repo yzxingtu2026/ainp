@@ -49,3 +49,19 @@ test('url adapter builds a viewer descriptor with the field title and whiteliste
     contentType: 'video/mp4'
   });
 });
+
+test('end mappings and array items use MIME, preserve revisions and never preview a provider source', () => {
+  const url = 'https://files.example.invalid/original';
+  const parent = { mime_type: 'video/mp4', media_type: 'video' };
+  assert.deepEqual(rowMedia(url, 'url', undefined, null, parent), { kind: 'video', url, contentType: 'video/mp4' });
+  assert.equal(rowMedia(url, 'clip', undefined, { 'x-ainp-media': 'video' })?.kind, 'video');
+  assert.equal(rowMedia(url + '.png', 'original_url', 'image.generate'), null);
+  const item = { attachment_id: '11111111-2222-3333-4444-555555555555', revision: 'a'.repeat(64), mime: 'image/png' };
+  assert.equal(rowMedia(url, 'url', undefined, null, item), null);
+  assert.deepEqual(rowMedia(item.attachment_id, 'attachment_id', undefined, null, item), {
+    kind: 'image',
+    attachmentId: item.attachment_id,
+    revision: item.revision,
+    contentType: 'image/png'
+  });
+});

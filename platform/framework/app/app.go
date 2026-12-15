@@ -55,6 +55,7 @@ type App struct {
 	WorkflowMedia              workflow.MediaRuntime
 	WorkflowAttachments        workflow.MediaLookup
 	WorkflowInputAttachments   workflow.MediaInfoLookup
+	WorkflowDownload           workflow.MediaDownload
 	RunnerDirectory            sandboxrunner.Directory
 	SandboxJobs                sandboxrunner.Dispatcher
 	SandboxRunEvents           sandboxrunner.RunEvents

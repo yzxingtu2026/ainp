@@ -214,6 +214,7 @@ func Register(a *app.App) error {
 	a.AttachmentResourceLinker = attachSvc
 	a.WorkflowAttachments = attachSvc.WorkflowMediaRef
 	a.WorkflowInputAttachments = attachSvc.WorkflowInputMediaRef
+	a.WorkflowDownload = attachSvc.WorkflowDownload
 	accountSvc.SetAttachmentLinker(attachSvc)
 	a.AgentAvatarValidator = attachments.NewAvatarValidator(a.DB)
 	a.KnowledgeSourceFactory = func(knowledge aiknowledge.Service) aiknowledge.DocumentSourceResolver {

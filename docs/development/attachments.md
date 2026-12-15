@@ -174,3 +174,7 @@ MCP `system.attachment_upload_prepare` Tool 为完成原始字节传输而返回
 `workflow.version` 的 `references` 由工作流保存事务经 ResourceLinker 按版本 ID 维护。仅内部版本操作可绑定、解绑，普通绑定接口不可修改。相同版本重复选图只建立一个链接，图中顺序与重复项不变。版本链接实现 `attachment.RetentionPolicy`，阻止误删，下载鉴权忽略这种链接。没有其他链接时仍限上传者，有其他链接时仍执行原资源策略。工作流生成节点通过 `WorkflowMediaRef` 读取获授权的最小元数据，实际读取原图仍走 AssetResolver。详见[工作流媒体契约](workflow.md#mediaref-与有序绑定图版本-1)。
 
 工作流手动输入的素材引用通过 `WorkflowInputMediaRef` 按触发者身份读取获授权附件的真实类型、版本与字节大小（image/video/audio 之外的就绪附件归为 `file`），供入队前校验数量与大小上限；它不创建资源链接。默认上传策略在 image/video/文档格式之外新增常见音频格式（audio/mpeg、audio/wav、audio/ogg、audio/mp4、audio/flac，对应 .mp3/.wav/.ogg/.m4a/.flac），租户自定义策略沿用原有配置。
+
+### 工作流原文件交付
+
+`workflow.media_resolve` 与 HTTP 节点的显式媒体字段共用附件服务的下载准备逻辑。按当前租户、主体、ready、版本和资源策略校验同一行，再为原文件签发短期下载凭据。交付视图使用现有 transfer GET 和 query token，`url_expires_at` 取实际过期时间。网关和客户端日志须去掉查询字符串。权限变化立即影响重新签发，已签发链接仍遵循上文 TTL 和附件状态规则。缩略图及视频封面仍单独申请 `variant=thumb`。字段与限制见[工作流交付](./workflow.md#生成结果和原文件交付)。

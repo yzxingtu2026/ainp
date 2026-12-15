@@ -50,22 +50,6 @@ func MediaSchema(kind string, list bool) map[string]any {
 	return item
 }
 
-func mediaOutputSchema(kind string) json.RawMessage {
-	var root map[string]any
-	_ = json.Unmarshal(action.SchemaFor[MediaOutput](), &root)
-	fields := root["properties"].(map[string]any)
-	fields["attachment_id"].(map[string]any)["x-ainp-media"] = kind
-	fields["media"] = MediaSchema(kind, false)
-	if kind == "image" {
-		fields["images"] = MediaSchema(kind, true)
-	} else {
-		delete(fields, "images")
-		delete(fields, "count")
-	}
-	raw, _ := json.Marshal(root)
-	return raw
-}
-
 func mediaConfigSchema() json.RawMessage {
 	var root map[string]any
 	_ = json.Unmarshal(action.SchemaFor[mediaConfig](), &root)
@@ -260,6 +244,21 @@ func pinImage(ctx context.Context, item any, lookup MediaLookup) (MediaReference
 			return ref, fmt.Errorf("需要图片附件或附件标识")
 		}
 		for k, v := range row {
+			// Generated items carry measured display metadata. Drop it when
+			// pinning a reference, and never accept a delivery view here.
+			switch k {
+			case "width", "height", "file_size":
+				num, ok := v.(json.Number)
+				if size, err := num.Int64(); !ok || err != nil || size <= 0 {
+					return ref, fmt.Errorf("素材元数据无效")
+				}
+				continue
+			case "mime_type":
+				if mime, ok := v.(string); !ok || mime != row["mime"] {
+					return ref, fmt.Errorf("素材格式不符")
+				}
+				continue
+			}
 			text, ok := v.(string)
 			if !ok || text == "" {
 				return ref, fmt.Errorf("素材字段类型无效")
@@ -410,6 +409,11 @@ func AuthorizedMediaInfo(ctx context.Context, lookup MediaInfoLookup, owner, act
 
 func (g Graph) UsesMedia() bool {
 	for _, n := range g.Nodes {
+		if n.Type == "http" {
+			if fields, err := mediaURLFields(n.Config); err != nil || len(fields) > 0 {
+				return true
+			}
+		}
 		if IsMediaNode(n) {
 			return true
 		}
@@ -425,7 +429,7 @@ func (g Graph) UsesMedia() bool {
 
 // Reject common transfer payloads before recording external input, including
 // debug fixtures. Plain business URLs outside MediaRef remain valid.
-var unsafeMediaText = regexp.MustCompile(`(?i)(data:[^,]*;base64,|[?&](x-amz-signature|x-oss-signature|signature|access_token|token|sig)=|^(iVBORw0KGgo|/9j/|R0lGOD|UklGR)[a-z0-9+/=]{16,})`)
+var unsafeMediaText = regexp.MustCompile(`(?i)(data:[^,]*;base64,|[?&](x-amz-signature|x-oss-signature|x-goog-signature|signature|access_token|token|sig|ossaccesskeyid|auth_key)=|^(iVBORw0KGgo|/9j/|R0lGOD|UklGR)[a-z0-9+/=]{16,})`)
 
 func CheckMediaSnapshot(raw json.RawMessage) error {
 	var value any
@@ -447,7 +451,14 @@ func CheckMediaSnapshot(raw json.RawMessage) error {
 			}
 		case map[string]any:
 			for key, child := range x {
+				if unsafeMediaText.MatchString(key) {
+					return true
+				}
 				switch normalizeKey(key) {
+				case "original_url", "url_expires_at", "original_url_expires_at":
+					if child != nil {
+						return true
+					}
 				case "base64", "b64_json", "download_url", "upload_url", "signed_url", "transfer_token", "object_key":
 					return true
 				}

@@ -200,6 +200,12 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		fields["input_json"] = json.RawMessage(raw)
 	}
 	if failure != nil {
+		if x.mediaGraph {
+			message, _ := json.Marshal(failure.Error())
+			if err := workflow.CheckMediaSnapshot(message); err != nil {
+				failure = errors.New("节点执行失败，已隐藏临时媒体信息")
+			}
+		}
 		fields["status"] = Failed
 		fields["output_json"] = nil
 		fields["error"] = failure.Error()

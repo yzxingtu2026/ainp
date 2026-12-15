@@ -101,6 +101,8 @@ const local: App.I18n.Schema = {
       sourcePublished: 'Published',
       skipped: 'This run skipped the node',
       mediaFallback: 'Media failed to load. Click to open the link.',
+      copyOriginal: 'Copy temporary original file link. Anyone with the link can download until it expires.',
+      originalCopied: 'Original file link copied. Expires at {time}.',
       openViewer: 'Open built-in viewer',
       copyPath: 'Copy value path',
       videoThumb: 'Video'

@@ -912,6 +912,8 @@ workflow.invalid_code: "工作流编码须为字母、数字、点、横线或�
 
 action.workflow.run.name: "运行工作流"
 action.workflow.run_get.name: "查看运行"
+action.workflow.media_resolve.name: "获取媒体原文件"
+action.workflow.media_resolve.description: "按当前附件权限获取原文件短期链接和来源说明"
 action.workflow.run_cancel.name: "取消运行"
 action.workflow.run.description: "按编码启动已发布工作流"
 action.workflow.run_get.description: "读取指定运行的状态和快照"

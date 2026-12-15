@@ -237,13 +237,17 @@ func (s *AttachmentService) UploadPrepare(ctx context.Context, input json.RawMes
 }
 
 func (s *AttachmentService) DownloadPrepare(ctx context.Context, input json.RawMessage) (any, error) {
-	tenantID, userID, err := tenantIdentity(ctx)
-	if err != nil {
-		return nil, err
-	}
 	var req attachmentDownloadPrepareRequest
 	if err := json.Unmarshal(input, &req); err != nil || req.ID == "" {
 		return nil, errs.ValidationKey("common.validation_failed", "attachment id required")
+	}
+	return s.prepareDownload(ctx, req, "", false)
+}
+
+func (s *AttachmentService) prepareDownload(ctx context.Context, req attachmentDownloadPrepareRequest, revision string, mediaOnly bool) (TransferPrepareView, error) {
+	tenantID, userID, err := tenantIdentity(ctx)
+	if err != nil {
+		return TransferPrepareView{}, err
 	}
 	variant := strings.TrimSpace(strings.ToLower(req.Variant))
 	if variant == "" {
@@ -253,37 +257,38 @@ func (s *AttachmentService) DownloadPrepare(ctx context.Context, input json.RawM
 	case "original", "thumb":
 	case "preview":
 		// Phase 1：仅 original + thumb；preview 预留
-		return nil, errs.NewKey(errs.CodeNotFound, "attachment.variant_unavailable", "attachment variant not available")
+		return TransferPrepareView{}, errs.NewKey(errs.CodeNotFound, "attachment.variant_unavailable", "attachment variant not available")
 	default:
-		return nil, errs.ValidationKey("common.validation_failed", "invalid variant")
+		return TransferPrepareView{}, errs.ValidationKey("common.validation_failed", "invalid variant")
 	}
 	row, err := s.getOwned(ctx, tenantID, req.ID)
 	if err != nil {
-		return nil, err
+		return TransferPrepareView{}, err
 	}
-	if row.Status != status.AttachmentReady {
-		return nil, errs.NewKey(errs.CodeNotFound, "attachment.not_found", "attachment not found")
+	if row.Status != status.AttachmentReady || mediaOnly && (row.SHA256 == "" || revision != "" && row.SHA256 != revision ||
+		!attachment.IsImageMIME(row.ContentType) && !attachment.IsVideoMIME(row.ContentType)) {
+		return TransferPrepareView{}, errs.NewKey(errs.CodeNotFound, "attachment.not_found", "attachment not found")
 	}
 	if err := s.authorizeDownload(ctx, tenantID, userID, row); err != nil {
-		return nil, err
+		return TransferPrepareView{}, err
 	}
 	size := row.Size
 	if variant == "thumb" {
 		if row.GetThumbStatus() != status.AttachmentThumbReady || row.ThumbObjectKey == "" {
-			return nil, errs.NewKey(errs.CodeNotFound, "attachment.variant_unavailable", "attachment variant not available")
+			return TransferPrepareView{}, errs.NewKey(errs.CodeNotFound, "attachment.variant_unavailable", "attachment variant not available")
 		}
 		size = row.ThumbSize
 	}
 	pol, err := s.policy.UploadPolicy(ctx, tenantID)
 	if err != nil {
-		return nil, mapAttachmentError(err)
+		return TransferPrepareView{}, mapAttachmentError(err)
 	}
 	token, _, tokenExp, err := s.tokens.Issue(attachment.IssueTransferInput{
 		TenantID: tenantID, PrincipalID: userID, PrincipalKind: string(attachmentPrincipal(ctx).Kind), ClientSurface: auth.MustFromContext(ctx).ClientSurface, SourceAudience: auth.MustFromContext(ctx).Audience, AttachmentID: row.ID,
 		Op: attachment.OpDownload, Variant: variant, Size: size, TTL: pol.TransferTTL,
 	})
 	if err != nil {
-		return nil, mapAttachmentError(err)
+		return TransferPrepareView{}, mapAttachmentError(err)
 	}
 	setAttachmentAudit(ctx, row.ID, "attachment download prepare")
 	return TransferPrepareView{

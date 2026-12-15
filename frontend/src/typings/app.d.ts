@@ -403,6 +403,8 @@ declare namespace App {
           sourcePublished: string;
           skipped: string;
           mediaFallback: string;
+          copyOriginal: string;
+          originalCopied: string;
           openViewer: string;
           copyPath: string;
           videoThumb: string;

@@ -79,6 +79,18 @@ export interface Catalog {
     event_fields?: { resource?: boolean; input?: string[]; output?: string[] };
   }[];
 }
+export interface MediaDelivery {
+  attachment_id: string;
+  revision: string;
+  mime_type: string;
+  file_size: number;
+  url: string;
+  url_expires_at: string;
+  original_url: string | null;
+  original_url_expires_at: string | null;
+  original_url_reason: string;
+  thumb_available: boolean;
+}
 export interface Snapshot {
   skipped_sources?: string[];
   id: string;
@@ -141,6 +153,8 @@ export const workflows = {
   nodeDebug: (code: string, node_id: string, revision: number, input: Values, upstream: Values, key: string) =>
     post<Run>('node_debug', { code, node_id, revision, input, upstream }, key),
   nodeLatest: (code: string, node_id: string) => post<NodeRunLatest | null>('node_run_latest', { code, node_id }),
+  resolveMedia: (attachment_id: string, revision?: string) =>
+    post<MediaDelivery>('media_resolve', { attachment_id, ...(revision ? { revision } : {}) }),
   status: (run_id: string) => post<Run>('run_get', { run_id }),
   cancel: (run_id: string) => post<Run>('run_cancel', { run_id }),
   nodes: (run_id: string, number = 1) => page<NodeRun>('node_run_list', { run_id }, number, 100),
