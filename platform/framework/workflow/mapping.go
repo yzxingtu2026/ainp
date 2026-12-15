@@ -11,6 +11,7 @@ import (
 
 // ItemScope is present only while invoking an iteration body.
 type ItemScope struct {
+	Schema      map[string]any // compile-time item schema
 	Item        json.RawMessage
 	Index       int
 	ParentRunID string
@@ -128,7 +129,13 @@ func (b *NodeBindings) Arguments(n Node, input json.RawMessage, parents Outputs,
 		if _, mapped := mappings[k]; mapped {
 			continue
 		}
-		if templates {
+		if k == "references" && IsMediaNode(n) {
+			var err error
+			v, err = b.mediaValues(n, input, parents, scope...)
+			if err != nil {
+				return nil, err
+			}
+		} else if templates {
 			var err error
 			v, err = b.ResolveTemplateValue(v, input, parents, policy, scope...)
 			if err != nil {

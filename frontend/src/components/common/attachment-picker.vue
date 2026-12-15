@@ -261,7 +261,8 @@ function close() {
 }
 
 function confirm() {
-  const selected = records.value.filter(item => checked.value.includes(item.id));
+  const byId = new Map(records.value.map(item => [item.id, item]));
+  const selected = checked.value.flatMap(id => byId.get(id) ?? []);
   emit('confirm', selected);
   close();
 }

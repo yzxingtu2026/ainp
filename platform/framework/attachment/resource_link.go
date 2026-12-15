@@ -143,3 +143,10 @@ func ResourceLinkOperationFromContext(ctx context.Context) ResourceLinkOperation
 	operation, _ := ctx.Value(resourceLinkOperationKey{}).(ResourceLinkOperation)
 	return operation
 }
+
+// RetentionPolicy marks links that only protect a resource from deletion.
+// They neither grant download access nor replace uploader/other link checks.
+type RetentionPolicy interface {
+	AccessPolicy
+	RetentionOnly() bool
+}

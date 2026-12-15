@@ -8,6 +8,7 @@ import type { Capability, Catalog } from '@/service/api/workflows';
 import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
 import { isObject, matches, portable, bindingSources } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
+import { imageSourceSchema, mediaConfigPortable, mediaFields } from '@/utils/workflow/media-ref';
 import { mediaNodeKind } from '@/utils/workflow/media';
 
 import { generationInput } from './generation';
@@ -55,7 +56,7 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
     : undefined;
   const manual =
     node.type === 'trigger.manual' && isObject(node.config.input_schema)
-      ? (node.config.input_schema as Schema)
+      ? mediaFields(node.config.input_schema as Schema)
       : undefined;
   const output =
     node.type === 'aggregate' && graph
@@ -239,6 +240,8 @@ export function bindingIssue(
 ): BindingIssue | undefined {
   const issue = bindingPathIssue(graph, catalog, target, path);
   if (issue || !targetSpec) return issue;
+  if (targetSpec.generation?.bindList)
+    return imageSourceSchema(pathSchema(graph, catalog, path)) ? undefined : 'workflow.bindingTypeMismatch';
   const sourceType = candidateType(pathSchema(graph, catalog, path));
   const targetType = candidateType(targetSpec);
   if (sourceType && targetType && sourceType !== targetType && !(sourceType === 'integer' && targetType === 'number'))
@@ -383,12 +386,14 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
       if (!validTemplates(owner[key])) return false;
     }
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
-    if (
-      !type ||
-      (node.type !== 'end' && node.type !== 'branch' && !portable(scanned)) ||
-      !matches(type.config_schema, node.config)
-    )
-      return false;
+    const validConfig = mediaNodeKind(node.type)
+      ? mediaConfigPortable(
+          node.config,
+          node.type === 'video.generate',
+          path => !bindingIssue(graph, catalog, node.id, path, input?.properties?.references)
+        )
+      : node.type === 'end' || node.type === 'branch' || portable(scanned);
+    if (!type || !validConfig || !matches(type.config_schema, node.config)) return false;
     if (node.type === 'trigger.manual') return validManualInput(node.config.input_schema);
     if (branchDraftIssue(graph, node)) return false;
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
@@ -396,7 +401,17 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
     if (
       ['action', 'connector.call', 'script', 'agent', 'image.generate', 'video.generate'].includes(node.type) &&
       mapped !== undefined &&
-      (!isObject(mapped) || !Object.values(mapped).every(path => !bindingIssue(graph, catalog, node.id, path)))
+      (!isObject(mapped) ||
+        !Object.entries(mapped).every(
+          ([key, path]) =>
+            !bindingIssue(
+              graph,
+              catalog,
+              node.id,
+              path,
+              mediaNodeKind(node.type) ? input?.properties?.[key] : undefined
+            )
+        ))
     )
       return false;
     if (!input) return true;

@@ -1,3 +1,4 @@
+import { mediaFields } from './media-ref';
 import { isObject, matches, portable } from './graph';
 import type { Graph, Schema } from './graph';
 
@@ -5,7 +6,7 @@ export const inputTypes = ['string', 'number', 'integer', 'boolean', 'object', '
 
 export function manualInput(graph: Graph): Schema | undefined {
   const schema = graph.nodes.find(node => node.type === 'trigger.manual')?.config.input_schema;
-  return isObject(schema) && schema.type === 'object' ? (schema as Schema) : undefined;
+  return isObject(schema) && schema.type === 'object' ? mediaFields(schema as Schema) : undefined;
 }
 
 export function validFieldKey(key: string) {
@@ -32,7 +33,11 @@ export function validManualInput(value: unknown): boolean {
         inputTypes.some(type => type === spec.type) &&
         typeof spec.title === 'string' &&
         /\p{Script=Han}/u.test(spec.title) &&
-        Object.keys(spec).every(name => ['type', 'title', 'description', 'default'].includes(name)) &&
+        Object.keys(spec).every(name => ['type', 'title', 'description', 'default', 'x-ainp-media'].includes(name)) &&
+        (spec['x-ainp-media'] === undefined ||
+          (spec['x-ainp-media'] === 'image' &&
+            ['array', 'object'].includes(spec.type) &&
+            spec.default === undefined)) &&
         (spec.description === undefined || typeof spec.description === 'string') &&
         (spec.default === undefined || matches(spec as Schema, spec.default))
     )

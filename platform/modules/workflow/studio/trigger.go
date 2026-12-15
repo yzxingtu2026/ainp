@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+	"gorm.io/gorm"
 )
 
 const actionEvent = "action_event"
@@ -142,7 +143,7 @@ func (s *Service) syncPublishedTrigger(ctx context.Context, tx tenant.TenantData
 
 // Serialize binding changes with publication, disable and deletion on the parent.
 func (s *Service) changeTrigger(ctx context.Context, req RevisionRequest, id string, change func(*tenant.Repository[WorkflowTrigger], Workflow) error) (any, error) {
-	v, err := s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow) error {
+	v, err := s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow, _ *gorm.DB) error {
 		if w.OwnerID != auth.MustFromContext(ctx).PrincipalID {
 			return errs.New(errs.CodeForbidden, "仅工作流创建者可配置事件触发器")
 		}

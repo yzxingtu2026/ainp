@@ -14,7 +14,11 @@ const emit = defineEmits<{ change: [config: Values] }>();
 const schema = computed(() => (isObject(props.value.input_schema) ? (props.value.input_schema as Schema) : undefined));
 const rows = computed(() => fields(schema.value));
 const duplicate = ref(-1);
-const options = computed(() => inputTypes.map(type => ({ label: $t(`workflow.manualTypes.${type}`), value: type })));
+const options = computed(() => [
+  ...inputTypes.map(type => ({ label: $t(`workflow.manualTypes.${type}`), value: type })),
+  { value: 'image', label: $t('workflow.mediaImage') },
+  { value: 'images', label: $t('workflow.mediaImages') }
+]);
 
 function save(next: typeof rows.value) {
   if (props.disabled) return;
@@ -68,11 +72,18 @@ function add() {
           @update:value="name => rename(i, name)"
         />
         <AppSelect
-          :value="row.spec.type"
+          :value="row.spec['x-ainp-media'] ? (row.spec.type === 'array' ? 'images' : 'image') : row.spec.type"
           :aria-label="$t('workflow.manualType')"
           :options="options"
           :disabled="disabled"
-          @update:value="type => patch(i, { type: String(type), default: undefined })"
+          @update:value="
+            type =>
+              patch(i, {
+                type: type === 'image' ? 'object' : type === 'images' ? 'array' : String(type),
+                'x-ainp-media': type === 'image' || type === 'images' ? 'image' : undefined,
+                default: undefined
+              })
+          "
         />
         <NButton
           quaternary
@@ -102,7 +113,7 @@ function add() {
           @update:value="required => save(rows.map((item, j) => (i === j ? { ...item, required } : item)))"
         />
       </NFormItem>
-      <NFormItem :label="$t('workflow.manualDefault')">
+      <NFormItem v-if="!row.spec['x-ainp-media']" :label="$t('workflow.manualDefault')">
         <div class="w-full space-y-2">
           <NSwitch
             :value="row.spec.default !== undefined"

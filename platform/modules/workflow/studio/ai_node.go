@@ -51,33 +51,59 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node) error {
 	return nil
 }
 
-func (x *nodeRunner) aiActor(ctx context.Context, n workflow.Node, row WorkflowNodeRun) (context.Context, error) {
+func (x *nodeRunner) aiPrincipals(ctx context.Context) (*auth.Context, *auth.Context, error) {
 	var w Workflow
 	if err := x.service.db.WithContext(ctx).First(&w, "id=?", x.run.WorkflowID).Error; err != nil {
-		return ctx, errors.New("工作流不可用")
+		return nil, nil, errors.New("工作流不可用")
 	}
 	owner, err := x.service.currentOwner(ctx, w.OwnerID)
 	if err != nil || (x.run.OwnerAuthVersion != 0 && owner.AuthVersion != x.run.OwnerAuthVersion) {
-		return ctx, errors.New("工作流创建者授权已失效")
+		return nil, nil, errors.New("工作流创建者授权已失效")
 	}
 	actor, err := x.service.triggerActor(ctx, x.run)
 	if err != nil {
-		return ctx, errors.New("触发者授权已失效")
+		return nil, nil, errors.New("触发者授权已失效")
 	}
-	ownerActor := *actor
-	ownerActor.Principal, ownerActor.PrincipalID, ownerActor.Permissions = owner.Principal, w.OwnerID, owner.Permissions
-	if err := x.service.validateAINode(auth.WithContext(ctx, &ownerActor), n); err != nil {
+	ownerActor := &auth.Context{
+		Authenticated: true, Realm: auth.RealmTenant, TenantID: owner.TenantID,
+		Principal: owner.Principal, PrincipalID: w.OwnerID, Permissions: owner.Permissions, Roles: owner.Roles,
+		OrgID: owner.OrgID, DeptID: owner.DeptID, AuthVersion: owner.AuthVersion,
+		ClientSurface: auth.TenantConsoleSurface, Client: "workflow", WorkflowRunID: x.run.ID,
+	}
+	return ownerActor, actor, nil
+}
+
+func (x *nodeRunner) pinMedia(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	var owner, actor *auth.Context
+	return workflow.PinMediaArguments(ctx, args, func(ctx context.Context, id string) (workflow.MediaRef, error) {
+		if owner == nil {
+			var err error
+			owner, actor, err = x.aiPrincipals(ctx)
+			if err != nil {
+				return workflow.MediaRef{}, err
+			}
+		}
+		return workflow.AuthorizedMedia(ctx, x.service.app.WorkflowAttachments, owner, actor, id)
+	})
+}
+
+func (x *nodeRunner) aiActor(ctx context.Context, n workflow.Node, row WorkflowNodeRun) (context.Context, error) {
+	ownerActor, actor, err := x.aiPrincipals(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	if err := x.service.validateAINode(auth.WithContext(ctx, ownerActor), n); err != nil {
 		return ctx, err
 	}
 	if !actor.HasPermission("*") {
 		actor.Permissions = slices.DeleteFunc(slices.Clone(actor.Permissions), func(p string) bool { return !ownerActor.HasPermission(p) })
 	} else {
-		actor.Permissions = slices.Clone(owner.Permissions)
+		actor.Permissions = slices.Clone(ownerActor.Permissions)
 	}
 	actor.Roles = nil
 	actor.ActionScope = []string{}
 	actor.WorkflowNodeRunID = row.ID
-	actor.OnBehalfOf = w.OwnerID
+	actor.OnBehalfOf = ownerActor.PrincipalID
 	actor.AgentRunID = ""
 	return auth.WithContext(ctx, actor), nil
 }

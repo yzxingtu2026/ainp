@@ -15,6 +15,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -93,14 +94,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (any, error) {
 	if err := g.ValidateLanguage(s.nodes, i18n.FromCtx(ctx)); err != nil {
 		return nil, errs.ValidationKey("workflow.invalid_graph", err.Error())
 	}
-	db, err := s.db.Tenant(ctx)
-	if err != nil {
-		return nil, err
-	}
 	ac := auth.MustFromContext(ctx)
 	w := Workflow{OwnerID: ac.PrincipalID, ID: uuid.NewString(), Code: req.Code, Name: req.Name, Description: req.Description, Enabled: req.Enabled, Revision: 1}
 	v := WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: 1, Status: Draft, GraphJSON: *g}
-	err = db.Transaction(func(tx tenant.TenantDatabase) error {
+	err := s.versionTransaction(ctx, func(tx tenant.TenantDatabase, links *gorm.DB) error {
 		ws, err := tenant.NewTenantRepository[Workflow](tx)
 		if err != nil {
 			return err
@@ -112,7 +109,10 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (any, error) {
 		if err != nil {
 			return err
 		}
-		return vs.Create(&v)
+		if err := vs.Create(&v); err != nil {
+			return err
+		}
+		return s.syncMedia(ctx, links, v.ID, workflow.Graph{}, *g)
 	})
 	if err == nil {
 		ac.AuditResourceID = w.ID
@@ -168,13 +168,9 @@ func (s *Service) Get(ctx context.Context, req CodeRequest) (any, error) {
 }
 
 // Updating the parent revision first serializes draft, publish and delete on one workflow.
-func (s *Service) change(ctx context.Context, req RevisionRequest, fields map[string]any, apply func(tenant.TenantDatabase, Workflow) error) (any, error) {
-	db, err := s.db.Tenant(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) change(ctx context.Context, req RevisionRequest, fields map[string]any, apply func(tenant.TenantDatabase, Workflow, *gorm.DB) error) (any, error) {
 	var w Workflow
-	err = db.Transaction(func(tx tenant.TenantDatabase) error {
+	err := s.versionTransaction(ctx, func(tx tenant.TenantDatabase, links *gorm.DB) error {
 		ws, err := tenant.NewTenantRepository[Workflow](tx)
 		if err != nil {
 			return err
@@ -191,7 +187,7 @@ func (s *Service) change(ctx context.Context, req RevisionRequest, fields map[st
 			return err
 		}
 		w.Revision = req.Revision + 1
-		return apply(tx, w)
+		return apply(tx, w, links)
 	})
 	if err != nil {
 		return nil, translateDB(err)
@@ -220,7 +216,7 @@ func (s *Service) Update(ctx context.Context, req UpdateRequest) (any, error) {
 	} else if len(fields) == 0 {
 		return nil, errs.ValidationKey("workflow.no_changes", "请提供需要更新的字段")
 	}
-	return s.change(ctx, req.RevisionRequest, fields, func(tx tenant.TenantDatabase, w Workflow) error {
+	return s.change(ctx, req.RevisionRequest, fields, func(tx tenant.TenantDatabase, w Workflow, links *gorm.DB) error {
 		if raw == nil {
 			return nil
 		}
@@ -233,19 +229,29 @@ func (s *Service) Update(ctx context.Context, req UpdateRequest) (any, error) {
 			return err
 		}
 		if v.Status == Draft {
+			if err := s.syncMedia(ctx, links, v.ID, v.GraphJSON, *req.Graph); err != nil {
+				return err
+			}
 			return vs.Where("id = ? AND status = ?", v.ID, Draft).Updates(map[string]any{"graph_json": raw}).Error
 		}
-		return vs.Create(&WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: v.Number + 1, Status: Draft, GraphJSON: *req.Graph})
+		next := WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: v.Number + 1, Status: Draft, GraphJSON: *req.Graph}
+		if err := vs.Create(&next); err != nil {
+			return err
+		}
+		return s.syncMedia(ctx, links, next.ID, workflow.Graph{}, next.GraphJSON)
 	})
 }
 func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error) {
-	return s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow) error {
+	return s.change(ctx, req, map[string]any{}, func(tx tenant.TenantDatabase, w Workflow, links *gorm.DB) error {
 		v, err := latest(tx, w.ID)
 		if err != nil {
 			return err
 		}
 		if v.Status != Draft {
 			return errs.NewKey(errs.CodeConflict, "workflow.no_draft", "没有可发布的草稿")
+		}
+		if err := s.syncMedia(ctx, links, v.ID, v.GraphJSON, v.GraphJSON); err != nil {
+			return err
 		}
 		if err := checkConnectors(tx, v.GraphJSON); err != nil {
 			return err
@@ -275,7 +281,7 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 	})
 }
 func (s *Service) Delete(ctx context.Context, req RevisionRequest) (any, error) {
-	return s.change(ctx, req, map[string]any{"enabled": false}, func(tx tenant.TenantDatabase, w Workflow) error {
+	return s.change(ctx, req, map[string]any{"enabled": false}, func(tx tenant.TenantDatabase, w Workflow, links *gorm.DB) error {
 		runs, err := tenant.NewTenantRepository[WorkflowRun](tx)
 		if err != nil {
 			return err
@@ -297,6 +303,19 @@ func (s *Service) Delete(ctx context.Context, req RevisionRequest) (any, error) 
 		ws, err := tenant.NewTenantRepository[Workflow](tx)
 		if err != nil {
 			return err
+		}
+		versions, err := tenant.NewTenantRepository[WorkflowVersion](tx)
+		if err != nil {
+			return err
+		}
+		all, err := versions.Find("workflow_id = ?", w.ID)
+		if err != nil {
+			return err
+		}
+		for _, v := range all {
+			if err := s.syncMedia(ctx, links, v.ID, v.GraphJSON, workflow.Graph{}); err != nil {
+				return err
+			}
 		}
 		return ws.Delete(&w)
 	})

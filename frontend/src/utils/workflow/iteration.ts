@@ -69,6 +69,13 @@ function rewritePath(path: string, ids: Map<string, string>) {
 // Only rewrite binding positions. Literal arguments and script source are user data.
 function remapConfig(node: GraphNode, ids: Map<string, string>) {
   const config = node.config;
+  if (
+    ['image.generate', 'video.generate'].includes(node.type) &&
+    isObject(config.arguments) &&
+    Array.isArray(config.arguments.references)
+  )
+    for (const item of config.arguments.references)
+      if (isObject(item) && typeof item.path === 'string') item.path = rewritePath(item.path, ids);
   if (isObject(config.mapping))
     for (const [key, path] of Object.entries(config.mapping))
       if (typeof path === 'string') config.mapping[key] = rewritePath(path, ids);

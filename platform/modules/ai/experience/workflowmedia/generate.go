@@ -25,6 +25,7 @@ type Models interface {
 
 type Service struct {
 	Models      Models
+	LookupMedia workflow.MediaLookup
 	Settings    *setting.Provider
 	Assets      aimodelruntime.AssetResolver
 	Image       aimodelruntime.ImageRuntime
@@ -147,6 +148,24 @@ func (s *Service) Generate(ctx context.Context, kind string, raw json.RawMessage
 	}
 	if out.AttachmentID == "" {
 		return out, errors.New("生成任务缺少附件结果")
+	}
+	if s.LookupMedia != nil {
+		for i, item := range out.Images {
+			ref, err := s.LookupMedia(ctx, item.AttachmentID)
+			if err != nil || ref.MediaType != "image" || ref.Revision == "" {
+				return workflow.MediaOutput{}, errors.New("生成图片版本不可用")
+			}
+			out.Images[i] = ref
+		}
+		if len(out.Images) > 0 {
+			out.Media = &out.Images[0]
+		} else {
+			ref, err := s.LookupMedia(ctx, out.AttachmentID)
+			if err != nil || ref.MediaType != "video" || ref.Revision == "" {
+				return workflow.MediaOutput{}, errors.New("生成视频版本不可用")
+			}
+			out.Media = &ref
+		}
 	}
 	return out, nil
 }

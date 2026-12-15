@@ -168,3 +168,7 @@ MCP `system.attachment_upload_prepare` Tool 为完成原始字节传输而返回
 - [ ] 变更同步本文档与 Agent 规则并 `agent-rules sync`
 
 生成视频使用按任务稳定的附件 ID，复用普通 ready 事件与 ffmpeg 封面任务。视频上传的独立上限、生成附件的容器元数据与容量评估见[视频生成运行时](ai-video-runtime.md#助手后台生成视频)。
+
+### 工作流版本引用
+
+`workflow.version` 的 `references` 由工作流保存事务经 ResourceLinker 按版本 ID 维护。仅内部版本操作可绑定、解绑，普通绑定接口不可修改。相同版本重复选图只建立一个链接，图中顺序与重复项不变。版本链接实现 `attachment.RetentionPolicy`，阻止误删，下载鉴权忽略这种链接。没有其他链接时仍限上传者，有其他链接时仍执行原资源策略。工作流生成节点通过 `WorkflowMediaRef` 读取获授权的最小元数据，实际读取原图仍走 AssetResolver。详见[工作流媒体契约](workflow.md#mediaref-与有序绑定图版本-1)。

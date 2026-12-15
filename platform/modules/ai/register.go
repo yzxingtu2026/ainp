@@ -336,7 +336,7 @@ func Register(a *app.App) error {
 	agentRuntime.SetGeneratedVideoLookup(a.LookupGeneratedVideo)
 	videoExecutor := videoSlot.Executor(a.VideoRuntime, a.LookupGeneratedVideo, a.CreateGeneratedVideo)
 	imageExecutor := imagegeneration.Executor(a.SettingValues, a.AIAssetResolver, a.ImageRuntime, a.CreateGeneratedImage)
-	a.WorkflowMedia = &workflowmedia.Service{Models: svc, Settings: a.SettingValues, Assets: a.AIAssetResolver, Image: a.ImageRuntime, SaveImage: a.CreateGeneratedImage, Video: a.VideoRuntime, LookupVideo: a.LookupGeneratedVideo, SaveVideo: a.CreateGeneratedVideo}
+	a.WorkflowMedia = &workflowmedia.Service{Models: svc, LookupMedia: a.WorkflowAttachments, Settings: a.SettingValues, Assets: a.AIAssetResolver, Image: a.ImageRuntime, SaveImage: a.CreateGeneratedImage, Video: a.VideoRuntime, LookupVideo: a.LookupGeneratedVideo, SaveVideo: a.CreateGeneratedVideo}
 	if err := agentRuntime.RegisterLocalTaskExecutor(videogeneration.TaskType, videoExecutor); err != nil {
 		return err
 	}

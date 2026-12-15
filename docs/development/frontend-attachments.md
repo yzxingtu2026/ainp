@@ -135,3 +135,9 @@ Demo：`/demo/attachments`（选择器主路径）。
 - [ ] 变更同步本文档与 Agent 规则并 `agent-rules sync`
 
 助手的生成视频卡片按 ID 与 revision 校验附件，通过共享缩略图轮询获取封面，点击后由 `AttachmentPreview` 播放。卡片与播放器使用同一张已授权封面，顶栏任务仍由共享会话 controller 定位消息。
+
+### 工作流图片输入
+
+工作流的 MediaField 复用 AttachmentPicker、缩略图轮询、受限并发加载和 AttachmentPreview。多选按勾选顺序返回。回显用已鉴权的 download prepare 核对 ID、摘要和媒体格式，仅使用响应里的附件元数据。缩略图未就绪显示图标，用户明确预览时才下载原图。禁止把整个 prepare 响应写入图。
+
+取消选择不会改动字段。取消传输或关闭上传面板由共享队列中止请求，pending/failed 按原 expires_at 清理，重试重新 prepare。已完成的 ready 上传保留在「我的上传」，取消选择或从草稿移除不会删除用户文件。只有保存图才建立工作流版本链接。示例和权限矩阵见[工作流媒体契约](workflow.md#mediaref-与有序绑定图版本-1)。

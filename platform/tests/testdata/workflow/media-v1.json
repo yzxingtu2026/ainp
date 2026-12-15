@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {
+      "id": "start", "type": "trigger.manual", "position": {"x": 0, "y": 0},
+      "config": {"input_schema": {"type": "object", "properties": {
+        "photos": {"title": "商品图片", "type": "array", "x-ainp-media": "image"},
+        "flag": {"title": "水印", "type": "boolean"}
+      }, "required": ["photos"]}}
+    },
+    {
+      "id": "draw", "type": "image.generate", "position": {"x": 340, "y": 0},
+      "config": {
+        "waive_confirmation": true,
+        "arguments": {
+          "model_alias": "image-b", "prompt": "保留商品的颜色和轮廓", "watermark": false,
+          "references": [
+            {"attachment_id": "10a2cc9d-e194-40ad-95e3-82d018d3e615", "revision": "1111111111111111111111111111111111111111111111111111111111111111", "media_type": "image", "mime": "image/png"},
+            {"path": "$input/photos"}
+          ]
+        }
+      }
+    }
+  ],
+  "edges": [{"source": "start", "target": "draw"}]
+}

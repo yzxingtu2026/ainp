@@ -19,7 +19,7 @@ import {
   isObject,
   validConnection
 } from '@/utils/workflow/graph';
-import type { CanvasNode, Graph, GraphNode, Values } from '@/utils/workflow/graph';
+import type { CanvasNode, Graph, GraphNode, Schema, Values } from '@/utils/workflow/graph';
 import {
   bodyCanvasId,
   bodyInset,
@@ -449,7 +449,7 @@ const configTemplates = computed(() => {
 const templateDisplay = computed(() => {
   const context = selectedContext.value;
   if (!context) return undefined;
-  return (path: string) => bindingDisplay(context.graph, catalog.value, context.node.id, path);
+  return (path: string, target?: Schema) => bindingDisplay(context.graph, catalog.value, context.node.id, path, target);
 });
 const templateSample = computed(() => {
   if (!selectedContext.value) return undefined;

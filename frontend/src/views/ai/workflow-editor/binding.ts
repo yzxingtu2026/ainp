@@ -65,10 +65,16 @@ export function unbindPlan(mapping: Values, key: string): Values {
 export function edgeDependents(graph: Graph, remainingEdges: GraphEdge[]) {
   const remaining = { ...graph, edges: remainingEdges };
   return graph.nodes.flatMap(node => {
-    if (!isObject(node.config.mapping)) return [];
+    const entries = Object.entries(isObject(node.config.mapping) ? node.config.mapping : {});
+    const args = node.config.arguments;
+    if (['image.generate', 'video.generate'].includes(node.type) && isObject(args) && Array.isArray(args.references)) {
+      args.references.forEach((item, index) => {
+        if (isObject(item) && typeof item.path === 'string') entries.push([`references[${index}]`, item.path]);
+      });
+    }
     const before = bindingSources(graph, node.id);
     const after = bindingSources(remaining, node.id);
-    return Object.entries(node.config.mapping).flatMap(([key, path]) => {
+    return entries.flatMap(([key, path]) => {
       if (typeof path !== 'string') return [];
       const [root, encoded] = path.split('/');
       if (root !== '$nodes' || !encoded) return [];

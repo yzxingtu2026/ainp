@@ -19,6 +19,7 @@ export interface Schema {
     conflict?: boolean;
     modes?: GenerationMode[];
     bindList?: boolean;
+    roles?: string[];
   };
   default?: unknown;
   title?: string;
@@ -297,6 +298,15 @@ export function duplicateNode(source: CanvasNode, title: string, suffix: string)
   const isNodePath = (value: unknown) => typeof value === 'string' && value.startsWith('$nodes/');
   if (isObject(config.mapping)) {
     config.mapping = Object.fromEntries(Object.entries(config.mapping).filter(([, path]) => !isNodePath(path)));
+  }
+  if (
+    ['image.generate', 'video.generate'].includes(source.data.kind) &&
+    isObject(config.arguments) &&
+    Array.isArray(config.arguments.references)
+  ) {
+    const refs = config.arguments.references.filter(item => !isObject(item) || !isNodePath(item.path));
+    if (refs.length) config.arguments.references = refs;
+    else delete config.arguments.references;
   }
   rewriteTemplateSources(source.data.kind, config, () => '');
   if (source.data.kind === 'branch' && isNodePath(config.condition)) delete config.condition;

@@ -63,10 +63,18 @@ func (s *Service) debugNode(ctx context.Context, g workflow.Graph, debug NodeDeb
 		return target, errs.ValidationKey("workflow.debug_node_missing", "调试节点不存在")
 	}
 	parents := g.Ancestors()[target.ID]
-	for key := range debug.Upstream {
+	for key, raw := range debug.Upstream {
+		if g.UsesMedia() {
+			if err := workflow.CheckMediaSnapshot(json.RawMessage(raw)); err != nil {
+				return target, errs.ValidationKey("workflow.debug_upstream_invalid", err.Error())
+			}
+		}
 		if !parents[key] {
 			return target, errs.ValidationKey("workflow.debug_upstream_invalid", "模拟输出只能来自可到达目标节点的上游")
 		}
+	}
+	if err := s.nodes.ValidateMediaPaths(g, target, parents, nil, s.actionOutputSchema); err != nil {
+		return target, err
 	}
 	if err := workflow.ValidateTemplatePaths(target, parents, nil, true, i18n.FromCtx(ctx)); err != nil {
 		return target, err

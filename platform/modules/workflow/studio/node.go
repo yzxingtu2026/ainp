@@ -20,9 +20,10 @@ import (
 )
 
 type nodeRunner struct {
-	service *Service
-	run     WorkflowRun
-	outputs *workflow.RunOutputs
+	service    *Service
+	run        WorkflowRun
+	outputs    *workflow.RunOutputs
+	mediaGraph bool
 }
 type nodeFailure struct{ node, reason string }
 
@@ -83,7 +84,16 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		}
 	} else {
 		args, mapErr = x.inputs(ctx, n, parents, bindings)
+		if mapErr == nil && workflow.IsMediaNode(n) {
+			args, mapErr = x.pinMedia(ctx, args)
+		}
 		out = args
+	}
+	if x.mediaGraph && mapErr == nil && len(args) > 0 {
+		if err := workflow.CheckMediaSnapshot(args); err != nil {
+			args = nil
+			mapErr = err
+		}
 	}
 	row := WorkflowNodeRun{ID: uuid.NewString(), RunID: x.run.ID, NodeID: n.ID, RunSnapshot: RunSnapshot{Status: Running, InputJSON: args, StartedAt: time.Now().UTC()}}
 	row.SkippedSources = bindings.SkippedSources()
@@ -170,6 +180,9 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if x.mediaGraph && failure == nil && len(out) > 0 {
+		failure = workflow.CheckMediaSnapshot(out)
 	}
 	fields := map[string]any{"status": Succeeded, "output_json": out, "finished_at": time.Now().UTC()}
 	if paths := bindings.SkippedSources(); len(paths) > 0 {
