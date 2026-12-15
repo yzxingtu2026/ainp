@@ -1426,8 +1426,8 @@ it('keeps iteration template labels scoped to the closing drawer until unmount',
   try {
     await flushPromises();
     const canvas = wrapper.getComponent(flow);
-    const node = (canvas.props('nodes') as CanvasNode[]).find(n => n.parentId === 'loop')!;
-    const open = () => canvas.vm.$emit('node-double-click', { node });
+    const loopChild = (canvas.props('nodes') as CanvasNode[]).find(n => n.parentId === 'loop')!;
+    const open = () => canvas.vm.$emit('node-double-click', { node: loopChild });
     open();
     await nextTick();
     const input = wrapper.getComponent({ name: 'TemplateInput' });

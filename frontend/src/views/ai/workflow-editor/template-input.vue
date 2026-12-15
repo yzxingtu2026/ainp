@@ -30,7 +30,7 @@ watch(
   }
 );
 
-function display(path: string): BindingDisplay {
+function resolveBindingDisplay(path: string): BindingDisplay {
   if (props.display) return props.display(path);
   const label = pickerLabel(props.options, path);
   return {
@@ -43,7 +43,7 @@ function display(path: string): BindingDisplay {
 const parts = computed(() =>
   templateParts(text.value).map(part => ({
     ...part,
-    binding: part.path ? display(part.path) : undefined
+    binding: part.path ? resolveBindingDisplay(part.path) : undefined
   }))
 );
 const warning = computed(() => parts.value.find(p => p.binding?.issue)?.binding?.issue);
@@ -138,13 +138,13 @@ watchEffect(() => {
   if (caret !== null) place(caret);
 });
 
-function commit(value: string, settle = false) {
+function commit(value: string, shouldSettle = false) {
   hint.value = false;
   text.value = value;
   if (barePath(value)) {
-    if (!settle) return;
+    if (!shouldSettle) return;
     const path = resolveTypedPath(props.options, value);
-    if (!path || display(path).issue || /[{}]/.test(path)) {
+    if (!path || resolveBindingDisplay(path).issue || /[{}]/.test(path)) {
       hint.value = true;
       return;
     }
@@ -159,7 +159,7 @@ function commit(value: string, settle = false) {
       .join('');
   }
   if (warning.value || parts.value.some(part => !part.binding && part.text.includes('${'))) {
-    hint.value = settle || Boolean(warning.value);
+    hint.value = shouldSettle || Boolean(warning.value);
     return;
   }
   emit('change', text.value);
