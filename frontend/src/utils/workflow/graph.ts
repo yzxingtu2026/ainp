@@ -64,6 +64,7 @@ export interface GraphEdge {
 export interface Graph {
   /** Editor-only scope for binding helpers. */
   itemSchema?: Schema;
+  variables?: Record<string, Schema>;
   sandbox?: { nodes: string[]; actions: string[] };
   schema_version: number;
   nodes: GraphNode[];

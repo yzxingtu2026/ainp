@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/migrations"
@@ -22,6 +23,9 @@ import (
 
 //go:embed testdata/workflow/iteration.json
 var iterationFixture []byte
+
+//go:embed testdata/workflow/iteration_modes_variables.json
+var iterationModesVariablesFixture []byte
 
 func iterationGraph(t *testing.T) (wf.Graph, *wf.Registry) {
 	t.Helper()
@@ -59,6 +63,9 @@ func (e *iterationExecutor) ExecuteIteration(ctx context.Context, n wf.Node, par
 
 func (e *iterationExecutor) ExecuteNode(ctx context.Context, n wf.Node, parents wf.Outputs) (json.RawMessage, error) {
 	scope := wf.CurrentItem(ctx)
+	if n.Type == "iteration.set_variable" {
+		return wf.ApplySetVariable(n, scope, parents)
+	}
 	switch n.ID {
 	case "accounts", "start":
 		return e.input, nil
@@ -361,5 +368,215 @@ func TestWorkflowIterationIntermediateOutput(t *testing.T) {
 	out, err := p.Run(t.Context(), "")
 	if err != nil || string(out["end"]) != `{"ids":[12,24]}` {
 		t.Fatal(out, err)
+	}
+}
+
+func TestWorkflowIterationOutputModes(t *testing.T) {
+	g, r := iterationGraph(t)
+	loop := g.Nodes[2].Config
+	loop["output"] = map[string]any{
+		"grouped": "$nodes/detail/images", "flat": "$nodes/detail/images",
+		"first": "$nodes/detail/id", "last": "$nodes/detail/id",
+		"false_value": "$nodes/detail/flag", "empty_text": "$nodes/detail/text",
+	}
+	loop["output_modes"] = map[string]any{"flat": "flatten", "first": "first_non_null", "last": "last_non_null", "false_value": "first_non_null", "empty_text": "first_non_null"}
+	body := loop["graph"].(map[string]any)
+	detail := body["nodes"].([]any)[0].(map[string]any)
+	detail["config"].(map[string]any)["mapping"] = map[string]any{"id": "$item/id", "images": "$item/images", "flag": "$item/flag", "text": "$item/text"}
+	g.Nodes[3].Config["mapping"] = map[string]any{"grouped": "$nodes/loop/grouped", "flat": "$nodes/loop/flat", "first": "$nodes/loop/first", "last": "$nodes/loop/last", "false_value": "$nodes/loop/false_value", "empty_text": "$nodes/loop/empty_text"}
+	e := &iterationExecutor{input: json.RawMessage(`{"items":[{"id":0,"images":["A1",null],"flag":false,"text":""},{"id":2,"images":["B1","B2"],"flag":true,"text":"next"},{"id":3,"images":[],"flag":true,"text":"last"}]}`)}
+	p, err := workflowgraph.Compile(t.Context(), g, r, e, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.Run(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out["end"], &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(out["end"]) != `{"empty_text":"","false_value":false,"first":0,"flat":["A1",null,"B1","B2"],"grouped":[["A1",null],["B1","B2"],[]],"last":3}` {
+		t.Fatalf("unexpected output: %s", out["end"])
+	}
+	_ = got
+	loop["output_modes"] = map[string]any{"flat": "unknown"}
+	if _, err := workflowgraph.Compile(t.Context(), g, r, e, nil); err == nil {
+		t.Fatal("unknown mode accepted")
+	}
+}
+
+func TestWorkflowIterationMediaOutputModes(t *testing.T) {
+	g, r := iterationGraph(t)
+	loop := g.Nodes[2].Config
+	loop["output"] = map[string]any{"first_images": "$nodes/detail/media", "all_images": "$nodes/detail/images"}
+	loop["output_modes"] = map[string]any{"all_images": "flatten"}
+	body := loop["graph"].(map[string]any)
+	detail := body["nodes"].([]any)[0].(map[string]any)
+	detail["config"].(map[string]any)["mapping"] = map[string]any{"media": "$item/media", "images": "$item/images"}
+	g.Nodes[3].Config["mapping"] = map[string]any{"Images": "$nodes/loop/first_images", "All": "$nodes/loop/all_images"}
+	media := func(index int) map[string]any {
+		return map[string]any{
+			"attachment_id": fmt.Sprintf("00000000-0000-4000-8000-%012d", index),
+			"revision":      strings.Repeat(fmt.Sprintf("%x", index), 64), "media_type": "image", "mime": "image/png",
+		}
+	}
+	items := []any{}
+	for i := 1; i <= 3; i++ {
+		items = append(items, map[string]any{"media": media(i*10 + 1), "images": []any{media(i*10 + 1), media(i*10 + 2)}})
+	}
+	input, _ := json.Marshal(map[string]any{"items": items})
+	e := &iterationExecutor{input: input}
+	p, err := workflowgraph.Compile(t.Context(), g, r, e, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.Run(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Images []map[string]any
+		All    []map[string]any
+	}
+	if err := json.Unmarshal(out["end"], &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Images) != 3 || len(decoded.All) != 6 {
+		t.Fatalf("unexpected image counts: %s", out["end"])
+	}
+	for i, image := range decoded.Images {
+		if image["attachment_id"] != media((i+1)*10 + 1)["attachment_id"] || image["revision"] != media((i+1)*10 + 1)["revision"] {
+			t.Fatalf("lost media identity: %v", image)
+		}
+	}
+	if strings.Contains(string(out["end"]), "url") || strings.Contains(string(out["end"]), "base64") {
+		t.Fatal("temporary media content leaked")
+	}
+}
+
+func TestWorkflowIterationVariableAcrossRounds(t *testing.T) {
+	g, r := iterationGraph(t)
+	loop := g.Nodes[2].Config
+	loop["variables"] = map[string]any{"sum": map[string]any{"type": "number", "initial": 0}}
+	loop["variable_outputs"] = map[string]any{"total": "sum"}
+	body := loop["graph"].(map[string]any)
+	body["nodes"] = append(body["nodes"].([]any), map[string]any{
+		"id": "set_sum", "type": "iteration.set_variable", "position": map[string]any{"x": 1, "y": 0},
+		"config": map[string]any{"target": "sum", "operation": "add", "source": "$nodes/detail/id"},
+	})
+	body["edges"] = []any{map[string]any{"source": "detail", "target": "set_sum"}}
+	g.Nodes[3].Config["mapping"] = map[string]any{"total": "$nodes/loop/total"}
+	for _, tc := range []struct{ input, want string }{
+		{`{"items":[{"id":1},{"id":2},{"id":3}]}`, `{"total":6}`},
+		{`{"items":[]}`, `{"total":0}`},
+	} {
+		e := &iterationExecutor{input: json.RawMessage(tc.input)}
+		p, err := workflowgraph.Compile(t.Context(), g, r, e, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := p.Run(t.Context(), "")
+		if err != nil || string(out["end"]) != tc.want {
+			t.Fatalf("got %s, err %v", out["end"], err)
+		}
+	}
+}
+
+func TestWorkflowIterationModesVariablesFixture(t *testing.T) {
+	r := new(wf.Registry)
+	if err := wf.RegisterBuiltins(r); err != nil {
+		t.Fatal(err)
+	}
+	g, err := wf.LoadGraph(iterationModesVariablesFixture, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &iterationExecutor{input: json.RawMessage(`{"items":[1,2,3]}`)}
+	p, err := workflowgraph.Compile(t.Context(), g, r, e, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := p.Run(t.Context(), "")
+	if err != nil || string(out["end"]) != `{"total":6}` {
+		t.Fatalf("got %s, err %v", out["end"], err)
+	}
+}
+
+func TestWorkflowIterationSetVariableOperationsAndRestore(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, operation string
+		initial, value        any
+		want                  string
+	}{
+		{"set", "string", "set", "a", "b", `{"value":"b"}`},
+		{"concat", "string", "concat", "a", "b", `{"value":"ab"}`},
+		{"add", "number", "add", 0, 3, `{"value":3}`},
+		{"subtract", "number", "subtract", 4, 2, `{"value":2}`},
+		{"boolean", "boolean", "set", false, true, `{"value":true}`},
+		{"merge", "object", "merge", map[string]any{"a": 1}, map[string]any{"a": 2, "b": 3}, `{"value":{"a":2,"b":3}}`},
+		{"append", "array", "append", []any{1}, 2, `{"value":[1,2]}`},
+		{"extend", "array", "extend", []any{1}, []any{2, 3}, `{"value":[1,2,3]}`},
+		{"clear", "array", "clear", []any{1}, nil, `{"value":[]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := wf.Node{ID: "set", Type: "iteration.set_variable", Config: map[string]any{"target": "v", "operation": tc.operation, "value": tc.value}}
+			scope := &wf.ItemScope{Variables: wf.NewIterationVariables(map[string]any{"v": tc.initial}), VariableDecls: map[string]wf.IterationVariable{"v": {Type: tc.kind}}}
+			out, err := wf.ApplySetVariable(n, scope, nil)
+			if err != nil || !strings.Contains(string(out), tc.want[1:len(tc.want)-1]) {
+				t.Fatalf("got %s, err %v", out, err)
+			}
+			other := &wf.ItemScope{Variables: wf.NewIterationVariables(map[string]any{"v": tc.initial}), VariableDecls: scope.VariableDecls}
+			if err := wf.RestoreSetVariable(n, other, out); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := json.Marshal(other.Variables.Snapshot()["v"]); !strings.Contains(tc.want, string(got)) {
+				t.Fatalf("restore mismatch: %s", got)
+			}
+		})
+	}
+}
+
+func TestWorkflowIterationVariableRollbackAndConflict(t *testing.T) {
+	for _, control := range []string{"iteration.continue", "iteration.break"} {
+		t.Run(control, func(t *testing.T) {
+			g, r := iterationGraph(t)
+			loop := g.Nodes[2].Config
+			loop["variables"] = map[string]any{"sum": map[string]any{"type": "number", "initial": 0}}
+			loop["variable_outputs"] = map[string]any{"total": "sum"}
+			body := loop["graph"].(map[string]any)
+			position := map[string]any{"x": 1, "y": 0}
+			body["nodes"] = append(body["nodes"].([]any),
+				map[string]any{"id": "set_sum", "type": "iteration.set_variable", "position": position, "config": map[string]any{"target": "sum", "operation": "add", "source": "$nodes/detail/id"}},
+				map[string]any{"id": "choose", "type": "branch", "position": position, "config": map[string]any{"rules": []any{map[string]any{"left": "$index", "operator": "eq", "right": 1}}}},
+				map[string]any{"id": "signal", "type": control, "position": position, "config": map[string]any{}},
+				map[string]any{"id": "tail", "type": "action", "position": position, "config": map[string]any{"action_id": "demo.step"}},
+			)
+			body["edges"] = []any{
+				map[string]any{"source": "detail", "target": "set_sum"}, map[string]any{"source": "set_sum", "target": "choose"},
+				map[string]any{"source": "choose", "target": "signal", "source_handle": "true"},
+				map[string]any{"source": "choose", "target": "tail", "source_handle": "false"},
+			}
+			g.Nodes[3].Config["mapping"] = map[string]any{"total": "$nodes/loop/total"}
+			e := &iterationExecutor{input: json.RawMessage(`{"items":[{"id":1},{"id":2},{"id":3}]}`)}
+			p, err := workflowgraph.Compile(t.Context(), g, r, e, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := p.Run(t.Context(), "")
+			want := `{"total":4}`
+			if control == "iteration.break" {
+				want = `{"total":1}`
+			}
+			if err != nil || string(out["end"]) != want {
+				t.Fatalf("got %s, err %v", out["end"], err)
+			}
+			body["nodes"] = append(body["nodes"].([]any), map[string]any{"id": "other", "type": "iteration.set_variable", "position": position, "config": map[string]any{"target": "sum", "operation": "add", "value": 1}})
+			body["edges"] = append(body["edges"].([]any), map[string]any{"source": "detail", "target": "other"})
+			if _, err := workflowgraph.Compile(t.Context(), g, r, e, nil); err == nil || !strings.Contains(err.Error(), "无序读写冲突") {
+				t.Fatalf("expected conflict, got %v", err)
+			}
+		})
 	}
 }

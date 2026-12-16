@@ -15,6 +15,9 @@ const iterationSchema = `{
  "properties":{
   "input":{"title":"输入数组路径","type":"string"},
   "output":{"title":"逐轮输出映射","type":"object","propertyNames":{"minLength":1},"additionalProperties":{"type":"string"}},
+  "output_modes":{"title":"输出收集方式","type":"object","propertyNames":{"minLength":1},"additionalProperties":{"enum":["collect","flatten","first_non_null","last_non_null"]}},
+  "variables":{"title":"循环变量","type":"object","additionalProperties":{"type":"object","additionalProperties":false,"required":["type"],"properties":{"type":{"title":"变量类型","enum":["string","number","boolean","object","array"]},"initial":{"title":"初值"},"source":{"title":"初值来源","type":"string"},"nullable":{"title":"可为空","type":"boolean"}}}},
+  "variable_outputs":{"title":"最终变量输出","type":"object","additionalProperties":{"type":"string"}},
   "max_iterations":{"title":"最大轮数","type":"integer","minimum":1,"maximum":1000,"default":100},
   "on_item_error":{"title":"单轮失败策略","enum":["fail","skip"],"default":"fail"},
   "graph":{"title":"循环体","type":"object","required":["nodes","edges"],"additionalProperties":false,"properties":{
@@ -23,11 +26,14 @@ const iterationSchema = `{
  }}`
 
 type IterationConfig struct {
-	Input         string            `json:"input"`
-	Output        map[string]string `json:"output"`
-	MaxIterations int               `json:"max_iterations"`
-	OnItemError   string            `json:"on_item_error"`
-	Graph         Graph             `json:"graph"`
+	Input           string                       `json:"input"`
+	Output          map[string]string            `json:"output"`
+	OutputModes     map[string]string            `json:"output_modes,omitempty"`
+	Variables       map[string]IterationVariable `json:"variables,omitempty"`
+	VariableOutputs map[string]string            `json:"variable_outputs,omitempty"`
+	MaxIterations   int                          `json:"max_iterations"`
+	OnItemError     string                       `json:"on_item_error"`
+	Graph           Graph                        `json:"graph"`
 }
 
 func ReadIteration(n Node) (IterationConfig, error) {
@@ -67,7 +73,7 @@ func IterationError(lang, key string, args ...any) error {
 
 func validateIterationPlacement(n Node, scope *ItemScope, lang string) error {
 	if scope != nil && (strings.HasPrefix(n.Type, "trigger.") || n.Type == "iteration" || n.Type == "end") ||
-		scope == nil && (n.Type == "iteration.break" || n.Type == "iteration.continue") {
+		scope == nil && (n.Type == "iteration.break" || n.Type == "iteration.continue" || n.Type == "iteration.set_variable") {
 		return IterationError(lang, "placement", n.ID, n.Type)
 	}
 	return nil

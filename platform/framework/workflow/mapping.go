@@ -11,10 +11,13 @@ import (
 
 // ItemScope is present only while invoking an iteration body.
 type ItemScope struct {
-	Schema      map[string]any // compile-time item schema
-	Item        json.RawMessage
-	Index       int
-	ParentRunID string
+	Schema         map[string]any // compile-time item schema
+	VariableSchema map[string]map[string]any
+	VariableDecls  map[string]IterationVariable
+	Variables      *IterationVariables
+	Item           json.RawMessage
+	Index          int
+	ParentRunID    string
 }
 
 func ValidPath(path string, scope ...*ItemScope) bool {
@@ -27,7 +30,7 @@ func ValidPath(path string, scope ...*ItemScope) bool {
 		}
 	}
 	if len(scope) > 0 && scope[0] != nil {
-		if path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/") {
+		if path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/") || path == "$vars" || strings.HasPrefix(path, "$vars/") {
 			return true
 		}
 	} else if path == "$input" || strings.HasPrefix(path, "$input/") {
@@ -64,6 +67,11 @@ func (b *NodeBindings) resolvePath(path string, input json.RawMessage, parents O
 		return json.Number(strconv.Itoa(scope[0].Index)), nil
 	case "$item":
 		raw = scope[0].Item
+	case "$vars":
+		if scope[0].Variables == nil {
+			return nil, b.pathError(path, "循环变量不可用")
+		}
+		raw, _ = json.Marshal(scope[0].Variables.Snapshot())
 	}
 	if source, mapped := PathSource(path); mapped {
 		v, skipped, err := b.source(path, source, parents, missingAsNull)

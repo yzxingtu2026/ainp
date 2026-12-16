@@ -18,6 +18,24 @@ function decodeSegment(segment: string) {
 }
 
 export function bindingLabel(graph: Graph, catalog: Catalog, path: string): string {
+  if (graph.itemSchema && path.startsWith('$vars/')) {
+    const segments = path.split('/').slice(1);
+    const name = decodeSegment(segments.shift() ?? '');
+    let schema = graph.variables?.[name];
+    if (!schema) return $t('workflow.bindingPathInvalid');
+    const names = [$t('workflow.iterationVariables'), name];
+    for (const segment of segments) {
+      if (arraySpec(schema)) {
+        names.push($t('workflow.arrayItem', { index: Number(segment) + 1 }));
+        schema = schema?.items;
+      } else {
+        const key = decodeSegment(segment);
+        schema = schema?.properties?.[key];
+        names.push(schema?.title ?? key);
+      }
+    }
+    return names.join(' · ');
+  }
   if (graph.itemSchema && (path === '$index' || path === '$item' || path.startsWith('$item/'))) {
     if (path === '$index') return $t('workflow.iterationIndex');
     let schema = graph.itemSchema;
@@ -142,7 +160,7 @@ export function resolveArrayIndexes(options: PickerOption[], indexes: Record<str
 export function resolveTypedPath(options: PickerOption[], text: string): string | undefined {
   const trimmed = text.trim();
   const [root] = trimmed.split('/');
-  if (['$input', '$item', '$index'].includes(root))
+  if (['$input', '$item', '$index', '$vars'].includes(root))
     return options.some(o => o.key === root) && (root !== '$index' || root === trimmed) ? trimmed : undefined;
   if (!trimmed.startsWith('$nodes/')) return undefined;
   const segments = trimmed.slice('$nodes/'.length).split('/');
@@ -189,6 +207,21 @@ export function pickerTree(graph: Graph, catalog: Catalog, nodeId: string | null
           children: fieldOptions('$input', manualInput(graph))
         }
       ];
+  if (graph.itemSchema && graph.variables && Object.keys(graph.variables).length) {
+    roots.push({
+      key: '$vars',
+      label: $t('workflow.iterationVariables'),
+      type: 'object',
+      children: Object.entries(graph.variables).map(([name, spec]) => ({
+        key: '$vars/' + encodeSegment(name),
+        label: name,
+        type: schemaType(spec),
+        children: arraySpec(spec)
+          ? [arrayItemOption('$vars/' + encodeSegment(name), spec.items, 0)]
+          : fieldOptions('$vars/' + encodeSegment(name), spec)
+      }))
+    });
+  }
   const upstream = nodeId === null ? new Set(graph.nodes.map(n => n.id)) : bindingSources(graph, nodeId);
   for (const node of graph.nodes) {
     if (!upstream.has(node.id)) continue;
@@ -212,7 +245,8 @@ export function searchPicker(options: PickerOption[], needle: string): PickerOpt
   const walk = (items: PickerOption[], prefix: string) => {
     for (const item of items) {
       const label = prefix ? prefix + ' · ' + item.label : item.label;
-      if (label.toLowerCase().includes(text) || item.key.toLowerCase().includes(text)) results.push({ key: item.key, label, type: item.type });
+      if (label.toLowerCase().includes(text) || item.key.toLowerCase().includes(text))
+        results.push({ key: item.key, label, type: item.type });
       if (item.children) walk(item.children, label);
     }
   };

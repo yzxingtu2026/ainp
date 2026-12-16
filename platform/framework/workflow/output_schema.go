@@ -46,7 +46,21 @@ func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, e
 			if !ok {
 				return nil, IterationError("", "output", n.ID, path)
 			}
-			fields[name] = map[string]any{"type": "array", "items": schema}
+			switch cfg.OutputModes[name] {
+			case "", "collect":
+				fields[name] = map[string]any{"type": "array", "items": schema}
+			case "flatten":
+				items, _ := schema["items"].(map[string]any)
+				if items == nil {
+					items = map[string]any{}
+				}
+				fields[name] = map[string]any{"type": "array", "items": items}
+			default:
+				fields[name] = schema
+			}
+		}
+		for name, variable := range cfg.VariableOutputs {
+			fields[name] = cfg.Variables[variable].Schema()
 		}
 		return map[string]any{"type": "object", "properties": fields, "additionalProperties": false}, nil
 	}
@@ -251,13 +265,42 @@ func (cfg IterationConfig) ValidatePaths(n Node, outer Graph, parents map[string
 	if !ok || !allowsArray(schema["type"]) {
 		return IterationError(lang, "input", n.ID, cfg.Input)
 	}
-	for _, path := range cfg.Output {
+	for field, mode := range cfg.OutputModes {
+		if _, ok := cfg.Output[field]; !ok || mode != "collect" && mode != "flatten" && mode != "first_non_null" && mode != "last_non_null" {
+			return IterationError(lang, "output", n.ID, field)
+		}
+	}
+	for field, path := range cfg.Output {
 		_, mapped := PathSource(path)
 		if !mapped || !ValidPath(path) {
 			return IterationError(lang, "output", n.ID, path)
 		}
-		if _, ok := r.pathSchema(cfg.Graph, path, actions); !ok {
+		spec, ok := r.pathSchema(cfg.Graph, path, actions)
+		if !ok || cfg.OutputModes[field] == "flatten" && !allowsArray(spec["type"]) {
 			return IterationError(lang, "output", n.ID, path)
+		}
+	}
+	for name, variable := range cfg.Variables {
+		if err := variable.Validate(name); err != nil {
+			return IterationError(lang, "config", n.ID, err)
+		}
+		if variable.Source != "" {
+			source, mapped := PathSource(variable.Source)
+			if !ValidPath(variable.Source) || mapped && !outer.Ancestors()[n.ID][source] {
+				return IterationError(lang, "input", n.ID, variable.Source)
+			}
+			sourceSchema, ok := r.pathSchema(outer, variable.Source, actions)
+			if !ok || !allowsKind(sourceSchema["type"], variable.Type) {
+				return IterationError(lang, "input", n.ID, variable.Source)
+			}
+		}
+	}
+	for name, variable := range cfg.VariableOutputs {
+		if _, exists := cfg.Output[name]; exists {
+			return IterationError(lang, "output", n.ID, name)
+		}
+		if _, exists := cfg.Variables[variable]; !exists || name == "" {
+			return IterationError(lang, "output", n.ID, name)
 		}
 	}
 	return nil
@@ -279,6 +322,28 @@ func allowsArray(kind any) bool {
 		}
 	}
 	return false
+}
+
+func allowsKind(kind any, wanted string) bool {
+	switch value := kind.(type) {
+	case nil:
+		return true
+	case string:
+		return value == wanted || wanted == "number" && value == "integer"
+	case []any:
+		for _, member := range value {
+			if allowsKind(member, wanted) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func AllowsVariableType(kind any, wanted string) bool { return allowsKind(kind, wanted) }
+
+func (r *Registry) ScopedPathSchema(g Graph, path string, scope *ItemScope, actions ActionSchema) (map[string]any, bool) {
+	return newOutputLookup(r, g, actions).scopedPath(path, scope)
 }
 
 // ValidateBindings shares graph-aware checks between publication and isolated
@@ -315,6 +380,14 @@ func (l *outputLookup) scopedPath(path string, scope *ItemScope) (map[string]any
 		}
 		if path == "$item" || strings.HasPrefix(path, "$item/") {
 			return descendSchema(scope.Schema, strings.Split(path, "/")[1:], false)
+		}
+		if strings.HasPrefix(path, "$vars/") {
+			parts := strings.Split(path, "/")
+			spec, ok := scope.VariableSchema[unescape(parts[1])]
+			if !ok {
+				return nil, false
+			}
+			return descendSchema(spec, parts[2:], false)
 		}
 	}
 	return l.path(path)

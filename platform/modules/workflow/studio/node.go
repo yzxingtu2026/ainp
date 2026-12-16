@@ -75,6 +75,13 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		if mapErr == nil {
 			out, mapErr = json.Marshal(values)
 		}
+	} else if n.Type == "iteration.set_variable" {
+		config, readErr := workflow.ReadSetVariable(n)
+		mapErr = readErr
+		if mapErr == nil {
+			before := scope.Variables.Snapshot()[config.Target]
+			args, mapErr = json.Marshal(map[string]any{"target": config.Target, "operation": config.Operation, "before_summary": workflow.VariableSummary(before)})
+		}
 	} else if n.Type == "branch" {
 		var evaluation workflow.BranchEvaluation
 		evaluation, mapErr = bindings.EvaluateBranch(n, x.run.InputJSON, parents, i18n.FromCtx(ctx), workflow.CurrentItem(ctx))
@@ -139,6 +146,11 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 	}
 	switch row.Status {
 	case Succeeded:
+		if n.Type == "iteration.set_variable" {
+			if err := workflow.RestoreSetVariable(n, scope, row.OutputJSON); err != nil {
+				return nil, err
+			}
+		}
 		if scope == nil && x.outputs != nil {
 			x.outputs.Record(n.ID, string(row.OutputJSON))
 		}
@@ -157,6 +169,9 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 		if errors.As(failure, &interruption) {
 			return nil, interruption.Cause
 		}
+	}
+	if failure == nil && n.Type == "iteration.set_variable" {
+		out, failure = workflow.ApplySetVariable(n, scope, parents)
 	}
 	if failure == nil && (custom || n.Type == "action") {
 		out, failure = x.invoke(ctx, n, row, extension)
