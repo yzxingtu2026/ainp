@@ -14,6 +14,7 @@ import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
 import type { GraphNode } from '@/utils/workflow/graph';
 import CodeTag from '@/components/common/code-tag.vue';
 import SnapshotTree from './snapshot-tree.vue';
+import MediaFailure from './media-failure.vue';
 import AgentHistory from './agent-history.vue';
 
 const props = withDefaults(
@@ -23,6 +24,7 @@ const props = withDefaults(
     output?: Schema | null;
     level?: 'node' | 'run';
     meta?: boolean;
+    hideError?: boolean;
     nodeType?: string;
     iteration?: GraphNode;
     children?: NodeRun[];
@@ -116,7 +118,8 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
 </script>
 
 <template>
-  <NAlert v-if="record.error" type="error" :title="$t('workflow.error')">{{ record.error }}</NAlert>
+  <MediaFailure v-if="!hideError && record.media_failure" :record="record" />
+  <NAlert v-else-if="!hideError && record.error" type="error" :title="$t('workflow.error')">{{ record.error }}</NAlert>
   <AgentHistory v-if="record.agent" :key="record.id" :agent="record.agent" />
   <NAlert v-if="knowledgeStatus" type="info">{{ $t(knowledgeStatus) }}</NAlert>
   <NAlert v-if="imageShortfall" type="warning">{{ $t('workflow.imageShortfall', imageShortfall) }}</NAlert>
@@ -126,7 +129,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
     <small v-if="!record.video.finished_at">
       {{ $t('workflow.stageElapsed') }} {{ motionDuration(record.video.stage_elapsed_ms) }}
     </small>
-    <NTag v-if="errorKey" size="small" type="error">{{ $t(errorKey) }}</NTag>
+    <NTag v-if="errorKey && !record.media_failure" size="small" type="error">{{ $t(errorKey) }}</NTag>
   </NSpace>
   <NAlert v-if="record.video?.stage === 'unknown'" type="warning" class="video-unknown">
     {{ $t('workflow.videoUnknownHint') }}

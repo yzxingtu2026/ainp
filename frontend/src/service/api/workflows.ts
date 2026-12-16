@@ -47,13 +47,29 @@ export interface CatalogGroup {
   kind: 'category' | 'capability';
   icon?: string;
 }
+export interface ImagePixelLimits {
+  min_width?: number;
+  max_width?: number;
+  min_height?: number;
+  max_height?: number;
+  min_pixels?: number;
+  max_pixels?: number;
+  max_aspect?: number;
+  step?: number;
+}
+export interface ImageSizing {
+  custom: boolean;
+  limits: ImagePixelLimits;
+  presets?: { ratio: string; tier: string; size: string }[];
+  native?: string[];
+}
 export interface GenerationModel {
   alias: string;
   display_name: string;
   kind: 'image' | 'video';
   default: boolean;
   modes: GenerationMode[];
-  parameters: Record<string, Schema & { special?: number[]; pattern?: string }>;
+  parameters: Record<string, Schema & { special?: number[]; pattern?: string; sizing?: ImageSizing }>;
 }
 export interface AgentKnowledge {
   code: string;
@@ -150,7 +166,22 @@ export interface AgentExecution {
   }[];
 }
 
+export interface MediaFailure {
+  category: string;
+  stage: string;
+  http_status?: number;
+  provider_code?: string;
+  parameter?: string;
+  provider_request_id?: string;
+  trace_id?: string;
+  model?: string;
+  reason: string;
+  suggestion: string;
+  size?: string;
+  recommended?: string;
+}
 export interface Snapshot {
+  media_failure?: MediaFailure;
   agent?: AgentExecution;
   video?: VideoProgress;
   skipped_sources?: string[];

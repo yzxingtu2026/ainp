@@ -119,9 +119,91 @@
         ]
       },
       "size": {
+        "sizing": {
+          "custom": true,
+          "limits": {},
+          "presets": [
+            {
+              "ratio": "16:9",
+              "tier": "1K",
+              "size": "1536x864"
+            },
+            {
+              "ratio": "16:9",
+              "tier": "1.5K",
+              "size": "2048x1152"
+            },
+            {
+              "ratio": "16:9",
+              "tier": "2K",
+              "size": "2560x1440"
+            },
+            {
+              "ratio": "9:16",
+              "tier": "1K",
+              "size": "864x1536"
+            },
+            {
+              "ratio": "9:16",
+              "tier": "1.5K",
+              "size": "1152x2048"
+            },
+            {
+              "ratio": "9:16",
+              "tier": "2K",
+              "size": "1440x2560"
+            },
+            {
+              "ratio": "1:1",
+              "tier": "1K",
+              "size": "1024x1024"
+            },
+            {
+              "ratio": "1:1",
+              "tier": "1.5K",
+              "size": "1536x1536"
+            },
+            {
+              "ratio": "1:1",
+              "tier": "2K",
+              "size": "2048x2048"
+            },
+            {
+              "ratio": "4:3",
+              "tier": "1K",
+              "size": "1280x960"
+            },
+            {
+              "ratio": "4:3",
+              "tier": "1.5K",
+              "size": "1792x1344"
+            },
+            {
+              "ratio": "4:3",
+              "tier": "2K",
+              "size": "2304x1728"
+            },
+            {
+              "ratio": "3:4",
+              "tier": "1K",
+              "size": "960x1280"
+            },
+            {
+              "ratio": "3:4",
+              "tier": "1.5K",
+              "size": "1344x1792"
+            },
+            {
+              "ratio": "3:4",
+              "tier": "2K",
+              "size": "1728x2304"
+            }
+          ]
+        },
         "title": "尺寸（宽x高）",
         "type": "string",
-        "pattern": "^[1-9][0-9]*[x*][1-9][0-9]*$"
+        "pattern": "^[1-9][0-9]*[x*][1-9][0-9]*$",
+        "default": "1024x1024"
       }
     },
     "modes": [
@@ -162,9 +244,91 @@
         "maximum": 4
       },
       "size": {
+        "sizing": {
+          "custom": true,
+          "limits": {},
+          "presets": [
+            {
+              "ratio": "16:9",
+              "tier": "1K",
+              "size": "1536x864"
+            },
+            {
+              "ratio": "16:9",
+              "tier": "1.5K",
+              "size": "2048x1152"
+            },
+            {
+              "ratio": "16:9",
+              "tier": "2K",
+              "size": "2560x1440"
+            },
+            {
+              "ratio": "9:16",
+              "tier": "1K",
+              "size": "864x1536"
+            },
+            {
+              "ratio": "9:16",
+              "tier": "1.5K",
+              "size": "1152x2048"
+            },
+            {
+              "ratio": "9:16",
+              "tier": "2K",
+              "size": "1440x2560"
+            },
+            {
+              "ratio": "1:1",
+              "tier": "1K",
+              "size": "1024x1024"
+            },
+            {
+              "ratio": "1:1",
+              "tier": "1.5K",
+              "size": "1536x1536"
+            },
+            {
+              "ratio": "1:1",
+              "tier": "2K",
+              "size": "2048x2048"
+            },
+            {
+              "ratio": "4:3",
+              "tier": "1K",
+              "size": "1280x960"
+            },
+            {
+              "ratio": "4:3",
+              "tier": "1.5K",
+              "size": "1792x1344"
+            },
+            {
+              "ratio": "4:3",
+              "tier": "2K",
+              "size": "2304x1728"
+            },
+            {
+              "ratio": "3:4",
+              "tier": "1K",
+              "size": "960x1280"
+            },
+            {
+              "ratio": "3:4",
+              "tier": "1.5K",
+              "size": "1344x1792"
+            },
+            {
+              "ratio": "3:4",
+              "tier": "2K",
+              "size": "1728x2304"
+            }
+          ]
+        },
         "title": "尺寸（宽x高）",
         "type": "string",
-        "pattern": "^[1-9][0-9]*[x*][1-9][0-9]*$"
+        "pattern": "^[1-9][0-9]*[x*][1-9][0-9]*$",
+        "default": "1024x1024"
       },
       "watermark": {
         "title": "水印",
@@ -196,7 +360,8 @@
         "type": "string",
         "enum": [
           "1:1"
-        ]
+        ],
+        "default": "1:1"
       },
       "size": {
         "title": "分辨率",

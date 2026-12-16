@@ -608,6 +608,20 @@ func runtimeErrorSummary(err error) string {
 	return re.Message
 }
 
+func (s *InvocationService) finishMediaError(ctx context.Context, row *ModelInvocation, err error) error {
+	failure := aimodelruntime.NewMediaFailure(ctx, err, row.ModelAlias, row.TraceID)
+	row.MediaFailure, _ = json.Marshal(failure)
+	requestID := row.ProviderRequestID
+	if requestID == "" {
+		requestID = failure.ProviderRequestID
+	}
+	summary := failure.Error()
+	if failure.ProviderCode == "ark_model_not_enabled" {
+		summary = aimodelruntime.ArkModelNotEnabledSummary
+	}
+	return s.finishWithSummary(ctx, row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), requestID, summary)
+}
+
 func (s *InvocationService) finish(ctx context.Context, row *ModelInvocation, usage *aimodelruntime.Usage, reason aimodelruntime.FinishReason, category aimodelruntime.ErrorCategory, providerRequestID string, statusOverride ...string) error {
 	return s.finishWithSummary(ctx, row, usage, reason, category, providerRequestID, "", statusOverride...)
 }
@@ -623,6 +637,9 @@ func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInv
 	now := time.Now().UTC()
 	latency := now.Sub(row.StartedAt).Milliseconds()
 	updates := map[string]any{"status": status, "finished_at": now, "latency_ms": latency, "finish_reason": string(reason), "error_category": string(category), "safe_summary": safeSummary, "provider_request_id": providerRequestID}
+	if len(row.MediaFailure) > 0 {
+		updates["media_failure"] = row.MediaFailure
+	}
 	if row.FirstTokenAt != nil {
 		updates["first_token_at"] = row.FirstTokenAt
 		updates["first_token_latency_ms"] = row.FirstTokenLatencyMS

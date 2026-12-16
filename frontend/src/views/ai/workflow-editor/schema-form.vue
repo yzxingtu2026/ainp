@@ -43,6 +43,12 @@ function editorSpec({ key, spec }: ReturnType<typeof fields>[number]) {
   }
   return spec;
 }
+function fieldLabel(field: ReturnType<typeof fields>[number]) {
+  const sizes = field.spec.generation?.imageSizes;
+  if (sizes) return $t(sizes.some(item => item.custom) ? 'workflow.imageRatio' : 'workflow.imageTier');
+  if (field.key === 'aspect_ratio' && field.spec.generation) return $t('workflow.imageRatio');
+  return field.label;
+}
 function invalid(field: ReturnType<typeof fields>[number]) {
   if (field.spec.generation?.conflict) return true;
   if (props.mapping?.[field.key]) return false;
@@ -74,7 +80,7 @@ function dropClass(key: string) {
         v-for="field in group.fields"
         :key="field.key"
         :data-field-key="field.key"
-        :label="field.label"
+        :label="fieldLabel(field)"
         :required="field.required"
         :validation-status="invalid(field) ? 'error' : undefined"
       >
@@ -112,7 +118,7 @@ function dropClass(key: string) {
                 <template v-else-if="mode.ratio">ratio={{ mode.ratio }}</template>
               </small>
             </div>
-            <small v-if="field.spec.default !== undefined">
+            <small v-if="field.spec.default !== undefined && !field.spec.generation.imageSizes">
               {{
                 $t('workflow.generationDefault', {
                   value:

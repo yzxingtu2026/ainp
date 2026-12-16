@@ -262,6 +262,18 @@ describe('product storyboard handoff', () => {
     expect(endOutputSchema(reopened, models)?.properties?.clips.items?.['x-ainp-media']).toBe('video');
   });
 
+  it('allows an unfinished image size in a saved iteration but blocks execution and publishing', () => {
+    const draft = structuredClone(storyGraph);
+    const loop = draft.nodes.find(node => node.id === 'loop')!;
+    const draw = (loop.config.graph as Graph).nodes.find(node => node.id === 'draw')!;
+    const args = draw.config.arguments as Record<string, unknown>;
+    args.size = '1200x';
+    expect(validDraft(draft, models, true)).toBe(true);
+    expect(validDraft(draft, models)).toBe(false);
+    args.size = '1200x1600';
+    expect(validDraft(draft, models)).toBe(true);
+  });
+
   it('pastes the shot list and pins the same product in all three pickers with a second detail image', async () => {
     const product = {
       id,

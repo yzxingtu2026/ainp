@@ -26,6 +26,7 @@ const props = defineProps<{
   live?: NodeRun | null;
   activeRun?: Run | null;
   skipped?: boolean;
+  hideError?: boolean;
   prepare: () => Promise<number | false>;
 }>();
 const emit = defineEmits<{
@@ -222,6 +223,7 @@ onScopeDispose(() => {
         <NodeSnapshot
           v-if="record"
           :record="record"
+          :hide-error="hideError"
           :input="info?.input"
           :output="info?.output"
           :node-type="target?.type"

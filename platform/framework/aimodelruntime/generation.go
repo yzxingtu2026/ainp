@@ -21,14 +21,15 @@ type GenerationModel struct {
 }
 
 type GenerationParameter struct {
-	Title   string   `json:"title"`
-	Type    string   `json:"type"`
-	Enum    []string `json:"enum,omitempty"`
-	Minimum int      `json:"minimum,omitempty"`
-	Maximum int      `json:"maximum,omitempty"`
-	Special []int    `json:"special,omitempty"`
-	Pattern string   `json:"pattern,omitempty"`
-	Default any      `json:"default,omitempty"`
+	Sizing  *ImageSizing `json:"sizing,omitempty"`
+	Title   string       `json:"title"`
+	Type    string       `json:"type"`
+	Enum    []string     `json:"enum,omitempty"`
+	Minimum int          `json:"minimum,omitempty"`
+	Maximum int          `json:"maximum,omitempty"`
+	Special []int        `json:"special,omitempty"`
+	Pattern string       `json:"pattern,omitempty"`
+	Default any          `json:"default,omitempty"`
 }
 
 type GenerationMode struct {
@@ -64,6 +65,9 @@ var pixelSize = regexp.MustCompile(`^[1-9][0-9]*[x*][1-9][0-9]*$`)
 func (p GenerationParameter) MatchesText(value string) bool {
 	if strings.TrimSpace(value) == "" || len(value) > 32 {
 		return false
+	}
+	if p.Sizing != nil {
+		return p.Sizing.Matches(value)
 	}
 	if p.Pattern != "" {
 		return p.Pattern == pixelSize.String() && pixelSize.MatchString(value)
@@ -175,6 +179,9 @@ func (g *GenerationModel) image(m *aimodel.ResolvedModel) bool {
 			}
 		}
 	default:
+		return false
+	}
+	if !g.imageSizing(m) {
 		return false
 	}
 	if n, ok := p["n"]; ok {

@@ -73,8 +73,10 @@ func (a *ArkVideoAdapter) Submit(ctx context.Context, in VideoAdapterRequest) (s
 }
 
 type arkVideoError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Param     string `json:"param"`
+	RequestID string `json:"request_id"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
 }
 
 type arkVideoTask struct {
@@ -232,7 +234,7 @@ func (a *ArkVideoAdapter) request(ctx context.Context, model *aimodel.ResolvedMo
 			Error *arkVideoError `json:"error"`
 		}
 		_ = json.Unmarshal(data, &envelope)
-		return classifyArkVideoError(resp.StatusCode, envelope.Error, stage)
+		return mediaHTTPError(classifyArkVideoError(resp.StatusCode, envelope.Error, stage), resp, data)
 	}
 	if err := json.Unmarshal(data, target); err != nil {
 		return arkVideoResponseError("方舟视频任务响应格式无效。")
@@ -263,9 +265,9 @@ func (a *ArkVideoAdapter) download(ctx context.Context, address, mediaType strin
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
-			return nil, &RuntimeError{Category: ErrorTimeout, Stage: "fetch", Message: "视频下载链接可能已超过 24 小时有效期或 100 次下载上限，请重新生成。"}
+			return nil, &RuntimeError{Category: ErrorTimeout, Stage: "fetch", HTTPStatus: resp.StatusCode, Message: "视频下载链接可能已超过 24 小时有效期或 100 次下载上限，请重新生成。"}
 		}
-		return nil, imageStageError(classifyHTTPStatus(resp.StatusCode), "fetch")
+		return nil, mediaDownloadError(resp, "fetch")
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxVideoBytes+1))
 	if err != nil {

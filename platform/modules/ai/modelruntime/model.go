@@ -52,6 +52,7 @@ type Alias struct {
 func (Alias) TableName() string { return "ai_model_aliases" }
 
 type ModelInvocation struct {
+	MediaFailure             json.RawMessage `gorm:"type:jsonb" json:"media_failure,omitempty" title:"媒体生成错误"`
 	ID                       string          `gorm:"primaryKey;size:64" json:"id"`
 	TenantID                 string          `gorm:"size:64;not null;index" json:"-"`
 	UserID                   string          `gorm:"size:64;not null;index" json:"user_id"`

@@ -25,7 +25,7 @@ func NewOpenRouterImageAdapter(client HTTPClient) *OpenRouterImageAdapter {
 }
 
 func imageParameterError(name, detail string) error {
-	return &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "request", Message: fmt.Sprintf("image parameter %s %s; choose a supported value or another model", name, detail)}
+	return &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "request", Parameter: safeParameter(name), Message: fmt.Sprintf("image parameter %s %s; choose a supported value or another model", name, detail)}
 }
 
 func checkImageEnum(parameters map[string]aimodel.ImageParameter, name, value string) error {

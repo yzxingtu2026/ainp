@@ -84,7 +84,7 @@ func (s *Service) resolve(ctx context.Context, kind string, values map[string]an
 			if m.Kind != req.ModelType {
 				continue
 			}
-			reason = checkFields(m, values, dynamic)
+			reason = checkFields(ctx, m, values, dynamic)
 			if reason == nil {
 				return "", nil, nil
 			}
@@ -109,13 +109,14 @@ func (s *Service) resolve(ctx context.Context, kind string, values map[string]an
 	if err != nil {
 		return "", nil, err
 	}
-	if err = checkFields(model, values, dynamic); err != nil {
+	model.Alias = alias
+	if err = checkFields(ctx, model, values, dynamic); err != nil {
 		return "", nil, err
 	}
 	return alias, target, nil
 }
 
-func checkFields(model aimodelruntime.GenerationModel, values map[string]any, dynamic map[string]bool) error {
+func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, values map[string]any, dynamic map[string]bool) error {
 	if model.Kind == aimodel.ModelTypeVideo && (dynamic["references"] || values["references"] != nil) && (dynamic["ratio"] || values["ratio"] != nil) && !slices.ContainsFunc(model.Modes, func(m aimodelruntime.GenerationMode) bool { return m.MinImages > 0 && m.Ratio != "omit" }) {
 		return errors.New("ratio：当前模型使用参考图时由首帧决定画幅，请移除宽高比")
 	}
@@ -137,6 +138,9 @@ func checkFields(model aimodelruntime.GenerationModel, values map[string]any, dy
 		}
 		field, ok := model.Parameters[key]
 		if !ok {
+			if model.Kind == aimodel.ModelTypeImage && (key == "size" || key == "aspect_ratio") {
+				return aimodelruntime.NewMediaFailure(ctx, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Stage: "request", Parameter: key}, model.Alias, auth.MustFromContext(ctx).TraceID)
+			}
 			return unsupported(key)
 		}
 		v := values[key]
@@ -148,8 +152,20 @@ func checkFields(model aimodelruntime.GenerationModel, values map[string]any, dy
 		case "string":
 			text, ok := v.(string)
 			if !ok || !field.MatchesText(text) {
-				if field.Pattern != "" {
-					return fmt.Errorf("%s：请填写宽x高，例如 1024x1024", key)
+				if key == "size" || key == "aspect_ratio" {
+					f := aimodelruntime.NewMediaFailure(ctx, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Stage: "request", Parameter: key}, model.Alias, auth.MustFromContext(ctx).TraceID)
+					if field.Sizing != nil {
+						f.ReasonCode = "size"
+						f.Localize(ctx)
+						if (aimodelruntime.ImageSizing{Custom: true}).Matches(text) {
+							f.Size = strings.ReplaceAll(text, "*", "x")
+						}
+						f.Recommended, _ = field.Default.(string)
+						if f.Recommended == "" && len(field.Sizing.Presets) > 0 {
+							f.Recommended = field.Sizing.Presets[0].Size
+						}
+					}
+					return f
 				}
 				return fmt.Errorf("%s：请从当前模型的可用值中选择或清除该设置", key)
 			}

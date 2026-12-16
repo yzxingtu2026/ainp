@@ -161,7 +161,7 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 		return out, videoCheckpointFailure{errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_unknown"))}
 	}
 	if ctx.Err() != nil {
-		return out, errors.New(i18n.T(i18n.FromCtx(ctx), "workflow.video_unknown"))
+		return out, aimodelruntime.NewMediaFailure(ctx, ctx.Err(), alias, ac.TraceID)
 	}
 	if err != nil {
 		if _, stage, _ := job.ErrorFacts(err); stage == "store" {
@@ -170,6 +170,10 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 			if saved, lookupErr := s.videoOutput(ctx, expected, workflow.VideoProperties{}); lookupErr == nil {
 				return saved, nil
 			}
+		}
+		var re *aimodelruntime.RuntimeError
+		if errors.As(err, &re) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return out, aimodelruntime.NewMediaFailure(ctx, err, alias, ac.TraceID)
 		}
 		return out, videoFailure(ctx, err, stage)
 	}

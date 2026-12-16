@@ -258,11 +258,7 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 			return err
 		}
 		if err := s.validatePublish(ctx, w, v.GraphJSON); err != nil {
-			key := "workflow.invalid_graph"
-			if validation, ok := errs.AsAppError(err); ok && validation.Code == errs.CodeValidation {
-				key = validation.Key()
-			}
-			return errs.ValidationKey(key, err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
+			return graphValidation(err, v.GraphJSON)
 		}
 		if err := s.syncPublishedTrigger(ctx, tx, w, v.GraphJSON); err != nil {
 			return err
@@ -454,6 +450,7 @@ func (s *Service) NodeRuns(ctx context.Context, req NodeRunsRequest) (any, error
 	now := time.Now().UTC()
 	for i := range rows.Items {
 		rows.Items[i].Video = rows.Items[i].VideoTask.progress(now)
+		rows.Items[i].MediaFailure.Localize(ctx)
 	}
 	if err := s.attachAgentHistory(ctx, req.RunID, rows.Items); err != nil {
 		return nil, err

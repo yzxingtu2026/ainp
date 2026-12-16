@@ -76,29 +76,12 @@ func (s *Service) generateImages(ctx context.Context, req workflow.MediaRequest,
 		}
 	}
 	if ctx.Err() != nil {
-		return out, errors.New("图片生成已超时或取消")
+		err = ctx.Err()
 	}
 	if err != nil {
-		return out, imageFailure(err)
+		return out, aimodelruntime.NewMediaFailure(ctx, err, args.ModelAlias, ac.TraceID)
 	}
 	return s.saveImages(ctx, ac.WorkflowNodeRunID, request, req.RecordCount, response)
-}
-
-func imageFailure(err error) error {
-	var re *aimodelruntime.RuntimeError
-	if errors.As(err, &re) {
-		switch re.Stage {
-		case "resolve":
-			return errors.New("model_alias：模型或授权已变更，请刷新后重新选择")
-		case "empty_response":
-			return errors.New("供应商未返回图片")
-		case "response":
-			return errors.New("供应商图片响应无效")
-		case "request":
-			return errors.New("图片参数不符合模型要求")
-		}
-	}
-	return errors.New("图片生成失败，请核对模型及任务状态")
 }
 
 func (s *Service) saveImages(ctx context.Context, nodeID string, request aimodelruntime.ImageGenerateRequest, recordCount func(int) error, response *aimodelruntime.ImageGenerateResponse) (workflow.MediaOutput, error) {

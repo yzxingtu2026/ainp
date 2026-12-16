@@ -59,6 +59,9 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	if _, err := url.ParseRequestURI(base); err != nil {
 		return nil, &RuntimeError{Category: ErrorInvalidRequest, Stage: "resolve", Message: "provider endpoint is invalid"}
 	}
+	if sizing := pixelSizing(in.Model); in.Request.Size != "" && (in.Request.Target != nil || in.Model.Limits.ImagePixels != nil || len(sizing.Native) > 0) && !sizing.Matches(in.Request.Size) {
+		return nil, imageParameterError("size", "does not meet model limits")
+	}
 	intent, err := applyImageProfile(in.Request, detectImageProfile(in.Model))
 	if err != nil {
 		return nil, err
@@ -98,7 +101,9 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	if err != nil {
 		if len(in.Request.References) > 0 {
 			if runtimeErr, ok := err.(*RuntimeError); ok && (runtimeErr.Category == ErrorInvalidRequest || runtimeErr.Category == ErrorModelNotFound) {
-				return nil, &RuntimeError{Category: ErrorCapabilityNotSupported, Stage: "provider", Message: "image edit requires a SeedEdit-compatible /images/generations image field", Cause: err}
+				wrapped := *runtimeErr
+				wrapped.Category, wrapped.Message, wrapped.Cause = ErrorCapabilityNotSupported, "image edit requires a SeedEdit-compatible /images/generations image field", err
+				return nil, &wrapped
 			}
 		}
 		return nil, err
@@ -177,8 +182,11 @@ func postImageJSON(ctx context.Context, client HTTPClient, address, credential s
 		return nil, imageStageError(classifyTransportError(ctx, err), "provider")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		resp.Body.Close()
-		return nil, imageStageError(classifyHTTPStatus(resp.StatusCode), "provider")
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, (64<<10)+1))
+		failure := classifyHTTPStatus(resp.StatusCode).(*RuntimeError)
+		failure.Stage = "provider"
+		return nil, mediaHTTPError(failure, resp, body)
 	}
 	return resp, nil
 }
@@ -204,7 +212,7 @@ func (a *OpenAIImageAdapter) download(ctx context.Context, rawURL string) ([]byt
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, imageStageError(classifyHTTPStatus(resp.StatusCode), "response")
+		return nil, mediaDownloadError(resp, "response")
 	}
 	// A custom client may follow redirects; reject any changed destination.
 	if resp.Request != nil && resp.Request.URL.String() != rawURL {

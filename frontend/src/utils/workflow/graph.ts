@@ -13,6 +13,7 @@ export interface GenerationMode {
 }
 export interface Schema {
   generation?: {
+    imageSizes?: import('@/service/api/workflows').ImageSizing[];
     labels?: string[];
     dynamic?: boolean;
     alias?: boolean;

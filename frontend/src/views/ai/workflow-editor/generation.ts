@@ -1,3 +1,4 @@
+import { acceptsSize } from './image-size';
 import type { GenerationModel } from '@/service/api/workflows';
 import { isObject, matches } from '@/utils/workflow/graph';
 import type { GenerationMode, Schema, Values } from '@/utils/workflow/graph';
@@ -70,12 +71,23 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
     ...Object.keys(args),
     ...Object.keys(mapping)
   ]);
-  const imageOrder = ['references', 'size', 'aspect_ratio', 'n', 'output_format', 'background', 'watermark'];
+  const imageOrder = ['references', 'aspect_ratio', 'size', 'n', 'output_format', 'background', 'watermark'];
   const ordered = kind === 'image' ? [...new Set([...imageOrder.filter(key => keys.has(key)), ...keys])] : keys;
   for (const key of ordered) {
     if (key === 'model_alias' || key === 'prompt') continue;
     const fields = candidates.flatMap(m => {
       if (!Object.hasOwn(m.parameters, key)) return [];
+      if (kind === 'image' && key === 'size' && dynamic && (args.aspect_ratio !== undefined || mapping.aspect_ratio)) {
+        const ratios = m.parameters.aspect_ratio;
+        if (
+          !ratios ||
+          (!mapping.aspect_ratio &&
+            typeof args.aspect_ratio === 'string' &&
+            !templateParts(args.aspect_ratio).some(part => part.path) &&
+            !ratios.enum?.includes(args.aspect_ratio))
+        )
+          return [];
+      }
       const parameter = m.parameters[key];
       if (kind !== 'video' || key !== 'ratio') return [parameter];
       const modes = videoModes(m, args.references, Boolean(mapping.references));
@@ -97,6 +109,7 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
         !templated &&
         value !== undefined &&
         !fields.some(item => {
+          if (item.sizing) return typeof value === 'string' && acceptsSize(value, item.sizing);
           if (!matches(parameterSchema(item), value)) return false;
           if (typeof value === 'string')
             return Boolean(value.trim()) && (!item.pattern || new RegExp(item.pattern).test(value));
@@ -120,11 +133,15 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
         }
       };
     } else {
+      const imageSizes =
+        kind === 'image' && key === 'size' && fields.length
+          ? fields.map(item => item.sizing ?? { custom: false, limits: {}, native: item.enum?.map(String) })
+          : undefined;
       const advanced = kind === 'image' && ['output_format', 'background', 'watermark'].includes(key);
       properties[key] = {
         ...field,
         enum: templated && field.enum ? [...field.enum, value] : field.enum,
-        generation: { conflict, advanced, allowTemplate }
+        generation: { conflict, advanced, allowTemplate, imageSizes }
       };
     }
   }

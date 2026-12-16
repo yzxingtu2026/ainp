@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
@@ -81,7 +82,8 @@ type WorkflowRun struct {
 func (WorkflowRun) TableName() string { return "workflow_runs" }
 
 type WorkflowNodeRun struct {
-	Agent *workflow.AgentExecution `gorm:"-" json:"agent,omitempty" title:"智能体执行记录"`
+	MediaFailure *aimodelruntime.MediaFailure `gorm:"serializer:json;type:jsonb" json:"media_failure,omitempty" title:"媒体生成错误"`
+	Agent        *workflow.AgentExecution     `gorm:"-" json:"agent,omitempty" title:"智能体执行记录"`
 
 	VideoTask      *videoTask     `gorm:"serializer:json;type:jsonb" json:"-"`
 	Revision       int64          `json:"-"`

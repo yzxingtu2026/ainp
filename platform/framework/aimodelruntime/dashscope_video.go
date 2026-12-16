@@ -36,12 +36,14 @@ func NewDashScopeVideoAdapter(client HTTPClient) *DashScopeVideoAdapter {
 }
 
 type dashScopeVideoResponse struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Output  struct {
+	RequestID string `json:"request_id"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Output    struct {
 		TaskID   string `json:"task_id"`
 		Status   string `json:"task_status"`
 		VideoURL string `json:"video_url"`
+		Param    string `json:"param"`
 		Code     string `json:"code"`
 		Message  string `json:"message"`
 	} `json:"output"`
@@ -160,12 +162,12 @@ func (a *DashScopeVideoAdapter) call(ctx context.Context, method, path string, m
 	var raw dashScopeVideoResponse
 	if err := json.Unmarshal(data, &raw); err != nil {
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, dashScopeVideoFailure(resp.StatusCode, "", "")
+			return nil, mediaHTTPError(dashScopeVideoFailure(resp.StatusCode, "", ""), resp, data)
 		}
 		return nil, videoWireError("response", "百炼视频任务响应格式无效")
 	}
 	if raw.Code != "" || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, dashScopeVideoFailure(resp.StatusCode, raw.Code, raw.Message)
+		return nil, mediaHTTPError(dashScopeVideoFailure(resp.StatusCode, raw.Code, raw.Message), resp, data)
 	}
 	return &raw, nil
 }
@@ -198,7 +200,10 @@ func dashScopeVideoStatus(raw *dashScopeVideoResponse) (VideoTaskStatus, error) 
 	case "SUCCEEDED":
 		return VideoTaskStatus{State: VideoSucceeded}, nil
 	case "FAILED":
-		return VideoTaskStatus{State: VideoFailed, Failure: dashScopeVideoFailure(200, raw.Output.Code, raw.Output.Message)}, nil
+		e := dashScopeVideoFailure(200, raw.Output.Code, raw.Output.Message)
+		e.ProviderCode, e.Parameter, e.ProviderRequestID = safeProviderCode(raw.Output.Code), safeParameter(raw.Output.Param), safeRequestID(raw.RequestID)
+		e.Stage = "poll"
+		return VideoTaskStatus{State: VideoFailed, Failure: e}, nil
 	case "CANCELED", "CANCELLED":
 		return VideoTaskStatus{State: VideoFailed, Failure: &RuntimeError{Category: ErrorCancelled, Stage: "poll", Message: "百炼视频任务已取消，请确认后重新提交"}}, nil
 	case "UNKNOWN":
@@ -264,7 +269,7 @@ func (a *DashScopeVideoAdapter) download(ctx context.Context, address string) ([
 		return nil, videoWireError("fetch", "百炼视频下载不允许重定向")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &RuntimeError{Category: ErrorProviderUnavailable, Stage: "fetch", Message: "百炼视频下载失败；下载地址有效期为 24 小时，请及时重新查询并转存"}
+		return nil, &RuntimeError{Category: ErrorProviderUnavailable, Stage: "fetch", HTTPStatus: resp.StatusCode, Message: "百炼视频下载失败；下载地址有效期为 24 小时，请及时重新查询并转存"}
 	}
 	if resp.ContentLength > MaxVideoBytes {
 		return nil, videoWireError("fetch", "百炼视频超过 256MB 下载限制")
@@ -284,7 +289,7 @@ func videoWireError(stage, message string) *RuntimeError {
 }
 
 // Only stable categories and curated guidance escape the adapter. Neither the
-// upstream code nor its message (which can echo a prompt/key/URL) is returned.
+// raw message nor an unrecognized upstream code may leave the adapter.
 func dashScopeVideoFailure(status int, code, message string) *RuntimeError {
 	value := strings.ToLower(code + " " + message)
 	out := &RuntimeError{Category: ErrorProviderUnavailable, Stage: "provider", Message: "百炼视频服务暂不可用，请稍后重试", Retryable: status >= 500}

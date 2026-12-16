@@ -2,6 +2,8 @@ package aimodelruntime
 
 import "strings"
 
+const ArkModelNotEnabledSummary = "Seedance 模型尚未开通，请在方舟控制台开通；2.5/2.0 要求账户余额 >200 元，或购买符合要求的节省计划/资源包。"
+
 // Only static guidance is returned. Provider messages are inspected in memory,
 // never copied into errors, logs, invocations or events.
 func classifyArkVideoError(status int, provider *arkVideoError, stage string) *RuntimeError {
@@ -13,6 +15,9 @@ func classifyArkVideoError(status int, provider *arkVideoError, stage string) *R
 	}
 	code, message := "", ""
 	if provider != nil {
+		e.ProviderCode = safeProviderCode(provider.Code)
+		e.Parameter = safeParameter(provider.Param)
+		e.ProviderRequestID = safeRequestID(provider.RequestID)
 		code, message = strings.ToLower(provider.Code), strings.ToLower(provider.Message)
 	}
 	switch {
@@ -21,7 +26,7 @@ func classifyArkVideoError(status int, provider *arkVideoError, stage string) *R
 		e.Message = "Seedance 2.5/2.0 不支持直接上传含真人人脸的参考素材，请更换无真人人脸素材，或使用方舟平台授权机制。"
 	case strings.Contains(code, "modelnotopen"), strings.Contains(code, "modelnotactivated"), strings.Contains(code, "modelnotenabled"), strings.Contains(code, "accessdenied.model"), strings.Contains(message, "not activated"), strings.Contains(message, "not enabled"), strings.Contains(message, "未开通"):
 		e.Category, e.Retryable, e.ProviderCode = ErrorPermissionDenied, false, "ark_model_not_enabled"
-		e.Message = "Seedance 模型尚未开通，请在方舟控制台开通；2.5/2.0 要求账户余额 >200 元，或购买符合要求的节省计划/资源包。"
+		e.Message = ArkModelNotEnabledSummary
 	case strings.HasPrefix(code, "invalidparameter"), strings.HasPrefix(code, "missingparameter"):
 		e.Category, e.Retryable = ErrorInvalidRequest, false
 		e.Message = "视频参数与 Seedance 模型档位或任务类型不符，请检查 resolution、duration、ratio 和参考图角色；2.5 首帧/首尾帧仅支持 adaptive。"

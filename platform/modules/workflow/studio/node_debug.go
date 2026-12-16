@@ -133,6 +133,7 @@ func (s *Service) NodeRunLatest(ctx context.Context, req NodeLatestRequest) (any
 		return nil, translateDB(err)
 	}
 	row.Video = row.VideoTask.progress(time.Now().UTC())
+	row.MediaFailure.Localize(ctx)
 	rows := []WorkflowNodeRun{row}
 	if err := s.attachAgentHistory(ctx, row.RunID, rows); err != nil {
 		return nil, err
