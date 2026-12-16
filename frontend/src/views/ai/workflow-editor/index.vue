@@ -1918,18 +1918,6 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :disabled="!editable"
             @change="updateConfig"
           />
-          <NButton
-            v-if="
-              selected.type !== 'iteration' &&
-              !selectedContext?.parent &&
-              graph.nodes.some(node => node.type === 'iteration' && bindingSources(graph, selected!.id).has(node.id))
-            "
-            class="mb-3"
-            :disabled="!editable"
-            @click="openLoopComposer(selected.id)"
-          >
-            {{ $t('workflow.iterationChooseBodyOutput') }}
-          </NButton>
           <component
             :is="renderers.panel(selected.type)"
             v-else-if="!terminal(selected.type)"
@@ -1962,6 +1950,18 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :disabled="!editable"
             @change="updateConfig"
           />
+          <NButton
+            v-if="
+              selected.type !== 'iteration' &&
+              !selectedContext?.parent &&
+              graph.nodes.some(node => node.type === 'iteration' && bindingSources(graph, selected!.id).has(node.id))
+            "
+            class="mb-3"
+            :disabled="!editable"
+            @click="openLoopComposer(selected.id)"
+          >
+            {{ $t('workflow.iterationChooseBodyOutput') }}
+          </NButton>
           <SchemaForm
             v-if="selected.type !== 'trigger.manual' && spec?.input?.properties"
             :key="'arguments:' + selectedId"
