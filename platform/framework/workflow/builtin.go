@@ -77,6 +77,7 @@ func RegisterBuiltins(r *Registry) error {
 		{ID: "iteration", Title: "逐项迭代", Category: "control", ConfigSchema: json.RawMessage(iterationSchema)},
 		{ID: "iteration.break", Title: "终止循环", Category: "control", ConfigSchema: action.SchemaFor[struct{}]()},
 		{ID: "iteration.continue", Title: "继续循环", Category: "control", ConfigSchema: action.SchemaFor[struct{}]()},
+		{ID: "iteration.set_variable", Title: "设置变量", Category: "control", ConfigSchema: json.RawMessage(setVariableSchema), OutputSchema: json.RawMessage(`{"type":"object","properties":{"value":{},"before_summary":{"type":"string"},"after_summary":{"type":"string"}}}`)},
 		{ID: "end", Title: "结束输出", Category: "control", ConfigSchema: json.RawMessage(endConfigSchema)},
 		{ID: "branch", Title: "条件分支", Category: "control", ConfigSchema: json.RawMessage(branchConfigSchema)},
 	} {

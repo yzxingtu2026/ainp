@@ -123,7 +123,11 @@ func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 				return IterationError(lang, "config", n.ID, err)
 			}
 			body := cfg.Body(g.Sandbox, n.ID)
-			if err = body.validate(r, &ItemScope{}, lang); err != nil {
+			variableSchema := map[string]map[string]any{}
+			for name, declaration := range cfg.Variables {
+				variableSchema[name] = declaration.Schema()
+			}
+			if err = body.validate(r, &ItemScope{VariableSchema: variableSchema, VariableDecls: cfg.Variables}, lang); err != nil {
 				return IterationError(lang, "config", n.ID, err)
 			}
 		}
@@ -169,7 +173,7 @@ func referencePath(value any) bool {
 	if !ok {
 		return false
 	}
-	return text == "$item" || text == "$index" || strings.HasPrefix(text, "$item/") || text == "$input" || strings.HasPrefix(text, "$input/") || strings.HasPrefix(text, "$nodes/")
+	return text == "$item" || text == "$index" || strings.HasPrefix(text, "$item/") || strings.HasPrefix(text, "$vars/") || text == "$input" || strings.HasPrefix(text, "$input/") || strings.HasPrefix(text, "$nodes/")
 }
 
 func portableEntry(parent map[string]any, key string, item any) error {

@@ -6,7 +6,7 @@ import { connectedDag } from '@/utils/workflow/draft-run';
 import { validBranch } from '@/utils/workflow/branch';
 import type { Capability, Catalog } from '@/service/api/workflows';
 import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
-import { isObject, matches, portable, bindingSources } from '@/utils/workflow/graph';
+import { isObject, matches, portable, bindingSources, upstreamIds } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { imageSourceSchema, mediaConfigPortable, mediaFields } from '@/utils/workflow/media-ref';
 import { mediaNodeKind } from '@/utils/workflow/media';
@@ -137,7 +137,11 @@ export function pathSchema(
   const [root, ...segments] = path.split('/');
   let schema: Schema;
   if (root === '$item' && graph.itemSchema) schema = graph.itemSchema;
-  else if (root === '$index' && graph.itemSchema && !segments.length) return { type: 'integer' };
+  else if (root === '$vars' && graph.itemSchema) {
+    const name = segments.shift()?.replaceAll('~1', '/').replaceAll('~0', '~');
+    if (!name || !graph.variables?.[name]) return;
+    schema = graph.variables[name];
+  } else if (root === '$index' && graph.itemSchema && !segments.length) return { type: 'integer' };
   else if (root === '$input' && !graph.itemSchema) schema = manualInput(graph) ?? { type: 'object' };
   else if (root === '$nodes') {
     const id = segments.shift()?.replaceAll('~1', '/').replaceAll('~0', '~');
@@ -210,11 +214,29 @@ export function candidateIssues(graph: Graph, catalog: Catalog, nodeId: string, 
 function iterationOutput(node: GraphNode, catalog: Catalog): Schema {
   const body = { ...bodyOf(node.config), itemSchema: {} };
   const fields = Object.entries(isObject(node.config.output) ? node.config.output : {});
+  const modes = isObject(node.config.output_modes) ? node.config.output_modes : {};
+  const variables = isObject(node.config.variables) ? node.config.variables : {};
+  const finalVariables = isObject(node.config.variable_outputs) ? node.config.variable_outputs : {};
   return {
     type: 'object',
-    properties: Object.fromEntries(
-      fields.map(([key, path]) => [key, { type: 'array', items: pathSchema(body, catalog, path) ?? {} }])
-    )
+    properties: Object.fromEntries([
+      ...fields.map(([key, path]) => {
+        const source = pathSchema(body, catalog, path) ?? {};
+        const mode = modes[key];
+        return [
+          key,
+          mode === 'flatten'
+            ? { type: 'array', items: source.items ?? {} }
+            : mode === 'first_non_null' || mode === 'last_non_null'
+              ? source
+              : { type: 'array', items: source }
+        ];
+      }),
+      ...Object.entries(finalVariables).map(([name, variable]) => {
+        const declaration = variables[String(variable)];
+        return [name, { type: isObject(declaration) ? String(declaration.type) : '' }];
+      })
+    ])
   };
 }
 
@@ -222,7 +244,13 @@ export function scopedBody(graph: Graph, node: GraphNode, catalog: Catalog): Gra
   // Input schema resolution must not follow self/cyclic iteration inputs.
   return {
     ...bodyOf(node.config),
-    itemSchema: pathSchema(graph, catalog, node.config.input)?.items ?? {}
+    itemSchema: pathSchema(graph, catalog, node.config.input)?.items ?? {},
+    variables: Object.fromEntries(
+      Object.entries(isObject(node.config.variables) ? node.config.variables : {}).map(([name, value]) => [
+        name,
+        isObject(value) ? { type: String(value.type) } : {}
+      ])
+    )
   };
 }
 
@@ -230,6 +258,7 @@ function validSource(graph: Graph, target: string, path: unknown) {
   if (typeof path !== 'string') return false;
   if (/~(?![01])/.test(path)) return false;
   if (graph.itemSchema && (path === '$index' || path === '$item' || path.startsWith('$item/'))) return true;
+  if (graph.itemSchema && path.startsWith('$vars/')) return Boolean(graph.variables?.[path.split('/')[1]]);
   if (path === '$input' || path.startsWith('$input/')) return !graph.itemSchema;
   const [root, encoded] = path.split('/');
   if (root !== '$nodes' || !encoded) return false;
@@ -381,6 +410,69 @@ export function iterationIssue(graph: Graph, node: GraphNode, catalog: Catalog) 
   if (!entry || !connectedDag(body, entry.id)) return 'workflow.iterationEntryInvalid';
   if (!isObject(config.output) || invalidOutputFields(body, catalog, config.output).length)
     return 'workflow.iterationOutputInvalid';
+  const modes = isObject(config.output_modes) ? config.output_modes : {};
+  for (const [key, mode] of Object.entries(modes)) {
+    if (!(key in config.output) || !['collect', 'flatten', 'first_non_null', 'last_non_null'].includes(String(mode)))
+      return 'workflow.iterationOutputInvalid';
+    if (mode === 'flatten') {
+      const source = pathSchema(body, catalog, config.output[key]);
+      if (source?.type && !arraySpec(source)) return 'workflow.iterationOutputInvalid';
+    }
+  }
+  const variables = isObject(config.variables) ? config.variables : {};
+  const finalVariables = isObject(config.variable_outputs) ? config.variable_outputs : {};
+  const reachable = upstreamIds(graph, node.id);
+  for (const [name, declaration] of Object.entries(variables)) {
+    if (
+      !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ||
+      name.startsWith('__') ||
+      !isObject(declaration) ||
+      !['string', 'number', 'boolean', 'object', 'array'].includes(String(declaration.type))
+    )
+      return 'workflow.iterationOutputInvalid';
+    if (declaration.source) {
+      const path = String(declaration.source);
+      const id = path.startsWith('$nodes/') ? path.split('/')[1]?.replaceAll('~1', '/').replaceAll('~0', '~') : '';
+      const source = pathSchema(graph, catalog, path);
+      if (
+        (!path.startsWith('$input') && !reachable.has(id)) ||
+        !source ||
+        (source.type &&
+          source.type !== declaration.type &&
+          !(declaration.type === 'number' && source.type === 'integer'))
+      )
+        return 'workflow.iterationInputInvalid';
+    } else if (
+      ((declaration.initial === null || declaration.initial === undefined) && !declaration.nullable) ||
+      (declaration.initial !== undefined &&
+        declaration.initial !== null &&
+        !matches({ type: String(declaration.type) }, declaration.initial))
+    ) {
+      return 'workflow.iterationOutputInvalid';
+    }
+  }
+  for (const [name, variable] of Object.entries(finalVariables)) {
+    if (!name || name in config.output || !(String(variable) in variables)) return 'workflow.iterationOutputInvalid';
+  }
+  for (const child of body.nodes.filter(item => item.type === 'iteration.set_variable')) {
+    const target = String(child.config.target ?? '');
+    if (!(target in variables)) return 'workflow.iterationBodyInvalid';
+    const declaration = variables[target];
+    const type = isObject(declaration) ? String(declaration.type) : '';
+    const allowed: Record<string, string[]> = {
+      string: ['set', 'concat'],
+      number: ['set', 'add', 'subtract'],
+      boolean: ['set'],
+      object: ['set', 'merge'],
+      array: ['set', 'append', 'extend', 'clear']
+    };
+    if (!allowed[type]?.includes(String(child.config.operation))) return 'workflow.iterationBodyInvalid';
+    if (
+      child.config.source &&
+      (!validSource(body, child.id, child.config.source) || !pathSchema(body, catalog, child.config.source))
+    )
+      return 'workflow.iterationBodyInvalid';
+  }
   if (!validDraft(body, catalog)) return 'workflow.iterationBodyInvalid';
 }
 

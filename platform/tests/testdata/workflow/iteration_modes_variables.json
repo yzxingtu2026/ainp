@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "nodes": [
+    {"id":"start","type":"trigger.manual","position":{"x":0,"y":0},"config":{"input_schema":{"type":"object","properties":{"items":{"title":"数字列表","type":"array","items":{"title":"数字","type":"number"}}},"required":["items"]}}},
+    {"id":"loop","type":"iteration","position":{"x":1,"y":0},"config":{
+      "input":"$nodes/start/items",
+      "output":{"items":"$nodes/add/value"},
+      "output_modes":{"items":"collect"},
+      "variables":{"total":{"type":"number","initial":0}},
+      "variable_outputs":{"total":"total"},
+      "graph":{"nodes":[
+        {"id":"add","type":"iteration.set_variable","position":{"x":0,"y":0},"config":{"target":"total","operation":"add","source":"$item"}}
+      ],"edges":[]}
+    }},
+    {"id":"end","type":"end","position":{"x":2,"y":0},"config":{"mapping":{"total":"$nodes/loop/total"}}}
+  ],
+  "edges":[{"source":"start","target":"loop"},{"source":"loop","target":"end"}]
+}

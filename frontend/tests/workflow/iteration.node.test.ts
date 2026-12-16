@@ -9,7 +9,9 @@ import {
   entryHandle,
   placementIssue,
   withinBody,
-  bodyInset
+  bodyInset,
+  rewriteReference,
+  rewriteConfigBindings
 } from '@/utils/workflow/iteration';
 import { iterationProgress, iterationRounds } from '@/utils/workflow/iteration-runs';
 import { describe, iterationIssue, validDraft } from '@/views/ai/workflow-editor/catalog';
@@ -29,6 +31,34 @@ test('backend fixture round-trips through the subflow; child IDs and entry edges
   assert.equal(children[0].extent, 'parent');
   assert.equal(model.edges.filter(e => e.sourceHandle === entryHandle).length, 2);
   assert.deepEqual(fromCanvas(model.nodes, model.edges), graph);
+});
+test('loop output rename rewrites exact binding segments and interpolations', () => {
+  const config = {
+    mapping: { image: '$nodes/loop/images/0', other: '$nodes/loop/images_extra' },
+    arguments: { prompt: 'previous ${$nodes/loop/images/0/attachment_id}' }
+  };
+  assert.deepEqual(rewriteReference(config, '$nodes/loop/images', '$nodes/loop/photos'), {
+    mapping: { image: '$nodes/loop/photos/0', other: '$nodes/loop/images_extra' },
+    arguments: { prompt: 'previous ${$nodes/loop/photos/0/attachment_id}' }
+  });
+});
+test('loop output rename leaves literal arguments unchanged', () => {
+  const config = {
+    mapping: { image: '$nodes/loop/images' },
+    arguments: { prompt: 'use ${$nodes/loop/images/0}', literal: '$nodes/loop/images' }
+  };
+  assert.deepEqual(rewriteConfigBindings('action', config, '$nodes/loop/images', '$nodes/loop/photos'), {
+    mapping: { image: '$nodes/loop/photos' },
+    arguments: { prompt: 'use ${$nodes/loop/photos/0}', literal: '$nodes/loop/images' }
+  });
+});
+test('iteration mode changes the public field type and rejects flatten of a scalar', () => {
+  const graph = example(),
+    loop = graph.nodes[2];
+  loop.config.output_modes = { details: 'first_non_null' };
+  assert.equal(describe(loop, catalog).output?.properties?.details.type, 'string');
+  loop.config.output_modes = { details: 'flatten' };
+  assert.equal(iterationIssue(graph, loop, catalog), 'workflow.iterationOutputInvalid');
 });
 test('validates array inputs, local bindings, output fields, entry reachability and terminal placement', () => {
   const graph = example(),
@@ -92,6 +122,20 @@ test('copy remaps child IDs, edges, HTTP templates, branch operands and outputs 
   ]);
   assert.deepEqual(a.config.mapping, { id: '$item/id' });
   assert.equal(body.nodes[0].id, 'detail');
+});
+test('copy remaps set-variable sources and clears outer variable initial bindings', () => {
+  const graph = example();
+  const loop = graph.nodes[2];
+  loop.config.variables = { previous: { type: 'string', source: '$nodes/accounts/items/0/id' } };
+  const body = bodyOf(loop.config);
+  body.nodes.push(child('set', 'iteration.set_variable'));
+  body.nodes[1].config = { target: 'previous', operation: 'set', source: '$nodes/detail/id' };
+  body.edges.push({ source: 'detail', target: 'set' });
+  const source = toCanvas(graph).nodes.find(node => node.id === loop.id)!;
+  const copy = duplicateNode(source, 'Loop', ' copy').data.config;
+  const copiedBody = bodyOf(copy);
+  assert.equal((copy.variables as Record<string, { source: string }>).previous.source, '');
+  assert.equal(copiedBody.nodes[1].config.source, '$nodes/' + copiedBody.nodes[0].id + '/id');
 });
 test('drag hit testing and placement agree with the child bounds and permitted scope', () => {
   const nodes = toCanvas(example()).nodes,

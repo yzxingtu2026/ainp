@@ -21,7 +21,7 @@ export function templateParts(text: string) {
 }
 
 export function barePath(text: string) {
-  return /^\$(?:(?:input|item)(?:\/|$)|index$|nodes\/)/.test(text.trim());
+  return /^\$(?:(?:input|item|vars)(?:\/|$)|index$|nodes\/)/.test(text.trim());
 }
 
 /** Editor sample data for local rendering; mirrors the execution scope. */
@@ -29,6 +29,7 @@ export interface TemplateSample {
   input?: unknown;
   nodes?: Record<string, unknown>;
   item?: unknown;
+  vars?: Record<string, unknown>;
   index?: number;
 }
 
@@ -47,6 +48,7 @@ function sampleValue(sample: TemplateSample, path: string): { found: boolean; va
   if (root === '$input') current = sample.input;
   else if (root === '$nodes') current = sample.nodes;
   else if (root === '$item') current = sample.item;
+  else if (root === '$vars') current = sample.vars;
   else if (root === '$index' && !segments.length) current = sample.index;
   else return { found: false };
   for (const segment of segments) {
@@ -86,7 +88,12 @@ export function renderTemplatePreview(text: string, sample?: TemplateSample): st
     const { found, value } = sampleValue(sample, part.path);
     if (!found) return undefined;
     if (value === null) continue;
-    if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint')
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean' ||
+      typeof value === 'bigint'
+    )
       out += String(value);
     else return undefined;
   }

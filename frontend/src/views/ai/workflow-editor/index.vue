@@ -17,6 +17,7 @@ import {
   readJson,
   writeJson,
   isObject,
+  bindingSources,
   validConnection
 } from '@/utils/workflow/graph';
 import type { CanvasNode, Graph, GraphNode, Schema, Values } from '@/utils/workflow/graph';
@@ -29,6 +30,7 @@ import {
   entryHandle,
   entryNode,
   placementIssue,
+  rewriteConfigBindings,
   terminal,
   withinBody
 } from '@/utils/workflow/iteration';
@@ -47,10 +49,14 @@ import {
   scopedBody,
   paletteActions,
   panelConfigSchema,
+  pathSchema,
   projectCapability,
   validDraft
 } from './catalog';
 import { bindingDisplay, cardFields, pickerTree } from './labels';
+import type { PickerOption } from './labels';
+import SourceSelect from './source-select.vue';
+import AppSelect from '@/components/common/app-select.vue';
 import { nodeTitle } from './node-title';
 import { bindPlan, edgeDependents, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
@@ -201,7 +207,9 @@ const draftIssue = computed(
   () =>
     loopIssues.value.values().next().value ??
     endDraftIssue(graph.value, catalog.value) ??
-    (graph.value.nodes.some(node => branchDraftIssue(graph.value, node, catalog.value)) ? 'workflow.branchInvalid' : undefined)
+    (graph.value.nodes.some(node => branchDraftIssue(graph.value, node, catalog.value))
+      ? 'workflow.branchInvalid'
+      : undefined)
 );
 const valid = computed(() => !loopIssues.value.size && validDraft(graph.value, catalog.value));
 const metaEditor = ref<{ openDescription?: () => void }>();
@@ -674,7 +682,160 @@ async function copyId(id: string) {
 }
 function updateConfig(config: Values) {
   if (!editable.value) return;
-  nodes.value = nodes.value.map(n => (n.id === selectedId.value ? { ...n, data: { ...n.data, config } } : n));
+  const previous = selected.value;
+  const renames: [string, string][] = [];
+  const variableRenames: [string, string][] = [];
+  if (previous?.type === 'iteration') {
+    const before = isObject(previous.config.output) ? previous.config.output : {};
+    const after = isObject(config.output) ? config.output : {};
+    const oldModes = isObject(previous.config.output_modes) ? previous.config.output_modes : {};
+    const newModes = isObject(config.output_modes) ? config.output_modes : {};
+    for (const [oldName, path] of Object.entries(before)) {
+      if (oldName in after) continue;
+      const replacement = Object.entries(after).find(
+        ([name, source]) =>
+          source === path && String(newModes[name] ?? 'collect') === String(oldModes[oldName] ?? 'collect')
+      )?.[0];
+      if (replacement)
+        renames.push(['$nodes/' + previous.id + '/' + oldName, '$nodes/' + previous.id + '/' + replacement]);
+    }
+    const oldVars = isObject(previous.config.variables) ? previous.config.variables : {};
+    const newVars = isObject(config.variables) ? config.variables : {};
+    for (const [name, declaration] of Object.entries(oldVars)) {
+      if (name in newVars) continue;
+      const replacement = Object.entries(newVars).find(([, value]) => value === declaration)?.[0];
+      if (replacement) variableRenames.push(['$vars/' + name, '$vars/' + replacement]);
+    }
+  }
+  nodes.value = nodes.value.map(n => {
+    const next = n.id === selectedId.value ? config : n.data.config;
+    const rewritten =
+      n.id === selectedId.value
+        ? next
+        : [...renames, ...(n.parentId === selectedId.value ? variableRenames : [])].reduce(
+            (value, [from, to]) => rewriteConfigBindings(n.data.kind, value, from, to),
+            next
+          );
+    const finalConfig =
+      n.parentId === selectedId.value && n.data.kind === 'iteration.set_variable'
+        ? {
+            ...rewritten,
+            target:
+              variableRenames.find(([from]) => from === '$vars/' + rewritten.target)?.[1].slice('$vars/'.length) ??
+              rewritten.target
+          }
+        : rewritten;
+    return finalConfig === n.data.config ? n : { ...n, data: { ...n.data, config: finalConfig } };
+  });
+}
+const loopComposer = ref<{ targetId: string | null; loopId: string | null } | null>(null);
+const loopChoice = ref<string | null>(null);
+const loopField = ref('');
+const loopTargetField = ref('');
+const loopMode = ref('collect');
+const loopSourceSchema = computed(() => {
+  const value = loopChoice.value;
+  if (!value?.startsWith('@loop/')) return;
+  const [, encoded, ...parts] = value.split('/');
+  const loop = graph.value.nodes.find(node => node.id === decodeURIComponent(encoded));
+  return loop ? pathSchema(scopedBody(graph.value, loop, catalog.value), catalog.value, parts.join('/')) : undefined;
+});
+const loopResultType = computed(() => {
+  const source = loopSourceSchema.value;
+  if (!source) return 'any';
+  if (loopMode.value === 'collect') return `${source.type ?? 'any'}[]`;
+  if (loopMode.value === 'flatten') return `${source.items?.type ?? 'any'}[]`;
+  return source.type ?? 'any';
+});
+const loopCandidates = computed(() => {
+  const state = loopComposer.value;
+  if (!state) return [];
+  const reachable = state.targetId ? bindingSources(graph.value, state.targetId) : new Set<string>();
+  return graph.value.nodes.filter(
+    node => node.type === 'iteration' && (node.id === state.loopId || reachable.has(node.id))
+  );
+});
+const loopPickerOptions = computed<PickerOption[]>(() => {
+  const remap = (option: PickerOption, prefix: string): PickerOption => ({
+    ...option,
+    key: prefix + option.key,
+    ...(option.arrayBase ? { arrayBase: prefix + option.arrayBase } : {}),
+    ...(option.children ? { children: option.children.map(child => remap(child, prefix)) } : {})
+  });
+  return loopCandidates.value.map(loop => ({
+    key: '@loop/' + encodeURIComponent(loop.id),
+    label: labels.value.get(loop.id) ?? loop.name ?? loop.id,
+    children: pickerTree(scopedBody(graph.value, loop, catalog.value), catalog.value, null).map(option =>
+      remap(option, '@loop/' + encodeURIComponent(loop.id) + '/')
+    )
+  }));
+});
+function openLoopComposer(targetId: string | null, loopId: string | null = null) {
+  if (!editable.value) return;
+  loopChoice.value = null;
+  loopField.value = '';
+  loopTargetField.value = '';
+  loopMode.value = 'collect';
+  loopComposer.value = { targetId, loopId };
+}
+function chooseLoopSource(value: string | null) {
+  loopChoice.value = value;
+  const path = value?.split('/').slice(2).join('/') ?? '';
+  const suggestion = decodeURIComponent(path.split('/').at(-1) ?? '').replace(/[^a-zA-Z0-9_]/g, '_');
+  loopField.value = /^[a-zA-Z_]/.test(suggestion) ? suggestion : 'images';
+  loopTargetField.value = loopField.value;
+}
+function saveLoopBinding() {
+  const state = loopComposer.value;
+  const choice = loopChoice.value;
+  if (!state || !choice || !choice.startsWith('@loop/') || !editable.value) return;
+  const [, encoded, ...parts] = choice.split('/');
+  const loopId = decodeURIComponent(encoded);
+  const path = parts.join('/');
+  if (!path.startsWith('$nodes/') || !loopField.value.trim()) return;
+  const loop = graph.value.nodes.find(node => node.id === loopId);
+  if (!loop || !pathSchema(scopedBody(graph.value, loop, catalog.value), catalog.value, path)) return;
+  if (loopMode.value === 'flatten' && loopSourceSchema.value?.type && loopSourceSchema.value.type !== 'array') return;
+  const output = isObject(loop.config.output) ? loop.config.output : {};
+  const modes = isObject(loop.config.output_modes) ? loop.config.output_modes : {};
+  let field = Object.entries(output).find(
+    ([key, value]) => value === path && String(modes[key] ?? 'collect') === loopMode.value
+  )?.[0];
+  if (!field) {
+    field = loopField.value.trim();
+    const base = field;
+    let suffix = 2;
+    while (field in output || field in (isObject(loop.config.variable_outputs) ? loop.config.variable_outputs : {}))
+      field = base + suffix++;
+  }
+  const loopConfig = {
+    ...loop.config,
+    output: { ...output, [field]: path },
+    output_modes: { ...modes, [field]: loopMode.value }
+  };
+  const target = state.targetId ? graph.value.nodes.find(node => node.id === state.targetId) : null;
+  if (state.targetId && (!target || !loopTargetField.value.trim())) return;
+  const targetConfig = target
+    ? {
+        ...target.config,
+        mapping: {
+          ...(isObject(target.config.mapping) ? target.config.mapping : {}),
+          [loopTargetField.value.trim()]:
+            '$nodes/' +
+            loopId.replaceAll('~', '~0').replaceAll('/', '~1') +
+            '/' +
+            field.replaceAll('~', '~0').replaceAll('/', '~1')
+        }
+      }
+    : null;
+  nodes.value = nodes.value.map(node =>
+    node.id === loopId
+      ? { ...node, data: { ...node.data, config: loopConfig } }
+      : target && node.id === target.id
+        ? { ...node, data: { ...node.data, config: targetConfig! } }
+        : node
+  );
+  loopComposer.value = null;
 }
 const bindPicker = shallowRef<{ nodeId: string; key: string; x: number; y: number } | null>(null);
 const pickerSession = ref(0);
@@ -834,6 +995,12 @@ function createNode(kind: string, id: string, point?: { x: number; y: number }, 
       on_item_error: 'fail',
       graph: { nodes: [], edges: [] }
     };
+  if (kind === 'iteration.set_variable') {
+    const loop = graph.value.nodes.find(item => item.id === parent && item.type === 'iteration');
+    const variables = isObject(loop?.config.variables) ? loop.config.variables : {};
+    const target = Object.keys(variables)[0] ?? '';
+    node.data.config = { target, operation: 'set', value: null };
+  }
   if (parent) {
     node.data.localId = node.id;
     node.id = bodyCanvasId(parent, node.id);
@@ -1510,6 +1677,38 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     <span>{{ $t('workflow.iterationEmptyTitle') }}</span>
                     <span>{{ $t('workflow.iterationEmptyHint') }}</span>
                   </div>
+                  <NButton
+                    v-if="
+                      data.kind === 'iteration' &&
+                      !Object.keys(isObject(data.config.output) ? data.config.output : {}).length
+                    "
+                    size="tiny"
+                    quaternary
+                    class="nodrag"
+                    :disabled="!editable"
+                    @click.stop="openLoopComposer(null, id)"
+                  >
+                    {{ $t('workflow.iterationConfigureOutput') }}
+                  </NButton>
+                  <small
+                    v-if="
+                      data.kind === 'iteration' &&
+                      !Object.keys(isObject(data.config.output) ? data.config.output : {}).length
+                    "
+                    class="text-xs opacity-60"
+                  >
+                    {{ $t('workflow.iterationOutputHint') }}
+                  </small>
+                  <NButton
+                    v-if="contexts.get(id)?.parent && !terminal(data.kind)"
+                    size="tiny"
+                    quaternary
+                    class="nodrag"
+                    :disabled="!editable"
+                    @click.stop="openLoopComposer(null, contexts.get(id)!.parent)"
+                  >
+                    {{ $t('workflow.iterationAddOutput') }}
+                  </NButton>
                 </template>
                 <template v-if="!contexts.get(id)?.parent" #panel>
                   <NodeResultPanel
@@ -1719,27 +1918,46 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :disabled="!editable"
             @change="updateConfig"
           />
+          <NButton
+            v-if="
+              selected.type !== 'iteration' &&
+              !selectedContext?.parent &&
+              graph.nodes.some(node => node.type === 'iteration' && bindingSources(graph, selected!.id).has(node.id))
+            "
+            class="mb-3"
+            :disabled="!editable"
+            @click="openLoopComposer(selected.id)"
+          >
+            {{ $t('workflow.iterationChooseBodyOutput') }}
+          </NButton>
           <component
             :is="renderers.panel(selected.type)"
             v-else-if="!terminal(selected.type)"
             :key="selected.id"
             :schema="configSchema"
             :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
-            :sources="configTemplates || ['end', 'branch', 'aggregate'].includes(selected.type) ? sourceTree : undefined"
-            v-bind="
-              configTemplates ? { templateKeys: configTemplates, display: templateDisplay, templateSample } :
-              ['branch', 'aggregate'].includes(selected.type)
-                ? {
-                    graph: selectedContext!.graph,
-                    nodeId: selected.id,
-                    ...(selected.type === 'branch' && {
-                      canvasId: selectedId,
-                      dropTarget: bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null
-                    })
-                  }
-                : {}
+            :sources="
+              configTemplates || ['end', 'branch', 'aggregate', 'iteration.set_variable'].includes(selected.type)
+                ? sourceTree
+                : undefined
             "
-            :catalog="['trigger.action_event', 'branch', 'aggregate', 'agent'].includes(selected.type) ? catalog : undefined"
+            v-bind="
+              configTemplates
+                ? { templateKeys: configTemplates, display: templateDisplay, templateSample }
+                : ['branch', 'aggregate', 'iteration.set_variable'].includes(selected.type)
+                  ? {
+                      graph: selectedContext!.graph,
+                      nodeId: selected.id,
+                      ...(selected.type === 'branch' && {
+                        canvasId: selectedId,
+                        dropTarget: bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null
+                      })
+                    }
+                  : {}
+            "
+            :catalog="
+              ['trigger.action_event', 'branch', 'aggregate', 'agent'].includes(selected.type) ? catalog : undefined
+            "
             :value="selected.config"
             :disabled="!editable"
             @change="updateConfig"
@@ -1774,6 +1992,63 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           <OutputSchemaTree :schema="spec?.output" :node-id="selected.id" @copy="copyPath" />
         </NDrawerContent>
       </NDrawer>
+      <NModal
+        :show="Boolean(loopComposer)"
+        preset="card"
+        :title="$t('workflow.iterationChooseBodyOutput')"
+        style="width: min(560px, 90vw)"
+        @update:show="
+          value => {
+            if (!value) loopComposer = null;
+          }
+        "
+      >
+        <div class="space-y-3">
+          <SourceSelect
+            :value="loopChoice"
+            :options="loopPickerOptions"
+            :placeholder="$t('workflow.iterationChooseBodyOutput')"
+            @update:value="chooseLoopSource($event)"
+          />
+          <NInput v-model:value="loopField" :placeholder="$t('workflow.iterationOutputName')" />
+          <AppSelect
+            v-model:value="loopMode"
+            :options="[
+              { label: $t('workflow.iterationCollect'), value: 'collect' },
+              {
+                label: $t('workflow.iterationFlatten'),
+                value: 'flatten',
+                disabled: Boolean(loopSourceSchema?.type && loopSourceSchema.type !== 'array')
+              },
+              { label: $t('workflow.iterationFirst'), value: 'first_non_null' },
+              { label: $t('workflow.iterationLast'), value: 'last_non_null' }
+            ]"
+          />
+          <NInput
+            v-if="loopComposer?.targetId"
+            v-model:value="loopTargetField"
+            :placeholder="$t('workflow.endFieldName')"
+          />
+          <p v-if="loopChoice" class="text-xs opacity-70">
+            {{ loopField }} ← {{ loopChoice.split('/').slice(2).join('/') }} · {{ loopMode }} · {{ loopResultType }}
+          </p>
+          <div class="flex justify-end gap-2">
+            <NButton @click="loopComposer = null">{{ $t('common.cancel') }}</NButton>
+            <NButton
+              type="primary"
+              :disabled="
+                !loopChoice ||
+                !loopField.trim() ||
+                Boolean(loopComposer?.targetId && !loopTargetField.trim()) ||
+                Boolean(loopMode === 'flatten' && loopSourceSchema?.type && loopSourceSchema.type !== 'array')
+              "
+              @click="saveLoopBinding"
+            >
+              {{ $t('common.confirm') }}
+            </NButton>
+          </div>
+        </div>
+      </NModal>
       <NModal
         v-model:show="inspectorOpen"
         preset="card"

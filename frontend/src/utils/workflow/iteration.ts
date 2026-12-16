@@ -20,7 +20,7 @@ export function terminal(kind: string) {
 }
 
 export function placementIssue(kind: string, inside: boolean) {
-  if (!inside && terminal(kind)) return 'workflow.iterationTerminalOnly';
+  if (!inside && (terminal(kind) || kind === 'iteration.set_variable')) return 'workflow.iterationTerminalOnly';
   if (inside && kind === 'iteration') return 'workflow.iterationNested';
   if (inside && (kind.startsWith('trigger.') || kind === 'end')) return 'workflow.iterationPlacement';
 }
@@ -93,11 +93,17 @@ function remapConfig(node: GraphNode, ids: Map<string, string>) {
         rule.right.path = rewritePath(rule.right.path, ids);
     }
   }
+  if (node.type === 'iteration.set_variable' && typeof config.source === 'string')
+    config.source = rewritePath(config.source, ids);
   rewriteTemplateSources(node.type, config, path => templateReference(rewritePath(path, ids)));
 }
 
 export function remapIterationCopy(config: Values) {
   if (typeof config.input === 'string' && config.input.startsWith('$nodes/')) config.input = '';
+  if (isObject(config.variables))
+    for (const declaration of Object.values(config.variables))
+      if (isObject(declaration) && typeof declaration.source === 'string' && declaration.source.startsWith('$nodes/'))
+        declaration.source = '';
   const body = bodyOf(config);
   const ids = new Map(body.nodes.map(node => [node.id, 'n-' + crypto.randomUUID()]));
   for (const node of body.nodes) {
@@ -111,4 +117,51 @@ export function remapIterationCopy(config: Values) {
   if (isObject(config.output))
     for (const [key, path] of Object.entries(config.output))
       if (typeof path === 'string') config.output[key] = rewritePath(path, ids);
+}
+
+/** Rewrite only complete path segments and template expressions. */
+export function rewriteReference(value: unknown, from: string, to: string): unknown {
+  if (typeof value === 'string') {
+    const replace = (path: string) =>
+      path === from || path.startsWith(from + '/') ? to + path.slice(from.length) : path;
+    if (/^\$(?:nodes|vars|item|input)(?:\/|$)|^\$index$/.test(value)) return replace(value);
+    return value.replace(/\$\{([^{}]+)\}/g, (expression, path: string) => '${' + replace(path) + '}');
+  }
+  if (Array.isArray(value)) return value.map(item => rewriteReference(item, from, to));
+  if (isObject(value))
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewriteReference(item, from, to)]));
+  return value;
+}
+
+/** Update binding positions while keeping literal arguments and source code intact. */
+export function rewriteConfigBindings(type: string, config: Values, from: string, to: string): Values {
+  const next = structuredClone(config);
+  const path = (value: unknown) => (typeof value === 'string' ? rewriteReference(value, from, to) : value);
+  if (isObject(next.mapping)) for (const [key, value] of Object.entries(next.mapping)) next.mapping[key] = path(value);
+  if (type === 'iteration') {
+    next.input = path(next.input);
+    if (isObject(next.variables))
+      for (const declaration of Object.values(next.variables))
+        if (isObject(declaration)) declaration.source = path(declaration.source);
+  }
+  if (type === 'branch') {
+    next.condition = path(next.condition);
+    for (const rule of Array.isArray(next.rules) ? next.rules : []) {
+      if (!isObject(rule)) continue;
+      rule.left = path(rule.left);
+      if (isObject(rule.right)) rule.right.path = path(rule.right.path);
+    }
+  }
+  if (type === 'aggregate')
+    for (const group of Array.isArray(next.groups) ? next.groups : [])
+      if (isObject(group) && Array.isArray(group.sources)) group.sources = group.sources.map(path);
+  if (type === 'iteration.set_variable') next.source = path(next.source);
+  if (
+    ['agent', 'image.generate', 'video.generate'].includes(type) &&
+    isObject(next.arguments) &&
+    Array.isArray(next.arguments.references)
+  )
+    for (const reference of next.arguments.references) if (isObject(reference)) reference.path = path(reference.path);
+  rewriteTemplateSources(type, next, expression => templateReference(path(expression) as string));
+  return next;
 }

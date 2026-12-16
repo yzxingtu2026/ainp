@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils';
 import { expect, it, vi } from 'vitest';
 import Timeline from '@/views/ai/workflow-editor/iteration-timeline.vue';
+import IterationPanel from '@/views/ai/workflow-editor/iteration-panel.vue';
+import AppSelect from '@/components/common/app-select.vue';
 import { pickerTree } from '@/views/ai/workflow-editor/labels';
 import { scopedBody } from '@/views/ai/workflow-editor/catalog';
 import { bodyOf } from '@/utils/workflow/iteration';
@@ -19,6 +21,26 @@ it('offers scoped item fields and index in the body and aggregated array items i
   expect(tree[0].children?.[0]).toMatchObject({ key: '$item/id', label: 'Account ID' });
   const outer = pickerTree(graph, catalog, 'end');
   expect(outer.find(o => o.key === '$nodes/loop')?.children?.[0].children?.[0].key).toBe('$nodes/loop/details/0');
+});
+it('edits loop output modes in the mounted panel', async () => {
+  const graph = example();
+  const wrapper = mount(IterationPanel, {
+    props: { graph, node: graph.nodes[2], catalog },
+    global: {
+      stubs: {
+        NFormItem: { template: '<div><slot /></div>' },
+        NInputNumber: true,
+        NRadioGroup: true,
+        NRadioButton: true,
+        NAlert: true,
+        SmartField: true,
+        EndPanel: true,
+        AppSelect: true
+      }
+    }
+  });
+  wrapper.findComponent(AppSelect).vm.$emit('update:value', 'first_non_null');
+  expect(wrapper.emitted('change')?.at(-1)?.[0]).toMatchObject({ output_modes: { details: 'first_non_null' } });
 });
 it('shows collapsed per-round records and distinguishes a control placeholder from a completed round', async () => {
   const loop = example().nodes[2];

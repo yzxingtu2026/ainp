@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
@@ -29,8 +30,9 @@ func recordItemOutput(ctx context.Context, id string, out json.RawMessage) {
 }
 
 type itemResult struct {
-	control string
-	output  map[string]any
+	control   string
+	output    map[string]any
+	variables map[string]any
 }
 
 // CompileIteration is also used by isolated node debug with mock predecessor outputs.
@@ -61,7 +63,57 @@ func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node
 		return nil, err
 	}
 	body := cfg.Body(outer.Sandbox, n.ID)
-	program, err := compileGraph(ctx, body, types, executor, nil, types.IterationScope(outer, cfg.Input, actions), actions)
+	scopeSchema := types.IterationScope(outer, cfg.Input, actions)
+	scopeSchema.VariableSchema = map[string]map[string]any{}
+	scopeSchema.VariableDecls = cfg.Variables
+	for name, variable := range cfg.Variables {
+		scopeSchema.VariableSchema[name] = variable.Schema()
+	}
+	for _, child := range body.Nodes {
+		if child.Type == "iteration.set_variable" {
+			setter, readErr := workflow.ReadSetVariable(child)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if readErr = setter.Validate(child, cfg.Variables, scopeSchema); readErr != nil {
+				return nil, readErr
+			}
+			if setter.Source != "" {
+				wanted := cfg.Variables[setter.Target].Type
+				switch setter.Operation {
+				case "concat":
+					wanted = "string"
+				case "add", "subtract":
+					wanted = "number"
+				case "merge":
+					wanted = "object"
+				case "extend":
+					wanted = "array"
+				case "append":
+					wanted = ""
+				}
+				sourceSchema, exists := types.ScopedPathSchema(body, setter.Source, scopeSchema, actions)
+				if !exists || wanted != "" && !workflow.AllowsVariableType(sourceSchema["type"], wanted) {
+					return nil, fmt.Errorf("节点 %s 的变量来源类型不兼容", child.ID)
+				}
+				predecessors := map[string]bool{}
+				for _, edge := range body.Edges {
+					if edge.Target == child.ID {
+						predecessors[edge.Source] = true
+					}
+				}
+				probe := child
+				probe.Config = map[string]any{"mapping": map[string]any{"value": setter.Source}}
+				if readErr = types.ValidateBindings(body, probe, predecessors, scopeSchema, actions, lang); readErr != nil {
+					return nil, readErr
+				}
+			}
+		}
+	}
+	if err := validateVariableOrder(body); err != nil {
+		return nil, err
+	}
+	program, err := compileGraph(ctx, body, types, executor, nil, scopeSchema, actions)
 	if err != nil {
 		return nil, workflow.IterationError(lang, "config", n.ID, err)
 	}
@@ -96,8 +148,16 @@ func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node
 				if err != nil {
 					return itemResult{}, workflow.IterationError(lang, "output", n.ID, path)
 				}
+				if cfg.OutputModes[field] == "flatten" && v != nil {
+					if _, ok := v.([]any); !ok {
+						return itemResult{}, fmt.Errorf("循环节点 %s 字段 %s 第 %d 轮：合并数组的来源不是数组", n.ID, field, scope.Index+1)
+					}
+				}
 				result.output[field] = v
 			}
+		}
+		if scope.Variables != nil {
+			result.variables = scope.Variables.Snapshot()
 		}
 		return result, nil
 	}
@@ -112,9 +172,28 @@ func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node
 		if len(items) > cfg.MaxIterations {
 			return summary, nil, workflow.IterationError(lang, "limit", n.ID, len(items), cfg.MaxIterations)
 		}
-		output := make(map[string][]any, len(cfg.Output))
+		committed := map[string]any{}
+		for name, declaration := range cfg.Variables {
+			value := declaration.Initial
+			if declaration.Source != "" {
+				value, err = workflow.Resolve(declaration.Source, input, parents)
+				if err != nil {
+					return summary, nil, err
+				}
+			}
+			if value == nil && !declaration.Nullable || value != nil && !workflow.VariableValueType(declaration.Type, value) {
+				return summary, nil, fmt.Errorf("循环节点 %s 变量 %s 初值类型错误", n.ID, name)
+			}
+			committed[name] = value
+		}
+		output := make(map[string]any, len(cfg.Output))
 		for key := range cfg.Output {
-			output[key] = make([]any, 0, len(items))
+			switch cfg.OutputModes[key] {
+			case "", "collect", "flatten":
+				output[key] = make([]any, 0, len(items))
+			default:
+				output[key] = nil
+			}
 		}
 		for index, item := range items {
 			if err := ctx.Err(); err != nil {
@@ -125,7 +204,7 @@ func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node
 				return summary, nil, err
 			}
 			summary.Executed++
-			result, err := invoke(ctx, &workflow.ItemScope{Item: raw, Index: index, ParentRunID: parentID})
+			result, err := invoke(ctx, &workflow.ItemScope{Item: raw, Index: index, ParentRunID: parentID, Variables: workflow.NewIterationVariables(committed), VariableDecls: cfg.Variables, VariableSchema: scopeSchema.VariableSchema})
 			if err != nil {
 				if ctx.Err() != nil {
 					return summary, nil, ctx.Err()
@@ -154,14 +233,36 @@ func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node
 					summary.Continued++
 				default:
 					summary.Completed++
+					if result.variables != nil {
+						committed = result.variables
+					}
 				}
 			}
 			for field := range output {
-				output[field] = append(output[field], result.output[field])
+				value := result.output[field]
+				switch cfg.OutputModes[field] {
+				case "", "collect":
+					output[field] = append(output[field].([]any), value)
+				case "flatten":
+					if value != nil {
+						output[field] = append(output[field].([]any), value.([]any)...)
+					}
+				case "first_non_null":
+					if output[field] == nil && value != nil {
+						output[field] = value
+					}
+				case "last_non_null":
+					if value != nil {
+						output[field] = value
+					}
+				}
 			}
 			if result.control == "break" {
 				break
 			}
+		}
+		for name, variable := range cfg.VariableOutputs {
+			output[name] = committed[variable]
 		}
 		encoded, err := json.Marshal(output)
 		return summary, encoded, err
