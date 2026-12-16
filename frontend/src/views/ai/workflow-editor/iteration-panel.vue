@@ -145,7 +145,7 @@ function update(key: string, value: unknown) {
       <div v-for="[name, declaration] in variableRows" :key="name" class="space-y-1 rounded border p-2">
         <div class="flex gap-2">
           <NInput
-            :value="name"
+            :default-value="name"
             :disabled="disabled"
             @change="
               next => {
@@ -189,7 +189,7 @@ function update(key: string, value: unknown) {
           @update:value="setInitialSource(name, $event)"
         />
         <NInput
-          :value="String(Object.entries(variableOutputs).find(([, target]) => target === name)?.[0] ?? '')"
+          :default-value="String(Object.entries(variableOutputs).find(([, target]) => target === name)?.[0] ?? '')"
           :disabled="disabled"
           :placeholder="$t('workflow.iterationExport')"
           @change="
