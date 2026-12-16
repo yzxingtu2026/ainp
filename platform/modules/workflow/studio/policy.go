@@ -3,9 +3,11 @@ package studio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -53,6 +55,43 @@ func (s *Service) validateCallerExecution(ctx context.Context, g workflow.Graph)
 	return s.validateExecutionActor(ctx, action.NormalizeActor(auth.MustFromContext(ctx)), g)
 }
 
+// Keep the actual graph path, including the parent of an iteration body.
+// Isolated debugging selects a subgraph, so resolve indexes in the full graph.
+type mediaFieldError struct {
+	error
+	node, parent, parameter string
+}
+
+func graphValidation(err error, g workflow.Graph) error {
+	key, field := "workflow.invalid_graph", "graph_json"
+	if validation, ok := errs.AsAppError(err); ok && validation.Code == errs.CodeValidation {
+		key = validation.Key()
+	}
+	var media *mediaFieldError
+	if errors.As(err, &media) {
+		nodes := g.Nodes
+		if media.parent != "" {
+			for i, n := range nodes {
+				if n.ID == media.parent {
+					cfg, readErr := workflow.ReadIteration(n)
+					if readErr == nil {
+						nodes = cfg.Body(g.Sandbox, n.ID).Nodes
+						field += fmt.Sprintf(".nodes[%d].config.graph", i)
+					}
+					break
+				}
+			}
+		}
+		for i, n := range nodes {
+			if n.ID == media.node {
+				field += fmt.Sprintf(".nodes[%d].config.arguments.%s", i, media.parameter)
+				break
+			}
+		}
+	}
+	return errs.ValidationKey(key, err.Error(), errs.FieldError{Field: field, Message: err.Error()})
+}
+
 func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, g workflow.Graph) error {
 	if err := s.validateSandbox(ac, g.Sandbox); err != nil {
 		return err
@@ -65,6 +104,9 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 			}
 			body := cfg.Body(g.Sandbox, n.ID)
 			if err := s.validateExecutionActor(ctx, ac, body); err != nil {
+				if field, ok := err.(*mediaFieldError); ok {
+					field.parent = n.ID
+				}
 				return err
 			}
 			// ReadIteration decodes a copy. Carry server-owned binding snapshots
@@ -81,6 +123,10 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 			continue
 		}
 		if err := s.validateAINode(auth.WithContext(ctx, ac), n, true); err != nil {
+			var failure *aimodelruntime.MediaFailure
+			if errors.As(err, &failure) && failure.Parameter != "" {
+				return &mediaFieldError{error: err, node: n.ID, parameter: failure.Parameter}
+			}
 			return err
 		}
 		e, _ := s.nodes.Extension(n.Type)

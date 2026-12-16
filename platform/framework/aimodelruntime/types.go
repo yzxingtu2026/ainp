@@ -507,12 +507,15 @@ type GenerateResponse struct {
 	ProviderRequestID string       `json:"-"`
 }
 type RuntimeError struct {
-	Category     ErrorCategory `json:"category"`
-	Stage        string        `json:"stage,omitempty"`
-	Message      string        `json:"message"`
-	Retryable    bool          `json:"retryable"`
-	ProviderCode string        `json:"-"`
-	Cause        error         `json:"-"`
+	Category          ErrorCategory `json:"category"`
+	Stage             string        `json:"stage,omitempty"`
+	Message           string        `json:"message"`
+	Retryable         bool          `json:"retryable"`
+	ProviderCode      string        `json:"-"`
+	HTTPStatus        int           `json:"-"`
+	Parameter         string        `json:"-"`
+	ProviderRequestID string        `json:"-"`
+	Cause             error         `json:"-"`
 }
 
 func (e *RuntimeError) Error() string {

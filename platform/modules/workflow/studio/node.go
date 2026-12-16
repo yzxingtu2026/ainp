@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -231,6 +232,14 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 			fields["output_json"] = partialImages
 		}
 		fields["error"] = failure.Error()
+		var diagnostic *aimodelruntime.MediaFailure
+		if workflow.IsMediaNode(n) && errors.As(failure, &diagnostic) {
+			raw, err := json.Marshal(diagnostic)
+			if err != nil {
+				return nil, err
+			}
+			fields["media_failure"] = json.RawMessage(raw)
+		}
 	}
 	if n.Type == "video.generate" {
 		if err := x.finishVideo(ctx, row.ID, fields, out, failure, resumed); err != nil {

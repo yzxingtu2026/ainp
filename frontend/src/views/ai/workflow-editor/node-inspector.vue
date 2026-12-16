@@ -8,6 +8,8 @@ import { useAuth } from '@/hooks/business/auth';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
 import { branchDraftIssue, describe } from './catalog';
+import MediaFailure from './media-failure.vue';
+import { mediaFailures } from './media-failure';
 import IterationTimeline from './iteration-timeline.vue';
 import NodeSnapshot from './node-snapshot.vue';
 
@@ -22,6 +24,7 @@ const props = defineProps<{
   debugDisabled: boolean;
 }>();
 const emit = defineEmits<{
+  locate: [id: string];
   debug: [];
   copyId: [];
   copy: [path: string];
@@ -36,6 +39,14 @@ const snapshot = computed(() => {
   return [props.live, latest.value].find(row => row?.run_id === run.id) ?? null;
 });
 const historicalChildren = ref<NodeRun[]>([]);
+const failures = computed(() => {
+  const root = snapshot.value;
+  if (!root) return [];
+  const children = (props.live ? (props.children ?? []) : historicalChildren.value).filter(
+    row => row.parent_run_id === root.id
+  );
+  return mediaFailures([root, ...children], props.graph, props.catalog);
+});
 const loading = ref(false);
 let generation = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -123,6 +134,7 @@ onScopeDispose(() => {
         <dt>{{ $t('workflow.finishedAt') }}</dt>
         <dd>{{ formatDateTime(snapshot.finished_at) }}</dd>
       </dl>
+      <MediaFailure v-for="item in failures" :key="item.record.id" v-bind="item" @locate="emit('locate', $event)" />
       <IterationTimeline
         v-if="target?.type === 'iteration'"
         :parent="snapshot"
@@ -134,6 +146,7 @@ onScopeDispose(() => {
       />
       <NodeSnapshot
         :record="snapshot"
+        :hide-error="failures.length > 0"
         :input="info?.input"
         :output="info?.output"
         :node-type="target?.type"

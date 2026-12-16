@@ -375,7 +375,7 @@ export function invalidOutputFields(body: Graph, catalog: Catalog, output: Recor
     .map(([key]) => key);
 }
 
-export function iterationIssue(graph: Graph, node: GraphNode, catalog: Catalog) {
+export function iterationIssue(graph: Graph, node: GraphNode, catalog: Catalog, saving = false) {
   const config = node.config;
   const schema = pathSchema(graph, catalog, config.input);
   if (!schema || (schema.type && !arraySpec(schema)) || bindingIssue(graph, catalog, node.id, config.input))
@@ -473,10 +473,10 @@ export function iterationIssue(graph: Graph, node: GraphNode, catalog: Catalog) 
     )
       return 'workflow.iterationBodyInvalid';
   }
-  if (!validDraft(body, catalog)) return 'workflow.iterationBodyInvalid';
+  if (!validDraft(body, catalog, saving)) return 'workflow.iterationBodyInvalid';
 }
 
-export function validDraft(graph: Graph, catalog: Catalog): boolean {
+export function validDraft(graph: Graph, catalog: Catalog, saving = false): boolean {
   if (endDraftIssue(graph, catalog)) return false;
   const ids = new Set(graph.nodes.map(n => n.id));
   if (ids.size !== graph.nodes.length || graph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) return false;
@@ -493,7 +493,7 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
         )
       );
     }
-    if (node.type === 'iteration') return Boolean(type) && !iterationIssue(graph, node, catalog);
+    if (node.type === 'iteration') return Boolean(type) && !iterationIssue(graph, node, catalog, saving);
     function validTemplates(value: unknown): boolean {
       if (Array.isArray(value)) return value.every(validTemplates);
       if (isObject(value)) return Object.values(value).every(validTemplates);
@@ -536,14 +536,27 @@ export function validDraft(graph: Graph, catalog: Catalog): boolean {
     )
       return false;
     if (!input) return true;
-    if (Object.values(input.properties ?? {}).some(field => field.generation?.conflict)) return false;
+    const incompleteSize = saving && node.type === 'image.generate';
+    if (
+      Object.entries(input.properties ?? {}).some(
+        ([key, field]) => field.generation?.conflict && !(incompleteSize && ['size', 'aspect_ratio'].includes(key))
+      )
+    )
+      return false;
     const mapping = isObject(mapped) ? mapped : {};
     const args = isObject(node.config.arguments) ? node.config.arguments : {};
     const schema = {
       ...input,
       required: input.required?.filter(k => !Object.hasOwn(mapping, k))
     };
-    return matches(schema, Object.fromEntries(Object.entries(args).filter(([k]) => !Object.hasOwn(mapping, k))));
+    return matches(
+      schema,
+      Object.fromEntries(
+        Object.entries(args).filter(
+          ([k]) => !Object.hasOwn(mapping, k) && !(incompleteSize && ['size', 'aspect_ratio'].includes(k))
+        )
+      )
+    );
   });
 }
 function childPaths(base: string, schema?: Schema | null): { label: string; value: string }[] {

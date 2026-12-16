@@ -92,7 +92,7 @@ func (s *InvocationService) GenerateImage(ctx context.Context, req aimodelruntim
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer finishCancel()
 	if callErr != nil {
-		finishErr := s.finishWithSummary(finishCtx, row, nil, aimodelruntime.FinishError, runtimeErrorCategory(callErr), "", runtimeErrorSummary(callErr))
+		finishErr := s.finishMediaError(finishCtx, row, callErr)
 		return nil, errors.Join(callErr, finishErr)
 	}
 	if err := s.finish(finishCtx, row, &response.Usage, aimodelruntime.FinishCompleted, "", response.ProviderRequestID); err != nil {

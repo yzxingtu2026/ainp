@@ -15,6 +15,8 @@ import { runTimeline } from '@/utils/workflow/run-timeline';
 import { copyPlainText } from '@/components/ai/clipboard';
 import { describe, endOutputSchema } from './catalog';
 import { nodeIcon } from './node-icons';
+import MediaFailure from './media-failure.vue';
+import { mediaFailures } from './media-failure';
 import { nodeTitle } from './node-title';
 import IterationTimeline from './iteration-timeline.vue';
 import RunInput from './run-input.vue';
@@ -22,8 +24,15 @@ import NodeSnapshot from './node-snapshot.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 import AppSelect from '@/components/common/app-select.vue';
 import ButtonIcon from '@/components/custom/button-icon.vue';
-const props = defineProps<{ detail: Detail; catalog: Catalog; active: boolean; started?: Run | null }>();
+const props = defineProps<{
+  detail: Detail;
+  catalog: Catalog;
+  active: boolean;
+  canvasIds?: string[];
+  started?: Run | null;
+}>();
 const emit = defineEmits<{
+  locate: [id: string];
   snapshot: [version: string, records: Record<string, NodeRun>, graph?: Graph, run?: Run, children?: NodeRun[]];
   copy: [path: string];
   preview: [source: string | AttachmentUrlSource];
@@ -67,7 +76,12 @@ function statusLabel(status: string) {
 }
 const running = computed(() => selected.value && ['queued', 'running'].includes(selected.value.status));
 const ordered = computed(() => runTimeline(records.value.filter(r => !r.parent_run_id)));
-const failed = computed(() => records.value.filter(record => !record.parent_run_id && record.status === 'failed'));
+const mediaErrors = computed(() => mediaFailures(records.value, version.value?.graph_json, props.catalog));
+const summarized = (row: NodeRun) =>
+  mediaErrors.value.some(item => item.record.id === row.id || item.record.parent_run_id === row.id);
+const failed = computed(() =>
+  records.value.filter(record => !record.parent_run_id && record.status === 'failed' && !summarized(record))
+);
 const totalDuration = computed(() =>
   motionDuration(debugDuration(selected.value?.started_at, selected.value?.finished_at))
 );
@@ -386,10 +400,19 @@ onScopeDispose(() => {
             <NodeSnapshot
               :record="selected"
               level="run"
+              :hide-error="mediaErrors.length > 0"
               :meta="false"
               :output="runOutputSchema"
               @copy="emit('copy', $event)"
               @preview="emit('preview', $event)"
+            />
+            <MediaFailure
+              v-for="item in mediaErrors"
+              :key="item.record.id"
+              :record="item.record"
+              :title="item.title"
+              :target="item.target && canvasIds?.includes(item.target) ? item.target : undefined"
+              @locate="emit('locate', $event)"
             />
             <h4>{{ $t('workflow.nodes') }}</h4>
             <NAlert v-if="failed.length" type="error" :title="$t('workflow.timelineFailed')" class="failed-alert">
@@ -427,7 +450,7 @@ onScopeDispose(() => {
                   </button>
                 </template>
                 <template #default>
-                  <p v-if="record.error" class="error-summary">{{ record.error }}</p>
+                  <p v-if="record.error && !summarized(record)" class="error-summary">{{ record.error }}</p>
                   <IterationTimeline
                     v-if="iterationNode(record.node_id)"
                     :parent="record"
@@ -440,6 +463,7 @@ onScopeDispose(() => {
                   <NodeSnapshot
                     v-if="expandedNodes.has(record.id)"
                     :record="record"
+                    :hide-error="summarized(record)"
                     :iteration="iterationNode(record.node_id)"
                     :children="records"
                     :node-type="nodeTypeOf(record.node_id)"

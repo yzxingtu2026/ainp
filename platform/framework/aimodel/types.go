@@ -76,8 +76,9 @@ type Limits struct {
 	// Dimensions is the declared default/native embedding output size.
 	Dimensions int64 `json:"dimensions,omitempty" title:"向量维度"`
 	// MaxDimensions caps optional request-time dimensions overrides.
-	MaxDimensions  int64 `json:"max_dimensions,omitempty" title:"最大向量维度"`
-	MaxInputImages int64 `json:"max_input_images,omitempty" title:"最大输入图片数"`
+	MaxDimensions  int64             `json:"max_dimensions,omitempty" title:"最大向量维度"`
+	MaxInputImages int64             `json:"max_input_images,omitempty" title:"最大输入图片数"`
+	ImagePixels    *ImagePixelLimits `json:"image_pixels,omitempty" title:"图片像素限制"`
 	// ImageParameters is the model-specific OpenRouter Image API contract.
 	ImageParameters map[string]ImageParameter `json:"image_parameters,omitempty" title:"图像参数"`
 }
@@ -137,6 +138,11 @@ func (l Limits) Validate() error {
 	}
 	if l.MaxDimensions > 0 && l.Dimensions > l.MaxDimensions {
 		return fmt.Errorf("dimensions cannot exceed max_dimensions")
+	}
+	if l.ImagePixels != nil {
+		if err := l.ImagePixels.Validate(); err != nil {
+			return err
+		}
 	}
 	for key, p := range l.ImageParameters {
 		if key != "resolution" && key != "aspect_ratio" && key != "n" && key != "input_references" && key != "output_format" {

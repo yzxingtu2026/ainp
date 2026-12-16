@@ -158,11 +158,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 				}
 			}
 			if err := validate(); err != nil {
-				key := "workflow.invalid_graph"
-				if validation, ok := errs.AsAppError(err); ok && validation.Code == errs.CodeValidation {
-					key = validation.Key()
-				}
-				return errs.ValidationKey(key, err.Error(), errs.FieldError{Field: "graph_json", Message: err.Error()})
+				return graphValidation(err, v.GraphJSON)
 			}
 			r.GraphSnapshot = &v.GraphJSON
 			r.VersionID = v.ID

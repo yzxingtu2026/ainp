@@ -23,6 +23,7 @@ import type { ValueKind } from '@/utils/workflow/schema-value';
 import { templateParts } from '@/utils/workflow/template';
 import type { TemplateSample } from '@/utils/workflow/template';
 import { $t } from '@/locales';
+import ImageSizeField from './image-size-field.vue';
 import TemplateInput from './template-input.vue';
 import type { BindingDisplay, PickerOption } from './labels';
 import AppSelect from '@/components/common/app-select.vue';
@@ -52,7 +53,11 @@ const emit = defineEmits<{ change: [value: unknown]; valid: [valid: boolean] }>(
 
 const templateMode = ref(false);
 const templateChoice = computed(() =>
-  Boolean(props.spec.generation?.allowTemplate && props.spec.enum && props.templateOptions)
+  Boolean(
+    props.spec.generation?.allowTemplate &&
+    (props.spec.enum || props.spec.generation.imageSizes) &&
+    props.templateOptions
+  )
 );
 const hasVariable = computed(
   () => typeof props.value === 'string' && templateParts(props.value).some(part => part.path)
@@ -60,7 +65,8 @@ const hasVariable = computed(
 const editingTemplate = computed(() => templateChoice.value && (templateMode.value || hasVariable.value));
 function toggleTemplate() {
   templateMode.value = !editingTemplate.value;
-  if (!templateMode.value && (hasVariable.value || !props.spec.enum?.includes(props.value))) commit(undefined);
+  if (!templateMode.value && (hasVariable.value || (props.spec.enum && !props.spec.enum.includes(props.value))))
+    commit(undefined);
 }
 const complex = computed(() => isComplex(props.spec));
 const forcedJson = computed(() => unsupported(props.spec));
@@ -229,8 +235,15 @@ function empty() {
     @valid="emit('valid', $event)"
   />
   <div v-else-if="!complex" class="schema-value">
+    <ImageSizeField
+      v-if="spec.generation?.imageSizes && !editingTemplate"
+      :choices="spec.generation.imageSizes"
+      :value="value"
+      :disabled="disabled"
+      @change="commit"
+    />
     <AppSelect
-      v-if="spec.enum && !editingTemplate"
+      v-else-if="spec.enum && !editingTemplate"
       clearable
       :disabled="disabled"
       :value="spec.enum.indexOf(value) < 0 ? null : spec.enum.indexOf(value)"

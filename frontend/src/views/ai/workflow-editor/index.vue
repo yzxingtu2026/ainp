@@ -36,6 +36,7 @@ import {
 } from '@/utils/workflow/iteration';
 import { argumentTemplateNodes, httpTemplateKeys } from '@/utils/workflow/template';
 import { iterationProgress } from '@/utils/workflow/iteration-runs';
+import { newImageArguments } from './image-size';
 import AgentOptions from './agent-options.vue';
 import IterationPanel from './iteration-panel.vue';
 import { useAuth } from '@/hooks/business/auth';
@@ -57,6 +58,8 @@ import { bindingDisplay, cardFields, pickerTree } from './labels';
 import type { PickerOption } from './labels';
 import SourceSelect from './source-select.vue';
 import AppSelect from '@/components/common/app-select.vue';
+import MediaFailure from './media-failure.vue';
+import { mediaFailures } from './media-failure';
 import { nodeTitle } from './node-title';
 import { bindPlan, edgeDependents, unbindPlan } from './binding';
 import type { BindTarget } from './binding';
@@ -173,7 +176,8 @@ const loopIssues = computed(() => {
         e => e.source === node.id && e.sourceHandle === entryHandle && e.target === bodyCanvasId(node.id, entry.id)
       );
     const issue =
-      iterationIssue(graph.value, node, catalog.value) ?? (!connected ? 'workflow.iterationEntryInvalid' : undefined);
+      iterationIssue(graph.value, node, catalog.value, true) ??
+      (!connected ? 'workflow.iterationEntryInvalid' : undefined);
     if (issue) issues.set(node.id, issue);
   }
   return issues;
@@ -212,6 +216,7 @@ const draftIssue = computed(
       : undefined)
 );
 const valid = computed(() => !loopIssues.value.size && validDraft(graph.value, catalog.value));
+const savable = computed(() => valid.value || (!loopIssues.value.size && validDraft(graph.value, catalog.value, true)));
 const metaEditor = ref<{ openDescription?: () => void }>();
 const canvasEl = ref<HTMLElement>();
 const followRun = ref(true);
@@ -238,6 +243,23 @@ const canvasRuns = computed(() => {
   }
   return result;
 });
+const canvasFailure = computed(
+  () =>
+    mediaFailures(
+      [
+        ...Object.values(records.value),
+        ...childRuns.value.filter(row => Object.values(records.value).some(parent => parent.id === row.parent_run_id))
+      ],
+      graph.value,
+      catalog.value
+    )[0]
+);
+function locateFailure(id: string) {
+  if (!contexts.value.has(id)) return;
+  tab.value = 'canvas';
+  selectNode(id);
+  void ensureNodeVisible(id);
+}
 const loopProgress = computed(() => {
   const progress = new Map<string, string>();
   for (const node of graph.value.nodes) {
@@ -282,7 +304,7 @@ watch(
 );
 watch(activeRun, (run, previous) => {
   if (run && runActive(run) && run.id !== previous?.id) followRun.value = true;
-  if (run?.status === 'failed' && failureNotified !== run.id) {
+  if (run?.status === 'failed' && !canvasFailure.value && failureNotified !== run.id) {
     failureNotified = run.id;
     const failedRun = run;
     window.$message?.error('', {
@@ -735,7 +757,7 @@ const loopTargetField = ref('');
 const loopMode = ref('collect');
 const loopSourceSchema = computed(() => {
   const value = loopChoice.value;
-  if (!value?.startsWith('@loop/')) return;
+  if (!value?.startsWith('@loop/')) return undefined;
   const [, encoded, ...parts] = value.split('/');
   const loop = graph.value.nodes.find(node => node.id === decodeURIComponent(encoded));
   return loop ? pathSchema(scopedBody(graph.value, loop, catalog.value), catalog.value, parts.join('/')) : undefined;
@@ -985,6 +1007,10 @@ function createNode(kind: string, id: string, point?: { x: number; y: number }, 
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
     data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
+  if (kind === 'image.generate') {
+    const args = newImageArguments(catalog.value.media_models ?? []);
+    if (Object.keys(args).length) node.data.config.arguments = args;
+  }
   if (kind === 'agent') node.data.config = { mode: 'custom', output_mode: 'text' };
   if (kind === 'aggregate') node.data.config = { groups: [{ name: '', sources: [] }] };
   if (kind === 'iteration')
@@ -1299,7 +1325,7 @@ async function load() {
 async function persist() {
   if (inFlight) return inFlight;
   if (!dirty.value) return true;
-  if (!detail.value || !editable.value || !valid.value) return false;
+  if (!detail.value || !editable.value || !savable.value) return false;
   const current = generation,
     model = graph.value,
     snapshot = editorSnapshot.value;
@@ -1335,7 +1361,7 @@ async function persist() {
 }
 function schedule() {
   clearTimeout(timer);
-  if (dirty.value && editable.value && valid.value && !dragging) timer = setTimeout(() => void persist(), 650);
+  if (dirty.value && editable.value && savable.value && !dragging) timer = setTimeout(() => void persist(), 650);
 }
 watch(editorSnapshot, () => {
   debugKey = crypto.randomUUID();
@@ -1344,7 +1370,7 @@ watch(editorSnapshot, () => {
   schedule();
 });
 async function publish() {
-  if (!detail.value || !hasAuth('workflow.publish') || draftIssue.value || publishing.value) return;
+  if (!detail.value || !hasAuth('workflow.publish') || !valid.value || draftIssue.value || publishing.value) return;
   const current = generation;
   if (!(await persist()) || current !== generation || dirty.value || publishing.value) return;
   publishing.value = true;
@@ -1515,7 +1541,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             v-if="editable"
             quaternary
             size="small"
-            :disabled="!dirty || !valid"
+            :disabled="!dirty || !savable"
             :loading="saving"
             @click="persist"
           >
@@ -1527,7 +1553,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             type="primary"
             size="small"
             :loading="publishing"
-            :disabled="saving || Boolean(draftIssue) || (dirty && !valid) || !unpublished"
+            :disabled="saving || Boolean(draftIssue) || !valid || !unpublished"
             @click="publish"
           >
             {{ $t('workflow.publish') }}
@@ -1572,6 +1598,12 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           @dragover.prevent
           @drop.prevent="drop"
         >
+          <MediaFailure
+            v-if="canvasFailure && !alertKind"
+            class="canvas-media-error"
+            v-bind="canvasFailure"
+            @locate="locateFailure"
+          />
           <WorkflowEdgeMarkers />
           <VueFlow
             v-model:nodes="nodes"
@@ -1720,6 +1752,11 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :expanded="panelNodeId === id"
                     :input="panelNodeId === id && panelInput"
                     :live="records[id] ?? null"
+                    :hide-error="
+                      !!canvasFailure &&
+                      (records[id]?.id === canvasFailure.record.parent_run_id ||
+                        records[id]?.id === canvasFailure.record.id)
+                    "
                     :active-run="activeRun"
                     :skipped="skipped.has(id)"
                     :prepare="prepareNodeDebug"
@@ -1866,6 +1903,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :catalog="catalog"
             :started="historyRun ?? debugRun"
             :active="tab === 'runs'"
+            :canvas-ids="[...contexts.keys()]"
+            @locate="locateFailure"
             @snapshot="applyRunSnapshot"
             @copy="copyPath"
             @preview="openMediaPreview"
@@ -2066,6 +2105,12 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           :children="childRuns"
           :active-run="activeRun"
           :debug-disabled="nodeDebugDisabled"
+          @locate="
+            id => {
+              inspectorOpen = false;
+              locateFailure(id);
+            }
+          "
           @copy-id="copyId(inspectorNodeId)"
           @debug="
             inspectorOpen = false;
@@ -2495,6 +2540,16 @@ h2 {
   border-radius: var(--wf-radius-small);
   box-shadow: var(--wf-shadow);
   backdrop-filter: blur(var(--wf-blur));
+}
+.canvas-media-error {
+  position: absolute;
+  top: var(--wf-edge-gap);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 7;
+  width: min(540px, calc(100% - 140px));
+  background: var(--wf-surface);
+  box-shadow: 0 3px 16px #18294324;
 }
 .canvas-alert {
   position: absolute;

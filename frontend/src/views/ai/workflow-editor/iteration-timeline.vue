@@ -41,13 +41,13 @@ const tones = {
       @toggle="toggle('item-' + round.index, $event)"
     >
       <summary>
-        {{ $t('workflow.iterationRound', { index: round.index }) }}
+        {{ $t('workflow.iterationRound', { index: round.index + 1 }) }}
         <NTag size="small" :type="tones[round.status]">{{ $t(roundLabels[round.status]) }}</NTag>
         <span v-if="round.placeholder">
           {{ $t('workflow.iterationPlaceholder', { reason: $t(roundLabels[round.status]) }) }}
         </span>
       </summary>
-      <p v-if="round.reason">{{ round.reason }}</p>
+      <p v-if="round.reason && !round.rows.some(row => row.media_failure)">{{ round.reason }}</p>
       <details
         v-for="row in expanded.has('item-' + round.index) ? round.rows : []"
         :key="row.id"
@@ -57,6 +57,7 @@ const tones = {
         <NodeSnapshot
           v-if="expanded.has(row.id)"
           :record="row"
+          :hide-error="Boolean(row.media_failure)"
           :node-type="body.nodes.find(n => n.id === row.node_id)?.type"
           @copy="emit('copy', $event)"
           @preview="emit('preview', $event)"

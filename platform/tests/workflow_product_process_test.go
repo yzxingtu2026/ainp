@@ -200,7 +200,12 @@ func TestWorkflowProductWorkerProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer server.Close()
-	for index, id := range strings.Split(os.Getenv("WORKFLOW_PRODUCT_RUNS"), ",") {
+	ids := strings.Split(os.Getenv("WORKFLOW_PRODUCT_RUNS"), ",")
+	if os.Getenv("WORKFLOW_PRODUCT_MODE") == "pixels" {
+		runImageSizeWorker(t, ctx, server.App, ids)
+		return
+	}
+	for index, id := range ids {
 		p := installProductProvider(t, server.App)
 		want := 3
 		if os.Getenv("WORKFLOW_PRODUCT_MODE") == "agent" {
