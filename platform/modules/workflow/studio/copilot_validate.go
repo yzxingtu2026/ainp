@@ -16,6 +16,8 @@ type draftNodeError struct {
 
 func (e *draftNodeError) Error() string { return fmt.Sprintf("node %q: %v", e.node, e.cause) }
 
+func (e *draftNodeError) Unwrap() error { return e.cause }
+
 // ValidateDraft is the shared structural validation entry point for edit and preflight.
 func ValidateDraft(g workflow.Graph, r *workflow.Registry, actions workflow.ActionSchema, lang string) error {
 	return validateDraft(newScope(g), nil, r, actions, lang)
@@ -114,6 +116,9 @@ func validateDraft(s *draftScope, scope *workflow.ItemScope, r *workflow.Registr
 			}
 		}
 		if n.Type == "iteration" {
+			if len(parents[n.ID]) > 1 || len(edges[n.ID]) > 1 {
+				return fail("edges", workflow.IterationError(lang, "ports", n.ID))
+			}
 			cfg, err := workflow.ReadIteration(n)
 			if err != nil {
 				return fail("config", err)

@@ -106,23 +106,13 @@ func (s *Service) syncPublishedTrigger(ctx context.Context, tx tenant.TenantData
 		if node.Type != "trigger.action_event" {
 			continue
 		}
-		invalid := func(message string) error {
-			return errs.ValidationKey("workflow.invalid_trigger", message, errs.FieldError{Field: "graph_json", Message: message})
-		}
-		raw, err := json.Marshal(node.Config)
+		cfg, err := s.publishedTriggerConfig(ctx, w, node)
 		if err != nil {
-			return invalid("事件触发器配置无效")
+			return err
 		}
-		var cfg workflow.ActionEventConfig
-		if err := json.Unmarshal(raw, &cfg); err != nil {
-			return invalid("事件触发器配置无效")
-		}
-		owner, err := s.eventOwner(ctx, &WorkflowRun{TriggeredBy: w.OwnerID, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience})
+		raw, err := json.Marshal(cfg)
 		if err != nil {
-			return invalid("无法校验工作流创建者的当前授权，请确认账号可用后重试")
-		}
-		if err := s.validateBinding(auth.WithContext(ctx, owner), cfg); err != nil {
-			return invalid("工作流创建者的事件触发器配置无效：" + err.Error())
+			return err
 		}
 		binding, err := repo.Order("created_at ASC, id ASC").First("kind = ?", actionEvent)
 		if tenant.IsNotFound(err) {
@@ -248,4 +238,30 @@ func (s *Service) TriggerGet(ctx context.Context, req TriggerReadRequest) (any, 
 	}
 	row, err := repo.GetByID(req.TriggerID)
 	return row, translateDB(err)
+}
+
+func (s *Service) publishedTriggerConfig(ctx context.Context, w Workflow, node workflow.Node) (workflow.ActionEventConfig, error) {
+	var cfg workflow.ActionEventConfig
+	invalid := func(message string) error {
+		return errs.ValidationKey("workflow.invalid_trigger", message, errs.FieldError{Field: "graph_json", Message: message})
+	}
+	raw, err := json.Marshal(node.Config)
+	if err != nil {
+		return cfg, invalid("事件触发器配置无效")
+	}
+
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, invalid("事件触发器配置无效")
+	}
+	if err := s.validateBinding(ctx, cfg); err != nil {
+		return cfg, invalid("事件触发器配置不可用")
+	}
+	owner, err := s.eventOwner(ctx, &WorkflowRun{TriggeredBy: w.OwnerID, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience})
+	if err != nil {
+		return cfg, invalid("无法校验工作流创建者的当前授权，请确认账号可用后重试")
+	}
+	if err := s.validateBinding(auth.WithContext(ctx, owner), cfg); err != nil {
+		return cfg, invalid("工作流创建者的事件触发器配置无效：" + err.Error())
+	}
+	return cfg, nil
 }

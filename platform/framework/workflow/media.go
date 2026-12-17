@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -423,28 +424,34 @@ func (r *Registry) ValidateMediaPaths(g Graph, n Node, parents map[string]bool, 
 		return nil
 	}
 	lookup := newOutputLookup(r, g, actions)
-	for field, path := range paths {
+	for _, field := range slices.Sorted(maps.Keys(paths)) {
+		path := paths[field]
+		location := "mapping." + field
+		if _, mapped := mapping[field]; !mapped {
+			location = "arguments." + field
+		}
+		failure := func(err error) error { return &BindingError{Field: location, Path: path, Cause: err} }
 		source, mapped := PathSource(path)
 		if !ValidPath(path, scope) || mapped && !parents[source] {
-			return fmt.Errorf("节点 %s %s：来源不可达 (%s)", n.ID, field, path)
+			return failure(fmt.Errorf("节点 %s %s：来源不可达 (%s)", n.ID, field, path))
 		}
 		schema, ok := lookup.scopedPath(path, scope)
 		if field == "references" || strings.HasPrefix(field, "references[") {
 			if n.Type == "agent" {
 				if !ok || !mediaSource(schema, true) {
-					return fmt.Errorf("节点 %s %s：需要图片、文档或其列表", n.ID, field)
+					return failure(fmt.Errorf("节点 %s %s：需要图片、文档或其列表", n.ID, field))
 				}
 				continue
 			}
 			if !ok || !mediaSource(schema, false) {
-				return fmt.Errorf("节点 %s %s：需要图片、附件标识或其列表 (%s)", n.ID, field, path)
+				return failure(fmt.Errorf("节点 %s %s：需要图片、附件标识或其列表 (%s)", n.ID, field, path))
 			}
 			continue
 		}
 		target, _ := mediaArgumentTypes[field].(map[string]any)
 		got, want := aggregateType(schema["type"]), aggregateType(target["type"])
 		if !ok || got != "" && want != "" && got != want {
-			return fmt.Errorf("节点 %s %s：映射来源类型不符 (%s)", n.ID, field, path)
+			return failure(fmt.Errorf("节点 %s %s：映射来源类型不符 (%s)", n.ID, field, path))
 		}
 	}
 	return nil

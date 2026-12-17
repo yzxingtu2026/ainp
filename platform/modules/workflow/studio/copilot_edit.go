@@ -22,6 +22,7 @@ type EditSummary struct {
 	Disconnected int `json:"disconnected" title:"移除边数"`
 }
 type DraftEdit struct {
+	source            *draftScope
 	Graph             workflow.Graph
 	Name, Description *string
 	Aliases           map[string]NodeLocator
@@ -182,6 +183,7 @@ func EditDraft(g workflow.Graph, req ApplyRequest, r *workflow.Registry, actions
 		}
 		return DraftEdit{}, editError(last, req.Operations[last], "config", err)
 	}
+	result.source = root
 	result.Graph = root.graph
 	return result, nil
 }
@@ -440,4 +442,25 @@ func referencesNode(n workflow.Node, id string) bool {
 		}
 	}
 	return workflow.TemplateReferencesNode(n, id)
+}
+
+// Locate a candidate diagnostic in the batch using the same final node IDs and nested scopes as EditDraft.
+func (edit DraftEdit) locateOperations(report *ValidationResult) {
+	for _, group := range [][]Diagnostic{report.Errors, report.Warnings, report.Deferred} {
+		for i := range group {
+			d := &group[i]
+			scope := edit.source
+			for _, container := range d.Scope {
+				scope = scope.children[container]
+				if scope == nil {
+					break
+				}
+			}
+			if scope != nil {
+				if index, ok := scope.lastOp[d.NodeID]; ok {
+					d.OpIndex = &index
+				}
+			}
+		}
+	}
 }

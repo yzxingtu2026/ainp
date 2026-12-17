@@ -38,6 +38,7 @@ type ApplyResult struct {
 	Summary     EditSummary            `json:"summary" title:"变更摘要"`
 	Diagnostics []string               `json:"diagnostics" title:"基础校验诊断"`
 	Validation  string                 `json:"validation" title:"已完成的校验级别"`
+	Preflight   ValidationResult       `json:"preflight" title:"候选图的草稿预检"`
 	DryRun      bool                   `json:"dry_run" title:"是否仅预览"`
 	EditPath    string                 `json:"edit_path" title:"编辑器入口"`
 }
@@ -102,18 +103,25 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (any, error) {
 	if req.Revision != detail.Revision {
 		return nil, editConflict()
 	}
-	schemas := func(id string) json.RawMessage {
-		a, ok := s.app.Actions.Get(id)
-		if !ok || !action.AllowsActor(auth.MustFromContext(ctx), a.Meta, a.ID) {
-			return nil
-		}
-		return s.actionOutputSchema(id)
-	}
+	schemas := s.visibleSchemas(ctx)
 	edit, err := EditDraft(detail.Version.GraphJSON, req, s.nodes, schemas, i18n.FromCtx(ctx))
 	if err != nil {
 		return nil, err
 	}
-	result := ApplyResult{Code: req.Code, Revision: req.Revision, Aliases: edit.Aliases, Summary: edit.Summary, Diagnostics: []string{}, Validation: "basic", DryRun: req.DryRun, EditPath: editorPath(req.Code)}
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	report, _ := s.preflight(ctx, db, detail.Workflow, edit.Graph, "draft", false)
+	edit.locateOperations(&report)
+	if !report.Valid {
+		d := report.Errors[0]
+		if d.OpIndex != nil {
+			d.Field = fmt.Sprintf("operations[%d].%s", *d.OpIndex, d.Field)
+		}
+		return nil, errs.WithSafeDetails(errs.ValidationKey("workflow.copilot.edit_invalid", d.Message, errs.FieldError{Field: d.Field, Message: d.Message}), errs.SafeDetails{Field: d.Field, Reason: d.Code + " " + d.NodeID, RefreshAction: "workflow.inspect"})
+	}
+	result := ApplyResult{Preflight: report, Code: req.Code, Revision: req.Revision, Aliases: edit.Aliases, Summary: edit.Summary, Diagnostics: []string{}, Validation: "basic", DryRun: req.DryRun, EditPath: editorPath(req.Code)}
 	if req.DryRun {
 		return result, nil
 	}
@@ -126,6 +134,7 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (any, error) {
 		return nil, err
 	}
 	result.Revision++
+	result.Preflight.Revision = result.Revision
 	return result, nil
 }
 func editConflict() error {

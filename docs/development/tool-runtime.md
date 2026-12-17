@@ -129,3 +129,7 @@ Runtime Slot 可实现 `CompatibilityAliases() []aitool.Definition` 为历史 ID
 Action 的 `InteractiveOnly` 限定租户控制台账号，排除工作流委托、Run Scope 和 MCP 调用。Tool 定义继承此限制和 `AdditionalPermissions`，search、load、执行和确认恢复按当前身份校验。交互式写工具在 ask、auto、full 模式下均需逐次确认。工作流的 create/apply 使用注册的确认摘要展示目标草稿，apply 另展示修订号、变更项数及有界操作列表。
 
 带只读预览分支的写 Action 可设置 `IsPreview`。判定与 Handler 必须读取同一 DTO 字段并采用相同解码语义。预览走相同的授权、审计和 Handler 校验，跳过幂等记录与动作完成事件。调用示例见 [工作流草稿写入](workflow.md#workflow-copilot-草稿写入)。
+
+### 工作流固定修订预检
+
+`workflow.validate` 使用现有 workflow capability，以 `workflow.get` 作为发现权限；run/publish 目标在读图前另验草稿试跑或发布权限。调用方从 `workflow.inspect` 取 code 与 revision，按返回的 scope、node_id 和 field 局部修复。当前目标通过后仍需单独调用真实入口。模式与返回样例见 [工作流预检契约](workflow.md#workflow-copilot-预检与静态准入)。

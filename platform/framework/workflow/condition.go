@@ -57,16 +57,22 @@ func validateBranchPaths(n Node, parents map[string]bool, lang string, exists fu
 		// The template validator checks the embedded path, not the wrapper.
 		return nil
 	}
-	for _, r := range config.Rules {
+	for i, r := range config.Rules {
 		paths := []string{r.Left}
 		if ref, ok := r.Right.(map[string]any); ok {
 			path, _ := ref["path"].(string)
 			paths = append(paths, path)
 		}
-		for _, path := range paths {
+		for j, path := range paths {
 			source, mapped := PathSource(path)
 			if !ValidPath(path, scope...) || (mapped && parents != nil && !parents[source]) || exists != nil && !exists(path) {
-				return MappingPathError(lang, n.ID, path)
+				field := fmt.Sprintf("rules[%d].left", i)
+				if config.Condition != "" {
+					field = "condition"
+				} else if j == 1 {
+					field = fmt.Sprintf("rules[%d].right.path", i)
+				}
+				return &BindingError{Field: field, Path: path, Cause: MappingPathError(lang, n.ID, path)}
 			}
 		}
 	}

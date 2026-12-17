@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -265,12 +266,14 @@ func (cfg IterationConfig) ValidatePaths(n Node, outer Graph, parents map[string
 	if !ok || !allowsArray(schema["type"]) {
 		return IterationError(lang, "input", n.ID, cfg.Input)
 	}
-	for field, mode := range cfg.OutputModes {
+	for _, field := range slices.Sorted(maps.Keys(cfg.OutputModes)) {
+		mode := cfg.OutputModes[field]
 		if _, ok := cfg.Output[field]; !ok || mode != "collect" && mode != "flatten" && mode != "first_non_null" && mode != "last_non_null" {
 			return IterationError(lang, "output", n.ID, field)
 		}
 	}
-	for field, path := range cfg.Output {
+	for _, field := range slices.Sorted(maps.Keys(cfg.Output)) {
+		path := cfg.Output[field]
 		_, mapped := PathSource(path)
 		if !mapped || !ValidPath(path) {
 			return IterationError(lang, "output", n.ID, path)
@@ -280,7 +283,8 @@ func (cfg IterationConfig) ValidatePaths(n Node, outer Graph, parents map[string
 			return IterationError(lang, "output", n.ID, path)
 		}
 	}
-	for name, variable := range cfg.Variables {
+	for _, name := range slices.Sorted(maps.Keys(cfg.Variables)) {
+		variable := cfg.Variables[name]
 		if err := variable.Validate(name); err != nil {
 			return IterationError(lang, "config", n.ID, err)
 		}
@@ -295,7 +299,8 @@ func (cfg IterationConfig) ValidatePaths(n Node, outer Graph, parents map[string
 			}
 		}
 	}
-	for name, variable := range cfg.VariableOutputs {
+	for _, name := range slices.Sorted(maps.Keys(cfg.VariableOutputs)) {
+		variable := cfg.VariableOutputs[name]
 		if _, exists := cfg.Output[name]; exists {
 			return IterationError(lang, "output", n.ID, name)
 		}
@@ -355,11 +360,12 @@ func (r *Registry) ValidateBindings(g Graph, n Node, parents map[string]bool, sc
 		return ok
 	}
 	mapping, _ := n.Config["mapping"].(map[string]any)
-	for field, value := range mapping {
+	for _, field := range slices.Sorted(maps.Keys(mapping)) {
+		value := mapping[field]
 		path, ok := value.(string)
 		source, mapped := PathSource(path)
 		if field == "" || !ok || !ValidPath(path, scope) || mapped && !parents[source] || !exists(path) {
-			return MappingPathError(lang, n.ID, fmt.Sprint(value))
+			return &BindingError{Field: "mapping." + field, Path: path, Cause: MappingPathError(lang, n.ID, fmt.Sprint(value))}
 		}
 	}
 	if n.Type == "branch" {

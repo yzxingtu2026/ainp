@@ -97,13 +97,7 @@ func (s *Service) Inspect(ctx context.Context, req InspectRequest) (any, error) 
 		return safeCopilot(out)
 	}
 	// Restrict action-derived schema disclosure by the current actor on each call.
-	actions := func(id string) json.RawMessage {
-		a, ok := s.app.Actions.Get(id)
-		if !ok || !action.AllowsActor(auth.MustFromContext(ctx), a.Meta, a.ID) {
-			return nil
-		}
-		return s.actionOutputSchema(id)
-	}
+	actions := s.visibleSchemas(ctx)
 	for _, loc := range req.NodeIDs {
 		local, scope, err := s.inspectScope(g, loc.Scope, actions)
 		if err != nil {
@@ -261,7 +255,11 @@ func collectOutputPaths(paths map[string]bool, prefix string, schema map[string]
 		return
 	}
 	if properties, ok := schema["properties"].(map[string]any); ok {
-		for key, raw := range properties {
+		for _, key := range sortedKeys(properties) {
+			if len(paths) >= 200 {
+				break
+			}
+			raw := properties[key]
 			child, ok := raw.(map[string]any)
 			if !ok {
 				continue
@@ -295,5 +293,15 @@ func collectReferencePaths(paths map[string]bool, value any, scope *workflow.Ite
 		for _, child := range current {
 			collectReferencePaths(paths, child, scope, parents)
 		}
+	}
+}
+
+func (s *Service) visibleSchemas(ctx context.Context) workflow.ActionSchema {
+	return func(id string) json.RawMessage {
+		a, ok := s.app.Actions.Get(id)
+		if !ok || !action.AllowsActor(auth.MustFromContext(ctx), a.Meta, a.ID) {
+			return nil
+		}
+		return s.actionOutputSchema(id)
 	}
 }

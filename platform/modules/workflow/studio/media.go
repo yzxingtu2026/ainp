@@ -58,20 +58,10 @@ func (s *Service) syncMedia(ctx context.Context, tx *gorm.DB, version string, be
 	for _, ref := range old {
 		prior[ref.AttachmentID] = true
 	}
-	for i, ref := range refs {
-		var actual workflow.MediaRef
-		var err error
-		if ref.MediaType == "file" && s.app.WorkflowInputAttachments != nil {
-			var info workflow.MediaInfo
-			info, err = s.app.WorkflowInputAttachments(ctx, ref.AttachmentID)
-			actual = info.MediaRef
-		} else {
-			actual, err = s.app.WorkflowAttachments(ctx, ref.AttachmentID)
-		}
-		if err != nil || actual.AttachmentID != ref.AttachmentID || actual.MediaType != ref.MediaType || actual.Revision != ref.Revision || ref.MIME != "" && ref.MIME != actual.MIME {
-			message := fmt.Sprintf("references[%d]：素材无权访问、已删除或版本不符，请重新选择", i)
-			return errs.ValidationKey("workflow.invalid_graph", message, errs.FieldError{Field: "graph_json", Message: message})
-		}
+	if err := s.checkFixedMedia(ctx, refs); err != nil {
+		return err
+	}
+	for _, ref := range refs {
 		next[ref.AttachmentID] = true
 	}
 	ctx = context.WithValue(ctx, mediaVersionKey{}, version)
@@ -92,6 +82,28 @@ func (s *Service) syncMedia(ctx context.Context, tx *gorm.DB, version string, be
 		req.AttachmentID = id
 		if err := linker.UnbindResource(ctx, tx, req); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) checkFixedMedia(ctx context.Context, refs []workflow.MediaRef) error {
+	if len(refs) > 0 && (s.app.WorkflowAttachments == nil || s.app.AttachmentResourceLinker == nil) {
+		return errors.New("附件服务不可用")
+	}
+	for i, ref := range refs {
+		var actual workflow.MediaRef
+		var err error
+		if ref.MediaType == "file" && s.app.WorkflowInputAttachments != nil {
+			var info workflow.MediaInfo
+			info, err = s.app.WorkflowInputAttachments(ctx, ref.AttachmentID)
+			actual = info.MediaRef
+		} else {
+			actual, err = s.app.WorkflowAttachments(ctx, ref.AttachmentID)
+		}
+		if err != nil || actual.AttachmentID != ref.AttachmentID || actual.MediaType != ref.MediaType || actual.Revision != ref.Revision || ref.MIME != "" && ref.MIME != actual.MIME {
+			message := fmt.Sprintf("references[%d]：素材无权访问、已删除或版本不符，请重新选择", i)
+			return errs.ValidationKey("workflow.invalid_graph", message, errs.FieldError{Field: "graph_json", Message: message})
 		}
 	}
 	return nil

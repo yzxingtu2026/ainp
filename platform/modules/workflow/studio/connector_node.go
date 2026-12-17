@@ -45,13 +45,13 @@ func checkConnectors(db tenant.TenantDatabase, g workflow.Graph) error {
 			}
 			body := cfg.Body(g.Sandbox, n.ID)
 			if err := checkConnectors(db, body); err != nil {
-				return err
+				return &workflow.GraphNodeError{Scope: []string{n.ID}, Cause: err}
 			}
 			continue
 		}
 		if n.Type == "connector.call" {
 			if _, _, err := connectorBinding(db, n); err != nil {
-				return err
+				return locatedError(n.ID, "config.capability", err)
 			}
 		}
 	}

@@ -3,7 +3,9 @@ package workflow
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
@@ -173,6 +175,15 @@ func (b *NodeBindings) ResolveTemplateValue(value any, input json.RawMessage, pa
 	return value, nil
 }
 
+// BindingError retains the editable field and path without requiring callers to parse localized text.
+type BindingError struct {
+	Field, Path string
+	Cause       error
+}
+
+func (e *BindingError) Error() string { return e.Cause.Error() }
+func (e *BindingError) Unwrap() error { return e.Cause }
+
 // ValidateTemplatePaths checks references against the same scope as mapping.
 // HTTP retains its original diagnostics and optional offline scope check.
 func ValidateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, scopedBindings bool, lang string) error {
@@ -191,18 +202,19 @@ func validateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, sc
 				}
 				if !ValidPath(path, scope) || mapped && !parents[source] || exists != nil && !exists(path) {
 					if n.Type == "http" {
-						return IterationError(lang, "path", n.ID, path)
+						return &BindingError{field, path, IterationError(lang, "path", n.ID, path)}
 					}
 					const key = "workflow.template.path"
 					format := i18n.T(lang, key)
 					if format == key {
 						format = "节点 %s 的字段 %s 中模板路径 %s 无效或来源不可达"
 					}
-					return fmt.Errorf(format, n.ID, field, path)
+					return &BindingError{field, path, fmt.Errorf(format, n.ID, field, path)}
 				}
 			}
 		case map[string]any:
-			for key, item := range v {
+			for _, key := range slices.Sorted(maps.Keys(v)) {
+				item := v[key]
 				if err := visit(field+"."+key, item); err != nil {
 					return err
 				}
@@ -217,7 +229,8 @@ func validateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, sc
 		return nil
 	}
 	fields, _ := templateFields(n)
-	for field, value := range fields {
+	for _, field := range slices.Sorted(maps.Keys(fields)) {
+		value := fields[field]
 		if err := visit(field, value); err != nil {
 			return err
 		}

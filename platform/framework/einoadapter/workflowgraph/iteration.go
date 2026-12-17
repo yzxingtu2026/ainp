@@ -115,6 +115,11 @@ func CompileIteration(ctx context.Context, outer workflow.Graph, n workflow.Node
 	}
 	program, err := compileGraph(ctx, body, types, executor, nil, scopeSchema, actions)
 	if err != nil {
+		var incomplete *IncompleteTopology
+		if errors.As(err, &incomplete) {
+			incomplete.Scope = append([]string{n.ID}, incomplete.Scope...)
+			return nil, incomplete
+		}
 		return nil, workflow.IterationError(lang, "config", n.ID, err)
 	}
 	wanted := map[string]bool{}

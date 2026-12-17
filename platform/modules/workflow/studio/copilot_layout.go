@@ -112,7 +112,11 @@ func draftOrder(g workflow.Graph) ([]int, [][]int, error) {
 		}
 	}
 	if len(queue) != len(g.Nodes) {
-		return nil, nil, fmt.Errorf("cycle in graph")
+		for i, pending := range degree {
+			if pending > 0 {
+				return nil, nil, locatedError(g.Nodes[i].ID, "edges", fmt.Errorf("cycle in graph"))
+			}
+		}
 	}
 	return queue, children, nil
 }

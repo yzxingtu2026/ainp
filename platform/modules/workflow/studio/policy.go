@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
-	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
@@ -22,16 +23,12 @@ func (s *Service) actionOutputSchema(id string) json.RawMessage {
 	return a.Meta.AI.OutputSchema
 }
 
-func (s *Service) validatePublish(ctx context.Context, w Workflow, g workflow.Graph) error {
-	if _, err := workflowgraph.Compile(ctx, g, s.nodes, nil, nil, s.actionOutputSchema); err != nil {
-		return err
-	}
-	return s.validateExecution(ctx, w, g)
-}
-
-func (s *Service) validateExecution(ctx context.Context, w Workflow, g workflow.Graph) error {
+func (s *Service) validateExecution(ctx context.Context, w Workflow, g workflow.Graph, freeze bool) error {
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	if w.OwnerID != ac.PrincipalID {
+		if err := s.validateExecutionActor(ctx, ac, g, false); err != nil {
+			return err
+		}
 		provider, _ := s.app.Principals.Get(auth.PrincipalKindAccount)
 		lookup, ok := provider.(interface {
 			CurrentAccountPermissions(context.Context, string) ([]string, error)
@@ -45,14 +42,14 @@ func (s *Service) validateExecution(ctx context.Context, w Workflow, g workflow.
 		}
 		ac = &auth.Context{Realm: auth.RealmTenant, TenantID: ac.TenantID, Authenticated: true, PrincipalID: w.OwnerID, Permissions: perms, ClientSurface: auth.TenantConsoleSurface}
 	}
-	return s.validateExecutionActor(ctx, ac, g)
+	return s.validateExecutionActor(ctx, ac, g, freeze)
 }
 
 // validateCallerExecution verifies that the account performing an isolated
 // execution can run the selected nodes itself. Publishing still uses the
 // workflow owner's permissions through validateExecution.
 func (s *Service) validateCallerExecution(ctx context.Context, g workflow.Graph) error {
-	return s.validateExecutionActor(ctx, action.NormalizeActor(auth.MustFromContext(ctx)), g)
+	return s.validateExecutionActor(ctx, action.NormalizeActor(auth.MustFromContext(ctx)), g, true)
 }
 
 // Keep the actual graph path, including the parent of an iteration body.
@@ -92,7 +89,7 @@ func graphValidation(err error, g workflow.Graph) error {
 	return errs.ValidationKey(key, err.Error(), errs.FieldError{Field: field, Message: err.Error()})
 }
 
-func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, g workflow.Graph) error {
+func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, g workflow.Graph, freeze bool) error {
 	if err := s.validateSandbox(ac, g.Sandbox); err != nil {
 		return err
 	}
@@ -103,11 +100,14 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 				return err
 			}
 			body := cfg.Body(g.Sandbox, n.ID)
-			if err := s.validateExecutionActor(ctx, ac, body); err != nil {
+			if err := s.validateExecutionActor(ctx, ac, body, freeze); err != nil {
 				if field, ok := err.(*mediaFieldError); ok {
 					field.parent = n.ID
 				}
-				return err
+				return &workflow.GraphNodeError{Scope: []string{n.ID}, Cause: err}
+			}
+			if !freeze {
+				continue
 			}
 			// ReadIteration decodes a copy. Carry server-owned binding snapshots
 			// back to the graph without replacing optional iteration settings.
@@ -122,12 +122,24 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 			}
 			continue
 		}
+		if !freeze && n.Type == "agent" {
+			n.Config = maps.Clone(n.Config)
+		}
 		if err := s.validateAINode(auth.WithContext(ctx, ac), n, true); err != nil {
 			var failure *aimodelruntime.MediaFailure
 			if errors.As(err, &failure) && failure.Parameter != "" {
 				return &mediaFieldError{error: err, node: n.ID, parameter: failure.Parameter}
 			}
-			return err
+			field := "config"
+			// Validation of generation parameters uses a field-prefixed domain error.
+			if workflow.IsMediaNode(n) {
+				prefix := strings.TrimPrefix(err.Error(), fmt.Sprintf("节点 %s：", n.ID))
+				key, _, ok := strings.Cut(prefix, "：")
+				if ok && diagnosticKey.MatchString(key) {
+					field = "config.arguments." + key
+				}
+			}
+			return locatedError(n.ID, field, err)
 		}
 		e, _ := s.nodes.Extension(n.Type)
 		if n.Type != "action" && e.ActionID == "" {
@@ -135,10 +147,10 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 		}
 		a, err := s.checkAction(ctx, n)
 		if err != nil {
-			return err
+			return locatedError(n.ID, "config.action_id", err)
 		}
 		if !action.AllowsActor(ac, a.Meta, a.ID) {
-			return errs.ValidationKey("workflow.node_permission_denied", "当前账号无权执行所选节点的动作")
+			return locatedError(n.ID, "config.action_id", errs.ValidationKey("workflow.node_permission_denied", "当前账号无权执行所选节点的动作"))
 		}
 	}
 	return nil
