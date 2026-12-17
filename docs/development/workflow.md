@@ -782,3 +782,13 @@ OpenRouter 缺少 `image_parameters` 或声明的数量无法满足默认请求�
 可选的 `agent` 投影包含 Agent Run ID、状态、压缩次数及两组事实。步骤来自 AgentStep；模型明细每个 Invocation 一行，含可见别名、状态、起止时间和可用计量，包含独立的摘要调用。计算模型次数时只数 Invocation。模型别名受 `ai.alias_list` 权限控制。Token 与 USD 费用缺失时按未知展示；新的节点输出仅在该 Token 维度的账本完整时写入对应累计值。无关联的旧节点继续显示原始快照。接口仅返回列出的摘要字段。模型回答的结构化业务结果在节点输出中查看。
 
 [商品图与宣传要求生成三段视频：导入、测试素材和验收记录](../guides/workflow-product-agent.md)
+
+## Copilot catalog and local inspection
+
+The editor's `workflow.node_catalog` remains the shared source for node types, actor-visible Actions, generated models, and Agent release candidates. Global Copilot discovery uses three read-only Actions, `workflow.catalog_search`, `workflow.catalog_describe`, and `workflow.inspect`. They use the existing `workflow` Capability and builtin `system.operations@1.0.0` ToolScope. The first two reuse node-catalog permission. `inspect` reuses `workflow.get`.
+
+Search accepts `query`, optional `kinds`, `limit` (default 20, maximum 50), and an opaque cursor. Cursor continuation is bound to tenant, principal, realm, surface, permissions, query, and kinds. Descriptions accept one kind and up to eight IDs from search. Business Action DTO schemas are returned separately from the shared Action-node config schema. Connectors are drawn from enabled tenant connector snapshots and require the same list and capability-preview permissions as their existing Actions. Candidate visibility does not grant node execution, external access, or paid generation.
+
+`workflow.inspect` accepts a workflow `code`, `view` (`outline` or `node`), optional `node_ids`, and an `include` allowlist. A locator is `{ "scope": ["outer-iteration"], "node_id": "local-node" }`. Scope entries identify nested iteration containers from the root, while the node ID is local to that graph. Output references use the existing workflow paths `$nodes/<id>`, `$input`, `$item`, `$index`, and `$vars/<name>`. Draft input schema and the published runtime input schema are reported separately. Schemas are inferred using the engine's existing graph output resolver and actor-filtered Action output contracts.
+
+Copilot responses redact credentials, headers, attachment IDs, base64 fields, body payloads, and URLs, omit schema examples/default values, and bound arrays, strings, nesting depth, and total response bytes. Unknown output structure remains explicitly unknown. Configuration samples are checked against the registered node config validator, with generation candidates also checked against the tenant model capability resolver. No example call executes the node.
