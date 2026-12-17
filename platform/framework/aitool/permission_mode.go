@@ -18,6 +18,9 @@ func (m PermissionMode) Valid() bool {
 func (m PermissionMode) Confirmation(d Definition) (ask, autoApproved bool) {
 	gated := d.RequiresConfirmation || d.Risk == RiskHigh || d.SideEffect == SideEffectWrite ||
 		d.SideEffect == SideEffectExternal || d.SideEffect == SideEffectPaid || d.SideEffect == SideEffectDestructive
+	if d.InteractiveOnly && gated {
+		return true, false
+	}
 	switch m {
 	case PermissionAuto:
 		ask = d.SideEffect == SideEffectDestructive

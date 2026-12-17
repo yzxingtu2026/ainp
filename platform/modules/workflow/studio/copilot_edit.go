@@ -1,0 +1,443 @@
+package studio
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+
+	"slices"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
+)
+
+func sortedKeys[V any](m map[string]V) []string { return slices.Sorted(maps.Keys(m)) }
+
+type EditSummary struct {
+	Added        int `json:"added" title:"新增节点数"`
+	Updated      int `json:"updated" title:"修改节点数"`
+	Removed      int `json:"removed" title:"删除节点数"`
+	Connected    int `json:"connected" title:"新增边数"`
+	Disconnected int `json:"disconnected" title:"移除边数"`
+}
+type DraftEdit struct {
+	Graph             workflow.Graph
+	Name, Description *string
+	Aliases           map[string]NodeLocator
+	Summary           EditSummary
+}
+type draftScope struct {
+	path       []string
+	container  *workflow.Node // refreshed on lookup because graph node slices may grow
+	graph      workflow.Graph
+	children   map[string]*draftScope
+	fresh      map[string]bool
+	layoutAll  bool
+	lastOp     map[string]int
+	lastConfig map[string]int
+}
+
+func newScope(g workflow.Graph) *draftScope {
+	return &draftScope{graph: g, children: map[string]*draftScope{}, fresh: map[string]bool{}, lastOp: map[string]int{}, lastConfig: map[string]int{}}
+}
+func (s *draftScope) node(id string) (*workflow.Node, error) {
+	for i := range s.graph.Nodes {
+		if s.graph.Nodes[i].ID == id {
+			return &s.graph.Nodes[i], nil
+		}
+	}
+	return nil, fmt.Errorf("unknown node %q", id)
+}
+func (s *draftScope) child(id string) (*draftScope, error) {
+	n, err := s.node(id)
+	if err != nil {
+		return nil, err
+	}
+	if child := s.children[id]; child != nil {
+		child.container = n
+		return child, nil
+	}
+	if n.Type != "iteration" {
+		return nil, fmt.Errorf("scope is not an iteration")
+	}
+	cfg, err := workflow.ReadIteration(*n)
+	if err != nil {
+		return nil, err
+	}
+	child := newScope(cfg.Body(s.graph.Sandbox, id))
+	child.container = n
+	child.path = append(slices.Clone(s.path), id)
+	s.children[id] = child
+	return child, nil
+}
+func (s *draftScope) finish(full bool) error {
+	for i := range s.graph.Nodes {
+		n := &s.graph.Nodes[i]
+		if n.Type != "iteration" {
+			continue
+		}
+		if s.children[n.ID] == nil && !(full || s.layoutAll) {
+			continue
+		}
+		child, err := s.child(n.ID)
+		if err != nil {
+			return err
+		}
+		if err = child.finish(full || s.layoutAll); err != nil {
+			return err
+		}
+		if err = child.storeBody(n); err != nil {
+			return err
+		}
+	}
+	return layoutDraft(s.graph, s.fresh, full || s.layoutAll)
+}
+func (s *draftScope) storeBody(parent *workflow.Node) error {
+	raw, err := json.Marshal(map[string]any{"nodes": s.graph.Nodes, "edges": s.graph.Edges})
+	if err != nil {
+		return err
+	}
+	parent.Config["graph"], err = decodeValue(raw)
+	return err
+}
+func editError(index int, op DraftOperation, field string, err error) error {
+	node := op.Node
+	if node == "" {
+		node = op.Alias
+	}
+	if node == "" {
+		node = op.From
+	}
+	location := fmt.Sprintf("operations[%d].%s", index, field)
+	detail := cleanCopilot(fmt.Sprintf("scope=%q node=%q: %v", op.Scope, node, err), 0, false).(string)
+	return errs.WithSafeDetails(errs.ValidationKey("workflow.copilot.edit_invalid", detail, errs.FieldError{Field: location, Message: detail}), errs.SafeDetails{Field: location, Reason: detail})
+}
+
+// EditDraft applies one bounded batch to a private copy. It performs no I/O.
+func EditDraft(g workflow.Graph, req ApplyRequest, r *workflow.Registry, actions workflow.ActionSchema, lang string) (DraftEdit, error) {
+	var result DraftEdit
+	if len(req.Operations) == 0 || len(req.Operations) > 64 {
+		return result, fmt.Errorf("expected 1–64 operations")
+	}
+	raw, err := json.Marshal(g)
+	if err != nil {
+		return result, err
+	}
+	var copy workflow.Graph
+	if err = json.Unmarshal(raw, &copy); err != nil {
+		return result, err
+	}
+	root := newScope(copy)
+	result.Aliases = map[string]NodeLocator{}
+	for i, op := range req.Operations {
+		local := root
+		if err = op.check(); err == nil {
+			for _, id := range op.Scope {
+				local, err = local.child(id)
+				if err != nil {
+					break
+				}
+			}
+		}
+		if err == nil {
+			err = local.apply(op, &result)
+		}
+		if err != nil {
+			return DraftEdit{}, editError(i, op, "op", err)
+		}
+		for _, id := range []string{op.Node, op.Alias} {
+			if id != "" {
+				local.lastConfig[id] = i
+			}
+		}
+		for _, id := range append(slices.Clone(op.Path), op.Node, op.Alias, op.From, op.To) {
+			if id != "" {
+				local.lastOp[id] = i
+			}
+		}
+	}
+	last := len(req.Operations) - 1
+	if err = root.finish(req.AutoLayout == "all"); err != nil {
+		return DraftEdit{}, editError(last, req.Operations[last], "auto_layout", err)
+	}
+	if err = ValidateDraft(root.graph, r, actions, lang); err != nil {
+		if issue, ok := err.(*draftNodeError); ok {
+			local := root
+			for _, id := range issue.scope.path {
+				next, e := local.child(id)
+				if e != nil {
+					break
+				}
+				local = next
+			}
+			provenance := local.lastOp
+			if issue.field == "config" {
+				provenance = local.lastConfig
+			}
+			if i, found := provenance[issue.node]; found {
+				last = i
+			}
+			return DraftEdit{}, editError(last, req.Operations[last], issue.field, issue)
+		}
+		return DraftEdit{}, editError(last, req.Operations[last], "config", err)
+	}
+	result.Graph = root.graph
+	return result, nil
+}
+func (s *draftScope) add(op DraftOperation, result *DraftEdit) (*workflow.Node, error) {
+	if !workflowCode.MatchString(op.Alias) {
+		return nil, fmt.Errorf("invalid alias")
+	}
+	if _, err := s.node(op.Alias); err == nil {
+		return nil, fmt.Errorf("node ID already exists")
+	}
+	if _, ok := result.Aliases[op.Alias]; ok {
+		return nil, fmt.Errorf("alias already used in batch")
+	}
+	raw, err := json.Marshal(op.Config)
+	if err != nil {
+		return nil, err
+	}
+	config := map[string]any{}
+	if op.Config != nil {
+		v, err := decodeValue(raw)
+		if err != nil {
+			return nil, err
+		}
+		config = v.(map[string]any)
+	}
+	if _, ok := config["graph"]; ok {
+		return nil, fmt.Errorf("edit iteration bodies through scope")
+	}
+	if op.Type == "iteration" {
+		config["graph"] = map[string]any{"nodes": []any{}, "edges": []any{}}
+	}
+	n := workflow.Node{ID: op.Alias, Type: op.Type, Config: config}
+	if op.Name != nil {
+		n.Name = *op.Name
+	}
+	if op.Description != nil {
+		n.Description = *op.Description
+	}
+	s.graph.Nodes = append(s.graph.Nodes, n)
+	s.fresh[n.ID] = true
+	result.Aliases[n.ID] = NodeLocator{append([]string{}, op.Scope...), n.ID}
+	result.Summary.Added++
+	return &s.graph.Nodes[len(s.graph.Nodes)-1], nil
+}
+func (s *draftScope) edge(from, to, handle string, remove bool, sum *EditSummary) error {
+	if _, err := s.node(from); err != nil {
+		return err
+	}
+	if _, err := s.node(to); err != nil {
+		return err
+	}
+	for i, e := range s.graph.Edges {
+		if e.Source == from && e.Target == to && (e.SourceHandle == handle || (e.SourceHandle == "" || e.SourceHandle == "default") && (handle == "" || handle == "default")) {
+			if !remove {
+				return fmt.Errorf("duplicate edge %s → %s", from, to)
+			}
+			s.graph.Edges = slices.Delete(s.graph.Edges, i, i+1)
+			sum.Disconnected++
+			return nil
+		}
+	}
+	if remove {
+		return fmt.Errorf("edge does not exist")
+	}
+	s.graph.Edges = append(s.graph.Edges, workflow.Edge{Source: from, Target: to, SourceHandle: handle})
+	sum.Connected++
+	return nil
+}
+func (s *draftScope) apply(op DraftOperation, result *DraftEdit) error {
+	sum := &result.Summary
+	switch op.Op {
+	case "auto_layout":
+		if op.Mode != "" && op.Mode != "new" && op.Mode != "all" {
+			return fmt.Errorf("unknown layout mode")
+		}
+		s.layoutAll = s.layoutAll || op.Mode == "all"
+		return nil
+	case "set_metadata":
+		if len(op.Scope) != 0 || op.Name == nil && op.Description == nil || op.Name != nil && strings.TrimSpace(*op.Name) == "" {
+			return fmt.Errorf("invalid workflow metadata")
+		}
+		if op.Name != nil {
+			result.Name = op.Name
+		}
+		if op.Description != nil {
+			result.Description = op.Description
+		}
+		return nil
+	case "add_node":
+		_, err := s.add(op, result)
+		return err
+	case "connect":
+		if op.Path == nil {
+			return s.edge(op.From, op.To, op.Handle, false, sum)
+		}
+		if op.From != "" || op.To != "" || op.Handle != "" || len(op.Path) < 2 {
+			return fmt.Errorf("use path or endpoints")
+		}
+		for i := 1; i < len(op.Path); i++ {
+			if err := s.edge(op.Path[i-1], op.Path[i], "", false, sum); err != nil {
+				return err
+			}
+		}
+		return nil
+	case "disconnect":
+		return s.edge(op.From, op.To, op.Handle, true, sum)
+	case "insert_between":
+		if err := s.edge(op.From, op.To, op.Handle, true, sum); err != nil {
+			return err
+		}
+		if _, err := s.add(op, result); err != nil {
+			return err
+		}
+		if err := s.edge(op.From, op.Alias, op.Handle, false, sum); err != nil {
+			return err
+		}
+		return s.edge(op.Alias, op.To, "", false, sum)
+	}
+	n, err := s.node(op.Node)
+	if err != nil {
+		return err
+	}
+	switch op.Op {
+	case "duplicate_node":
+		// Snapshot an edited body without validating temporary intermediate topology.
+		if child := s.children[n.ID]; child != nil {
+			if err := child.storeBody(n); err != nil {
+				return err
+			}
+		}
+		clone := *n
+		raw, err := json.Marshal(n.Config)
+		if err != nil {
+			return err
+		}
+		config, err := decodeValue(raw)
+		if err != nil {
+			return err
+		}
+		clone.Config = config.(map[string]any)
+		added, err := s.add(op, result)
+		if err != nil {
+			return err
+		}
+		*added = clone
+		added.ID = op.Alias
+		added.Position = nil
+		if sourceBody := s.children[n.ID]; sourceBody != nil {
+			cloned, err := s.child(added.ID)
+			if err != nil {
+				return err
+			}
+			cloned.fresh = maps.Clone(sourceBody.fresh)
+			cloned.layoutAll = sourceBody.layoutAll
+		}
+		if op.Name != nil {
+			added.Name = *op.Name
+		}
+		return nil
+	case "remove_node":
+		var refs []string
+		for _, e := range s.graph.Edges {
+			if e.Source == n.ID || e.Target == n.ID {
+				refs = append(refs, e.Source+" → "+e.Target)
+			}
+		}
+		for _, candidate := range s.graph.Nodes {
+			if candidate.ID != n.ID && referencesNode(candidate, n.ID) {
+				refs = append(refs, candidate.ID)
+			}
+		}
+		if s.container != nil {
+			outputs, _ := s.container.Config["output"].(map[string]any)
+			for _, field := range sortedKeys(outputs) {
+				path, _ := outputs[field].(string)
+				if src, ok := workflow.PathSource(path); ok && src == n.ID {
+					refs = append(refs, s.container.ID+".output."+field)
+				}
+			}
+		}
+		if s.container == nil && s.graph.Sandbox != nil && slices.Contains(s.graph.Sandbox.Nodes, n.ID) {
+			refs = append(refs, "sandbox.nodes")
+		}
+		if n.Type == "iteration" {
+			child, err := s.child(n.ID)
+			if err != nil {
+				return err
+			}
+			if len(child.graph.Nodes) > 0 {
+				refs = append(refs, "iteration body")
+			}
+		}
+		if len(refs) > 0 {
+			return fmt.Errorf("disconnect edges and remove references first: %s", strings.Join(refs, ", "))
+		}
+		s.graph.Nodes = slices.DeleteFunc(s.graph.Nodes, func(candidate workflow.Node) bool { return candidate.ID == op.Node })
+		delete(s.children, op.Node)
+		delete(s.fresh, op.Node)
+		sum.Removed++
+		return nil
+	default:
+		if err := editNode(n, op); err != nil {
+			return err
+		}
+		sum.Updated++
+		return nil
+	}
+}
+
+// Check binding slots, not literal script bodies or arbitrary JSON text that
+// happens to look like a workflow path.
+func referencesNode(n workflow.Node, id string) bool {
+	matches := func(value any) bool {
+		path, _ := value.(string)
+		source, ok := workflow.PathSource(path)
+		return ok && source == id
+	}
+	mapping, _ := n.Config["mapping"].(map[string]any)
+	for _, path := range mapping {
+		if matches(path) {
+			return true
+		}
+	}
+	if matches(n.Config["condition"]) || matches(n.Config["input"]) || matches(n.Config["source"]) {
+		return true
+	}
+	rules, _ := n.Config["rules"].([]any)
+	for _, value := range rules {
+		rule, _ := value.(map[string]any)
+		right, _ := rule["right"].(map[string]any)
+		if matches(rule["left"]) || matches(right["path"]) {
+			return true
+		}
+	}
+	groups, _ := n.Config["groups"].([]any)
+	for _, value := range groups {
+		group, _ := value.(map[string]any)
+		paths, _ := group["sources"].([]any)
+		if slices.ContainsFunc(paths, matches) {
+			return true
+		}
+	}
+	vars, _ := n.Config["variables"].(map[string]any)
+	for _, value := range vars {
+		decl, _ := value.(map[string]any)
+		if matches(decl["source"]) {
+			return true
+		}
+	}
+	args, _ := n.Config["arguments"].(map[string]any)
+	refs, _ := args["references"].([]any)
+	for _, value := range refs {
+		ref, _ := value.(map[string]any)
+		if matches(ref["path"]) {
+			return true
+		}
+	}
+	return workflow.TemplateReferencesNode(n, id)
+}

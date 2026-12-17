@@ -83,6 +83,7 @@ type Definition struct {
 	LoadingMode          LoadingMode          `json:"loading_mode"`
 	AsyncMode            AsyncMode            `json:"async_mode,omitempty"`
 	BindingGroup         string               `json:"binding_group,omitempty"`
+	InteractiveOnly      bool                 `json:"interactive_only,omitempty"`
 	PermissionRefs       []string             `json:"permission_refs,omitempty"`
 	Realm                auth.Realm           `json:"-"`
 	PrincipalKinds       []auth.PrincipalKind `json:"-"`
@@ -146,7 +147,7 @@ func (d Definition) Validate() error {
 // the tool is not surface-restricted (meta/builtin slots).
 func (d Definition) VisibleToActor(ac *auth.Context) bool {
 	ac = action.NormalizeActor(ac)
-	if ac == nil || !ac.Authenticated {
+	if !ac.Authenticated || d.InteractiveOnly && !action.InteractiveAccount(ac) {
 		return false
 	}
 	if d.Status != "" && d.Status != "enabled" {

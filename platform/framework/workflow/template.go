@@ -51,6 +51,39 @@ func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
 	return fields, policy
 }
 
+// HasTemplate reports whether a field contains a runtime template expression.
+func HasTemplate(text string) bool { return expression.MatchString(text) }
+
+// TemplateReferencesNode examines only the fields the executor interpolates.
+func TemplateReferencesNode(n Node, id string) bool {
+	var contains func(any) bool
+	contains = func(v any) bool {
+		switch value := v.(type) {
+		case string:
+			for _, m := range expression.FindAllStringSubmatch(value, -1) {
+				if source, ok := PathSource(m[1]); ok && source == id {
+					return true
+				}
+			}
+		case map[string]any:
+			for _, child := range value {
+				if contains(child) {
+					return true
+				}
+			}
+		case []any:
+			for _, child := range value {
+				if contains(child) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	fields, _ := templateFields(n)
+	return contains(fields)
+}
+
 func rightField(index int) string { return fmt.Sprintf("rules[%d].right", index) }
 
 func (b *NodeBindings) resolveTemplateFields(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) (map[string]any, error) {

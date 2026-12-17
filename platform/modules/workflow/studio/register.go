@@ -5,6 +5,7 @@ import (
 	"embed"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
@@ -122,7 +123,7 @@ func Register(a *app.App) error {
 		runAction(&s),
 		management[WorkflowRun]("run_get", "查看运行", "read", s.RunGet),
 		management[WorkflowRun]("run_cancel", "取消运行", "write", s.RunCancel),
-		management[Detail]("create", "创建工作流", "write", s.Create),
+		s.createDraftAction(), s.applyAction(),
 		management[RevisionResult]("update", "更新工作流", "write", s.Update),
 		management[Detail]("get", "查看工作流", "read", s.Get),
 		management[pagination.Result[Workflow]]("list", "工作流列表", "read", s.List),
@@ -151,6 +152,11 @@ func Register(a *app.App) error {
 	}
 	for _, act := range defs {
 		if err := a.RegisterMenu(menu.Menu{ID: act.ID + "_btn", ParentID: "ai.workflows", Title: act.Meta.Name, TitleKey: act.Meta.NameKey, Type: menu.TypeButton, BindAction: act.ID, Permission: act.Meta.PermissionCode(act.ID), Module: "workflow", HideInMenu: true}); err != nil {
+			return err
+		}
+	}
+	for _, id := range []string{"action:workflow.create", "action:workflow.apply"} {
+		if err := a.ToolRegistry.RegisterConfirmationPresenter(id, aitool.ConfirmationPresenterFunc(draftConfirmation)); err != nil {
 			return err
 		}
 	}

@@ -47,6 +47,7 @@ type CreateRequest struct {
 	Graph       *workflow.Graph `json:"graph_json,omitempty" validate:"omitempty" title:"画布图"`
 }
 type RevisionRequest struct {
+	expectedID string // Server-side identity captured when an incremental edit reads its base.
 	CodeRequest
 	Revision int64 `json:"revision" validate:"required,min=1" title:"修订号"`
 }
@@ -179,6 +180,9 @@ func (s *Service) change(ctx context.Context, req RevisionRequest, fields map[st
 		w, err = ws.First("code = ?", req.Code)
 		if err != nil {
 			return err
+		}
+		if req.expectedID != "" && w.ID != req.expectedID {
+			return editConflict()
 		}
 		fields["revision"] = req.Revision + 1
 		if err := ws.UpdateRevision(w.ID, uint64(req.Revision), fields); err != nil {

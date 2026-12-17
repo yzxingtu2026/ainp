@@ -3,6 +3,7 @@ package workflow
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -77,6 +78,16 @@ func (g Graph) Validate(r *Registry) error {
 
 func (g Graph) ValidateLanguage(r *Registry, lang string) error { return g.validate(r, nil, lang) }
 
+// GraphNodeError identifies a failing node, including its path through iteration bodies.
+type GraphNodeError struct {
+	Scope  []string
+	NodeID string
+	Cause  error
+}
+
+func (e *GraphNodeError) Error() string { return e.Cause.Error() }
+func (e *GraphNodeError) Unwrap() error { return e.Cause }
+
 func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 	if g.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("缺少或不支持的图格式版本")
@@ -99,37 +110,12 @@ func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 			return fmt.Errorf("画布节点标识为空或重复")
 		}
 		ids[n.ID] = true
-		if utf8.RuneCountInString(n.Name) > 80 || utf8.RuneCountInString(n.Description) > 500 {
-			return fmt.Errorf("节点名称最多 80 个字符，描述最多 500 个字符")
-		}
-		if n.Type == "script" && (g.Sandbox == nil || !slices.Contains(g.Sandbox.Nodes, n.ID)) {
-			return fmt.Errorf("脚本节点缺少显式沙箱授权")
-		}
-		if n.Position == nil || n.Position.X == nil || n.Position.Y == nil {
-			return fmt.Errorf("节点缺少画布坐标")
-		}
-		if err := validateIterationPlacement(n, scope, lang); err != nil {
-			return err
-		}
-		if err := r.validateConfig(n, scope, lang); err != nil {
-			if n.Type == "iteration" || scope != nil {
-				return IterationError(lang, "config", n.ID, err)
+		if err := g.validateNode(n, r, scope, lang); err != nil {
+			var nested *GraphNodeError
+			if errors.As(err, &nested) {
+				return err
 			}
-			return err
-		}
-		if n.Type == "iteration" {
-			cfg, err := ReadIteration(n)
-			if err != nil {
-				return IterationError(lang, "config", n.ID, err)
-			}
-			body := cfg.Body(g.Sandbox, n.ID)
-			variableSchema := map[string]map[string]any{}
-			for name, declaration := range cfg.Variables {
-				variableSchema[name] = declaration.Schema()
-			}
-			if err = body.validate(r, &ItemScope{VariableSchema: variableSchema, VariableDecls: cfg.Variables}, lang); err != nil {
-				return IterationError(lang, "config", n.ID, err)
-			}
+			return &GraphNodeError{NodeID: n.ID, Cause: err}
 		}
 	}
 	if g.Sandbox != nil {
@@ -145,6 +131,47 @@ func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 	for _, e := range g.Edges {
 		if !ids[e.Source] || !ids[e.Target] {
 			return fmt.Errorf("连线引用了不存在的节点")
+		}
+	}
+	return nil
+}
+
+func (g Graph) validateNode(n Node, r *Registry, scope *ItemScope, lang string) error {
+	if utf8.RuneCountInString(n.Name) > 80 || utf8.RuneCountInString(n.Description) > 500 {
+		return fmt.Errorf("节点名称最多 80 个字符，描述最多 500 个字符")
+	}
+	if n.Type == "script" && (g.Sandbox == nil || !slices.Contains(g.Sandbox.Nodes, n.ID)) {
+		return fmt.Errorf("脚本节点缺少显式沙箱授权")
+	}
+	if n.Position == nil || n.Position.X == nil || n.Position.Y == nil {
+		return fmt.Errorf("节点缺少画布坐标")
+	}
+	if err := validateIterationPlacement(n, scope, lang); err != nil {
+		return err
+	}
+	if err := r.validateConfig(n, scope, lang); err != nil {
+		if n.Type == "iteration" || scope != nil {
+			return IterationError(lang, "config", n.ID, err)
+		}
+		return err
+	}
+	if n.Type == "iteration" {
+		cfg, err := ReadIteration(n)
+		if err != nil {
+			return IterationError(lang, "config", n.ID, err)
+		}
+		body := cfg.Body(g.Sandbox, n.ID)
+		variableSchema := map[string]map[string]any{}
+		for name, declaration := range cfg.Variables {
+			variableSchema[name] = declaration.Schema()
+		}
+		if err = body.validate(r, &ItemScope{VariableSchema: variableSchema, VariableDecls: cfg.Variables}, lang); err != nil {
+			wrapped := IterationError(lang, "config", n.ID, err)
+			var nested *GraphNodeError
+			if errors.As(err, &nested) {
+				return &GraphNodeError{Scope: append([]string{n.ID}, nested.Scope...), NodeID: nested.NodeID, Cause: wrapped}
+			}
+			return wrapped
 		}
 	}
 	return nil

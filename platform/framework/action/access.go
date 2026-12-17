@@ -28,11 +28,28 @@ func NormalizeActor(ac *auth.Context) *auth.Context {
 	return &normalized
 }
 
+// InteractiveAccount recognizes user-facing requests, including assistant calls on behalf of an account.
+func InteractiveAccount(ac *auth.Context) bool {
+	ac = NormalizeActor(ac)
+	return ac.Authenticated && ac.TenantID != "" && ac.PrincipalID != "" && auth.NormalizeRealm(ac.Realm) == auth.RealmTenant &&
+		ac.Principal.Kind == auth.PrincipalKindAccount && ac.ClientSurface == auth.TenantConsoleSurface &&
+		ac.WorkflowRunID == "" && ac.WorkflowNodeRunID == "" && ac.WorkflowDepth == 0 && ac.ActionScope == nil &&
+		ac.MCPClientID == "" && (ac.Client == "" || ac.Client == "web" || ac.Client == "agent")
+}
+
 // AllowsAccessSurface reports whether the current actor may see or invoke the
 // Action on this realm, PrincipalKind and Client Surface. Public Actions skip
 // kind/surface matching. Permission is checked separately.
 func AllowsAccessSurface(ac *auth.Context, meta Metadata) bool {
 	ac = NormalizeActor(ac)
+	if meta.InteractiveOnly && !InteractiveAccount(ac) {
+		return false
+	}
+	for _, permission := range meta.AdditionalPermissions {
+		if !ac.HasPermission(permission) {
+			return false
+		}
+	}
 	if auth.NormalizeRealm(ac.Realm) != meta.Surface {
 		return false
 	}

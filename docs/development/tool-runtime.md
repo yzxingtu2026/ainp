@@ -123,3 +123,9 @@ Runtime Slot 可实现 `CompatibilityAliases() []aitool.Definition` 为历史 ID
 每轮投影和每次工具调用前重载创建者与触发者权限，Scope 续期 30 分钟且不晚于节点或 Job 的截止时间。Handle 由 Tool Runtime 在使用前签发，最长 10 分钟且不超过 Scope。完成、失败、取消和 Worker 接管中断均在终态事务内使 Scope 到期，已发出的 Handle 也随之失效。
 
 全局运营助手在已有 `workflow` Capability 中通过 search/load/handle 调用 `workflow.catalog_search`、`workflow.catalog_describe` 和 `workflow.inspect`。目录的 Action 候选和工具可见性分别服从编辑器与 ToolScope 的授权，运行时会重新鉴权。分页、示例配置和循环内局部节点的定位协议见 [工作流开发文档](workflow.md#copilot-catalog-and-local-inspection)。
+
+### 交互式草稿变更
+
+Action 的 `InteractiveOnly` 限定租户控制台账号，排除工作流委托、Run Scope 和 MCP 调用。Tool 定义继承此限制和 `AdditionalPermissions`，search、load、执行和确认恢复按当前身份校验。交互式写工具在 ask、auto、full 模式下均需逐次确认。工作流的 create/apply 使用注册的确认摘要展示目标草稿，apply 另展示修订号、变更项数及有界操作列表。
+
+带只读预览分支的写 Action 可设置 `IsPreview`。判定与 Handler 必须读取同一 DTO 字段并采用相同解码语义。预览走相同的授权、审计和 Handler 校验，跳过幂等记录与动作完成事件。调用示例见 [工作流草稿写入](workflow.md#workflow-copilot-草稿写入)。

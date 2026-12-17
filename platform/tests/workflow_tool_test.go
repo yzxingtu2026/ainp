@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	wf "github.com/yzxingtu2026/ainp/platform/framework/workflow"
@@ -76,8 +77,8 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		if !ok {
 			t.Fatal("missing contract")
 		}
-		registry := aitool.NewRegistry()
 		runtimeApp := app.New(nil, db, nil, nil)
+		registry := runtimeApp.ToolRegistry
 		check(module.Register(runtimeApp))
 		check(registry.RegisterProvider(&aitool.ActionProvider{Actions: runtimeApp.Actions}, &aitool.ActionExecutor{Actions: runtimeApp.Actions}))
 		actor := &auth.Context{Authenticated: true, TenantID: "tool-tenant", Realm: auth.RealmTenant, PrincipalID: "tool-user", ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, SessionID: "tool-session", AuthVersion: 1, Permissions: []string{"workflow.run"}}
@@ -157,6 +158,44 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 					t.Fatalf("%s returned forbidden fragment %q", toolID, bad)
 				}
 			}
+		}
+
+		check(idempotency.AutoMigrate(db))
+		actor.Permissions = []string{"workflow.create", "workflow.get", "workflow.update"}
+		for _, tc := range []struct{ verb, arguments string }{
+			{"create", `{"code":"story","name":"Storyboard"}`},
+			{"apply", copilotReplay},
+		} {
+			toolID := "action:workflow." + tc.verb
+			candidates, e := svc.Search(ctx, ai.ToolSearchRequest{ScopeID: scope.ID, Query: toolID, Capability: "workflow"})
+			check(e)
+			if !slices.ContainsFunc(candidates.(ai.ToolSearchResponse).Items, func(c aitool.Candidate) bool { return c.ID == toolID }) {
+				t.Fatal("missing from scoped search", toolID)
+			}
+			loaded, e := svc.Load(ctx, ai.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{toolID}})
+			check(e)
+			res, e := svc.Execute(ctx, ai.ToolExecuteRequest{Handle: loaded.(ai.ToolLoadResponse).Tools[0].Handle, ToolCallID: "write-" + tc.verb, Arguments: json.RawMessage(tc.arguments)})
+			check(e)
+			pending := res.(*aitool.Result)
+			if pending.Status != "confirmation_required" {
+				t.Fatal(pending)
+			}
+			c := pending.Data.(ai.ToolConfirmation)
+			if c.Presentation == nil || !strings.Contains(c.Presentation.Summary, "story") {
+				t.Fatalf("missing draft confirmation: %+v", c.Presentation)
+			}
+			res, e = svc.Approve(ctx, ai.ToolConfirmationRequest{ID: c.ID})
+			check(e)
+			answer := res.(*aitool.Result)
+			if answer.Status != "completed" {
+				t.Fatalf("%s: %+v", tc.verb, answer)
+			}
+		}
+		saved, e := runtimeApp.Actions.Invoke(ctx, "workflow.get", json.RawMessage(`{"code":"story"}`))
+		check(e)
+		d := saved.(studio.Detail)
+		if d.Enabled || d.Revision != 2 || len(d.Version.GraphJSON.Nodes) != 4 || d.PublishedVersionID != nil {
+			t.Fatal("approved batch did not create the expected draft")
 		}
 
 	})

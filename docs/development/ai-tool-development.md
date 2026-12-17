@@ -96,6 +96,8 @@ AI: &action.AIMeta{
 
 写操作还应按业务约定配置 `IdempotencyMeta`。模型不能传 `skip_confirmation`，也不能降低风险等级。
 
+需要交互式逐次确认的草稿写工具可声明 `InteractiveOnly`。涉及读取目标后再修改时，用 `AdditionalPermissions` 列出读取所需权限，并用真实 ToolScope 验证权限撤销与确认恢复。示例见 [工作流草稿写入](workflow.md#workflow-copilot-草稿写入)。
+
 ### 可重复创建默认使用批量契约
 
 新建面向 AI、可重复创建同类资源的能力时，优先保留现有单条 HTTP/管理端接口，并为 AI 注册一个显式批量 Action；`items` 长度为 1 即覆盖单条场景。禁止让模型生成多个独立单条写 Tool Call，也禁止由 Runtime 合并或一次批准任意调用。
