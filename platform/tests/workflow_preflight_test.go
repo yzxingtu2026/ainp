@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	wf "github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
@@ -119,7 +120,7 @@ func TestWorkflowPreflightStorage(t *testing.T) {
 		out := []any{call("get", `{"code":"story"}`)}
 		for _, m := range models {
 			var count int64
-			if err := db.WithContext(workflowActor("t1", "*")).Model(m).Count(&count).Error; err != nil {
+			if err := tenant.GuardedDB(db).WithContext(workflowActor("t1", "*")).Model(m).Count(&count).Error; err != nil {
 				t.Fatal(err)
 			}
 			out = append(out, count)

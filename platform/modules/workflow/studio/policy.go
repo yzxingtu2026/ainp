@@ -125,7 +125,7 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 		if !freeze && n.Type == "agent" {
 			n.Config = maps.Clone(n.Config)
 		}
-		if err := s.validateAINode(auth.WithContext(ctx, ac), n, true); err != nil {
+		if err := s.validateAINode(auth.WithContext(ctx, ac), n, freeze); err != nil {
 			var failure *aimodelruntime.MediaFailure
 			if errors.As(err, &failure) && failure.Parameter != "" {
 				return &mediaFieldError{error: err, node: n.ID, parameter: failure.Parameter}
