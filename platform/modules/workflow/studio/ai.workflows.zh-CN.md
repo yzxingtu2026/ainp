@@ -9,8 +9,6 @@ use_cases:
   - 检查草稿中的局部节点与可引用输出
 permission_refs:
   - workflow.list
-  - workflow.node_catalog
-  - workflow.get
 ---
 # 工作流
 
