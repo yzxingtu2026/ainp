@@ -271,7 +271,17 @@ func TestWorkflowMediaVersionLinkLifecycle(t *testing.T) {
 	}
 	post("create", 0, graph(true))
 	check(1)
-	post("update", 1, graph(false))
+	// Preview and a failing final op must leave this persisted attachment link
+	// intact, including when an earlier operation in the batch would remove it.
+	edit := map[string]any{"op": "remove_binding", "node": "generate", "mode": "media", "field": "0"}
+	apply := func(dry bool, ops ...map[string]any) runnerReply {
+		return f.post("/api/v1/workflows/apply", admin, map[string]any{"code": "media-life", "revision": 1, "dry_run": dry, "operations": ops})
+	}
+	f.expect(apply(true, edit), "")
+	check(1)
+	f.expect(apply(false, edit, map[string]any{"op": "remove_node", "node": "missing"}), "workflow.copilot.edit_invalid")
+	check(1)
+	f.expect(apply(false, edit), "")
 	check(0)
 	post("update", 2, graph(true))
 	post("publish", 3, nil)

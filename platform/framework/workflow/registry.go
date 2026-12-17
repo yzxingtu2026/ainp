@@ -190,6 +190,19 @@ func (r *Registry) List() []NodeType {
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
 }
+
+// AllowsArgument reports whether the registered arguments object accepts a binding
+// to the named field. Open business payloads retain their dynamic field names.
+func (r *Registry) AllowsArgument(nodeType, field string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	definition, ok := r.types[nodeType]
+	if !ok {
+		return false
+	}
+	args := definition.config.Properties["arguments"]
+	return args == nil || args.AdditionalProperties != false || args.Properties[field] != nil
+}
 func (r *Registry) ValidateConfig(id string, config map[string]any) error {
 	return r.validateConfig(Node{ID: id, Type: id, Config: config}, nil, "")
 }

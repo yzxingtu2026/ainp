@@ -99,13 +99,15 @@ type Metadata struct {
 	Audit                  *bool
 	HTTP                   *HTTPMeta
 	AI                     *AIMeta
-	WorkflowExcluded       bool // Opt out of the editor palette only; execution is unchanged.
+	AdditionalPermissions  []string // Existing permissions required alongside the primary permission.
+	InteractiveOnly        bool     // Requires an interactive tenant account and excludes delegated workflow/MCP calls.
+	WorkflowExcluded       bool     // Opt out of the editor palette only; execution is unchanged.
 	Idempotency            *IdempotencyMeta
 }
 
 // WorkflowRiskAllowed is the static risk check shared by the palette and node execution.
 func (m Metadata) WorkflowRiskAllowed() bool {
-	return m.AI != nil && (m.AI.Risk == "low" || m.AI.Risk == "medium")
+	return !m.InteractiveOnly && m.AI != nil && (m.AI.Risk == "low" || m.AI.Risk == "medium")
 }
 
 // WorkflowCandidate controls palette visibility only. Execution checks authorization and tenant policy separately.
@@ -168,7 +170,9 @@ func validateIdempotency(meta *IdempotencyMeta) error {
 type Action struct {
 	ID      string
 	Handler Handler
-	Meta    Metadata
+	// IsPreview identifies validated read-only branches of mutation handlers.
+	IsPreview func(json.RawMessage) bool
+	Meta      Metadata
 }
 
 // Alias provides an explicit compatibility entry point for a canonical Action.
@@ -516,7 +520,8 @@ func (r *Registry) invoke(ctx context.Context, actionID string, input json.RawMe
 	var isReplay bool
 
 	// Idempotency execution path
-	if a.Meta.Idempotency != nil && a.Meta.Idempotency.Mode != "none" && r.idempotencyExecutor != nil {
+	preview := a.IsPreview != nil && a.IsPreview(input)
+	if !preview && a.Meta.Idempotency != nil && a.Meta.Idempotency.Mode != "none" && r.idempotencyExecutor != nil {
 		ttl := a.Meta.Idempotency.TTL
 		if ttl == 0 {
 			ttl = 24 * time.Hour
@@ -548,7 +553,9 @@ func (r *Registry) invoke(ctx context.Context, actionID string, input json.RawMe
 		return nil, err
 	}
 	r.writeAudit(ctx, a, perm, "success", nil)
-	r.completed(ctx, a, input, data)
+	if !preview {
+		r.completed(ctx, a, input, data)
+	}
 	logging.Info(ctx, "action finished", "action_id", a.ID, "capability", a.Meta.Capability, "duration_ms", time.Since(start).Milliseconds(), "ok", true, "replay", false)
 	return data, nil
 }

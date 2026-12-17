@@ -800,3 +800,51 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 | 搜索视频节点 | `{"query":"视频","kinds":["node"],"limit":5}` | `{"items":[{"kind":"node","id":"video.generate","title":"生成视频"}]}` |
 | 查看配置 | `{"kind":"node","ids":["video.generate"]}` | `{"items":[{"id":"video.generate","example_status":"validated","minimal_config":{"waive_confirmation":false,"arguments":{"prompt":"Hello"}}}]}` |
 | 查询循环体节点 | `{"code":"orders","view":"node","node_ids":[{"scope":["loop"],"node_id":"make"}],"include":["outputs"]}` | `{"revision":2,"status":"draft","nodes":[{"scope":["loop"],"node_id":"make","available_outputs":[{"path":"$index","known":true,"schema":{"type":"integer"}}]}]}` |
+
+### Workflow Copilot 草稿写入
+
+交互式租户账号可以确认两项写工具。用 `workflow.create` 提交 `{"code":"story","name":"分镜草稿","description":"视频制作"}`，创建停用的空草稿。返回的 `code`、`revision` 用于后续编辑，`edit_path` 可直接打开画布。原编辑器 HTTP create 继续接受 `enabled`、`graph_json`，并返回完整 Detail。助手的 create 只接受上述三个业务字段。
+
+用 `workflow.inspect` 读取编辑版本和修订号，从 `catalog_describe` 获取节点配置。以下请求演示一次编排。示例里的模型别名应替换为当前租户目录中用户选择的别名。
+
+```json
+{
+  "code": "story",
+  "revision": 1,
+  "operations": [
+    {"op":"add_node","alias":"start","type":"trigger.manual"},
+    {"op":"set_input","node":"start","value":{"type":"object","properties":{"topic":{"type":"string","title":"主题"}}}},
+    {"op":"add_node","alias":"writer","type":"agent","config":{"mode":"custom","arguments":{"message":"Write"}}},
+    {"op":"set_binding","node":"writer","field":"message","source":{"root":"input","field":"topic"}},
+    {"op":"add_node","alias":"movie","type":"video.generate","config":{"waive_confirmation":false,"arguments":{"model_alias":"video-default","duration":5}}},
+    {"op":"set_binding","node":"movie","mode":"template","field":"prompt","source":{"node":"writer","field":"text"}},
+    {"op":"add_node","alias":"finish","type":"end"},
+    {"op":"set_output","node":"finish","field":"video","source":{"node":"movie","field":"media"}},
+    {"op":"connect","path":["start","writer","movie","finish"]}
+  ]
+}
+```
+
+| 操作 | 用法 |
+| --- | --- |
+| add_node / duplicate_node / remove_node | 新节点的 alias 就是持久化 ID。同批别名唯一。复制节点及其配置，连线另建。删除前须显式断开相关边、移除引用、清空循环体。 |
+| update_node | name、description 单独更新。patch.set 以配置根为起点，按 JSON Pointer 设置字段，patch.unset 显式删除。父对象须存在，数组整体替换。空字符串、false、0 均保留。 |
+| connect / disconnect | from、to、可选 handle。分支端口为 true、false 字符串。connect 也接受节点 ID 数组 path。 |
+| insert_between | from、to、handle 精确定位已有边，alias、type 和可选 config 定义新节点。原端口保留在第一段。 |
+| set_input / set_output | 手动触发器的 value 定义输入 Schema，null 清除。一般节点用 field、value 改单个 arguments 值。set_output 用 field、source 定义 end 的返回字段或 iteration 的逐项收集字段。 |
+| set_binding / remove_binding | 默认写 mapping。template 模式把来源编译成参数模板。media 模式的 field 为 references 下标字符串，可在末尾追加，视频可给 role。循环变量写入节点可用 field=source，容器可用 variables/变量名 定义变量初值来源。 |
+| set_branch / set_iteration / set_trigger | 前两项可用结构化 source 设条件或输入数组，也可局部 patch。触发器支持 type 切换和 patch。循环体只能通过子操作的 scope 编辑。 |
+| set_metadata / auto_layout | 工作流元数据限 name 与 description。默认仅摆放新增节点。auto_layout 操作的 mode=all 会重排所在作用域及其循环体。请求级 auto_layout=all 重排整图。 |
+
+`operations` 每批 1–64 项，按请求顺序在副本上执行。循环内用 `"scope":["loop"]` 和局部节点 ID。结构化来源选择 `node` 或 `root`（input、item、index、vars），可选 field 为单个字段名或相对 JSON Pointer。绑定遵循引擎的祖先、循环直接前驱、变量与输出 Schema 约束。
+
+`workflow.apply` 需要 `workflow.update` 和 `workflow.get`。HTTP 保存携带 Idempotency-Key，助手确认后由 Tool Runtime 提供。编辑已发布图时，首次保存创建下一草稿，发布指针与启用状态保持原值。冲突携带 `refresh_action=workflow.inspect`，读取新草稿后再决定如何编辑。
+
+`dry_run=true` 只返回预期的变更摘要，revision 为读取值。预览不写草稿、附件关系、幂等记录，也不发动作完成事件。保存整批只升一次 revision。两者均返回 aliases、summary、diagnostics、edit_path 和 `validation=basic`。基础校验允许未连通的草稿，执行能力、完整拓扑、实时授权和模型约束由发布预检验证。
+
+局部修改示例：在上述 revision 2 的草稿上，仅提交 `{"op":"update_node","node":"movie","patch":{"set":{"/arguments/duration":8}}}`。结果差异如下，节点 ID、边和手调位置均沿用原值。
+
+```diff
+- movie.config.arguments.duration = 5
++ movie.config.arguments.duration = 8
+```
