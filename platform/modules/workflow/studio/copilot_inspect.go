@@ -43,6 +43,7 @@ type OutputReference struct {
 }
 type InspectedNode struct {
 	NodeLocator
+	Children         []NodeLocator     `json:"children,omitempty" title:"循环体内的节点定位"`
 	Type             string            `json:"type" title:"节点类型"`
 	Name             string            `json:"name,omitempty" title:"节点名称"`
 	Config           map[string]any    `json:"config,omitempty" title:"脱敏局部配置"`
@@ -121,6 +122,16 @@ func (s *Service) Inspect(ctx context.Context, req InspectRequest) (any, error) 
 		if n.Scope == nil {
 			n.Scope = []string{}
 		}
+		if target.Type == "iteration" {
+			cfg, err := workflow.ReadIteration(*target)
+			if err != nil {
+				return nil, inspectMissing()
+			}
+			childScope := append(slices.Clone(n.Scope), target.ID)
+			for _, child := range cfg.Graph.Nodes {
+				n.Children = append(n.Children, NodeLocator{childScope, child.ID})
+			}
+		}
 		if slices.Contains(req.Include, "config") {
 			n.Config = map[string]any{}
 			for key, value := range target.Config {
@@ -133,7 +144,17 @@ func (s *Service) Inspect(ctx context.Context, req InspectRequest) (any, error) 
 		if slices.Contains(req.Include, "bindings") {
 			n.Bindings = target.Config["mapping"]
 		}
-		parents := local.Ancestors()[target.ID]
+		// Loop body execution receives only direct predecessor values, unlike the root graph.
+		parents := map[string]bool{}
+		if scope == nil {
+			parents = local.Ancestors()[target.ID]
+		} else {
+			for _, edge := range local.Edges {
+				if edge.Target == target.ID {
+					parents[edge.Source] = true
+				}
+			}
+		}
 		if slices.Contains(req.Include, "neighbors") {
 			ids := []string{}
 			for id := range parents {
@@ -141,11 +162,11 @@ func (s *Service) Inspect(ctx context.Context, req InspectRequest) (any, error) 
 			}
 			sort.Strings(ids)
 			for _, id := range ids {
-				n.Upstream = append(n.Upstream, NodeLocator{loc.Scope, id})
+				n.Upstream = append(n.Upstream, NodeLocator{n.Scope, id})
 			}
 			for _, edge := range local.Edges {
 				if edge.Source == target.ID {
-					n.Downstream = append(n.Downstream, NodeLocator{loc.Scope, edge.Target})
+					n.Downstream = append(n.Downstream, NodeLocator{n.Scope, edge.Target})
 				}
 			}
 		}

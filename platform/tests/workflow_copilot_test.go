@@ -1,7 +1,9 @@
 package tests
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/workflowmedia"
 	"strings"
 	"testing"
 
@@ -62,5 +64,40 @@ func TestWorkflowCopilotDiscoveryContracts(t *testing.T) {
 	}
 	if inspect.Meta.AI.InputSchema == nil || searchAction.Meta.AI.InputSchema == nil {
 		t.Fatal("tool input DTO schema missing")
+	}
+}
+
+func TestWorkflowCopilotModelVisibility(t *testing.T) {
+	ctx, _, media := generationFixture(t)
+	a := app.New(nil, nil, nil, nil)
+	if err := workflow.Register(a); err != nil {
+		t.Fatal(err)
+	}
+	a.WorkflowMedia = media
+	args := json.RawMessage(`{"kind":"model","ids":["video-default"]}`)
+	result, err := a.Actions.Invoke(ctx, "workflow.catalog_describe", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(result)
+	for _, field := range []string{`"duration"`, `"maximum":15`, `"first_frame"`, `"validated"`} {
+		if !strings.Contains(string(raw), field) {
+			t.Fatalf("missing projected model constraint %s", field)
+		}
+	}
+	for _, hidden := range []context.Context{workflowActor("tenant-a", "workflow.node_catalog"), workflowActor("tenant-b", "workflow.node_catalog", workflowmedia.AliasPermission)} {
+		value, err := a.Actions.Invoke(hidden, "workflow.catalog_search", json.RawMessage(`{"query":"视频","kinds":["model"]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(value)
+		if string(raw) != `{"items":[]}` {
+			t.Fatalf("unexpected directory %s", raw)
+		}
+		_, guessed := a.Actions.Invoke(hidden, "workflow.catalog_describe", args)
+		_, absent := a.Actions.Invoke(hidden, "workflow.catalog_describe", json.RawMessage(`{"kind":"model","ids":["missing"]}`))
+		if guessed == nil || absent == nil || guessed.Error() != absent.Error() {
+			t.Fatal("direct lookup exposed model existence")
+		}
 	}
 }

@@ -32,7 +32,7 @@ func safeCopilot(value any) (any, error) {
 	}
 	return tree, nil
 }
-func cleanCopilot(value any, depth int, schema bool) any {
+func cleanCopilot(value any, depth int, schema bool, properties ...bool) any {
 	if depth > 24 {
 		return nil
 	}
@@ -43,11 +43,12 @@ func cleanCopilot(value any, depth int, schema bool) any {
 			if schema && (key == "default" || key == "examples" || key == "example") {
 				continue
 			}
-			if !schema && copilotSensitive(key) {
+			_, fieldSchema := child.(map[string]any)
+			if copilotSensitive(key) && !(schema && len(properties) > 0 && properties[0] && fieldSchema) {
 				out[key] = "[REDACTED]"
 				continue
 			}
-			out[key] = cleanCopilot(child, depth+1, schema || key == "schema" || strings.HasSuffix(key, "_schema"))
+			out[key] = cleanCopilot(child, depth+1, schema || key == "input_schema" || key == "output_schema" || key == "schema" || key == "draft_input_schema" || key == "published_input_schema" || key == "action_input_schema", key == "properties")
 		}
 		return out
 	case []any:
@@ -67,6 +68,9 @@ func cleanCopilot(value any, depth int, schema bool) any {
 }
 func copilotSensitive(key string) bool {
 	key = strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(key))
+	if strings.HasSuffix(key, "token") || strings.HasSuffix(key, "tokens") && key != "maxoutputtokens" {
+		return true
+	}
 	for _, part := range []string{"password", "secret", "credential", "authorization", "apikey", "accesskey", "privatekey", "cookie", "signature"} {
 		if strings.Contains(key, part) {
 			return true

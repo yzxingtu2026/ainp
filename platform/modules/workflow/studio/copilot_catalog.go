@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,8 +19,6 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow/connector"
 )
-
-// These logical kinds are independent of Tool Runtime visibility and execution grants.
 
 type CatalogSearchRequest struct {
 	Query  string   `json:"query,omitempty" validate:"omitempty,max=200" title:"名称、用途或逻辑编码"`
@@ -97,7 +96,9 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 		return nil, err
 	}
 	entries := []catalogEntry{}
+	nodeTypes := map[string]workflow.NodeType{}
 	for _, n := range c.NodeTypes {
+		nodeTypes[n.ID] = n
 		if e, ok := s.nodes.Extension(n.ID); ok && e.ActionID != "" {
 			a, found := s.app.Actions.Get(e.ActionID)
 			if !found || !action.AllowsActor(ac, a.Meta, a.ID) || s.allowNodeAction(ctx, a.Meta) != nil {
@@ -109,6 +110,7 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 		}
 		entries = append(entries, catalogEntry{item: CatalogItem{"node", n.ID, n.Title, n.Description, "unknown"}, nodeType: n.ID, input: n.ConfigSchema, output: n.OutputSchema, config: nodeExample(n.ID), effect: "unknown"})
 	}
+	var actionExample map[string]any
 	for _, item := range c.Actions {
 		a, _ := s.app.Actions.Get(item.ActionID)
 		if !item.WorkflowCandidate || s.allowNodeAction(ctx, a.Meta) != nil {
@@ -117,17 +119,30 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 		config := map[string]any{"action_id": item.ActionID}
 		if args, ok := emptyInput(item.InputSchema); ok {
 			config["arguments"] = args
+			if actionExample == nil {
+				actionExample = config
+			}
 		} else {
 			config = nil
 		}
-		entries = append(entries, catalogEntry{item: CatalogItem{"action", item.ActionID, item.Name, item.Description, item.Risk}, nodeType: "action", input: nodeSchema(c, "action"), actionInput: item.InputSchema, output: item.OutputSchema, config: config, effect: item.SideEffect})
+		entries = append(entries, catalogEntry{item: CatalogItem{"action", item.ActionID, item.Name, item.Description, item.Risk}, nodeType: "action", input: nodeTypes["action"].ConfigSchema, actionInput: item.InputSchema, output: item.OutputSchema, config: config, effect: item.SideEffect})
+	}
+	for i := range entries {
+		if entries[i].item.Kind == "node" && entries[i].nodeType == "action" {
+			entries[i].config = actionExample
+			break
+		}
 	}
 	for _, r := range c.Agent.Releases {
-		entries = append(entries, catalogEntry{item: CatalogItem{"agent", r.Code + "@" + strconv.Itoa(r.Version), r.Name, localized(ctx, "workflow.copilot.agent_purpose", "已发布智能体"), "medium"}, nodeType: "agent", input: nodeSchema(c, "agent"), output: nodeOutput(c, "agent"), config: map[string]any{"mode": "reference", "agent_code": r.Code, "agent_version": r.Version, "arguments": map[string]any{"message": "Hello"}}, effect: "paid"})
+		entries = append(entries, catalogEntry{item: CatalogItem{"agent", r.Code + "@" + strconv.Itoa(r.Version), r.Name, localized(ctx, "workflow.copilot.agent_purpose", "已发布智能体"), "medium"}, nodeType: "agent", input: nodeTypes["agent"].ConfigSchema, output: nodeTypes["agent"].OutputSchema, config: map[string]any{"mode": "reference", "agent_code": r.Code, "agent_version": r.Version, "arguments": map[string]any{"message": "Hello"}}, effect: "paid"})
 	}
 	for _, m := range c.MediaModels {
 		typ := string(m.Kind) + ".generate"
-		entries = append(entries, catalogEntry{item: CatalogItem{"model", m.Alias, m.DisplayName, localized(ctx, "workflow.copilot.model_"+string(m.Kind), string(m.Kind)), "medium"}, nodeType: typ, input: nodeSchema(c, typ), output: nodeOutput(c, typ), config: modelExample(m), constraints: m, effect: "paid"})
+		purpose := localized(ctx, "workflow.copilot.model_"+string(m.Kind), map[string]string{"video": "视频生成模型", "image": "图像生成模型"}[string(m.Kind)])
+		for _, mode := range m.Modes {
+			purpose += " · " + mode.Title
+		}
+		entries = append(entries, catalogEntry{item: CatalogItem{"model", m.Alias, m.DisplayName, purpose, "medium"}, nodeType: typ, input: nodeTypes[typ].ConfigSchema, output: nodeTypes[typ].OutputSchema, config: modelExample(m), constraints: m, effect: "paid"})
 	}
 	// The same repository and Action access checks back connector_list/capability_preview.
 	list, _ := s.app.Actions.Get("workflow.connector_list")
@@ -147,28 +162,12 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 				continue
 			}
 			for _, cap := range capabilities {
-				entries = append(entries, catalogEntry{item: CatalogItem{"connector", r.Code + "/" + cap.Name, r.Name + " · " + cap.Name, cap.Description, cap.Risk}, nodeType: "connector.call", input: nodeSchema(c, "connector.call"), actionInput: cap.InputSchema, config: map[string]any{"connector_code": r.Code, "capability": cap.Name, "fingerprint": cap.Fingerprint}, effect: cap.SideEffect})
+				entries = append(entries, catalogEntry{item: CatalogItem{"connector", r.Code + "/" + cap.Name, r.Name + " · " + cap.Name, cap.Description, cap.Risk}, nodeType: "connector.call", input: nodeTypes["connector.call"].ConfigSchema, actionInput: cap.InputSchema, config: map[string]any{"connector_code": r.Code, "capability": cap.Name, "fingerprint": cap.Fingerprint}, effect: cap.SideEffect})
 			}
 		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entryKey(entries[i].item) < entryKey(entries[j].item) })
 	return entries, nil
-}
-func nodeSchema(c Catalog, id string) json.RawMessage {
-	for _, n := range c.NodeTypes {
-		if n.ID == id {
-			return n.ConfigSchema
-		}
-	}
-	return nil
-}
-func nodeOutput(c Catalog, id string) json.RawMessage {
-	for _, n := range c.NodeTypes {
-		if n.ID == id {
-			return n.OutputSchema
-		}
-	}
-	return nil
 }
 func entryKey(item CatalogItem) string { return item.Kind + ":" + item.ID }
 
@@ -246,6 +245,12 @@ func (s *Service) CatalogDescribe(ctx context.Context, req CatalogDescribeReques
 		if valid && e.item.Kind == "model" {
 			valid = s.app.WorkflowMedia != nil && s.app.WorkflowMedia.Validate(ctx, workflow.Node{Type: e.nodeType, Config: e.config}) == nil
 		}
+		var output struct{ Properties map[string]json.RawMessage }
+		if json.Unmarshal(e.output, &output) == nil {
+			for _, key := range slices.Sorted(maps.Keys(output.Properties)) {
+				d.ReferencePaths = append(d.ReferencePaths, "$nodes/<node_id>/"+pointerPart(key))
+			}
+		}
 		if valid {
 			d.ExampleStatus = "validated"
 		} else {
@@ -254,7 +259,7 @@ func (s *Service) CatalogDescribe(ctx context.Context, req CatalogDescribeReques
 		if e.effect != "read" && e.effect != "none" {
 			d.Notices = append(d.Notices, localized(ctx, "workflow.copilot.effect_"+e.effect, localized(ctx, "workflow.copilot.effect_unknown", "费用与副作用未知，请查看执行策略。")))
 		}
-		if e.config == nil {
+		if !valid {
 			d.Notices = append(d.Notices, localized(ctx, "workflow.copilot.example_unknown", "缺少生成合法示例所需的业务值或能力信息，请按输入结构补齐。"))
 		}
 		out.Items = append(out.Items, d)

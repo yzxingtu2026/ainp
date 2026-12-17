@@ -792,3 +792,11 @@ Search accepts `query`, optional `kinds`, `limit` (default 20, maximum 50), and 
 `workflow.inspect` accepts a workflow `code`, `view` (`outline` or `node`), optional `node_ids`, and an `include` allowlist. A locator is `{ "scope": ["outer-iteration"], "node_id": "local-node" }`. Scope entries identify nested iteration containers from the root, while the node ID is local to that graph. Output references use the existing workflow paths `$nodes/<id>`, `$input`, `$item`, `$index`, and `$vars/<name>`. Draft input schema and the published runtime input schema are reported separately. Schemas are inferred using the engine's existing graph output resolver and actor-filtered Action output contracts.
 
 Copilot responses redact credentials, headers, attachment IDs, base64 fields, body payloads, and URLs, omit schema examples/default values, and bound arrays, strings, nesting depth, and total response bytes. Unknown output structure remains explicitly unknown. Configuration samples are checked against the registered node config validator, with generation candidates also checked against the tenant model capability resolver. No example call executes the node.
+
+下面是公开节点的精简协议示例，省略配置 Schema 的具体字段。模型别名应取当前租户的搜索结果。
+
+| 调用 | 请求 | 返回节选 |
+| --- | --- | --- |
+| 搜索视频节点 | `{"query":"视频","kinds":["node"],"limit":5}` | `{"items":[{"kind":"node","id":"video.generate","title":"生成视频"}]}` |
+| 查看配置 | `{"kind":"node","ids":["video.generate"]}` | `{"items":[{"id":"video.generate","example_status":"validated","minimal_config":{"waive_confirmation":false,"arguments":{"prompt":"Hello"}}}]}` |
+| 查询循环体节点 | `{"code":"orders","view":"node","node_ids":[{"scope":["loop"],"node_id":"make"}],"include":["outputs"]}` | `{"revision":2,"status":"draft","nodes":[{"scope":["loop"],"node_id":"make","available_outputs":[{"path":"$index","known":true,"schema":{"type":"integer"}}]}]}` |

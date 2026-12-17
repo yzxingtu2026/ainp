@@ -121,3 +121,5 @@ Runtime Slot 可实现 `CompatibilityAliases() []aitool.Definition` 为历史 ID
 只读 Action 沿用 `system.operations@1.0.0` 的来源和能力域上限，须同时满足 `RunSafe` 与工作流候选条件。选择某个 Action 会启用工具发现组，具体 Action 仍经 search/load 和 Handle 调用。迁移 0102 的 `ai_tool_scopes.workflow_actions_json` 仅额外限制本节点可用的 Action，不能给 Action 授权。引用模式按所选智能体自己的契约执行。后台工具绑定在发布及调试时固定，执行时重查，缺失或失效即拒绝。
 
 每轮投影和每次工具调用前重载创建者与触发者权限，Scope 续期 30 分钟且不晚于节点或 Job 的截止时间。Handle 由 Tool Runtime 在使用前签发，最长 10 分钟且不超过 Scope。完成、失败、取消和 Worker 接管中断均在终态事务内使 Scope 到期，已发出的 Handle 也随之失效。
+
+全局运营助手在已有 `workflow` Capability 中通过 search/load/handle 调用 `workflow.catalog_search`、`workflow.catalog_describe` 和 `workflow.inspect`。目录的 Action 候选和工具可见性分别服从编辑器与 ToolScope 的授权，运行时会重新鉴权。分页、示例配置和循环内局部节点的定位协议见 [工作流开发文档](workflow.md#copilot-catalog-and-local-inspection)。
