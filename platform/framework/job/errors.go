@@ -31,6 +31,8 @@ func ClassifyEmbeddingError(stage string, err error) error {
 
 // Typed errors for transport mapping. Causes are for logs only (must be sanitized before storage).
 var (
+	// ErrTaskPending asks the background task runtime to schedule another observation.
+	ErrTaskPending = errors.New("task is not terminal")
 	ErrUnavailable = errors.New("job: unavailable")
 	ErrNotFound    = errors.New("job: not found")
 	ErrConflict    = errors.New("job: conflict")

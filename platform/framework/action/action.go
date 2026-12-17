@@ -50,6 +50,7 @@ type AIMeta struct {
 	Risk                 string
 	SideEffect           string
 	RequiresConfirmation bool
+	AlwaysConfirm        bool
 	Summary              string
 	HumanDescription     string
 	Tags                 []string

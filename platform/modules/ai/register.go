@@ -24,6 +24,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/imagegeneration"
@@ -338,6 +339,13 @@ func Register(a *app.App) error {
 	videoExecutor := videoSlot.Executor(a.VideoRuntime, a.LookupGeneratedVideo, a.CreateGeneratedVideo)
 	imageExecutor := imagegeneration.Executor(a.SettingValues, a.AIAssetResolver, a.ImageRuntime, a.CreateGeneratedImage)
 	a.WorkflowMedia = &workflowmedia.Service{Models: svc, LookupMedia: a.WorkflowAttachments, Settings: a.SettingValues, Assets: a.AIAssetResolver, Image: a.ImageRuntime, SaveImage: a.CreateGeneratedImage, Video: a.VideoRuntime, LookupVideo: a.LookupGeneratedVideo, SaveVideo: a.CreateGeneratedVideo}
+	a.StageApprovedBackgroundTask = agentRuntime.StageApprovedBackgroundTask
+	a.WorkflowConversationAttachment = agentRuntime.ValidateConversationAttachment
+	if a.WorkflowTaskObserver != nil {
+		if err := agentRuntime.RegisterLocalTaskExecutor(workflow.RunObservationTask, a.WorkflowTaskObserver); err != nil {
+			return err
+		}
+	}
 	if err := agentRuntime.RegisterLocalTaskExecutor(videogeneration.TaskType, videoExecutor); err != nil {
 		return err
 	}

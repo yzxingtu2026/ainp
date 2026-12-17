@@ -56,7 +56,7 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 	if err := json.Unmarshal(schema.Properties["output_json"], &result); err != nil || !slices.Equal(result.Type, []string{"object", "null"}) || !strings.Contains(result.Description, "结束节点") {
 		t.Fatalf("invalid workflow result contract: %s", def.OutputSchema)
 	}
-	for mode, want := range map[aitool.PermissionMode]bool{aitool.PermissionAsk: true, aitool.PermissionAuto: false, aitool.PermissionFull: false} {
+	for mode, want := range map[aitool.PermissionMode]bool{aitool.PermissionAsk: true, aitool.PermissionAuto: true, aitool.PermissionFull: true} {
 		got, _ := mode.Confirmation(*def)
 		if got != want || !def.RequiresConfirmation || def.SideEffect != aitool.SideEffectWrite {
 			t.Fatalf("%s confirmation=%v definition=%+v", mode, got, def)
@@ -107,14 +107,7 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 			t.Fatal("unauthorized tool visible")
 		}
 		actor.Permissions = []string{"workflow.run"}
-		v, e := svc.Load(ctx, ai.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{id}})
-		check(e)
-		result, e := svc.Execute(ctx, ai.ToolExecuteRequest{Handle: v.(ai.ToolLoadResponse).Tools[0].Handle, ToolCallID: "start", Arguments: json.RawMessage(`{"code":"orders","input":{"order":"A"}}`)})
-		check(e)
-		if result.(*aitool.Result).Status != "confirmation_required" {
-			t.Fatalf("expected pending confirmation, got %+v", result)
-		}
-		// Exercise Copilot via the same contract, scoped search, handles and executor as workflow.run.
+		// Confirmation now previews the actual published version. Seed it before requesting approval.
 		check(db.AutoMigrate(&studio.Workflow{}, &studio.WorkflowVersion{}))
 		guarded := tenant.GuardedDB(db).WithContext(ctx)
 		publishedID := uuid.NewString()
@@ -123,6 +116,13 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		published := studio.WorkflowVersion{ID: publishedID, WorkflowID: w.ID, Number: 1, Status: studio.Published}
 		check(json.Unmarshal([]byte(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{"input_schema":{"type":"object","properties":{"original":{"type":"string","title":"原字段"}}}}}],"edges":[]}`), &published.GraphJSON))
 		check(guarded.Create(&published).Error)
+		v, e := svc.Load(ctx, ai.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{id}})
+		check(e)
+		result, e := svc.Execute(ctx, ai.ToolExecuteRequest{Handle: v.(ai.ToolLoadResponse).Tools[0].Handle, ToolCallID: "start", Arguments: json.RawMessage(`{"code":"sections","input":{"order":"A"}}`)})
+		check(e)
+		if result.(*aitool.Result).Status != "confirmation_required" {
+			t.Fatalf("expected pending confirmation, got %+v", result)
+		}
 		var graph wf.Graph
 		check(json.Unmarshal([]byte(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{"input_schema":{"type":"object","properties":{"items":{"type":"array","title":"分项","items":{"type":"string","title":"名称"}}}}}},{"id":"loop","type":"iteration","config":{"input":"$input/items","output":{},"graph":{"nodes":[{"id":"earlier","type":"branch","config":{}},{"id":"direct","type":"branch","config":{}},{"id":"local","type":"http","config":{"method":"GET","url":"https://example.org/?signed=private-url","headers":{"X-Trace":"private-header"}}}],"edges":[{"source":"earlier","target":"direct"},{"source":"direct","target":"local"}]}}}],"edges":[{"source":"start","target":"loop"}]}`), &graph))
 		check(guarded.Create(&studio.WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: 2, Status: studio.Draft, GraphJSON: graph}).Error)

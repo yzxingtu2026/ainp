@@ -784,6 +784,12 @@ func (s *AgentRuntimeService) OnConfirmationDecided(ctx context.Context, c *tool
 	} else if err != nil {
 		return err
 	}
+	// A fast background task can already have resumed the Run and reached
+	// its next confirmation before the previous approval request returns.
+	var waiting int64
+	if err := s.db.WithContext(ctx).Model(&AgentStep{}).Where("run_id=? AND status=? AND confirmation_id=?", run.ID, "waiting", c.ID).Count(&waiting).Error; err != nil || waiting == 0 {
+		return err
+	}
 	_, err := s.setQueued(ctx, &run, run.Revision, agentRunResumeEvent)
 	return err
 }

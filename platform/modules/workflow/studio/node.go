@@ -162,6 +162,12 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 
 	extension, custom := x.service.nodes.Extension(n.Type)
 	failure := mapErr
+	// Never replay an external request or a business write whose outcome was
+	// lost during a Copilot run. Media nodes have their own recovery records.
+	copilotRun := x.run.AgentRunID != "" && x.run.ToolInvocationID != ""
+	if resumed && copilotRun && (n.Type == "http" || n.Type == "script" || n.Type == "action" || custom) {
+		failure = errors.New("上次节点执行结果未知，请先核对业务结果")
+	}
 	var partialImages json.RawMessage
 	var summary workflow.IterationSummary
 	if loop != nil && failure == nil {
@@ -283,6 +289,9 @@ func (x *nodeRunner) invoke(ctx context.Context, n workflow.Node, row WorkflowNo
 		return nil, fmt.Errorf("节点超时或重试配置超出范围")
 	}
 	var failure error
+	if x.run.AgentRunID != "" && x.run.ToolInvocationID != "" {
+		retries = 0
+	}
 	for attempt := 0; attempt <= retries; attempt++ {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

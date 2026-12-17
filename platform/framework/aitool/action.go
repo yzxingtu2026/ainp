@@ -53,7 +53,7 @@ func actionDefinition(a action.Action) Definition {
 		}
 		refs = append(refs, DynamicReference{Field: ref.Field, ResolverID: ref.ResolverID, DiscoveryToolID: "action:" + ref.DiscoveryAction, DiscoveryValueField: ref.DiscoveryValueField, AdditionalEvidence: additional, RequireEvidence: ref.RequireEvidence, MaxInvalidValues: ref.MaxInvalidValues, MaxInvalidBytes: ref.MaxInvalidBytes})
 	}
-	return Definition{ID: "action:" + a.ID, Source: SourceAction, Name: a.Meta.Name, TitleForHuman: strings.TrimSpace(m.ToolTitle), DescriptionForLLM: m.Summary, DescriptionForHuman: m.HumanDescription, ResultSummary: m.ResultSummary, Capability: a.Meta.Capability, Tags: append([]string(nil), m.Tags...), InputSchema: action.ToolInputSchema(m.InputSchema), OutputSchema: m.OutputSchema, Operation: m.Operation, Batch: cloneAIBatchMeta(m.Batch), Risk: Risk(m.Risk), SideEffect: SideEffect(m.SideEffect), RequiresConfirmation: m.RequiresConfirmation, BindingMode: BindingForbidden, LoadingMode: LoadingProgressive, AsyncMode: AsyncMode(m.AsyncMode), InteractiveOnly: a.Meta.InteractiveOnly, PermissionRefs: permission, Realm: auth.NormalizeRealm(a.Meta.Surface), PrincipalKinds: append([]auth.PrincipalKind(nil), a.Meta.PrincipalKinds...), ClientSurfaces: append([]string(nil), a.Meta.ClientSurfaces...), RuntimeRef: a.ID, SchemaVersion: 1, Status: "enabled", DynamicReferences: refs}
+	return Definition{ID: "action:" + a.ID, Source: SourceAction, Name: a.Meta.Name, TitleForHuman: strings.TrimSpace(m.ToolTitle), DescriptionForLLM: m.Summary, DescriptionForHuman: m.HumanDescription, ResultSummary: m.ResultSummary, Capability: a.Meta.Capability, Tags: append([]string(nil), m.Tags...), InputSchema: action.ToolInputSchema(m.InputSchema), OutputSchema: m.OutputSchema, Operation: m.Operation, Batch: cloneAIBatchMeta(m.Batch), Risk: Risk(m.Risk), SideEffect: SideEffect(m.SideEffect), RequiresConfirmation: m.RequiresConfirmation, AlwaysConfirm: m.AlwaysConfirm, BindingMode: BindingForbidden, LoadingMode: LoadingProgressive, AsyncMode: AsyncMode(m.AsyncMode), InteractiveOnly: a.Meta.InteractiveOnly, PermissionRefs: permission, Realm: auth.NormalizeRealm(a.Meta.Surface), PrincipalKinds: append([]auth.PrincipalKind(nil), a.Meta.PrincipalKinds...), ClientSurfaces: append([]string(nil), a.Meta.ClientSurfaces...), RuntimeRef: a.ID, SchemaVersion: 1, Status: "enabled", DynamicReferences: refs}
 }
 
 func cloneAIBatchMeta(meta *action.AIBatchMeta) *action.AIBatchMeta {
@@ -63,6 +63,9 @@ func cloneAIBatchMeta(meta *action.AIBatchMeta) *action.AIBatchMeta {
 	clone := *meta
 	return &clone
 }
+
+// ImmediateActionResult carries a synchronous acknowledgement from an async-capable Action.
+type ImmediateActionResult struct{ Data any }
 
 type ActionExecutor struct{ Actions *action.Registry }
 
@@ -82,6 +85,9 @@ func (e *ActionExecutor) Execute(ctx context.Context, tool LoadedTool, args json
 		return nil, err
 	}
 	if tool.Definition.AsyncMode != AsyncNone {
+		if immediate, ok := data.(ImmediateActionResult); ok {
+			return &Result{Status: ResultStatusCompleted, Summary: "request accepted", Data: immediate.Data}, nil
+		}
 		request, ok := data.(BackgroundTaskRequest)
 		if !ok {
 			if pointer, pointerOK := data.(*BackgroundTaskRequest); pointerOK && pointer != nil {

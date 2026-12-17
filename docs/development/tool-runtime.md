@@ -135,3 +135,5 @@ Action 的 `InteractiveOnly` 限定租户控制台账号，排除工作流委托
 `workflow.validate` 使用现有 workflow capability，以 `workflow.get` 作为发现权限；run/publish 目标在读图前另验草稿试跑或发布权限。调用方从 `workflow.inspect` 取 code 与 revision，按返回的 scope、node_id 和 field 局部修复。当前目标通过后仍需单独调用真实入口。模式与返回样例见 [工作流预检契约](workflow.md#workflow-copilot-预检与静态准入)。
 
 工作流部署工具 `workflow.publish`、`workflow.set_enabled` 通过 `RegisterConfirmationPresenter` 注册 `aitool.BoundConfirmationPresenterFunc`。Tool Runtime 使用 `PrepareConfirmation`，只有领域成功读取影响并给出 digest 才建立待确认记录。批准时从持久化的卡快照取出 digest，将工具 ID 和到期时间随可信 Go context 交给 Action。领域必须在写事务中重算并使用 `MatchesApprovedImpact` 校验。模型参数和客户端提交的摘要均不能构成授权。普通展示型 Presenter 继续使用通用降级卡。调用和事件状态矩阵见 [工作流发布与启停](workflow.md#copilot-发布与启停状态矩阵)。
+
+工作流调试与草稿试跑使用 wait 交付。已注册的 Action 在同一事务中提交领域 Run、执行事件和经批准的 BackgroundTaskRequest；终态回填使用原 Invocation。观察任务读取已存在的 Run，未终态时返回 `job.ErrTaskPending`，由后台任务服务释放租约并经 Outbox 安排延迟检查。正式运行保留直接调用的排队回执，助手可显式请求 detached。付费和业务写入的领域确认卡按 `AlwaysConfirm` 或交互式写操作策略逐次询问。调用样例见 [Copilot 试跑与运行诊断](workflow.md#copilot-试跑与运行诊断)。
