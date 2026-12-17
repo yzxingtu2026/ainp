@@ -13,6 +13,8 @@ def main():
     env.update(config["env"])
     env["LOG_SERVICE"] = role
     env["LOG_FILE_PATH"] = config["home"] + "/logs/" + role + ".jsonl"
+    if config.get("turn_error_log"):
+        env["AINP_TURN_ERROR_LOG"] = config["turn_error_log"]
     if role in ("worker", "ai-worker"):
         env["WORKER_QUEUES"] = "ai=1" if role == "ai-worker" else "critical=6,default=3,file=2,notification=2"
         env["WORKER_CONCURRENCY"] = str(config["ai_concurrency"] if role == "ai-worker" else config["worker_concurrency"])

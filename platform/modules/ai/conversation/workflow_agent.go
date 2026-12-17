@@ -258,7 +258,7 @@ func (s *AgentRuntimeService) RunWorkflowAgent(ctx context.Context, request work
 			return output, nil
 		}
 	}
-	category := modelFailureCategory(callErr)
+	category, _ := aiagentruntime.ClassifyTurnError(callErr)
 	summary := "智能体执行失败"
 	if outputErr != nil {
 		category, summary = string(aimodelruntime.ErrorResponseMismatch), outputErr.Error()
@@ -359,6 +359,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	middleware.CheckModelWindow = true
 	middleware.PreserveTaskInput = len(request.References) > 0
 	var final string
+	var repetition aiagentruntime.ToolCallRepetition
 	seenCalls := map[string]bool{}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if err := ctx.Err(); err != nil {
@@ -411,6 +412,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 			return s.emitCompactionEvent(ctx, run, step, "run.compaction_completed", map[string]int{"compactions": run.Compactions, "after_estimated_tokens": event.AfterTokens})
 		}
 		callbacks := einoadapter.TurnCallbacks{
+			ToolCallRepetition: &repetition,
 			AfterModel: func(_ context.Context, resp aimodelruntime.GenerateResponse) error {
 				parts := []aimodelruntime.ContentPart{}
 				for _, item := range resp.Output {
@@ -467,7 +469,8 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 			return false, err
 		}
 		if callErr != nil {
-			return false, errors.Join(callErr, s.finishStep(finish, run, step, "failed", nil, modelFailureCategory(callErr)))
+			category := logTurnFailure(finish, run, step, callErr)
+			return false, errors.Join(callErr, s.finishStep(finish, run, step, "failed", nil, category))
 		}
 		if err := s.finishStep(finish, run, step, "completed", map[string]any{"finish_reason": turn.Response.FinishReason}, ""); err != nil {
 			return false, err

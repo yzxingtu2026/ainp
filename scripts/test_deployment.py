@@ -519,7 +519,7 @@ class ContractTest(unittest.TestCase):
 
     def test_systemd_non_root_and_writable_scope(self):
         result = host.unit("ainp", "ai-worker", Path("/opt/ainp"), Path("/var/lib/ainp"))
-        for fragment in ("User=ainp", "ProtectSystem=strict", "ReadWritePaths=/var/lib/ainp", "TimeoutStopSec=90", "NoNewPrivileges=true"):
+        for fragment in ("User=ainp", "ProtectSystem=strict", "ReadWritePaths=/var/lib/ainp /var/log/ainp-agent-turn-errors.jsonl", "TimeoutStopSec=90", "NoNewPrivileges=true"):
             self.assertIn(fragment, result)
         self.assertNotIn("Environment=", result)
 
@@ -527,11 +527,12 @@ class ContractTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "runtime.json"
             secret = 'a"\\$%\n$(touch /tmp/not-executed)'
-            path.write_text(json.dumps({"home": "/var/lib/ainp", "env": {"REDIS_PASSWORD": secret}, "worker_concurrency": 4, "ai_concurrency": 1}))
+            path.write_text(json.dumps({"home": "/var/lib/ainp", "turn_error_log": "/var/log/ainp-agent-turn-errors.jsonl", "env": {"REDIS_PASSWORD": secret}, "worker_concurrency": 4, "ai_concurrency": 1}))
             with mock.patch.object(sys, "argv", ["launcher", str(path), "ai-worker", "/opt/ainp/current"]), mock.patch.object(os, "execve") as execute:
                 launcher.main()
             binary, argv, env = execute.call_args.args
             self.assertEqual(binary, "/opt/ainp/current/bin/worker")
+            self.assertEqual(env["AINP_TURN_ERROR_LOG"], "/var/log/ainp-agent-turn-errors.jsonl")
             self.assertEqual(env["WORKER_QUEUES"], "ai=1")
             self.assertEqual(env["REDIS_PASSWORD"], secret)
             self.assertNotIn("LD_PRELOAD", env)
@@ -1406,6 +1407,7 @@ class HostTransactionTest(unittest.TestCase):
         self.root, self.home = self.fs / "opt/ainp", self.fs / "var/lib/ainp"
         self.root.mkdir(parents=True)
         (self.fs / "etc/systemd/system").mkdir(parents=True)
+        (self.fs / "var/log").mkdir(parents=True)
         self.config = ContractTest().config()
         self.config["tls"] = {"fullchain_pem": "test-cert", "private_key_pem": "test-key"}
         self.config_source = self.fs / "config.json"
@@ -1460,7 +1462,7 @@ class HostTransactionTest(unittest.TestCase):
             return {"key": "backup.dump", "sha256": "0" * 64}
         def nginx(*args):
             self.events.append(("nginx-maintenance" if args[-1] else "nginx-live",))
-        patches = [mock.patch.object(host, "Path", side_effect=mapped_path), mock.patch.object(host.pwd, "getpwnam", side_effect=account), mock.patch.object(host.os, "chown"), mock.patch.object(host, "download", side_effect=download), mock.patch.object(host, "command", side_effect=command), mock.patch.object(host, "db_preflight"), mock.patch.object(host, "redis_preflight"), mock.patch.object(host, "database_tenants", return_value=[(self.deployment_tenant_id, "enabled")]), mock.patch.object(host, "backup", side_effect=backup), mock.patch.object(host, "install_nginx", side_effect=nginx), mock.patch.object(host, "get_json", side_effect=json_api), mock.patch.object(host, "wait_api"), mock.patch.object(host.time, "sleep"), mock.patch.object(host.subprocess, "run"), mock.patch.dict(sys.modules, {"yaml": types.SimpleNamespace(safe_load=json.loads)})]
+        patches = [mock.patch.object(host, "Path", side_effect=mapped_path), mock.patch.object(host.pwd, "getpwnam", side_effect=account), mock.patch.object(host.os, "chown"), mock.patch.object(host.os, "fchown"), mock.patch.object(host, "download", side_effect=download), mock.patch.object(host, "command", side_effect=command), mock.patch.object(host, "db_preflight"), mock.patch.object(host, "redis_preflight"), mock.patch.object(host, "database_tenants", return_value=[(self.deployment_tenant_id, "enabled")]), mock.patch.object(host, "backup", side_effect=backup), mock.patch.object(host, "install_nginx", side_effect=nginx), mock.patch.object(host, "get_json", side_effect=json_api), mock.patch.object(host, "wait_api"), mock.patch.object(host.time, "sleep"), mock.patch.object(host.subprocess, "run"), mock.patch.dict(sys.modules, {"yaml": types.SimpleNamespace(safe_load=json.loads)})]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)

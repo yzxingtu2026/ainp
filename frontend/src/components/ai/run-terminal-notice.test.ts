@@ -65,3 +65,8 @@ test('surfaces model protocol capability mismatch as an actionable notice', () =
   );
   assert.equal(runTerminalNotice(run({ error_category: 'model_protocol_unsupported' })), 'modelProtocolUnsupported');
 });
+
+test('shows why a repeated call stopped and keeps an internal turn error generic', () => {
+  assert.equal(runTerminalNotice(run({ user_message_key: 'ai.run.terminal.repetitive_tool_call' })), 'repetitiveToolCall');
+  assert.equal(runTerminalNotice(run({ error_category: 'turn_internal_error' })), 'unknown');
+});

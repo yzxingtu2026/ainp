@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,9 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
+	"gorm.io/gorm"
 )
 
 // A persisted confirmation decision must become a tool result for the next
@@ -50,6 +53,7 @@ func TestAgentRunConfirmationDecisionResumesModelPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixture = fixture.Session(&gorm.Session{})
 	if err := fixture.Exec(`INSERT INTO ai_agents (id,tenant_id,owner_user_id,code,name,source,visibility,status,current_version,revision,created_at,updated_at) VALUES ('agent-confirm','tenant-a','user-a','confirm-agent','Confirmation agent','custom','private','enabled',1,1,now(),now())`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -63,26 +67,35 @@ func TestAgentRunConfirmationDecisionResumesModelPostgres(t *testing.T) {
 	}
 	tools := ai.NewToolService(db, registry, signer, nil)
 	resolver := stubVisionModelResolver{visionAliases: map[string]bool{"fake-chat": true}}
-	conversations := ai.NewConversationService(db, nil)
+	assets := generatedImageResolver{images: map[string][]byte{"generated-image": makeSamplePNG(t)}}
+	conversations := ai.NewConversationService(db, assets)
 	invocations := ai.NewInvocationService(db, resolver, nil)
 	invocations.SetToolProjector(tools)
+	invocations.SetAssetResolver(assets)
 	compactions := ai.NewContextCompactionService(db, conversations, resolver)
 	if _, err := compactions.ContextTokenLimit(context.Background(), "fake-chat"); err != nil {
 		t.Fatalf("fixture model budget: %v", err)
 	}
 	runtime := ai.NewAgentRuntimeService(db, conversations, invocations, tools, compactions, nil, staticAuthProvider{}, nil, stubRuntimeContextProvider{})
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "tenant-a", PrincipalID: "user-a", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "user-a"}, Realm: auth.RealmTenant, SessionID: "session-a", AuthVersion: 1, ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience})
+	runtime.SetPageCaptureDependencies(assets, nil)
 	for _, tc := range []struct {
 		status, category string
 		pending          bool
+		external         bool
 	}{
+		{status: tooling.ToolConfirmationConsumed},
+		{status: tooling.ToolConfirmationConsumed, external: true},
 		{status: tooling.ToolConfirmationRejected, category: "confirmation_rejected"},
 		{status: tooling.ToolConfirmationExpired, category: "confirmation_expired"},
 		{status: tooling.ToolConfirmationCancelled, category: "confirmation_cancelled"},
 		{status: tooling.ToolConfirmationPending, category: "confirmation_expired", pending: true},
 	} {
-		t.Run(tc.status, func(t *testing.T) {
-			id := tc.status
+		id := tc.status
+		if tc.external {
+			id += "-external"
+		}
+		t.Run(id, func(t *testing.T) {
 			conversationID, runID := "conversation-"+id, "run-"+id
 			confirmationID, invocationID, callID := "confirmation-"+id, "invocation-"+id, "call-"+id
 			userContent, _ := json.Marshal([]aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "Execute the operation"}})
@@ -110,8 +123,14 @@ func TestAgentRunConfirmationDecisionResumesModelPostgres(t *testing.T) {
 			if err := fixture.Exec(`INSERT INTO ai_tool_scopes (id,tenant_id,principal_id,principal_kind,client_surface,audience,realm,session_id,auth_version,agent_run_id,conversation_id,allowed_sources_json,allowed_capabilities_json,allowed_tools_json,loaded_tools_json,reference_evidence_json,expires_at) VALUES (?,'tenant-a','user-a',?,?,?,'tenant','session-a',1,?,?, '[]','[]','[]','[]','[]',?)`, scope.ID, scope.PrincipalKind, scope.ClientSurface, scope.Audience, runID, conversationID, scope.ExpiresAt).Error; err != nil {
 				t.Fatal(err)
 			}
-			result, _ := json.Marshal(aitool.Result{CallID: callID, Status: aitool.ResultStatusFailed, Summary: tooling.ConfirmationResultSummary(tc.category), ErrorCategory: tc.category})
-			invocation := tooling.ToolInvocation{ID: invocationID, TenantID: "tenant-a", PrincipalID: "user-a", ScopeID: scope.ID, AgentRunID: &runID, ToolCallID: callID, ToolID: "action:demo.write", Source: string(aitool.SourceAction), Risk: string(aitool.RiskHigh), SideEffect: string(aitool.SideEffectWrite), Status: tooling.ToolInvocationFailed, StartedAt: time.Now(), ConfirmationID: &confirmationID, ErrorCategory: tc.category, ResultJSON: result}
+			wantStep := "failed"
+			wantInvocation := tooling.ToolInvocationFailed
+			wantResult := aitool.ResultStatusFailed
+			if tc.status == tooling.ToolConfirmationConsumed {
+				wantStep, wantInvocation, wantResult = "completed", tooling.ToolInvocationCompleted, aitool.ResultStatusCompleted
+			}
+			result, _ := json.Marshal(aitool.Result{CallID: callID, Status: wantResult, Summary: tooling.ConfirmationResultSummary(tc.category), ErrorCategory: tc.category})
+			invocation := tooling.ToolInvocation{ID: invocationID, TenantID: "tenant-a", PrincipalID: "user-a", ScopeID: scope.ID, AgentRunID: &runID, ToolCallID: callID, ToolID: "action:demo.write", Source: string(aitool.SourceAction), Risk: string(aitool.RiskHigh), SideEffect: string(aitool.SideEffectWrite), Status: wantInvocation, StartedAt: time.Now(), ConfirmationID: &confirmationID, ErrorCategory: tc.category, ResultJSON: result}
 			if tc.pending {
 				invocation.Status = tooling.ToolInvocationWaitingConfirmation
 				invocation.ErrorCategory = ""
@@ -135,6 +154,41 @@ func TestAgentRunConfirmationDecisionResumesModelPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if tc.status == tooling.ToolConfirmationConsumed {
+				// The detached worker commits (and replays) the image notice while
+				// approval is pending. The API and resumed worker read durable facts.
+				if err := fixture.Model(&ai.AgentRun{}).Where("id=?", runID).Update("status", "waiting_confirmation").Error; err != nil {
+					t.Fatal(err)
+				}
+				waitEvent := ai.AgentRunEvent{ID: "wait-" + id, TenantID: run.TenantID, RunID: runID, Sequence: 1, Type: "run.waiting_confirmation", Payload: json.RawMessage(`{"conversation_revision":1,"message_sequence":2}`)}
+				if err := fixture.Create(&waitEvent).Error; err != nil {
+					t.Fatal(err)
+				}
+				task := ai.BackgroundTask{ID: "image-" + id, TenantID: run.TenantID, PrincipalID: run.UserID,
+					RunID: &runID, ConversationID: &conversationID, Kind: conversation.TaskKindExecuted, TaskType: aimodelruntime.ImageGenerationTaskType,
+					Status: conversation.TaskCompleted, DeliveryMode: conversation.TaskDeliveryDetached, PayloadJSON: json.RawMessage(`{}`),
+					DeadlineAt: time.Now().Add(time.Minute), ResultRef: "attachment:generated-image"}
+				if err := fixture.Create(&task).Error; err != nil {
+					t.Fatal(err)
+				}
+				for range 2 {
+					if err := runtime.DeliverDetachedTask(ctx, task.ID); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := runtime.OnConfirmationApprove(ctx, &confirmation); err != nil {
+					t.Fatalf("own image blocked approval: %v", err)
+				}
+				if err := runtime.OnConfirmationDecided(ctx, &confirmation); err != nil {
+					t.Fatal(err)
+				}
+				if tc.external {
+					_, err := conversations.AppendRuntimeMessage(ctx, conversationID, "other-run", "assistant", "external", []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: "external update"}})
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			stream := &scriptedStreamAdapter{responses: [][]aimodelruntime.StreamEvent{{
 				{Type: aimodelruntime.EventResponseStarted, Sequence: 1, ResponseID: "answer"},
 				{Type: aimodelruntime.EventOutputItemStarted, Sequence: 2, ResponseID: "answer", ItemID: "answer-item", Item: &aimodelruntime.OutputItem{ID: "answer-item", Type: aimodelruntime.PartOutputText}},
@@ -147,20 +201,36 @@ func TestAgentRunConfirmationDecisionResumesModelPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			var saved ai.AgentRun
-			if err := tenantdata.GuardedDB(db).WithContext(ctx).Where("id=?", runID).First(&saved).Error; err != nil || saved.Status != "completed" || saved.ErrorCategory != "" {
-				t.Fatalf("run status=%s category=%s err=%v", saved.Status, saved.ErrorCategory, err)
+			if err := tenantdata.GuardedDB(db).WithContext(ctx).Where("id=?", runID).First(&saved).Error; err != nil {
+				t.Fatal(err)
+			}
+			if tc.external {
+				if saved.Status != "failed" || saved.ErrorCategory != "conversation_revision_changed" || len(stream.requests) != 0 {
+					t.Fatalf("external update was accepted: %s/%s", saved.Status, saved.ErrorCategory)
+				}
+				return
+			}
+			if saved.Status != "completed" || saved.ErrorCategory != "" {
+				t.Fatalf("run status=%s category=%s", saved.Status, saved.ErrorCategory)
 			}
 			if len(stream.requests) == 0 {
 				t.Fatal("model was not called after confirmation decision")
 			}
 			found := false
-			for _, message := range stream.requests[0].Messages {
+			for i, message := range stream.requests[0].Messages {
 				for _, part := range message.Content {
 					if part.Type != aimodelruntime.PartToolResult || part.ToolCallID != callID {
 						continue
 					}
+					if tc.status == tooling.ToolConfirmationConsumed {
+						if i == 0 || stream.requests[0].Messages[i-1].Role != aimodelruntime.RoleAssistant || !slices.ContainsFunc(stream.requests[0].Messages[i-1].Content, func(p aimodelruntime.ContentPart) bool {
+							return p.Type == aimodelruntime.PartToolCall && p.ToolCallID == callID
+						}) {
+							t.Fatal("image notice split the tool call from its result")
+						}
+					}
 					var got aitool.Result
-					if err := json.Unmarshal(part.Result, &got); err != nil || got.Status != aitool.ResultStatusFailed || got.ErrorCategory != tc.category {
+					if err := json.Unmarshal(part.Result, &got); err != nil || got.Status != wantResult || got.ErrorCategory != tc.category {
 						t.Fatalf("model received wrong tool fact: %#v %v", got, err)
 					}
 					found = true
@@ -174,7 +244,7 @@ func TestAgentRunConfirmationDecisionResumesModelPostgres(t *testing.T) {
 				t.Fatalf("audit steps missing: %#v %v", steps, err)
 			}
 			for _, step := range steps {
-				if step.Status != "failed" || step.ErrorCategory != tc.category {
+				if step.Status != wantStep || step.ErrorCategory != tc.category {
 					t.Fatalf("decision step audit wrong: %#v", step)
 				}
 			}
@@ -182,7 +252,7 @@ func TestAgentRunConfirmationDecisionResumesModelPostgres(t *testing.T) {
 				t.Fatalf("decision step lost invocation link: %#v", steps[1])
 			}
 			var savedInvocation tooling.ToolInvocation
-			if err := tenantdata.GuardedDB(db).WithContext(ctx).Where("id=?", invocationID).First(&savedInvocation).Error; err != nil || savedInvocation.Status != tooling.ToolInvocationFailed || savedInvocation.ErrorCategory != tc.category {
+			if err := tenantdata.GuardedDB(db).WithContext(ctx).Where("id=?", invocationID).First(&savedInvocation).Error; err != nil || savedInvocation.Status != wantInvocation || savedInvocation.ErrorCategory != tc.category {
 				t.Fatalf("decision invocation audit wrong: status=%s category=%s err=%v", savedInvocation.Status, savedInvocation.ErrorCategory, err)
 			}
 			if tc.pending {

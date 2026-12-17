@@ -79,6 +79,23 @@ func TestConfirmationApproveRejectsExternalConversationChangesPostgres(t *testin
 	if err = service.OnConfirmationApprove(ctx, &confirmation); err != nil {
 		t.Fatalf("queued input invalidated approval: %v", err)
 	}
+	// A previously delivered image must not excuse a later revision. Its
+	// idempotency key and run match, but it predates this wait snapshot.
+	history, _ := tenantdata.MigrationDB(db)
+	oldTask := ai.BackgroundTask{ID: "prior-image", TenantID: run.TenantID, PrincipalID: run.UserID, RunID: &runID, ConversationID: &conversationID, TaskType: aimodelruntime.ImageGenerationTaskType, DeliveryMode: "detached", Status: "completed", Kind: "executed", PayloadJSON: json.RawMessage(`{}`), DeadlineAt: time.Now()}
+	if err := history.Create(&oldTask).Error; err != nil {
+		t.Fatal(err)
+	}
+	oldMessage := ai.ConversationMessage{ID: "old-image-notice", TenantID: run.TenantID, ConversationID: conversationID, Role: "assistant", Status: "committed", Sequence: 2, RunID: &runID, IdempotencyKey: "background-task:" + oldTask.ID, Content: json.RawMessage(`[]`)}
+	history, _ = tenantdata.MigrationDB(db)
+	if err := history.Create(&oldMessage).Error; err != nil {
+		t.Fatal(err)
+	}
+	history, _ = tenantdata.MigrationDB(db)
+	waitEvent := ai.AgentRunEvent{ID: "wait-boundary", TenantID: run.TenantID, RunID: runID, Sequence: 1, Type: "run.waiting_confirmation", Payload: json.RawMessage(`{"conversation_revision":4,"message_sequence":2}`)}
+	if err := history.Create(&waitEvent).Error; err != nil {
+		t.Fatal(err)
+	}
 	mutationDB, _ := tenantdata.MigrationDB(db)
 	if err = mutationDB.Model(&ai.Conversation{}).Where("id=?", conversation.ID).Update("revision", conversation.Revision+1).Error; err != nil {
 		t.Fatal(err)

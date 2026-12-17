@@ -796,15 +796,11 @@ func (s *AgentRuntimeService) OnConfirmationApprove(ctx context.Context, c *tool
 	if err := s.db.WithContext(ctx).Where("id=? AND status=?", *scope.AgentRunID, "waiting_confirmation").First(&run).Error; err != nil {
 		return errs.New(errs.CodeConflict, "agent run is not waiting for confirmation")
 	}
-	tdb, err := s.db.Tenant(ctx)
+	valid, err := s.waitRevisionMatches(ctx, &run)
 	if err != nil {
 		return err
 	}
-	rows, err := tenantdata.TenantRaw[struct {
-		Revision uint64
-		Status   string
-	}](tdb, `SELECT revision, status FROM ai_conversations WHERE tenant_id=? AND id=? LIMIT 1`, run.ConversationID)
-	if err != nil || len(rows) != 1 || rows[0].Status != "active" || rows[0].Revision != run.ConversationRevision {
+	if !valid {
 		return errs.New(errs.CodeRevisionConflict, "conversation changed while waiting for confirmation")
 	}
 	return nil
@@ -1128,6 +1124,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if err != nil {
 		return s.fail(ctx, run, "agent_contract_unavailable")
 	}
+	var repetition aiagentruntime.ToolCallRepetition
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
 			return false, err
@@ -1138,8 +1135,12 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			}
 			return false, ctx.Err()
 		}
+		previousRevision := run.ConversationRevision
 		if err := s.drainAtTurnBoundary(ctx, run); err != nil {
 			return false, err
+		}
+		if run.ConversationRevision != previousRevision {
+			repetition = aiagentruntime.ToolCallRepetition{}
 		}
 		messages, err := s.runtimeMessages(ctx, run, version.ModelAlias)
 		if err != nil {
@@ -1184,7 +1185,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		// Each provider connection has its own timeout. The Run has no turn count
 		// or cumulative duration budget; cancellation remains authoritative.
 		request.TimeoutMS = 300000
-		response, reasoningText, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens)
+		response, reasoningText, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens, &repetition)
 		if ctx.Err() != nil {
 			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
 				return false, err
@@ -1221,13 +1222,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			return false, nil
 		}
 		if callErr != nil {
-			category := modelFailureCategory(callErr)
-			var runtimeErr *aimodelruntime.RuntimeError
-			summary := "model invocation failed"
-			if errors.As(callErr, &runtimeErr) && runtimeErr.ProviderCode != "" {
-				summary = runtimeErr.Message
-			}
-			logging.Warn(ctx, "agent model invocation failed", "error_category", category, "safe_summary", summary)
+			category := logTurnFailure(terminalCtx, run, step, callErr)
 			if err := s.finishStep(terminalCtx, run, step, "failed", map[string]any{}, category); err != nil {
 				cancelTerminal()
 				return false, err
@@ -1462,7 +1457,8 @@ func (s *AgentRuntimeService) finalizeSafeFailure(ctx context.Context, run *Agen
 	_ = s.attachModelInvocationMode(terminalCtx, run, step, response.InvocationID, "generate")
 	_ = s.syncModelUsage(terminalCtx, run)
 	if callErr != nil {
-		_ = s.finishStep(terminalCtx, run, step, "failed", map[string]any{"fallback": "template"}, modelFailureCategory(callErr))
+		stepCategory := logTurnFailure(terminalCtx, run, step, callErr)
+		_ = s.finishStep(terminalCtx, run, step, "failed", map[string]any{"fallback": "template"}, stepCategory)
 		return s.fail(terminalCtx, run, category)
 	}
 	text, hasToolCall, hasRefusal := terminalResponseText(response)
@@ -1888,20 +1884,6 @@ func (s *AgentRuntimeService) attachModelInvocationMode(ctx context.Context, run
 	return s.db.WithContext(ctx).Model(&AgentStep{}).Where("id=? AND run_id=?", step.ID, run.ID).Update("model_invocation_id", invocationID).Error
 }
 
-func modelFailureCategory(err error) string {
-	var runtimeErr *aimodelruntime.RuntimeError
-	if errors.As(err, &runtimeErr) && runtimeErr.Category != "" {
-		return string(runtimeErr.Category)
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return string(aimodelruntime.ErrorTimeout)
-	}
-	if errors.Is(err, context.Canceled) {
-		return string(aimodelruntime.ErrorCancelled)
-	}
-	return "model_failed"
-}
-
 func (s *AgentRuntimeService) terminateModelError(ctx context.Context, run *AgentRun, category string, cause error) error {
 	if category == string(aimodelruntime.ErrorCancelled) {
 		return s.terminalLike(ctx, run, "cancelled", category, "", true)
@@ -2108,14 +2090,11 @@ func (s *AgentRuntimeService) finalizeConfirmationWait(ctx context.Context, run 
 	}
 	var conversationRevision uint64
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var conversation Conversation
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", run.ConversationID).First(&conversation).Error; err != nil {
+		revision, sequence, err := waitPosition(tx, run)
+		if err != nil {
 			return err
 		}
-		if conversation.Status != "active" {
-			return errs.New(errs.CodeConflict, "conversation is not active")
-		}
-		conversationRevision = conversation.Revision
+		conversationRevision = revision
 		res := tx.Model(&AgentRun{}).Where("id=? AND status=? AND lease_owner=?", run.ID, "running", run.LeaseOwner).Updates(map[string]any{
 			"status":                "waiting_confirmation",
 			"conversation_revision": conversationRevision,
@@ -2129,7 +2108,7 @@ func (s *AgentRuntimeService) finalizeConfirmationWait(ctx context.Context, run 
 		if res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "run lease changed")
 		}
-		return s.appendEvent(ctx, tx, run, "run.waiting_confirmation", &confirmationStep.ID, map[string]any{"confirmation_id": *confirmationStep.ConfirmationID})
+		return s.appendEvent(ctx, tx, run, "run.waiting_confirmation", &confirmationStep.ID, map[string]any{"confirmation_id": *confirmationStep.ConfirmationID, "conversation_revision": revision, "message_sequence": sequence})
 	})
 	if err != nil {
 		return err
@@ -2622,7 +2601,11 @@ func (s *AgentRuntimeService) resumeConfirmation(ctx context.Context, run *Agent
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, err
 	}
-	if s.currentConversationRevision(ctx, run) != run.ConversationRevision {
+	valid, err := s.waitRevisionMatches(ctx, run)
+	if err != nil {
+		return false, err
+	}
+	if !valid {
 		return false, s.fail(ctx, run, "conversation_revision_changed")
 	}
 	var inv tooling.ToolInvocation
@@ -2633,7 +2616,7 @@ func (s *AgentRuntimeService) resumeConfirmation(ctx context.Context, run *Agent
 	if json.Unmarshal(inv.ResultJSON, &result) != nil {
 		return false, s.fail(ctx, run, "confirmation_result_unavailable")
 	}
-	_, err := s.appendToolResult(ctx, run, &step, call, &result, nil)
+	_, err = s.appendToolResult(ctx, run, &step, call, &result, nil)
 	if err == nil && step.ParentStepID != nil {
 		var parent AgentStep
 		if s.db.WithContext(ctx).Where("id=?", *step.ParentStepID).First(&parent).Error == nil {

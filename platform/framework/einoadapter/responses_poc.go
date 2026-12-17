@@ -161,7 +161,10 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 			Error responsesFailure `json:"error"`
 		}
 		_ = json.Unmarshal(body, &failure)
-		return nil, responsesRuntimeError(resp.StatusCode, failure.Error)
+		failureErr := responsesRuntimeError(resp.StatusCode, failure.Error)
+		failureErr.HTTPStatus = resp.StatusCode
+		failureErr.ProviderRequestID = resp.Header.Get("X-Request-ID")
+		return nil, failureErr
 	}
 	reader, writer := schema.Pipe[*schema.Message](8)
 	go func() {
@@ -222,7 +225,10 @@ func (m *ResponsesPoCModel) Stream(ctx context.Context, in []*schema.Message, op
 					writer.Send(schema.AssistantMessage("", []schema.ToolCall{{ID: event.Item.CallID, Type: "function", Function: schema.FunctionCall{Name: event.Item.Name, Arguments: event.Item.Arguments}}}), nil)
 				}
 			case "response.failed":
-				writer.Send(nil, responsesRuntimeError(0, event.Response.Error))
+				failureErr := responsesRuntimeError(0, event.Response.Error)
+				failureErr.HTTPStatus = resp.StatusCode
+				failureErr.ProviderRequestID = resp.Header.Get("X-Request-ID")
+				writer.Send(nil, failureErr)
 				return
 			case "response.completed":
 				completed = true

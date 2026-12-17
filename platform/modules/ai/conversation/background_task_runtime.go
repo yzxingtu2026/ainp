@@ -140,6 +140,10 @@ func (s *AgentRuntimeService) finalizeBackgroundTaskWait(ctx context.Context, ru
 	var revision uint64
 	terminal := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		waitRevision, sequence, err := waitPosition(tx, run)
+		if err != nil {
+			return err
+		}
 		var locked AgentRun
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=?", run.ID).First(&locked).Error; err != nil {
 			return err
@@ -150,25 +154,18 @@ func (s *AgentRuntimeService) finalizeBackgroundTaskWait(ctx context.Context, ru
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("run_id=? AND delivery_mode=?", run.ID, TaskDeliveryWait).Order("created_at DESC").First(&task).Error; err != nil {
 			return err
 		}
-		var conversation Conversation
-		if err := tx.Where("id=?", run.ConversationID).First(&conversation).Error; err != nil {
-			return err
-		}
-		if conversation.Status != "active" {
-			return errs.New(errs.CodeConflict, "conversation is not active")
-		}
-		res := tx.Model(&AgentRun{}).Where("id=? AND status=? AND lease_owner=?", run.ID, "running", run.LeaseOwner).Updates(map[string]any{"status": string(aiagentruntime.RunPaused), "conversation_revision": conversation.Revision, "lease_owner": "", "lease_expires_at": nil, "revision": gorm.Expr("revision+1")})
+		res := tx.Model(&AgentRun{}).Where("id=? AND status=? AND lease_owner=?", run.ID, "running", run.LeaseOwner).Updates(map[string]any{"status": string(aiagentruntime.RunPaused), "conversation_revision": waitRevision, "lease_owner": "", "lease_expires_at": nil, "revision": gorm.Expr("revision+1")})
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "run lease changed")
 		}
-		if err := s.appendEvent(ctx, tx, run, "run.paused", nil, map[string]any{"reason": "waiting_background_task", "task_id": task.ID}); err != nil {
+		if err := s.appendEvent(ctx, tx, run, "run.paused", nil, map[string]any{"reason": "waiting_background_task", "task_id": task.ID, "conversation_revision": waitRevision, "message_sequence": sequence}); err != nil {
 			return err
 		}
 		run.Status = string(aiagentruntime.RunPaused)
-		run.ConversationRevision = conversation.Revision
+		run.ConversationRevision = waitRevision
 		revision = locked.Revision + 1
 		terminal = task.Status == TaskCompleted || task.Status == TaskFailed || task.Status == TaskCancelled || task.Status == TaskTimedOut
 		return nil
@@ -214,20 +211,12 @@ func (s *AgentRuntimeService) resumeBackgroundTask(ctx context.Context, run *Age
 	if task.Status == TaskQueued || task.Status == TaskRunning {
 		return false, s.finalizeBackgroundTaskWait(ctx, run)
 	}
-	currentRevision := s.currentConversationRevision(ctx, run)
-	if currentRevision != run.ConversationRevision {
-		// A prior attempt may have committed the tool result and image before
-		// marking the step complete. Only those exact idempotent writes are safe.
-		var ownMessages int64
-		if generatedMediaKind(task.TaskType) != "" && task.Status == TaskCompleted {
-			keys := []string{"run:" + run.ID + ":tool-result:" + task.ToolCallID, "generated-" + generatedMediaKind(task.TaskType) + ":" + task.ID}
-			if err := s.db.WithContext(ctx).Model(&ConversationMessage{}).Where("conversation_id=? AND idempotency_key IN ?", run.ConversationID, keys).Count(&ownMessages).Error; err != nil {
-				return false, err
-			}
-		}
-		if ownMessages == 0 || currentRevision != run.ConversationRevision+uint64(ownMessages) {
-			return false, s.fail(ctx, run, "conversation_revision_changed")
-		}
+	valid, err := s.waitRevisionMatches(ctx, run)
+	if err != nil {
+		return false, err
+	}
+	if !valid {
+		return false, s.fail(ctx, run, "conversation_revision_changed")
 	}
 	var invocation tooling.ToolInvocation
 	if err := s.db.WithContext(ctx).Where("id=? AND status IN ?", *task.InvocationID, []string{tooling.ToolInvocationCompleted, tooling.ToolInvocationFailed}).First(&invocation).Error; err != nil {

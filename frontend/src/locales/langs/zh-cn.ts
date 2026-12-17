@@ -1276,6 +1276,7 @@ const local: App.I18n.Schema = {
       resume: '恢复',
       retry: '重试',
       terminal: {
+        repetitiveToolCall: '助手连续重复调用同一工具，已停止本次运行。',
         providerUnavailable: '模型服务暂时不可用，请稍后重试；若持续失败，请联系管理员',
         modelUnavailable: '当前模型或所需能力不可用，请联系管理员检查模型配置',
         modelProtocolUnsupported:

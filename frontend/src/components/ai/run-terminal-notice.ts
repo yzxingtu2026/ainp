@@ -1,4 +1,5 @@
 export type TerminalNotice =
+  | 'repetitiveToolCall'
   | 'providerUnavailable'
   | 'modelUnavailable'
   | 'modelProtocolUnsupported'
@@ -19,6 +20,7 @@ const noticeByMessageKey: Record<string, TerminalNotice> = {
   'ai.run.terminal.context_unavailable': 'contextUnavailable',
   'ai.run.terminal.persistence_unavailable': 'persistenceUnavailable',
   'ai.run.terminal.cancelled': 'cancelled',
+  'ai.run.terminal.repetitive_tool_call': 'repetitiveToolCall',
   'ai.run.terminal.operation_failed': 'operationFailed',
   'ai.run.terminal.unknown': 'unknown'
 };
