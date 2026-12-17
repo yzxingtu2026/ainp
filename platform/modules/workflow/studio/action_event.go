@@ -130,7 +130,7 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 		switch {
 		case depth > MaxTriggerDepth:
 			r.Error = "工作流触发深度超过上限，已停止触发"
-		case err != nil || !ok || !source.Meta.EmitsCompletion() || !action.AllowsActor(owner, source.Meta, source.ID) || !action.AllowsActor(owner, start.Meta, start.ID):
+		case err != nil || !ok || !source.Meta.EmitsCompletion() || !action.AllowsActor(eventSourceAccount(owner), source.Meta, source.ID) || !action.AllowsActor(owner, start.Meta, start.ID):
 			r.Error = "工作流创建者身份或动作授权已失效"
 		}
 		if r.Error == "" {
@@ -162,6 +162,14 @@ func (s *Service) startForBinding(ctx context.Context, e outbox.Envelope, bindin
 		}
 		return s.event(auth.WithContext(ctx, owner), tx, runRequested, r.ID, Queued)
 	})
+}
+
+// Source eligibility checks the owner's permission to perform the originating
+// action in the console. Dispatch itself retains the workflow identity.
+func eventSourceAccount(owner *auth.Context) *auth.Context {
+	account := *owner
+	account.Client = "web"
+	return &account
 }
 
 func (s *Service) eventOwner(ctx context.Context, r *WorkflowRun) (*auth.Context, error) {

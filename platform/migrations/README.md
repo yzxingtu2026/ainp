@@ -61,3 +61,5 @@
 - `0102_workflow_custom_agent.sql` 允许自定义智能体运行以工作流节点为版本来源，并为 ToolScope 增加节点 Action 限制。旧会话与引用版本保持不变。升级、维护窗口和保护性回退见 [工作流智能体运行](../../docs/development/ai-agent-runtime.md#工作流智能体运行)。
 - `0103_workflow_video_task.sql` 在工作流节点记录上增加可空视频任务事实、并发版本、阶段约束和租户查询索引。历史记录不回填。升级及保护性回退见[视频任务关联与异常核对](../../docs/development/workflow.md#视频任务关联与异常核对)。
 - `0104_media_failure.sql` 为模型调用和工作流节点增加可空的媒体错误诊断，回退步骤见 `docs/development/workflow.md`。
+
+`0105_workflow_draft_revision.sql` 为整图试跑增加可空的草稿修订号，历史行保留 NULL。发布确认和回退步骤见 [工作流发布与启停](../../docs/development/workflow.md#copilot-发布与启停状态矩阵)。

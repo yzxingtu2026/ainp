@@ -171,15 +171,23 @@ type ToolConfirmation struct {
 
 func (ToolConfirmation) TableName() string { return "ai_tool_confirmations" }
 
+// Keep the domain digest in the stored snapshot only. It is never an API
+// input or a client-supplied authorization token.
+type confirmationSnapshot struct {
+	aitool.ConfirmationPresentation
+	ImpactHash string `json:"impact_hash,omitempty"`
+}
+
 func (c *ToolConfirmation) AfterFind(*gorm.DB) error {
 	if len(c.PresentationJSON) == 0 || string(c.PresentationJSON) == "null" {
 		return nil
 	}
-	var presentation aitool.ConfirmationPresentation
-	if err := json.Unmarshal(c.PresentationJSON, &presentation); err != nil {
+	var snapshot confirmationSnapshot
+	if err := json.Unmarshal(c.PresentationJSON, &snapshot); err != nil {
 		return nil
 	}
-	c.Presentation = &presentation
+	snapshot.ConfirmationPresentation.ImpactHash = snapshot.ImpactHash
+	c.Presentation = &snapshot.ConfirmationPresentation
 	return nil
 }
 

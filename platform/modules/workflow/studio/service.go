@@ -181,7 +181,7 @@ func (s *Service) change(ctx context.Context, req RevisionRequest, fields map[st
 		if err != nil {
 			return err
 		}
-		if req.expectedID != "" && w.ID != req.expectedID {
+		if w.Revision != req.Revision || req.expectedID != "" && w.ID != req.expectedID {
 			return editConflict()
 		}
 		fields["revision"] = req.Revision + 1
@@ -258,29 +258,34 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 		if _, err := s.preflight(ctx, tx, w, v.GraphJSON, "publish", true); err != nil {
 			return graphValidation(err, v.GraphJSON)
 		}
-		if err := s.syncMedia(ctx, links, v.ID, v.GraphJSON, v.GraphJSON); err != nil {
-			return err
-		}
-		if err := s.syncPublishedTrigger(ctx, tx, w, v.GraphJSON); err != nil {
-			return err
-		}
-		vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
-		if err != nil {
-			return err
-		}
-		raw, err := json.Marshal(v.GraphJSON)
-		if err != nil {
-			return err
-		}
-		if err := vs.Where("id = ? AND status = ?", v.ID, Draft).Updates(map[string]any{"status": Published, "graph_json": json.RawMessage(raw)}).Error; err != nil {
-			return err
-		}
-		ws, err := tenant.NewTenantRepository[Workflow](tx)
-		if err != nil {
-			return err
-		}
-		return ws.Where("id = ?", w.ID).Updates(map[string]any{"published_version_id": v.ID}).Error
+		return s.publishVersion(ctx, tx, links, w, v)
 	})
+}
+
+// publishVersion receives the draft frozen by publish preflight in this transaction.
+func (s *Service) publishVersion(ctx context.Context, tx tenant.TenantDatabase, links *gorm.DB, w Workflow, v WorkflowVersion) error {
+	if err := s.syncMedia(ctx, links, v.ID, v.GraphJSON, v.GraphJSON); err != nil {
+		return err
+	}
+	if err := s.syncPublishedTrigger(ctx, tx, w, v.GraphJSON); err != nil {
+		return err
+	}
+	vs, err := tenant.NewTenantRepository[WorkflowVersion](tx)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(v.GraphJSON)
+	if err != nil {
+		return err
+	}
+	if err := vs.Where("id = ? AND status = ?", v.ID, Draft).Updates(map[string]any{"status": Published, "graph_json": json.RawMessage(raw)}).Error; err != nil {
+		return err
+	}
+	ws, err := tenant.NewTenantRepository[Workflow](tx)
+	if err != nil {
+		return err
+	}
+	return ws.Where("id = ?", w.ID).Updates(map[string]any{"published_version_id": v.ID}).Error
 }
 func (s *Service) Delete(ctx context.Context, req RevisionRequest) (any, error) {
 	return s.change(ctx, req, map[string]any{"enabled": false}, func(tx tenant.TenantDatabase, w Workflow, links *gorm.DB) error {

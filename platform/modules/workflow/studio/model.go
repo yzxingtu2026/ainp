@@ -54,6 +54,7 @@ type RunSnapshot struct {
 	FinishedAt *time.Time      `json:"finished_at" title:"结束时间"`
 }
 type WorkflowRun struct {
+	DraftRevision     *int64              `json:"-"`
 	VideoTasks        []VideoNodeProgress `gorm:"-" json:"video_tasks,omitempty" title:"视频任务阶段"`
 	NodeDebugSnapshot *NodeDebugSnapshot  `gorm:"serializer:json;type:jsonb" json:"-"`
 	GraphSnapshot     *workflow.Graph     `gorm:"serializer:json;type:jsonb" json:"graph_snapshot,omitempty" title:"草稿图快照"`

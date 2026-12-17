@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 const ConfirmationPresentationVersion = 1
@@ -17,9 +18,10 @@ type ToolPresentation struct {
 }
 
 type ConfirmationPresentation struct {
-	Tool    ToolPresentation                 `json:"tool"`
-	Summary string                           `json:"summary"`
-	Details []ConfirmationPresentationDetail `json:"details,omitempty"`
+	ImpactHash string                           `json:"-"`
+	Tool       ToolPresentation                 `json:"tool"`
+	Summary    string                           `json:"summary"`
+	Details    []ConfirmationPresentationDetail `json:"details,omitempty"`
 }
 
 type ConfirmationPresentationDetail struct {
@@ -66,6 +68,29 @@ func (f ConfirmationPresenterFunc) PresentConfirmation(ctx context.Context, requ
 	return f(ctx, request)
 }
 
+// BoundConfirmationPresenterFunc requires an authoritative domain preview. Its
+// digest travels from the persisted confirmation to the approved invocation.
+type BoundConfirmationPresenterFunc ConfirmationPresenterFunc
+
+func (f BoundConfirmationPresenterFunc) PresentConfirmation(ctx context.Context, r ConfirmationPresentationRequest) (ConfirmationPresentation, error) {
+	return f(ctx, r)
+}
+
+type approvedImpactKey struct{}
+type approvedImpact struct {
+	toolID, digest string
+	expires        time.Time
+}
+
+func WithApprovedImpact(ctx context.Context, toolID, digest string, expires time.Time) context.Context {
+	return context.WithValue(ctx, approvedImpactKey{}, approvedImpact{toolID, digest, expires})
+}
+
+func MatchesApprovedImpact(ctx context.Context, toolID, digest string) bool {
+	a, ok := ctx.Value(approvedImpactKey{}).(approvedImpact)
+	return ok && digest != "" && a.toolID == toolID && a.digest == digest && time.Now().Before(a.expires)
+}
+
 func PresentationFor(d Definition) ToolPresentation {
 	return ToolPresentation{Title: d.TitleForHuman, Description: d.DescriptionForHuman}
 }
@@ -84,19 +109,35 @@ func (r *Registry) RegisterConfirmationPresenter(toolID string, presenter Confir
 	return nil
 }
 
-// PresentConfirmation always returns a trusted, safe presentation. Domain
-// presenter failures intentionally fall back without exposing raw arguments.
+// PresentConfirmation provides a display-only fallback. Execution uses PrepareConfirmation.
 func (r *Registry) PresentConfirmation(ctx context.Context, d Definition, arguments json.RawMessage) ConfirmationPresentation {
+	p, err := r.PrepareConfirmation(ctx, d, arguments)
+	if err != nil {
+		return defaultConfirmationPresentation(ConfirmationPresentationRequest{Definition: d})
+	}
+	return p
+}
+
+func (r *Registry) PrepareConfirmation(ctx context.Context, d Definition, arguments json.RawMessage) (ConfirmationPresentation, error) {
 	r.mu.RLock()
 	presenter := r.confirmationPresenters[d.ID]
 	r.mu.RUnlock()
 	request := ConfirmationPresentationRequest{Definition: d, Arguments: append(json.RawMessage(nil), arguments...)}
 	if presenter != nil {
-		if presentation, err := presenter.PresentConfirmation(ctx, request); err == nil && validConfirmationPresentation(presentation) {
-			return presentation
+		presentation, err := presenter.PresentConfirmation(ctx, request)
+		if _, bound := presenter.(BoundConfirmationPresenterFunc); bound {
+			if err != nil {
+				return ConfirmationPresentation{}, err
+			}
+			if !validConfirmationPresentation(presentation) || presentation.ImpactHash == "" {
+				return ConfirmationPresentation{}, fmt.Errorf("confirmation impact unavailable")
+			}
+		}
+		if err == nil && validConfirmationPresentation(presentation) {
+			return presentation, nil
 		}
 	}
-	return defaultConfirmationPresentation(request)
+	return defaultConfirmationPresentation(request), nil
 }
 
 func defaultConfirmationPresentation(request ConfirmationPresentationRequest) ConfirmationPresentation {

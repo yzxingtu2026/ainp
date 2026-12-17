@@ -68,6 +68,7 @@ func copilotRead[Output, Input any](verb, name, permission, summary string, hand
 	a := management[Output](verb, name, "read", handler)
 	a.Meta.Permission = permission
 	a.Meta.WorkflowExcluded = true
+	a.Meta.InteractiveOnly = true
 	a.Meta.AI.ExposeTool = true
 	a.Meta.AI.ExclusionReason = ""
 	a.Meta.AI.ToolTitle = name

@@ -679,7 +679,7 @@ func (s *ToolService) Approve(ctx context.Context, r ToolConfirmationRequest) (a
 		return nil, err
 	}
 	d, ok := s.registry.Get(c.ToolID)
-	if !ok || d.SchemaHash != c.SchemaHash || !toolVisible(ac, d) {
+	if !ok || d.SchemaHash != c.SchemaHash || !scopeAllows(scope, d) || !toolVisible(ac, d) {
 		return nil, errs.New(errs.CodeConflict, "tool contract changed")
 	}
 	d, ok, err = s.project(ctx, scope, d)
@@ -693,7 +693,7 @@ func (s *ToolService) Approve(ctx context.Context, r ToolConfirmationRequest) (a
 	}
 	now := time.Now().UTC()
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		claimConfirmation := tx.Model(&ToolConfirmation{}).Where("id=? AND principal_id=? AND status=?", c.ID, ac.PrincipalID, ToolConfirmationPending).Updates(map[string]any{"status": ToolConfirmationApproved, "decided_at": now})
+		claimConfirmation := tx.Model(&ToolConfirmation{}).Where("id=? AND principal_id=? AND status=? AND expires_at>?", c.ID, ac.PrincipalID, ToolConfirmationPending, now).Updates(map[string]any{"status": ToolConfirmationApproved, "decided_at": now})
 		if claimConfirmation.Error != nil {
 			return claimConfirmation.Error
 		}
@@ -873,9 +873,12 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 		c := ToolConfirmation{ID: uuid.NewString(), TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, ScopeID: scope.ID, InvocationID: inv.ID, ToolCallID: callID, ToolID: d.ID, SchemaHash: d.SchemaHash, ArgumentsHash: hash, ArgumentsJSON: append(json.RawMessage(nil), args...), ArgumentsSummaryJSON: summary, Risk: string(d.Risk), SideEffect: string(d.SideEffect), Status: ToolConfirmationPending, ExpiresAt: now.Add(10 * time.Minute)}
 		inv.Status = ToolInvocationWaitingConfirmation
 		inv.ConfirmationID = &c.ID
+		presentation, err := s.registry.PrepareConfirmation(ctx, d, args)
+		if err != nil {
+			return nil, err
+		}
 		if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			presentation := s.registry.PresentConfirmation(ctx, d, args)
-			c.PresentationJSON = jsonBytes(presentation)
+			c.PresentationJSON = jsonBytes(confirmationSnapshot{presentation, presentation.ImpactHash})
 			c.PresentationVersion = aitool.ConfirmationPresentationVersion
 			c.Presentation = &presentation
 			if err := tx.Create(&inv).Error; err != nil {
@@ -944,6 +947,9 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 			invocationContext.IdempotencyKey = "tool-invocation:" + inv.ID
 		}
 		executionCtx = auth.WithContext(ctx, &invocationContext)
+	}
+	if approved != nil && approved.Presentation != nil && approved.Presentation.ImpactHash != "" {
+		executionCtx = aitool.WithApprovedImpact(executionCtx, d.ID, approved.Presentation.ImpactHash, approved.ExpiresAt)
 	}
 	result, execErr := executor.Execute(aitool.WithScopeID(executionCtx, scope.ID), loaded, args)
 	if execErr != nil {

@@ -260,7 +260,7 @@ func (s *Service) publishedTriggerConfig(ctx context.Context, w Workflow, node w
 	if err != nil {
 		return cfg, invalid("无法校验工作流创建者的当前授权，请确认账号可用后重试")
 	}
-	if err := s.validateBinding(auth.WithContext(ctx, owner), cfg); err != nil {
+	if err := s.validateBinding(auth.WithContext(ctx, eventSourceAccount(owner)), cfg); err != nil {
 		return cfg, invalid("工作流创建者的事件触发器配置无效：" + err.Error())
 	}
 	return cfg, nil

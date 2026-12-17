@@ -39,6 +39,10 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 		ai.Risk = "high"
 	}
 	meta := action.Metadata{Capability: "workflow", Name: name, NameKey: "action." + id + ".name", Description: name, DescriptionKey: "action." + id + ".description", HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/workflows/" + verb}, AI: ai, Audit: &mutation, PermissionGroup: "workflow.management", PermissionGroupName: "工作流管理", PermissionGroupNameKey: "permission_group.workflow.management"}
+	switch verb {
+	case "update", "delete", "trigger_create", "trigger_update", "trigger_set_enabled", "trigger_delete", "credential_create", "credential_delete", "connector_delete":
+		ai.Risk = "high" // Management mutations cannot run through a delegated canvas Action.
+	}
 	if verb == "get" || verb == "list" {
 		ai.ExposeTool = true
 		ai.ExclusionReason = ""
@@ -128,7 +132,7 @@ func Register(a *app.App) error {
 		management[Detail]("get", "查看工作流", "read", s.Get),
 		management[pagination.Result[Workflow]]("list", "工作流列表", "read", s.List),
 		management[RevisionResult]("delete", "删除工作流", "destructive", s.Delete),
-		management[RevisionResult]("publish", "发布工作流", "write", s.Publish),
+		s.publishAction(), s.setEnabledAction(),
 		management[Catalog]("node_catalog", "节点目录", "read", catalog(a)),
 		management[pagination.Result[WorkflowVersion]]("version_list", "版本历史", "read", s.Versions),
 		management[pagination.Result[WorkflowRun]]("run_list", "运行历史", "read", s.Runs),
@@ -157,6 +161,11 @@ func Register(a *app.App) error {
 	}
 	for _, id := range []string{"action:workflow.create", "action:workflow.apply"} {
 		if err := a.ToolRegistry.RegisterConfirmationPresenter(id, aitool.ConfirmationPresenterFunc(draftConfirmation)); err != nil {
+			return err
+		}
+	}
+	for _, id := range []string{"action:workflow.publish", "action:workflow.set_enabled"} {
+		if err := a.ToolRegistry.RegisterConfirmationPresenter(id, aitool.BoundConfirmationPresenterFunc(s.deploymentConfirmation)); err != nil {
 			return err
 		}
 	}
