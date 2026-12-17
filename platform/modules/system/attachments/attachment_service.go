@@ -572,6 +572,11 @@ func (s *AttachmentService) ListByResource(ctx context.Context, input json.RawMe
 	if err := json.Unmarshal(input, &req); err != nil || req.ResourceType == "" || req.ResourceID == "" {
 		return nil, errs.ValidationKey("common.validation_failed", "resource_type and resource_id required")
 	}
+	if _, registered := s.policies.Get(req.ResourceType); !registered {
+		// An unregistered type is a caller argument mistake, not an authorization
+		// denial; keep it recoverable so the agent can correct the resource_type.
+		return nil, errs.ValidationKey("attachment.policy_not_registered", "attachment resource_type is not registered; registered resource types: "+strings.Join(s.policies.ResourceTypes(), ", "))
+	}
 	if err := s.policies.Allow(ctx, req.ResourceType, tenantID, userID, req.ResourceID, req.Field); err != nil {
 		return nil, errs.NewKey(errs.CodeForbidden, "attachment.resource_forbidden", err.Error())
 	}

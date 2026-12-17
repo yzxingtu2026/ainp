@@ -90,6 +90,19 @@ func (r *PolicyRegistry) Get(resourceType string) (AccessPolicy, bool) {
 	return p, ok
 }
 
+// ResourceTypes lists registered resource type names for tool guidance; it
+// never grants access on its own.
+func (r *PolicyRegistry) ResourceTypes() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	types := make([]string, 0, len(r.policies))
+	for resourceType := range r.policies {
+		types = append(types, resourceType)
+	}
+	sort.Strings(types)
+	return types
+}
+
 func (r *PolicyRegistry) BindingFields() []BindingField {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
