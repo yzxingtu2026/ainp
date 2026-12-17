@@ -50,6 +50,10 @@ import (
 )
 
 type App struct {
+	StageApprovedBackgroundTask    func(context.Context, *gorm.DB, aitool.BackgroundTaskRequest, string) error
+	WorkflowTaskObserver           job.TaskExecutor
+	WorkflowConversationAttachment func(context.Context, string, string, string) bool
+
 	WorkflowNodes              *workflow.Registry
 	WorkflowAgent              workflow.AgentRuntime
 	WorkflowMedia              workflow.MediaRuntime

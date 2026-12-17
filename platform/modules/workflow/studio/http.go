@@ -82,6 +82,9 @@ func (x *nodeRunner) http(ctx context.Context, n workflow.Node, parents workflow
 	if err != nil {
 		return nil, err
 	}
+	if x.run.AgentRunID != "" && x.run.ToolInvocationID != "" {
+		c.Retries = 0
+	}
 	if err := workflow.PrepareHTTPMedia(n.Config, &c, func(ref workflow.MediaRef) (string, error) {
 		owner, actor, err := x.aiPrincipals(ctx)
 		if err != nil {

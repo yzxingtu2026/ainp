@@ -902,3 +902,25 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 `workflow.set_enabled {"code":"orders","revision":8,"enabled":false}` 需单独确认。发布沿用 workflow.publish，启停沿用 workflow.update；助手预览需要 workflow.get，有事件绑定时还需 workflow.trigger_list。缺少 workflow.run_list 时试跑显示未知。迁移 `0105_workflow_draft_revision.sql` 为新整图试跑记录其真实草稿修订；旧记录保留 NULL。节点调试及其他修订的成功都不能证明当前修订。ask、auto、full 均逐次询问。确认被拒绝、超时、撤权或影响变化时，重新读取状态并生成新卡。确认和审计只保留必要摘要与关联标识，不展示过滤值、节点入参或凭据。
 
 需要止损时在工作流列表停用，并从运行历史检查仍在执行的任务，按需单独取消。恢复历史版本时，先在版本历史核对旧图，将其内容保存到当前编辑修订，形成新草稿。核对模型、凭据、附件及事件绑定，预检并试跑该修订，再分别确认发布与启用。数据库结构回退时先回退 API 和 Worker；可保留可空列，确需删除时执行 `down/0105_workflow_draft_revision.sql`，同修订试跑证据随之删除。
+
+### Copilot 试跑与运行诊断
+
+从 `workflow.inspect` 取草稿的 `code`、`revision` 和输入结构。当前会话图片可直接传 `{"attachment_id":"<附件 ID>","revision":"<SHA-256>"}`。服务端核对会话来源、读取权限、就绪状态及版本，补充媒体类型后再按草稿 schema 校验。正式运行按已启用发布版的 schema 校验。
+
+| 调用 | 执行和返回 |
+| --- | --- |
+| `workflow.debug_node {"code":"story","revision":7,"node_id":"draw","input":{"photos":[{"attachment_id":"…","revision":"…"}]},"upstream":{"brief":{"text":"商品说明"}}}` | 执行选中的节点；选中迭代节点时执行其循环体。模拟输出只接受可达上游。可传 `source_run_id`，服务端按运行详情与节点历史权限读取本人、同工作流和同草稿修订的成功上游输出。显式模拟值优先。 |
+| `workflow.test_run {"code":"story","revision":7,"input":{"photos":[…]}}` | 在入队事务中复核当前草稿、执行预检并保存独立图快照。试跑可以产生费用和业务写入。 |
+| `workflow.run {"code":"story","input":{…}}` | 默认返回运行标识、版本与排队状态。助手显式传 `background:true` 可收到后台通知。 |
+| `workflow.run_get {"run_id":"…"}` | 助手读取来源、固定版本、耗时、终态和有界的最终 `output_json`。具备节点历史权限时才能看到失败节点。 |
+| `workflow.run_trace {"run_id":"…","scope":"detail","node_id":"draw","limit":5}` | 默认只给节点摘要；详情包含脱敏输入输出、错误字段、循环父节点和轮次。翻页沿用返回的 `next_cursor`。素材引用按当前权限和版本核对。 |
+| `workflow.run_cancel {"run_id":"…"}` | 按取消权限结束运行，已发往外部系统的写入和已发生费用仍需核对。 |
+
+助手先展示节点、外部服务、写入与费用影响，逐次确认。确认、工作流入队与结果交付的脱敏时序如下。
+
+1. Tool Invocation 等待批准。拒绝时到此结束。
+2. 批准后在工作流事务内复核目标版本和影响；试跑快照、执行 Outbox、关联同一 Invocation 的观察任务及对话暂停状态一起提交。
+3. 工作流 Worker 运行选定节点或整图。观察任务只读取关联 Run；等待期间释放 Worker，通过延迟 Job 再检查。到达一小时观察期限时结束等待，原工作流仍按自身状态机执行。
+4. 终态回填原 Invocation，并通过 Outbox 唤醒原会话。从 `workflow_run:<id>` 取得 `run_id`，读取结果与 trace。权限不足、费用未知且未获授权、非幂等写入结果不明时停止。每轮同一工作流最多初测一次、修正后复测一次。修复需读取最新 revision、局部 apply、validate，再次确认后新建测试记录。
+
+发布时同步更新 API 和 Worker。回退时先使在途观察任务收口，再回退两端版本；本次沿用既有表结构。

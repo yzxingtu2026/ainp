@@ -23,3 +23,6 @@ type Extension struct {
 	ActionID string
 	Execute  func(ctx context.Context, node Node, input json.RawMessage, invoke InvokeAction) (json.RawMessage, error)
 }
+
+// RunObservationTask delivers the terminal state of an already admitted Run.
+const RunObservationTask = "workflow.observe_run"

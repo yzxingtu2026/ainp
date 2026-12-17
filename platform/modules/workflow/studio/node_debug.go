@@ -24,8 +24,9 @@ type NodeDebugRequest struct {
 
 // NodeDebugSnapshot is persisted with the Run, never in the mutable draft.
 type NodeDebugSnapshot struct {
-	NodeID   string           `json:"node_id"`
-	Upstream workflow.Outputs `json:"upstream"`
+	SourceRunID string           `json:"source_run_id,omitempty"`
+	NodeID      string           `json:"node_id"`
+	Upstream    workflow.Outputs `json:"upstream"`
 }
 type NodeLatestRequest struct {
 	CodeRequest

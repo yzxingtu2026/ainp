@@ -42,6 +42,13 @@ type TaskExecutor = job.TaskExecutor
 // ValidateConversationImageReference limits image generation inputs to media
 // already present in the current conversation's canonical messages.
 func (s *AgentRuntimeService) ValidateConversationImageReference(ctx context.Context, scopeID, attachmentID, revision string) bool {
+	return s.conversationAttachment(ctx, scopeID, attachmentID, revision, true)
+}
+
+func (s *AgentRuntimeService) ValidateConversationAttachment(ctx context.Context, scopeID, attachmentID, revision string) bool {
+	return s.conversationAttachment(ctx, scopeID, attachmentID, revision, false)
+}
+func (s *AgentRuntimeService) conversationAttachment(ctx context.Context, scopeID, attachmentID, revision string, imageOnly bool) bool {
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	if scopeID == "" || attachmentID == "" || revision == "" || !ac.Authenticated {
 		return false
@@ -61,6 +68,9 @@ func (s *AgentRuntimeService) ValidateConversationImageReference(ctx context.Con
 		}
 		for _, part := range parts {
 			if (part.Type == aimodelruntime.PartInputImage || part.Type == aimodelruntime.PartOutputImage) && part.ImageAttachmentID == attachmentID && part.AttachmentRevision == revision {
+				return true
+			}
+			if !imageOnly && part.AttachmentRevision == revision && ((part.Type == aimodelruntime.PartOutputVideo && part.VideoAttachmentID == attachmentID) || (part.Type == aimodelruntime.PartInputFile && part.FileAttachmentID == attachmentID)) {
 				return true
 			}
 			if id, rev, ok := extractPageCaptureImagePart(part); ok && id == attachmentID && rev == revision {
@@ -176,6 +186,10 @@ func validTaskTransition(from, to string) bool {
 // StartBackgroundTask is called only by a trusted tool executor after it has
 // passed ToolService authorization. The task and enqueue intent share a DB tx.
 func (s *AgentRuntimeService) StartBackgroundTask(ctx context.Context, input BackgroundTaskStart) (*BackgroundTask, error) {
+	return s.startBackgroundTask(ctx, s.db.WithContext(ctx), input)
+}
+
+func (s *AgentRuntimeService) startBackgroundTask(ctx context.Context, db *gorm.DB, input BackgroundTaskStart) (*BackgroundTask, error) {
 	ac, err := runActor(ctx)
 	if err != nil {
 		return nil, err
@@ -211,7 +225,7 @@ func (s *AgentRuntimeService) StartBackgroundTask(ctx context.Context, input Bac
 	if input.InvocationID != "" {
 		row.InvocationID = &input.InvocationID
 	}
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		if row.RunID != nil {
 			var run AgentRun
 			if err := tx.Where("id=? AND user_id=? AND conversation_id=?", *row.RunID, row.PrincipalID, input.ConversationID).First(&run).Error; err != nil {
@@ -388,6 +402,12 @@ func (s *AgentRuntimeService) executeBackgroundTask(ctx context.Context, taskID 
 		return job.ClassifiedPermanent("authorization_changed", "authorize", "Task authorization changed", authErr)
 	}
 	ctx = auth.WithContext(ctx, &auth.Context{TenantID: snapshot.TenantID, Principal: principal, PrincipalID: snapshot.PrincipalID, ClientSurface: snapshot.ClientSurface, Audience: snapshot.Audience, SessionID: snapshot.SessionID, OrgID: snapshot.OrgID, DeptID: snapshot.DeptID, Roles: snapshot.Roles, Permissions: snapshot.Permissions, AuthVersion: snapshot.AuthVersion, Realm: auth.RealmTenant, Authenticated: true, Client: "job"})
+	if task.InvocationID != nil {
+		auth.MustFromContext(ctx).ToolInvocationID = *task.InvocationID
+	}
+	if task.RunID != nil {
+		auth.MustFromContext(ctx).AgentRunID = *task.RunID
+	}
 	if task.Kind != TaskKindExecuted {
 		if err := s.settleBackgroundTask(ctx, &task, TaskFailed, "", "Unsupported task kind", "unsupported_kind"); err != nil {
 			return job.Retryable(err)
@@ -458,6 +478,18 @@ func (s *AgentRuntimeService) executeBackgroundTask(ctx context.Context, taskID 
 	}()
 	ref, summary, execErr := executor(job.WithTaskID(workCtx, task.ID), task.PayloadJSON, backgroundTaskReporter{service: s, taskID: task.ID, base: reporter})
 	close(stop)
+	if errors.Is(execErr, job.ErrTaskPending) {
+		// Make the next check durable before relinquishing this job. An
+		// observation does not consume the interrupted-execution retry budget.
+		return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			res := tx.Model(&BackgroundTask{}).Where("id=? AND status=? AND lease_owner=?", task.ID, TaskRunning, owner).Updates(map[string]any{"status": TaskQueued, "attempt": 0, "result_ref": ref, "lease_owner": "", "lease_expires_at": nil, "updated_at": s.now()})
+			if res.Error != nil || res.RowsAffected == 0 {
+				return res.Error
+			}
+			_, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: backgroundTaskRequestedEvent, AggregateType: "ai_background_task", AggregateID: task.ID, Payload: map[string]any{"task_id": task.ID, "observe": true}})
+			return err
+		})
+	}
 	status, category, fallback, retry := taskFailure(execErr)
 	if retry && task.Attempt < 3 {
 		reset := s.db.WithContext(ctx).Model(&task).Where("id=? AND status=? AND lease_owner=?", task.ID, TaskRunning, owner).Updates(map[string]any{"status": TaskQueued, "error_category": category, "safe_summary": fallback, "updated_at": s.now(), "lease_owner": "", "lease_expires_at": nil})

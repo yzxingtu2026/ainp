@@ -79,6 +79,7 @@ type Definition struct {
 	Risk                 Risk                 `json:"risk"`
 	SideEffect           SideEffect           `json:"side_effect"`
 	RequiresConfirmation bool                 `json:"requires_confirmation"`
+	AlwaysConfirm        bool                 `json:"always_confirm,omitempty"`
 	BindingMode          BindingMode          `json:"binding_mode"`
 	LoadingMode          LoadingMode          `json:"loading_mode"`
 	AsyncMode            AsyncMode            `json:"async_mode,omitempty"`

@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
@@ -34,6 +35,7 @@ const (
 )
 
 type StartRequest struct {
+	Background bool `json:"background,omitempty" validate:"omitempty" title:"在后台交付正式运行结果"`
 	CodeRequest
 	Input map[string]json.RawMessage `json:"input,omitempty" validate:"omitempty" title:"运行输入"`
 }
@@ -62,10 +64,12 @@ func runAction(s *Service) action.Action {
 	ai.OutputSchema, _ = json.Marshal(schema)
 	ai.ExclusionReason = ""
 	ai.ExposeTool = true
+	ai.AlwaysConfirm = true
+	ai.AsyncMode = string(aitool.AsyncDetached)
 	ai.Operation = action.AIOperationCreate
 	ai.Batch = &action.AIBatchMeta{Mode: action.AIBatchAsyncJob}
 	ai.ToolTitle = "运行工作流"
-	ai.Summary = "先调用 workflow.get 读取已发布版本的 input_schema，按必填字段和类型组装 input，再启动工作流"
+	ai.Summary = "先调用 workflow.get 读取已发布版本的 input_schema，按必填字段和类型组装 input，再启动工作流。默认返回运行标识和排队状态；用户要求后台通知时传 background=true。每次调用均需确认实际影响和费用。"
 	ai.HumanDescription = "根据 workflow.get 返回的输入字段，使用当前账号执行已启用的工作流，可能修改业务数据"
 	ai.ResultSummary = "输入按 workflow.get 的 input_schema 校验，通过后返回运行标识及排队状态。按运行标识查询成功记录的 output_json：有结束节点时读取映射字段（分支跳过时为空对象），否则按节点标识读取输出"
 	return a
@@ -90,6 +94,14 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 	if err != nil {
 		return nil, err
 	}
+	toolCall := aitool.ScopeIDFromContext(ctx) != ""
+	asyncCall := toolCall && (draftRevision != 0 || debug != nil || req.Background)
+	if asyncCall && !ac.HasPermission("workflow.run_get") {
+		return nil, errs.NewKey(errs.CodeForbidden, "common.forbidden", "无权读取异步运行结果")
+	}
+	if (toolCall && ac.ToolInvocationID == "") || (asyncCall && (ac.AgentRunID == "" || s.app.StageApprovedBackgroundTask == nil)) {
+		return nil, errs.NewKey(errs.CodeConflict, "workflow.test.unavailable", "工作流任务恢复不可用")
+	}
 	source := "manual"
 	if ac.WorkflowRunID != "" {
 		source = "workflow"
@@ -104,6 +116,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 		source = NodeDebug
 	}
 	r := WorkflowRun{ID: uuid.NewString(), TriggeredBy: ac.PrincipalID, TriggerSource: source, SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, Audience: ac.Audience, ClientSurface: ac.ClientSurface, AgentRunID: ac.AgentRunID, ToolInvocationID: ac.ToolInvocationID, Depth: depth, NodeDebugSnapshot: debug, RunSnapshot: RunSnapshot{Status: Queued, StartedAt: time.Now().UTC(), InputJSON: input}}
+	var task aitool.BackgroundTaskRequest
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var w Workflow
 		if err := tx.Select("id").Where("code = ?", req.Code).First(&w).Error; err != nil {
@@ -138,12 +151,24 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			}
 			validate := func() error { _, err := s.preflight(ctx, scoped, w, v.GraphJSON, "run", true); return err }
 			if debug != nil {
+				if debug.SourceRunID != "" {
+					if err := s.historyUpstream(ctx, scoped, w, v, debug); err != nil {
+						return err
+					}
+				}
+				if toolCall || debug.SourceRunID != "" {
+					for _, raw := range debug.Upstream {
+						if _, err := s.resolveRunValue(ctx, json.RawMessage(raw), false); err != nil {
+							return err
+						}
+					}
+				}
 				validate = func() error {
 					n, err := s.debugNode(ctx, v.GraphJSON, *debug)
 					if err != nil {
 						return err
 					}
-					if err := v.GraphJSON.ValidateLanguage(s.nodes, i18n.FromCtx(ctx)); err != nil {
+					if err := nodeDebugGraph(v.GraphJSON, debug).ValidateLanguage(s.nodes, i18n.FromCtx(ctx)); err != nil {
 						return err
 					}
 					if n.Type == "iteration" {
@@ -157,18 +182,39 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if err := validate(); err != nil {
 				return graphValidation(err, v.GraphJSON)
 			}
-			if debug == nil {
-				r.DraftRevision = &w.Revision
-			}
+			r.DraftRevision = &w.Revision
 			r.GraphSnapshot = &v.GraphJSON
 			r.VersionID = v.ID
 		} else {
 			r.VersionID = *w.PublishedVersionID
-			if err := tx.Select("graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
+			if err := tx.Select("id", "graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 				return err
 			}
 			if _, err := s.preflight(ctx, scoped, w, v.GraphJSON, "run", false); err != nil {
 				return graphValidation(err, v.GraphJSON)
+			}
+		}
+		if toolCall {
+			verb := runVerb(isDraft, debug)
+			impact, err := s.executionImpact(ctx, scoped, w, v, debug)
+			if err != nil {
+				return err
+			}
+			if !aitool.MatchesApprovedImpact(ctx, "action:workflow."+verb, impact.hash) {
+				return editConflict()
+			}
+			input, err = s.resolveRunValue(ctx, input, ac.AgentRunID != "")
+			if err != nil {
+				return err
+			}
+			if isDraft {
+				var count int64
+				if err := tx.Model(&WorkflowRun{}).Where("agent_run_id=? AND workflow_id=? AND trigger_source IN ?", ac.AgentRunID, w.ID, []string{DraftDebug, NodeDebug}).Count(&count).Error; err != nil {
+					return err
+				}
+				if count >= 2 {
+					return errs.NewKey(errs.CodeConflict, "workflow.test.budget", "当前对话运行已用完两次测试额度")
+				}
 			}
 		}
 		r.InputJSON, err = s.prepareRunInput(ctx, ac, v.GraphJSON, input)
@@ -194,12 +240,32 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 		if err := tx.Create(&r).Error; err != nil {
 			return err
 		}
+		if asyncCall {
+			mode := aitool.AsyncWait
+			if req.Background {
+				mode = aitool.AsyncDetached
+			}
+			payload, err := json.Marshal(RunRequest{RunID: r.ID})
+			if err != nil {
+				return err
+			}
+			task = aitool.BackgroundTaskRequest{TaskType: workflow.RunObservationTask, Payload: payload, Mode: mode, TimeoutSeconds: 3600}
+			if err := s.app.StageApprovedBackgroundTask(ctx, tx, task, "workflow_run:"+r.ID); err != nil {
+				return err
+			}
+		}
 		return s.event(ctx, tx, runRequested, r.ID, Queued)
 	})
 	if err != nil {
 		return nil, translateDB(err)
 	}
 	auth.MustFromContext(ctx).SetAuditResource("workflow_run", r.ID)
+	if asyncCall {
+		return task, nil
+	}
+	if toolCall {
+		return aitool.ImmediateActionResult{Data: r}, nil
+	}
 	return r, nil
 }
 
@@ -237,6 +303,9 @@ func (s *Service) getRun(ctx context.Context, id string) (WorkflowRun, error) {
 }
 func (s *Service) RunGet(ctx context.Context, req RunRequest) (any, error) {
 	run, err := s.getRun(ctx, req.RunID)
+	if err == nil && aitool.ScopeIDFromContext(ctx) != "" {
+		return s.runSummary(ctx, run)
+	}
 	if err != nil || !auth.MustFromContext(ctx).HasPermission("workflow.node_run_list") {
 		return run, err
 	}
@@ -261,7 +330,11 @@ func (s *Service) RunCancel(ctx context.Context, req RunRequest) (any, error) {
 		return nil, err
 	}
 	auth.MustFromContext(ctx).SetAuditResource("workflow_run", req.RunID)
-	return s.getRun(ctx, req.RunID)
+	run, err := s.getRun(ctx, req.RunID)
+	if err == nil && aitool.ScopeIDFromContext(ctx) != "" {
+		return RunSummary{RunID: run.ID, Status: run.Status}, nil
+	}
+	return run, err
 }
 
 func (s *Service) transition(ctx context.Context, id, to, message string, output json.RawMessage, attempt int) error {

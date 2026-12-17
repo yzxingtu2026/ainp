@@ -46,7 +46,17 @@ func registerBackgroundTaskRuntime(a *app.App, runtime *AgentRuntimeService) err
 			// Identity here is from the committed Outbox envelope. The worker will
 			// subsequently use its trusted JobRun and task row.
 			ctx = auth.WithContext(ctx, &auth.Context{TenantID: env.TenantID, Realm: auth.NormalizeRealm(auth.Realm(env.Realm)), PrincipalID: env.ActorID, Principal: env.Principal, ClientSurface: env.ClientSurface, Audience: env.Audience, RequestID: env.CorrelationID, Authenticated: true, Client: "outbox"})
-			_, err := a.Jobs.Enqueuer.Enqueue(ctx, job.EnqueueInput{Type: BackgroundTaskJobType, IdempotencyKey: env.ID + ":" + BackgroundTaskJobType, CausationID: env.ID, Payload: backgroundTaskJobPayload{TaskID: env.AggregateID}})
+			var request struct {
+				Observe bool `json:"observe"`
+			}
+			if err := json.Unmarshal(env.Payload, &request); err != nil {
+				return err
+			}
+			var delay time.Duration
+			if request.Observe {
+				delay = 5 * time.Second
+			}
+			_, err := a.Jobs.Enqueuer.Enqueue(ctx, job.EnqueueInput{ProcessIn: delay, Type: BackgroundTaskJobType, IdempotencyKey: env.ID + ":" + BackgroundTaskJobType, CausationID: env.ID, Payload: backgroundTaskJobPayload{TaskID: env.AggregateID}})
 			return err
 		}}); err != nil {
 			return err

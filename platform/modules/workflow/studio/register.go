@@ -125,8 +125,8 @@ func Register(a *app.App) error {
 		management[WorkflowTrigger]("trigger_get", "查看触发器", "read", s.TriggerGet),
 		management[pagination.Result[WorkflowTrigger]]("trigger_list", "触发器列表", "read", s.TriggerList),
 		runAction(&s),
-		management[WorkflowRun]("run_get", "查看运行", "read", s.RunGet),
-		management[WorkflowRun]("run_cancel", "取消运行", "write", s.RunCancel),
+		s.runGetAction(), s.cancelAction(), s.testRunAction(), s.debugAction(),
+		s.traceAction(),
 		s.createDraftAction(), s.applyAction(),
 		management[RevisionResult]("update", "更新工作流", "write", s.Update),
 		management[Detail]("get", "查看工作流", "read", s.Get),
@@ -164,6 +164,12 @@ func Register(a *app.App) error {
 			return err
 		}
 	}
+	for _, id := range []string{"action:workflow.test_run", "action:workflow.debug_node", "action:workflow.run"} {
+		if err := a.ToolRegistry.RegisterConfirmationPresenter(id, aitool.BoundConfirmationPresenterFunc(s.runConfirmation)); err != nil {
+			return err
+		}
+	}
+	a.WorkflowTaskObserver = s.observeRun
 	for _, id := range []string{"action:workflow.publish", "action:workflow.set_enabled"} {
 		if err := a.ToolRegistry.RegisterConfirmationPresenter(id, aitool.BoundConfirmationPresenterFunc(s.deploymentConfirmation)); err != nil {
 			return err

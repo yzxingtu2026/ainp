@@ -13,6 +13,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
@@ -40,6 +41,21 @@ func (s *AgentRuntimeService) OnApprovedBackgroundTask(ctx context.Context, pend
 	if confirmation == nil || confirmation.InvocationID != pending.InvocationID {
 		return nil, errs.Validation("background task confirmation mismatch")
 	}
+	// Some Actions commit their domain work, wait state and task in one
+	// transaction. A fast worker may already have resumed the conversation.
+	var staged BackgroundTask
+	err := s.db.WithContext(ctx).Where("invocation_id=?", pending.InvocationID).First(&staged).Error
+	if err == nil {
+		var decided tooling.ToolConfirmation
+		if err := s.db.WithContext(ctx).First(&decided, "id=?", confirmation.ID).Error; err != nil {
+			return nil, err
+		}
+		if decided.Status == tooling.ToolConfirmationConsumed {
+			return backgroundAck(&staged), nil
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	var step AgentStep
 	if err := s.db.WithContext(ctx).Where("confirmation_id=? AND status=?", confirmation.ID, "waiting").Order("step_index DESC").First(&step).Error; err != nil {
 		return nil, err
@@ -52,7 +68,7 @@ func (s *AgentRuntimeService) OnApprovedBackgroundTask(ctx context.Context, pend
 	if err != nil {
 		return nil, err
 	}
-	ack := &aitool.Result{CallID: pending.ToolCallID, Status: aitool.ResultStatusCompleted, Summary: "background task started", Data: map[string]any{"task_id": task.ID, "status": task.Status}}
+	ack := backgroundAck(task)
 	if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if pending.Mode == aitool.AsyncDetached {
 			if err := s.tools.CompleteClientFulfillment(ctx, tx, pending.InvocationID, ack); err != nil {
@@ -69,6 +85,63 @@ func (s *AgentRuntimeService) OnApprovedBackgroundTask(ctx context.Context, pend
 		}
 	}
 	return ack, nil
+}
+
+func backgroundAck(task *BackgroundTask) *aitool.Result {
+	result := &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusCompleted, Summary: "background task accepted", Data: map[string]any{"task_id": task.ID, "status": task.Status}}
+	if task.ResultRef != "" {
+		result.ResourceRefs = []string{task.ResultRef}
+	}
+	return result
+}
+
+// StageApprovedBackgroundTask enlists a domain Action in the durable handoff.
+// The task cannot run or wake its caller before the domain transaction commits.
+func (s *AgentRuntimeService) StageApprovedBackgroundTask(ctx context.Context, tx *gorm.DB, request aitool.BackgroundTaskRequest, resultRef string) error {
+	actor := auth.MustFromContext(ctx)
+	if err := dblock.LockRowsForUpdate(tx, "ai_agent_runs", actor.TenantID, []string{actor.AgentRunID}); err != nil {
+		return err
+	}
+	var run AgentRun
+	if err := tx.Where("id=? AND user_id=? AND status=?", actor.AgentRunID, actor.PrincipalID, "waiting_confirmation").First(&run).Error; err != nil {
+		return err
+	}
+	var confirmation tooling.ToolConfirmation
+	if err := tx.Where("invocation_id=? AND principal_id=? AND scope_id=? AND status=? AND expires_at>?", actor.ToolInvocationID, actor.PrincipalID, aitool.ScopeIDFromContext(ctx), tooling.ToolConfirmationApproved, s.now()).First(&confirmation).Error; err != nil {
+		return err
+	}
+	var step AgentStep
+	if err := tx.Where("run_id=? AND confirmation_id=? AND status=?", run.ID, confirmation.ID, "waiting").First(&step).Error; err != nil {
+		return err
+	}
+	task, err := s.startBackgroundTask(ctx, tx, BackgroundTaskStart{TaskType: request.TaskType, Payload: request.Payload, DeliveryMode: string(request.Mode), ConversationID: run.ConversationID, RunID: run.ID, InvocationID: actor.ToolInvocationID, ToolCallID: confirmation.ToolCallID, Deadline: s.now().Add(time.Duration(request.TimeoutSeconds) * time.Second)})
+	if err != nil {
+		return err
+	}
+	if err := tx.Model(task).Update("result_ref", resultRef).Error; err != nil {
+		return err
+	}
+	task.ResultRef = resultRef
+	if err := tx.Model(&confirmation).Updates(map[string]any{"status": tooling.ToolConfirmationConsumed, "consumed_at": s.now()}).Error; err != nil {
+		return err
+	}
+	state, event := "paused", "run.paused"
+	if request.Mode == aitool.AsyncDetached {
+		if err := s.tools.CompleteClientFulfillment(ctx, tx, actor.ToolInvocationID, backgroundAck(task)); err != nil {
+			return err
+		}
+		state, event = "queued", "run.queued"
+	}
+	if err := tx.Model(&run).Updates(map[string]any{"status": state, "revision": gorm.Expr("revision+1"), "lease_owner": "", "lease_expires_at": nil}).Error; err != nil {
+		return err
+	}
+	if err := s.appendEvent(ctx, tx, &run, event, nil, map[string]any{"reason": "background_task_started", "task_id": task.ID}); err != nil {
+		return err
+	}
+	if state == "queued" {
+		_, err = s.writer.Append(ctx, tx, outbox.AppendInput{EventType: agentRunResumeEvent, AggregateType: "ai_agent_run", AggregateID: run.ID, AggregateVersion: int64(run.Revision + 1), Payload: map[string]any{"run_id": run.ID}})
+	}
+	return err
 }
 
 func (s *AgentRuntimeService) pauseApprovedBackgroundTask(ctx context.Context, run *AgentRun, taskID string) error {
@@ -349,7 +422,11 @@ func taskToolResult(task *BackgroundTask, status, ref, summary, category string)
 		}
 		return result
 	}
-	return &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusFailed, Summary: summary, ErrorCategory: category, Data: map[string]any{"task_id": task.ID, "status": status}}
+	result := &aitool.Result{CallID: task.ToolCallID, Status: aitool.ResultStatusFailed, Summary: summary, ErrorCategory: category, Data: map[string]any{"task_id": task.ID, "status": status}}
+	if ref != "" {
+		result.ResourceRefs = []string{ref}
+	}
+	return result
 }
 
 // Executed tasks can carry a bounded result in addition to their short summary.
@@ -410,6 +487,9 @@ func (s *AgentRuntimeService) settleBackgroundTask(ctx context.Context, task *Ba
 		}
 		if task.LeaseOwner != "" && locked.LeaseOwner != task.LeaseOwner {
 			return errs.New(errs.CodeConflict, "background task lease changed")
+		}
+		if ref == "" && category != "authorization_changed" {
+			ref = locked.ResultRef
 		}
 		progress := locked.Progress
 		if status == TaskCompleted {

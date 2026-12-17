@@ -24,6 +24,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/imagegeneration"
@@ -338,6 +339,13 @@ func Register(a *app.App) error {
 	videoExecutor := videoSlot.Executor(a.VideoRuntime, a.LookupGeneratedVideo, a.CreateGeneratedVideo)
 	imageExecutor := imagegeneration.Executor(a.SettingValues, a.AIAssetResolver, a.ImageRuntime, a.CreateGeneratedImage)
 	a.WorkflowMedia = &workflowmedia.Service{Models: svc, LookupMedia: a.WorkflowAttachments, Settings: a.SettingValues, Assets: a.AIAssetResolver, Image: a.ImageRuntime, SaveImage: a.CreateGeneratedImage, Video: a.VideoRuntime, LookupVideo: a.LookupGeneratedVideo, SaveVideo: a.CreateGeneratedVideo}
+	a.StageApprovedBackgroundTask = agentRuntime.StageApprovedBackgroundTask
+	a.WorkflowConversationAttachment = agentRuntime.ValidateConversationAttachment
+	if a.WorkflowTaskObserver != nil {
+		if err := agentRuntime.RegisterLocalTaskExecutor(workflow.RunObservationTask, a.WorkflowTaskObserver); err != nil {
+			return err
+		}
+	}
 	if err := agentRuntime.RegisterLocalTaskExecutor(videogeneration.TaskType, videoExecutor); err != nil {
 		return err
 	}
@@ -616,8 +624,8 @@ func Register(a *app.App) error {
 func NewBuiltinAgentContractRegistry() (*aiagent.Registry, error) {
 	const promptKey = "agent/system-operations"
 	metadata, ok := prompt.MetadataFor(promptKey)
-	if !ok || metadata.Version != "2.7.0" {
-		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.7.0", promptKey)
+	if !ok || metadata.Version != "2.8.0" {
+		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.8.0", promptKey)
 	}
 	contracts := aiagent.NewRegistry()
 	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsPromptKey: promptKey, BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:action.call", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID, imagegeneration.ToolID, videogeneration.ToolID, sandboxexec.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai", "workflow"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
