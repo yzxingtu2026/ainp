@@ -130,6 +130,7 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		}{
 			{"catalog_search", `{"kinds":["node"],"query":"video.generate"}`, []string{"video.generate"}, []string{"input_schema"}},
 			{"catalog_describe", `{"kind":"node","ids":["end"]}`, []string{"validated", "minimal_config"}, nil},
+			{"validate", `{"code":"sections","revision":2,"mode":"draft"}`, []string{"ready_for", "errors", "node_id"}, []string{"private-header", "private-url"}},
 			{"inspect", `{"code":"sections","view":"node","node_ids":[{"scope":["loop"],"node_id":"local"}],"include":["inputs","neighbors","outputs","config"]}`, []string{"original", "draft_input_schema", "published_input_schema", "$nodes/direct", "$item", "$index"}, []string{"$nodes/earlier", "private-header", "private-url"}},
 		} {
 			toolID := "action:workflow." + tc.verb
@@ -164,7 +165,7 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		actor.Permissions = []string{"workflow.create", "workflow.get", "workflow.update"}
 		for _, tc := range []struct{ verb, arguments string }{
 			{"create", `{"code":"story","name":"Storyboard"}`},
-			{"apply", copilotReplay},
+			{"apply", `{"code":"story","revision":1,"operations":[{"op":"add_node","alias":"start","type":"trigger.manual"},{"op":"add_node","alias":"finish","type":"end"},{"op":"connect","from":"start","to":"finish"}]}`},
 		} {
 			toolID := "action:workflow." + tc.verb
 			candidates, e := svc.Search(ctx, ai.ToolSearchRequest{ScopeID: scope.ID, Query: toolID, Capability: "workflow"})
@@ -194,7 +195,7 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		saved, e := runtimeApp.Actions.Invoke(ctx, "workflow.get", json.RawMessage(`{"code":"story"}`))
 		check(e)
 		d := saved.(studio.Detail)
-		if d.Enabled || d.Revision != 2 || len(d.Version.GraphJSON.Nodes) != 4 || d.PublishedVersionID != nil {
+		if d.Enabled || d.Revision != 2 || len(d.Version.GraphJSON.Nodes) != 2 || d.PublishedVersionID != nil {
 			t.Fatal("approved batch did not create the expected draft")
 		}
 

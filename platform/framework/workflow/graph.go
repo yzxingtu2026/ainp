@@ -78,6 +78,10 @@ func (g Graph) Validate(r *Registry) error {
 
 func (g Graph) ValidateLanguage(r *Registry, lang string) error { return g.validate(r, nil, lang) }
 
+type GraphEdgeError struct{ NodeID, Field string }
+
+func (e *GraphEdgeError) Error() string { return "连线引用了不存在的节点" }
+
 // GraphNodeError identifies a failing node, including its path through iteration bodies.
 type GraphNodeError struct {
 	Scope  []string
@@ -128,9 +132,13 @@ func (g Graph) validate(r *Registry, scope *ItemScope, lang string) error {
 			}
 		}
 	}
-	for _, e := range g.Edges {
+	for i, e := range g.Edges {
 		if !ids[e.Source] || !ids[e.Target] {
-			return fmt.Errorf("连线引用了不存在的节点")
+			field, node := "target", e.Source
+			if !ids[e.Source] {
+				field, node = "source", e.Target
+			}
+			return &GraphEdgeError{NodeID: node, Field: fmt.Sprintf("edges[%d].%s", i, field)}
 		}
 	}
 	return nil
@@ -171,7 +179,7 @@ func (g Graph) validateNode(n Node, r *Registry, scope *ItemScope, lang string) 
 			if errors.As(err, &nested) {
 				return &GraphNodeError{Scope: append([]string{n.ID}, nested.Scope...), NodeID: nested.NodeID, Cause: wrapped}
 			}
-			return wrapped
+			return &GraphNodeError{Scope: []string{n.ID}, Cause: fmt.Errorf("%v: %w", wrapped, err)}
 		}
 	}
 	return nil

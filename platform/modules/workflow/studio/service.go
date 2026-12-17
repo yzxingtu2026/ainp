@@ -255,14 +255,11 @@ func (s *Service) Publish(ctx context.Context, req RevisionRequest) (any, error)
 		if v.Status != Draft {
 			return errs.NewKey(errs.CodeConflict, "workflow.no_draft", "没有可发布的草稿")
 		}
+		if _, err := s.preflight(ctx, tx, w, v.GraphJSON, "publish", true); err != nil {
+			return graphValidation(err, v.GraphJSON)
+		}
 		if err := s.syncMedia(ctx, links, v.ID, v.GraphJSON, v.GraphJSON); err != nil {
 			return err
-		}
-		if err := checkConnectors(tx, v.GraphJSON); err != nil {
-			return err
-		}
-		if err := s.validatePublish(ctx, w, v.GraphJSON); err != nil {
-			return graphValidation(err, v.GraphJSON)
 		}
 		if err := s.syncPublishedTrigger(ctx, tx, w, v.GraphJSON); err != nil {
 			return err

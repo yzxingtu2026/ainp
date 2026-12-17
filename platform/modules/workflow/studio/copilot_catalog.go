@@ -81,6 +81,7 @@ func (s *Service) copilotActions() []action.Action {
 	return []action.Action{
 		copilotRead[CatalogSearchResult]("catalog_search", "搜索工作流配置目录", "workflow.node_catalog", "编排前按中文名称、描述或编码搜索可用节点、业务动作、已发布智能体、生成模型及连接器。query 来自用户意图，kinds 可收窄范围。仅返回摘要与游标，随后把 kind 和 id 传给 workflow.catalog_describe；候选不代表获准执行。", s.CatalogSearch),
 		copilotRead[CatalogDescribeResult]("catalog_describe", "查看工作流配置说明", "workflow.node_catalog", "把 workflow.catalog_search 返回的同一 kind 的 ids（最多8个）传入，获取输入输出、必填可选字段、最小配置及真实模型约束。example_status=unknown 时须补齐配置，未知能力不可猜测；随后用 workflow.inspect 查草稿引用。只读查询不执行或授权任何节点。", s.CatalogDescribe),
+		copilotRead[ValidationResult]("validate", "预检工作流", "workflow.get", "在编辑、试跑或发布前，使用 workflow.inspect 的 code、revision 和目标 mode（draft/run/publish）只读检查草稿。按 errors 的 scope、node_id、field 与候选局部 apply，冲突后重新 inspect。deferred 项在执行时校验。", s.Validate),
 		copilotRead[InspectResult]("inspect", "检查工作流局部结构", "workflow.get", "code 来自 workflow.list，先用 view=outline 获取 revision 与节点定位，再用 view=node、node_ids=[{scope:[],node_id:...}] 及 include 选择 config/bindings/neighbors/outputs/inputs。循环内部 scope 填容器节点ID路径。仅返回草稿结构和可引用输出，已发布 input_schema 单列；正式运行参数仍经 workflow.get 获取。", s.Inspect),
 	}
 }
@@ -145,9 +146,7 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 		entries = append(entries, catalogEntry{item: CatalogItem{"model", m.Alias, m.DisplayName, purpose, "medium"}, nodeType: typ, input: nodeTypes[typ].ConfigSchema, output: nodeTypes[typ].OutputSchema, config: modelExample(m), constraints: m, effect: "paid"})
 	}
 	// The same repository and Action access checks back connector_list/capability_preview.
-	list, _ := s.app.Actions.Get("workflow.connector_list")
-	preview, _ := s.app.Actions.Get("workflow.capability_preview")
-	if action.AllowsActor(ac, list.Meta, list.ID) && action.AllowsActor(ac, preview.Meta, preview.ID) {
+	if s.canInspectConnector(ctx) {
 		repo, err := s.connectors(ctx)
 		if err != nil {
 			return nil, err
@@ -307,4 +306,11 @@ func modelExample(m aimodelruntime.GenerationModel) map[string]any {
 		return nil
 	}
 	return map[string]any{"waive_confirmation": false, "arguments": map[string]any{"model_alias": m.Alias, "prompt": "Hello"}}
+}
+
+func (s *Service) canInspectConnector(ctx context.Context) bool {
+	ac := auth.MustFromContext(ctx)
+	list, _ := s.app.Actions.Get("workflow.connector_list")
+	preview, _ := s.app.Actions.Get("workflow.capability_preview")
+	return action.AllowsActor(ac, list.Meta, list.ID) && action.AllowsActor(ac, preview.Meta, preview.ID)
 }

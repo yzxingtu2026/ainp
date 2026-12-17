@@ -53,7 +53,7 @@ func (w workflowAuthorization) CurrentAccountAuthorization(ctx context.Context, 
 }
 func (workflowAuthorization) Kind() auth.PrincipalKind { return auth.PrincipalKindAccount }
 func (workflowAuthorization) CurrentAccountPermissions(_ context.Context, owner string) ([]string, error) {
-	if owner == "creator" {
+	if owner == "creator" || owner == "tester" {
 		return []string{"demo.step"}, nil
 	}
 	return nil, auth.ErrAuthorizationInvalid

@@ -10,6 +10,17 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
+// IncompleteTopology identifies missing connections that can be supplied in a later edit.
+type IncompleteTopology struct {
+	NodeID string
+	Scope  []string
+	Reason string
+	Cause  error
+}
+
+func (e *IncompleteTopology) Error() string { return e.Cause.Error() }
+func (e *IncompleteTopology) Unwrap() error { return e.Cause }
+
 type Program struct {
 	graph compose.Runnable[workflow.Outputs, workflow.Outputs]
 }
@@ -77,7 +88,7 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 		}
 		if scope != nil && len(parents[n.ID]) == 0 {
 			if start != "" {
-				return nil, workflow.IterationError(lang, "entry", n.ID)
+				return nil, &IncompleteTopology{NodeID: n.ID, Reason: "entry", Cause: workflow.IterationError(lang, "entry", n.ID)}
 			}
 			start = n.ID
 		}
@@ -110,7 +121,7 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 			}
 		}
 		if n.ID != start && len(parents[n.ID]) == 0 {
-			return nil, fmt.Errorf("节点 %s 无法从触发器到达", n.ID)
+			return nil, &IncompleteTopology{NodeID: n.ID, Reason: "unreachable", Cause: fmt.Errorf("节点 %s 无法从触发器到达", n.ID)}
 		}
 		if err := types.ValidateBindings(spec, n, upstream[n.ID], scope, actions, lang); err != nil {
 			return nil, err
@@ -151,10 +162,10 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 		}
 	}
 	if start == "" && scope != nil {
-		return nil, workflow.IterationError(lang, "entry", "")
+		return nil, &IncompleteTopology{NodeID: "", Reason: "entry", Cause: workflow.IterationError(lang, "entry", "")}
 	}
 	if start == "" {
-		return nil, fmt.Errorf("工作流缺少触发器")
+		return nil, &IncompleteTopology{NodeID: "", Reason: "entry", Cause: fmt.Errorf("工作流缺少触发器")}
 	}
 	if err := g.AddEdge(compose.START, nodeKey(start)); err != nil {
 		return nil, fmt.Errorf("触发器连线无效：%w", err)
@@ -169,7 +180,7 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 				ends[nodeKey(e.Target)] = true
 			}
 			if len(edges) != 2 || len(ends) != 2 || targets["true"] == "" || targets["false"] == "" {
-				return nil, branchError(ctx, "edges", n.ID)
+				return nil, &IncompleteTopology{NodeID: n.ID, Reason: "branch", Cause: branchError(ctx, "edges", n.ID)}
 			}
 			b := compose.NewGraphBranch(func(ctx context.Context, out workflow.Outputs) (string, error) {
 				target, ok := targets[out[n.ID]]

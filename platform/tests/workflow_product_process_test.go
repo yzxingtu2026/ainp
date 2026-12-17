@@ -84,6 +84,18 @@ func testProductAcrossProcesses(t *testing.T, agents bool) {
 	const code = "product-story"
 	graph := json.RawMessage(productFile(t, graphFile))
 	f.expect(f.post(videoAPI+"create", videoAdmin, map[string]any{"code": code, "name": "商品分镜", "enabled": true, "graph_json": graph}), "")
+	for _, mode := range []string{"draft", "run", "publish"} {
+		reply := f.post(videoAPI+"validate", videoAdmin, map[string]any{"code": code, "revision": 1, "mode": mode})
+		f.expect(reply, "")
+		var report studio.ValidationResult
+		if json.Unmarshal(reply.Data, &report) != nil || !report.Valid || report.Revision != 1 || len(report.Deferred) == 0 {
+			t.Fatalf("product preflight %s: %+v", mode, report)
+		}
+	}
+	p.checkCalls(t, 0)
+	if model != nil && model.calls.Load() != 0 {
+		t.Fatal("preflight invoked chat model")
+	}
 	var ids []string
 	for _, verb := range []string{"draft_run", "node_debug", "run"} {
 		body := map[string]any{"code": code, "input": input}

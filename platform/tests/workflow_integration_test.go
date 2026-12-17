@@ -178,7 +178,8 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 		t.Fatalf("sorted workflow list: %+v", got)
 	}
 	rejected(owner, "list", `{"sort_by":"name;drop table workflows"}`, errs.CodeValidation)
-	annotated := strings.Replace(workflowV1, `"id":"hello"`, `"id":"hello","name":"问候","description":"向客户问好"`, 1)
+	annotated := strings.Replace(workflowV1, `"amount":9007199254740993`, `"name":"AINP"`, 1)
+	annotated = strings.Replace(annotated, `"id":"hello"`, `"id":"hello","name":"问候","description":"向客户问好"`, 1)
 	invoke(owner, "update", `{"code":"orders","revision":1,"name":"订单处理","graph_json":`+annotated+`}`)
 	rejected(owner, "publish", `{"code":"orders","revision":1}`, errs.CodeRevisionConflict)
 	invoke(owner, "publish", `{"code":"orders","revision":2}`)

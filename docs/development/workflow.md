@@ -801,6 +801,31 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 | 查看配置 | `{"kind":"node","ids":["video.generate"]}` | `{"items":[{"id":"video.generate","example_status":"validated","minimal_config":{"waive_confirmation":false,"arguments":{"prompt":"Hello"}}}]}` |
 | 查询循环体节点 | `{"code":"orders","view":"node","node_ids":[{"scope":["loop"],"node_id":"make"}],"include":["outputs"]}` | `{"revision":2,"status":"draft","nodes":[{"scope":["loop"],"node_id":"make","available_outputs":[{"path":"$index","known":true,"schema":{"type":"integer"}}]}]}` |
 
+### Workflow Copilot 预检与静态准入
+
+`workflow.validate` 接收固定 `code`、`revision` 和 `mode`。`draft` 允许拓扑尚未接通，并以 `warnings` 标记待补入口、连接或分支。`run` 与 `publish` 必须通过编译、字段绑定、节点权限、模型与连接器配置、媒体版本检查。发布额外检查事件触发器。静态无法确认的外部连接、动态节点输出、输入值和计费条件进入 `deferred`，真实入口仍会按当前身份、版本和资源重新校验。
+
+返回值固定为 `revision`、`mode`、`valid`、`errors`、`warnings`、`deferred`、`ready_for` 和 `truncated`。诊断使用稳定 `code`，并携带 `scope`、`node_id`、`field`、`message`、`suggestion` 和有限 `candidates`。候选只来自当前账号可见的同级输出字段，统一排序、去重和限长，不包含凭据、供应商原文、堆栈或未授权资源。
+
+`workflow.apply` 在候选图写入前执行同一套草稿预检并返回 `preflight`。`workflow.draft_run` 、发布和手动运行在持锁事务中复核准入条件，读操作不会同步媒体绑定、触发器或工作流版本。版本修订冲突继续返回 `revision_conflict`，调用方应先 `workflow.inspect` 再重新提交。
+
+例如，修订 7 的商品图流程把结束节点的结果绑定到了未声明的字段。调用 `workflow.validate`，输入 `{"code":"product","revision":7,"mode":"publish"}`，得到以下脱敏结果。
+
+```json
+{"revision":7,"mode":"publish","valid":false,"errors":[{"code":"binding","scope":[],"node_id":"finish","field":"config.mapping.result","message":"引用字段不存在、类型不兼容或来源不可达。","suggestion":"根据字段检查局部节点，必要时 apply 修订后重新 validate。","candidates":["$nodes/analyze/structured/video_prompt"]}],"warnings":[],"deferred":[],"ready_for":[],"truncated":false}
+```
+
+用同一修订调用 `workflow.apply`，提交 `{"op":"set_output","node":"finish","field":"result","source":{"node":"analyze","field":"/structured/video_prompt"}}`。从保存结果取下一修订号，再次预检。每次只报告已经检查的目标，实际输入、外部服务和模型运行结果在执行时确认。
+
+| 场景 | 静态结果 |
+| --- | --- |
+| 空图、缺少分支出口或待连接节点 | draft 返回 warning，run/publish 返回 error |
+| 边指向不存在的节点、闭环或循环内引用非前驱 | 拒绝保存或执行，返回局部定位 |
+| 已声明对象缺少目标属性 | 返回 binding 和权限内的同级候选 |
+| 动态输出缺少静态结构 | 延后确认，候选留空 |
+| 模型不支持选择的参数、固定素材失效或节点执行授权撤销 | 当前目标失败，修正配置或重新授权后再检查 |
+| revision 漂移或无目标操作权限 | 返回平台冲突或鉴权错误 |
+
 ### Workflow Copilot 草稿写入
 
 交互式租户账号可以确认两项写工具。用 `workflow.create` 提交 `{"code":"story","name":"分镜草稿","description":"视频制作"}`，创建停用的空草稿。返回的 `code`、`revision` 用于后续编辑，`edit_path` 可直接打开画布。原编辑器 HTTP create 继续接受 `enabled`、`graph_json`，并返回完整 Detail。助手的 create 只接受上述三个业务字段。
@@ -816,7 +841,7 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
     {"op":"set_input","node":"start","value":{"type":"object","properties":{"topic":{"type":"string","title":"主题"}}}},
     {"op":"add_node","alias":"writer","type":"agent","config":{"mode":"custom","arguments":{"message":"Write"}}},
     {"op":"set_binding","node":"writer","field":"message","source":{"root":"input","field":"topic"}},
-    {"op":"add_node","alias":"movie","type":"video.generate","config":{"waive_confirmation":false,"arguments":{"model_alias":"video-default","duration":5}}},
+    {"op":"add_node","alias":"movie","type":"video.generate","config":{"waive_confirmation":true,"arguments":{"model_alias":"video-default","duration":5}}},
     {"op":"set_binding","node":"movie","mode":"template","field":"prompt","source":{"node":"writer","field":"text"}},
     {"op":"add_node","alias":"finish","type":"end"},
     {"op":"set_output","node":"finish","field":"video","source":{"node":"movie","field":"media"}},
@@ -840,7 +865,7 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 
 `workflow.apply` 需要 `workflow.update` 和 `workflow.get`。HTTP 保存携带 Idempotency-Key，助手确认后由 Tool Runtime 提供。编辑已发布图时，首次保存创建下一草稿，发布指针与启用状态保持原值。冲突携带 `refresh_action=workflow.inspect`，读取新草稿后再决定如何编辑。
 
-`dry_run=true` 只返回预期的变更摘要，revision 为读取值。预览不写草稿、附件关系、幂等记录，也不发动作完成事件。保存整批只升一次 revision。两者均返回 aliases、summary、diagnostics、edit_path 和 `validation=basic`。基础校验允许未连通的草稿，执行能力、完整拓扑、实时授权和模型约束由发布预检验证。
+`dry_run=true` 只返回预期的变更摘要，revision 为读取值。预览不写草稿、附件关系、幂等记录，也不发动作完成事件。保存整批只升一次 revision。两者均返回 aliases、summary、diagnostics、edit_path 和 `validation=basic`。候选图的检查结果见 preflight。只有可继续补齐的拓扑问题允许随草稿保存。
 
 局部修改示例：在上述 revision 2 的草稿上，仅提交 `{"op":"update_node","node":"movie","patch":{"set":{"/arguments/duration":8}}}`。结果差异如下，节点 ID、边和手调位置均沿用原值。
 

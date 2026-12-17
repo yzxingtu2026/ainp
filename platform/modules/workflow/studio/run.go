@@ -78,14 +78,11 @@ func (s *Service) DraftRun(ctx context.Context, req DraftRunRequest) (any, error
 	return s.start(ctx, StartRequest{CodeRequest: req.CodeRequest, Input: req.Input}, req.Revision, nil)
 }
 func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int64, debug *NodeDebugSnapshot) (any, error) {
-	if s.app.Jobs == nil || !s.app.Jobs.Enabled || s.app.Outbox == nil || !s.app.Outbox.Enabled {
-		return nil, errs.New(errs.CodeConflict, "工作流调度未启用")
+	if err := s.runAdmission(ctx); err != nil {
+		return nil, err
 	}
 	ac := action.NormalizeActor(auth.MustFromContext(ctx))
 	depth := ac.WorkflowDepth + 1
-	if depth > MaxTriggerDepth {
-		return nil, errs.ValidationKey("workflow.depth_exceeded", "工作流触发深度超过上限")
-	}
 	if req.Input == nil {
 		req.Input = map[string]json.RawMessage{}
 	}
@@ -139,7 +136,7 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if v.Status != Draft {
 				return errs.NewKey(errs.CodeConflict, "workflow.no_debug_draft", "没有可试运行的草稿")
 			}
-			validate := func() error { return s.validatePublish(ctx, w, v.GraphJSON) }
+			validate := func() error { _, err := s.preflight(ctx, scoped, w, v.GraphJSON, "run", true); return err }
 			if debug != nil {
 				validate = func() error {
 					n, err := s.debugNode(ctx, v.GraphJSON, *debug)
@@ -167,14 +164,19 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if err := tx.Select("graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 				return err
 			}
+			if _, err := s.preflight(ctx, scoped, w, v.GraphJSON, "run", false); err != nil {
+				return graphValidation(err, v.GraphJSON)
+			}
 		}
 		r.InputJSON, err = s.prepareRunInput(ctx, ac, v.GraphJSON, input)
 		if err != nil {
 			return err
 		}
 		executionGraph := nodeDebugGraph(v.GraphJSON, debug)
-		if err := checkConnectors(scoped, executionGraph); err != nil {
-			return err
+		if debug != nil {
+			if err := checkConnectors(scoped, executionGraph); err != nil {
+				return err
+			}
 		}
 		if grant := executionGraph.Sandbox; grant != nil {
 			if err := s.validateSandbox(ac, grant); err != nil {
@@ -345,6 +347,18 @@ func (c checkpoints) Set(ctx context.Context, id string, data []byte) error {
 	}
 	if res.RowsAffected != 1 {
 		return fmt.Errorf("保存检查点时工作流已结束")
+	}
+	return nil
+}
+
+func (s *Service) runAdmission(ctx context.Context) error {
+	if s.app.Jobs == nil || !s.app.Jobs.Enabled || s.app.Outbox == nil || !s.app.Outbox.Enabled {
+		return errs.New(errs.CodeConflict, "工作流调度未启用")
+	}
+	ac := action.NormalizeActor(auth.MustFromContext(ctx))
+	depth := ac.WorkflowDepth + 1
+	if depth > MaxTriggerDepth {
+		return errs.ValidationKey("workflow.depth_exceeded", "工作流触发深度超过上限")
 	}
 	return nil
 }
