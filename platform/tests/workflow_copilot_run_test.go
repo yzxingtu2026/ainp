@@ -101,6 +101,7 @@ func TestWorkflowCopilotObserverRecovery(t *testing.T) {
 			}
 			run := ai.AgentRun{ID: uuid.NewString(), UserID: "user-a", ConversationID: uuid.NewString(), Status: "waiting_confirmation", Revision: 1, BudgetJSON: json.RawMessage("{}"), IdempotencyKey: uuid.NewString()}
 			check(dbt.Create(&run).Error)
+			check(dbt.Create(&ai.Conversation{ID: run.ConversationID, TenantID: "tenant-a", OwnerUserID: "user-a", Title: "observer", AgentID: "agent-a", AgentVersionID: "version-a", Purpose: "workspace", Visibility: "private", Status: "active", Revision: 1}).Error)
 			scope := ai.ToolScope{ID: uuid.NewString(), PrincipalID: "user-a", ConversationID: &run.ConversationID, AgentRunID: &run.ID, AllowedToolsJSON: json.RawMessage("[]"), AllowedSourcesJSON: json.RawMessage("[]"), AllowedCapabilitiesJSON: json.RawMessage("[]"), LoadedToolsJSON: json.RawMessage("[]"), ExpiresAt: time.Now().Add(time.Hour)}
 			check(dbt.Create(&scope).Error)
 			inv := ai.ToolInvocation{ID: uuid.NewString(), PrincipalID: "user-a", ScopeID: scope.ID, AgentRunID: &run.ID, ToolCallID: "call", ToolID: "action:workflow.debug_node", Status: "running", StartedAt: time.Now()}
@@ -246,6 +247,7 @@ func TestWorkflowCopilotTracePermissionsAndMedia(t *testing.T) {
 		return b
 	}
 	call := func(in context.Context, verb string, args any) (any, error) {
+		auth.MustFromContext(in).IdempotencyKey = uuid.NewString()
 		return a.Actions.Invoke(in, "workflow."+verb, raw(args))
 	}
 	_, err := call(ctx, "create", map[string]any{"code": "trace", "name": "trace", "graph_json": json.RawMessage(`{"schema_version":1,"nodes":[{"id":"begin","type":"trigger.manual","position":{"x":0,"y":0},"config":{}},{"id":"end","type":"end","position":{"x":1,"y":0},"config":{"mapping":{"title":"$nodes/begin/title"}}}],"edges":[{"source":"begin","target":"end"}]}`)})
