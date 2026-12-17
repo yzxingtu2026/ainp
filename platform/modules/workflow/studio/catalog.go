@@ -57,46 +57,51 @@ func localized(ctx context.Context, key, fallback string) string {
 
 func catalog(a *app.App) action.TypedHandler[struct{}] {
 	return func(ctx context.Context, _ struct{}) (any, error) {
-		out := Catalog{NodeTypes: a.WorkflowNodes.List(), Actions: []ActionNode{}, Groups: []CatalogGroup{}}
-		if a.WorkflowAgent != nil {
-			var err error
-			out.Agent, err = a.WorkflowAgent.WorkflowAgentCatalog(ctx)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if a.WorkflowMedia != nil {
-			var err error
-			out.MediaModels, err = a.WorkflowMedia.Catalog(ctx)
-			if err != nil {
-				return nil, err
-			}
-		}
-		for i, n := range out.NodeTypes {
-			out.NodeTypes[i].Title = localized(ctx, n.TitleKey, n.Title)
-			out.NodeTypes[i].Description = localized(ctx, n.DescriptionKey, n.Description)
-		}
-		ac := auth.MustFromContext(ctx)
-		for _, a := range a.Actions.List() {
-			if !action.AllowsActor(ac, a.Meta, a.ID) {
-				continue
-			}
-			item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Description: localized(ctx, a.Meta.DescriptionKey, a.Meta.Description), Capability: a.Meta.Capability, WorkflowCandidate: a.Meta.WorkflowCandidate()}
-			if ai := a.Meta.AI; ai != nil {
-				item.InputSchema = action.ToolInputSchema(ai.InputSchema)
-				item.OutputSchema = ai.OutputSchema
-				item.Risk = ai.Risk
-				item.SideEffect = ai.SideEffect
-				item.RequiresConfirmation = ai.RequiresConfirmation
-				item.EventTriggerCandidate = a.Meta.EmitsCompletion()
-				item.EventFields = a.Meta.CompletionFields
-			}
-			out.Actions = append(out.Actions, item)
-		}
-		sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].ActionID < out.Actions[j].ActionID })
-		out.Groups = catalogGroups(ctx, out, a.Capabilities)
-		return out, nil
+		return readCatalog(ctx, a)
 	}
+}
+
+// readCatalog is the shared actor-scoped source for the editor and Copilot.
+func readCatalog(ctx context.Context, a *app.App) (Catalog, error) {
+	out := Catalog{NodeTypes: a.WorkflowNodes.List(), Actions: []ActionNode{}, Groups: []CatalogGroup{}}
+	if a.WorkflowAgent != nil {
+		var err error
+		out.Agent, err = a.WorkflowAgent.WorkflowAgentCatalog(ctx)
+		if err != nil {
+			return Catalog{}, err
+		}
+	}
+	if a.WorkflowMedia != nil {
+		var err error
+		out.MediaModels, err = a.WorkflowMedia.Catalog(ctx)
+		if err != nil {
+			return Catalog{}, err
+		}
+	}
+	for i, n := range out.NodeTypes {
+		out.NodeTypes[i].Title = localized(ctx, n.TitleKey, n.Title)
+		out.NodeTypes[i].Description = localized(ctx, n.DescriptionKey, n.Description)
+	}
+	ac := auth.MustFromContext(ctx)
+	for _, a := range a.Actions.List() {
+		if !action.AllowsActor(ac, a.Meta, a.ID) {
+			continue
+		}
+		item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Description: localized(ctx, a.Meta.DescriptionKey, a.Meta.Description), Capability: a.Meta.Capability, WorkflowCandidate: a.Meta.WorkflowCandidate()}
+		if ai := a.Meta.AI; ai != nil {
+			item.InputSchema = action.ToolInputSchema(ai.InputSchema)
+			item.OutputSchema = ai.OutputSchema
+			item.Risk = ai.Risk
+			item.SideEffect = ai.SideEffect
+			item.RequiresConfirmation = ai.RequiresConfirmation
+			item.EventTriggerCandidate = a.Meta.EmitsCompletion()
+			item.EventFields = a.Meta.CompletionFields
+		}
+		out.Actions = append(out.Actions, item)
+	}
+	sort.Slice(out.Actions, func(i, j int) bool { return out.Actions[i].ActionID < out.Actions[j].ActionID })
+	out.Groups = catalogGroups(ctx, out, a.Capabilities)
+	return out, nil
 }
 
 func catalogGroups(ctx context.Context, out Catalog, capabilities *capability.Registry) []CatalogGroup {

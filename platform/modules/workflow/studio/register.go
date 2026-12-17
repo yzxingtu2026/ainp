@@ -133,6 +133,7 @@ func Register(a *app.App) error {
 		management[pagination.Result[WorkflowRun]]("run_list", "运行历史", "read", s.Runs),
 		management[pagination.Result[WorkflowNodeRun]]("node_run_list", "节点运行历史", "read", s.NodeRuns),
 	}
+	defs = append(defs, s.copilotActions()...)
 	defs = append(defs, s.httpActions()...)
 	defs = append(defs, s.connectorActions()...)
 	for _, act := range defs {

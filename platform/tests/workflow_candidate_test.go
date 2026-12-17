@@ -82,8 +82,9 @@ func TestWorkflowCandidateProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, item := range value.(studio.Catalog).Actions {
-		if item.ActionID != "workflow.node_catalog" && item.ActionID != "demo.opt_out" {
-			t.Fatalf("unauthorized action leaked: %+v", item)
+		registered, ok := a.Actions.Get(item.ActionID)
+		if !ok || !auth.MustFromContext(ctx).HasPermission(registered.Meta.PermissionCode(item.ActionID)) {
+			t.Fatalf("unauthorized or non-candidate action leaked into the palette: %+v", item)
 		}
 	}
 	auth.MustFromContext(ctx).Realm = auth.RealmPlatform

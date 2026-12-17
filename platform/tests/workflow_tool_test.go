@@ -14,8 +14,10 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	wf "github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
+	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
 
 func TestWorkflowRunToolConfirmation(t *testing.T) {
@@ -75,7 +77,9 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 			t.Fatal("missing contract")
 		}
 		registry := aitool.NewRegistry()
-		check(registry.RegisterProvider(provider, &aitool.ActionExecutor{Actions: a.Actions}))
+		runtimeApp := app.New(nil, db, nil, nil)
+		check(module.Register(runtimeApp))
+		check(registry.RegisterProvider(&aitool.ActionProvider{Actions: runtimeApp.Actions}, &aitool.ActionExecutor{Actions: runtimeApp.Actions}))
 		actor := &auth.Context{Authenticated: true, TenantID: "tool-tenant", Realm: auth.RealmTenant, PrincipalID: "tool-user", ClientSurface: auth.TenantConsoleSurface, Audience: auth.TenantAudience, SessionID: "tool-session", AuthVersion: 1, Permissions: []string{"workflow.run"}}
 		ctx := auth.WithContext(context.Background(), actor)
 		check(registry.Refresh(ctx))
@@ -106,5 +110,54 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		if result.(*aitool.Result).Status != "confirmation_required" {
 			t.Fatalf("expected pending confirmation, got %+v", result)
 		}
+		// Exercise Copilot via the same contract, scoped search, handles and executor as workflow.run.
+		check(db.AutoMigrate(&studio.Workflow{}, &studio.WorkflowVersion{}))
+		guarded := tenant.GuardedDB(db).WithContext(ctx)
+		publishedID := uuid.NewString()
+		w := studio.Workflow{ID: uuid.NewString(), Code: "sections", OwnerID: actor.PrincipalID, Enabled: true, Revision: 2, PublishedVersionID: &publishedID}
+		check(guarded.Create(&w).Error)
+		published := studio.WorkflowVersion{ID: publishedID, WorkflowID: w.ID, Number: 1, Status: studio.Published}
+		check(json.Unmarshal([]byte(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{"input_schema":{"type":"object","properties":{"original":{"type":"string","title":"原字段"}}}}}],"edges":[]}`), &published.GraphJSON))
+		check(guarded.Create(&published).Error)
+		var graph wf.Graph
+		check(json.Unmarshal([]byte(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{"input_schema":{"type":"object","properties":{"items":{"type":"array","title":"分项","items":{"type":"string","title":"名称"}}}}}},{"id":"loop","type":"iteration","config":{"input":"$input/items","output":{},"graph":{"nodes":[{"id":"earlier","type":"branch","config":{}},{"id":"direct","type":"branch","config":{}},{"id":"local","type":"http","config":{"method":"GET","url":"https://example.org/?signed=private-url","headers":{"X-Trace":"private-header"}}}],"edges":[{"source":"earlier","target":"direct"},{"source":"direct","target":"local"}]}}}],"edges":[{"source":"start","target":"loop"}]}`), &graph))
+		check(guarded.Create(&studio.WorkflowVersion{ID: uuid.NewString(), WorkflowID: w.ID, Number: 2, Status: studio.Draft, GraphJSON: graph}).Error)
+		actor.Permissions = []string{"workflow.get", "workflow.node_catalog"}
+		for _, tc := range []struct {
+			verb, arguments string
+			want, absent    []string
+		}{
+			{"catalog_search", `{"kinds":["node"],"query":"video.generate"}`, []string{"video.generate"}, []string{"input_schema"}},
+			{"catalog_describe", `{"kind":"node","ids":["end"]}`, []string{"validated", "minimal_config"}, nil},
+			{"inspect", `{"code":"sections","view":"node","node_ids":[{"scope":["loop"],"node_id":"local"}],"include":["inputs","neighbors","outputs","config"]}`, []string{"original", "draft_input_schema", "published_input_schema", "$nodes/direct", "$item", "$index"}, []string{"$nodes/earlier", "private-header", "private-url"}},
+		} {
+			toolID := "action:workflow." + tc.verb
+			candidates, e := svc.Search(ctx, ai.ToolSearchRequest{ScopeID: scope.ID, Query: toolID, Capability: "workflow"})
+			check(e)
+			if !slices.ContainsFunc(candidates.(ai.ToolSearchResponse).Items, func(c aitool.Candidate) bool { return c.ID == toolID }) {
+				t.Fatalf("global assistant did not discover %s", toolID)
+			}
+			loaded, e := svc.Load(ctx, ai.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{toolID}})
+			check(e)
+			res, e := svc.Execute(ctx, ai.ToolExecuteRequest{Handle: loaded.(ai.ToolLoadResponse).Tools[0].Handle, ToolCallID: "copilot-" + tc.verb, Arguments: json.RawMessage(tc.arguments)})
+			check(e)
+			answer := res.(*aitool.Result)
+			if answer.Status != "completed" {
+				t.Fatalf("%s: status %s", toolID, answer.Status)
+			}
+			raw, e := json.Marshal(answer.Data)
+			check(e)
+			for _, want := range tc.want {
+				if !strings.Contains(string(raw), want) {
+					t.Fatalf("%s missing %s: %s", toolID, want, raw)
+				}
+			}
+			for _, bad := range tc.absent {
+				if strings.Contains(string(raw), bad) {
+					t.Fatalf("%s returned forbidden fragment %q", toolID, bad)
+				}
+			}
+		}
+
 	})
 }
