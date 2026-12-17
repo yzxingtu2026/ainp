@@ -13,6 +13,8 @@ import (
 )
 
 type RunSummary struct {
+	Code       string `json:"code,omitempty" title:"工作流编码"`
+	EditPath   string `json:"edit_path,omitempty" title:"运行所属工作流入口"`
 	RunID      string `json:"run_id" title:"运行标识"`
 	Status     string `json:"status" title:"运行状态"`
 	Source     string `json:"trigger_source,omitempty" title:"触发来源"`
@@ -78,6 +80,12 @@ func elapsed(start time.Time, end *time.Time) int64 {
 }
 func (s *Service) runSummary(ctx context.Context, r WorkflowRun) (RunSummary, error) {
 	out := RunSummary{RunID: r.ID, Status: r.Status, Source: r.TriggerSource, VersionID: r.VersionID, Revision: r.DraftRevision, ElapsedMS: elapsed(r.StartedAt, r.FinishedAt)}
+	if a, ok := s.app.Actions.Get("workflow.get"); ok && action.AllowsActor(auth.MustFromContext(ctx), a.Meta, a.ID) {
+		var w Workflow
+		if err := s.db.WithContext(ctx).Select("code").First(&w, "id = ?", r.WorkflowID).Error; err == nil {
+			out.Code, out.EditPath = w.Code, editorPath(w.Code)
+		}
+	}
 	if r.Status == Succeeded {
 		out.Output = s.traceValue(ctx, r.OutputJSON)
 	}

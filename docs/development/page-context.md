@@ -49,3 +49,5 @@ Tool Runtime 先执行原有 Registry 投影、Agent Scope、当前 permission�
 3. 页面用 `usePageContextProvider()` 返回受限 Envelope；编辑/创建不得包含表单值。
 4. 增加预算、权限、跨租户、revision、生命周期和无敏感字段测试。
 5. 同步本文档与 `.agents/rules/page-context.md`。
+
+工作流编辑器注册 `workflow.editor`。发送消息时捕获工作流编码、实体 ID、revision、保存状态、单选节点或连线的局部定位、循环容器与当前运行引用。Resolver 用 `workflow.get` 权限和当前租户的可编辑图验证实体、revision 与定位，运行引用另查 `workflow.run_get` 及流程归属。多选只提示澄清。保存中、存在本地修改或冲突时，助手保留输入并提示先处理画布。

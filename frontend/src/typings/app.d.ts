@@ -521,6 +521,12 @@ declare namespace App {
         refresh: string;
         reload: string;
         runUnavailable: string;
+        copilotChanges: string;
+        openEditor: string;
+        saveBeforeChat: string;
+        waitForRun: string;
+        remoteConflict: string;
+        keepLocal: string;
         saveFailed: string;
         eventSource: string;
         eventSourceInvalid: string;

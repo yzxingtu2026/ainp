@@ -102,6 +102,9 @@ func Register(a *app.App) error {
 		return err
 	}
 	s := Service{app: a, db: tenant.GuardedDB(a.DB), nodes: a.WorkflowNodes}
+	if err := a.PageContexts.Register(editorPageType, editorResolver{&s}); err != nil {
+		return err
+	}
 	if err := a.AttachmentPolicies.Register(versionMediaPolicy{}); err != nil {
 		return err
 	}

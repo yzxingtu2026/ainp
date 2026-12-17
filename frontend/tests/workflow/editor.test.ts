@@ -1,4 +1,4 @@
-import { defineComponent, h, nextTick } from 'vue';
+import { defineComponent, h, nextTick, reactive } from 'vue';
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, it, vi } from 'vitest';
 import Editor from '@/views/ai/workflow-editor/index.vue';
@@ -28,9 +28,10 @@ vi.mock('@/composition/runtime', async () => {
 });
 vi.mock('@/service/api/workflows', () => ({ workflows: api }));
 vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: (key: string) => !api.denied.includes(key) }) }));
-vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ userInfo: { userId: 'u', tenantId: 't' } }) }));
+const identity = reactive({ userId: 'u', tenantId: 't' });
+vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ userInfo: identity }) }));
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { code: 'orders' }, query: {} }),
+  useRoute: () => ({ name: 'ai_workflow-editor', params: { code: 'orders' }, query: {} }),
   useRouter: () => ({ push: vi.fn() }),
   onBeforeRouteUpdate: vi.fn(),
   onBeforeRouteLeave: vi.fn()
@@ -1539,5 +1540,89 @@ it('keeps multiline prompt editing stable across drawer close, reopen and node d
     expect(wrapper.find('.template-editor').exists()).toBe(false);
   } finally {
     wrapper.unmount();
+  }
+});
+
+it('freezes the selected canvas for a Run and preserves local edits made during receipt refresh', async () => {
+  vi.useFakeTimers();
+  const { capturePageContext, preparePageContextRun } = await import('@/composables/page-context');
+  const detail = {
+    id: 'workflow-1',
+    code: 'orders',
+    revision: 1,
+    version: {
+      id: 'draft',
+      status: 'draft',
+      graph_json: { ...initial, nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: node.position }] }
+    }
+  };
+  api.get.mockResolvedValue({ data: detail });
+  api.catalog.mockResolvedValue({
+    data: {
+      node_types: [
+        {
+          id: 'trigger.manual',
+          title: 'Start',
+          category: 'trigger',
+          config_schema: { type: 'object' },
+          output_schema: {}
+        }
+      ],
+      actions: []
+    }
+  });
+  const wrapper = mount(Editor, { global: { stubs: { ...stubs, VueFlow: flow } } });
+  try {
+    await flushPromises();
+    const canvas = wrapper.getComponent(flow);
+    canvas.vm.$emit('update:nodes', [{ ...node, selected: true }]);
+    await nextTick();
+    const snapshot = capturePageContext();
+    expect(snapshot?.ui_state).toMatchObject({ selection: 'node', node: 'start', save_state: 'saved' });
+    expect(snapshot?.resource_refs?.[0].revision).toBe('1');
+    expect(() => preparePageContextRun(snapshot, true)).toThrow('workflow.waitForRun');
+    const receive = preparePageContextRun(snapshot, false)!;
+    const result = {
+      status: 'completed',
+      data: { code: 'orders', edit_path: '/ai/workflows/orders/edit', dry_run: false, revision: 2 }
+    };
+    api.get.mockResolvedValueOnce({ data: { ...detail, revision: 2 } });
+    await receive('action__workflow_apply', result);
+    expect(capturePageContext()?.resource_refs?.[0].revision).toBe('2');
+    expect(canvas.props('nodes')[0].selected).toBe(true);
+
+    let finish!: (value: unknown) => void;
+    api.get.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          finish = resolve;
+        })
+    );
+    const pending = receive('action__workflow_apply', { ...result, data: { ...result.data, revision: 3 } });
+    canvas.vm.$emit('update:nodes', [{ ...node, position: { x: 64, y: 48 } }]);
+    await nextTick();
+    expect(() => preparePageContextRun(capturePageContext(), false)).toThrow('workflow.saveBeforeChat');
+    finish({ data: { ...detail, revision: 3 } });
+    await pending;
+    await vi.advanceTimersByTimeAsync(800);
+    expect(api.update).not.toHaveBeenCalled();
+    expect(canvas.props('nodes')[0].position.x).toBe(64);
+    expect(wrapper.text()).toContain('workflow.keepLocal');
+    expect(capturePageContext()?.ui_state?.save_state).toBe('conflict');
+    identity.userId = 'next-account';
+    await flushPromises();
+    api.get.mockClear();
+    await receive('action__workflow_apply', { ...result, data: { ...result.data, revision: 4 } });
+    expect(api.get).not.toHaveBeenCalled();
+    api.denied.push('workflow.get');
+    expect(() => preparePageContextRun(capturePageContext(), false)).toThrow('workflow.saveBeforeChat');
+    wrapper.unmount();
+    identity.userId = 'u';
+    api.get.mockClear();
+    await receive('action__workflow_apply', result);
+    expect(api.get).not.toHaveBeenCalled();
+    expect(capturePageContext()).toBeUndefined();
+  } finally {
+    if (wrapper.exists()) wrapper.unmount();
   }
 });
