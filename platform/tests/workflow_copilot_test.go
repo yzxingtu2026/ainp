@@ -68,7 +68,8 @@ func TestWorkflowCopilotDiscoveryContracts(t *testing.T) {
 }
 
 func TestWorkflowCopilotModelVisibility(t *testing.T) {
-	ctx, _, media := generationFixture(t)
+	_, _, media := generationFixture(t)
+	ctx := workflowActor("tenant-a", "workflow.node_catalog", workflowmedia.AliasPermission)
 	a := app.New(nil, nil, nil, nil)
 	if err := workflow.Register(a); err != nil {
 		t.Fatal(err)

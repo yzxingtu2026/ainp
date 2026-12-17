@@ -157,6 +157,9 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if err := validate(); err != nil {
 				return graphValidation(err, v.GraphJSON)
 			}
+			if debug == nil {
+				r.DraftRevision = &w.Revision
+			}
 			r.GraphSnapshot = &v.GraphJSON
 			r.VersionID = v.ID
 		} else {

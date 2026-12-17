@@ -873,3 +873,32 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 - movie.config.arguments.duration = 5
 + movie.config.arguments.duration = 8
 ```
+
+### Copilot 发布与启停状态矩阵
+
+| 确认前 | 用户动作 | 确认生效后 |
+| --- | --- | --- |
+| 首个停用草稿，无线上版本 | 发布 | 草稿转为线上 v1，工作流保持停用 |
+| v1 已启用，另有 v2 草稿 | 发布 | 后续正式运行立即使用 v2，在途运行继续使用原版本 |
+| v1 已停用，另有 v2 草稿 | 发布 | 线上指针切至 v2，仍需单独启用 |
+| 已发布事件流程，最新草稿改为手动 | 发布 | 删除该流程的动作事件绑定 |
+| 事件草稿，保留的最早绑定已停用 | 发布 | 刷新该绑定并启用，移除其余旧绑定；仅工作流启用时可接收事件 |
+| 线上 v1 与 v2 草稿并存 | 启用或停用 | 仅改变工作流开关，保留 v1 指针、v2 草稿与所有绑定开关 |
+| 无线上版本 | 助手请求启用 | 拒绝；先确认发布，再确认启用 |
+
+从 `workflow.inspect` 取 `code`、`revision`，用 `workflow.validate` 的 publish 模式修复准入错误后，请求 `workflow.publish {"code":"orders","revision":7}`。确认卡会列出线上和编辑版本、开关、节点增改删、业务写入、外调、试跑与绑定变化。发布复用原有事务，线上指针、冻结的图、附件关系与事件绑定一起提交。编辑器原发布仍返回 revision。助手发布另外返回实际线上版本号、绑定的 enabled 和 active、编辑器入口。
+
+脱敏确认卡示例（启用的动作事件流程，已有一个停用绑定）：
+
+| 项目 | 展示值 |
+| --- | --- |
+| 操作 | 发布 orders 的修订 7，后续正式运行立即切换至 v2 |
+| 线上 / 编辑 | v1 / v2 草稿 |
+| 业务影响 | 新增 1 个节点，写入 demo.doc_create，无外调 |
+| 目标版本的整图试跑 | 同修订测试成功 |
+| 动作事件 | 原绑定已停用，覆盖为 demo.doc_create 并重新启用。刷新生效时间，删除其余 0 项 |
+| 事件条件 | 过滤条件 1，输入映射 0，禁止嵌套工作流事件 |
+
+`workflow.set_enabled {"code":"orders","revision":8,"enabled":false}` 需单独确认。发布沿用 workflow.publish，启停沿用 workflow.update；助手预览需要 workflow.get，有事件绑定时还需 workflow.trigger_list。缺少 workflow.run_list 时试跑显示未知。迁移 `0105_workflow_draft_revision.sql` 为新整图试跑记录其真实草稿修订；旧记录保留 NULL。节点调试及其他修订的成功都不能证明当前修订。ask、auto、full 均逐次询问。确认被拒绝、超时、撤权或影响变化时，重新读取状态并生成新卡。确认和审计只保留必要摘要与关联标识，不展示过滤值、节点入参或凭据。
+
+需要止损时在工作流列表停用，并从运行历史检查仍在执行的任务，按需单独取消。恢复历史版本时，先在版本历史核对旧图，将其内容保存到当前编辑修订，形成新草稿。核对模型、凭据、附件及事件绑定，预检并试跑该修订，再分别确认发布与启用。数据库结构回退时先回退 API 和 Worker；可保留可空列，确需删除时执行 `down/0105_workflow_draft_revision.sql`，同修订试跑证据随之删除。

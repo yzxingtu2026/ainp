@@ -348,3 +348,5 @@ func TestWeatherToolExecutor(t *testing.T) {
 - [ ] 搜索文本和向量不含 Schema、参数、结果或 Credential。
 - [ ] 测试覆盖发现、加载、执行、确认、跨租户和脱敏。
 - [ ] `go test ./...`、`pnpm typecheck`、`pnpm build`、`agent-rules doctor` 和 `git diff --check` 通过。
+
+对发布、启停这类取决于线上状态的写入，使用交互式 Action 和绑定实际影响的 ConfirmationPresenter。将授权时的领域事实摘要持久化到确认卡，在执行事务内比对并复核权限。示例：助手读取 code 和 revision 后提交 `workflow.set_enabled {"code":"orders","revision":8,"enabled":false}`，明确确认当前线上版本停止接收新运行。见 [工作流发布与启停](workflow.md#copilot-发布与启停状态矩阵)。

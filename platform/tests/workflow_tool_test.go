@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/framework/audit"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
@@ -77,7 +78,9 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		if !ok {
 			t.Fatal("missing contract")
 		}
-		runtimeApp := app.New(nil, db, nil, nil)
+		recorder := audit.NewGormRecorder(db)
+		check(recorder.AutoMigrate())
+		runtimeApp := app.New(nil, db, recorder, nil)
 		registry := runtimeApp.ToolRegistry
 		check(module.Register(runtimeApp))
 		check(registry.RegisterProvider(&aitool.ActionProvider{Actions: runtimeApp.Actions}, &aitool.ActionExecutor{Actions: runtimeApp.Actions}))
@@ -198,6 +201,6 @@ func TestWorkflowRunToolConfirmation(t *testing.T) {
 		if d.Enabled || d.Revision != 2 || len(d.Version.GraphJSON.Nodes) != 2 || d.PublishedVersionID != nil {
 			t.Fatal("approved batch did not create the expected draft")
 		}
-
+		t.Run("deployment_lifecycle", func(t *testing.T) { testWorkflowDeploymentLifecycle(t, runtimeApp, svc, ctx, scope.ID) })
 	})
 }
