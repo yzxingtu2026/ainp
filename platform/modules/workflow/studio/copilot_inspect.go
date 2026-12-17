@@ -3,6 +3,7 @@ package studio
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -210,30 +211,89 @@ func (s *Service) inspectScope(root workflow.Graph, path []string, actions workf
 }
 func pointerPart(id string) string { return strings.NewReplacer("~", "~0", "/", "~1").Replace(id) }
 func (s *Service) inspectOutputs(g workflow.Graph, parents map[string]bool, scope *workflow.ItemScope, actions workflow.ActionSchema) []OutputReference {
-	paths := []string{}
+	paths := map[string]bool{}
 	for _, n := range g.Nodes {
 		if parents[n.ID] {
-			paths = append(paths, "$nodes/"+pointerPart(n.ID))
-		}
-		if n.Type == "trigger.manual" && parents[n.ID] {
-			paths = append(paths, "$input")
+			root := "$nodes/" + pointerPart(n.ID)
+			paths[root] = true
+			schema, ok := s.nodes.OutputSchema(n, actions)
+			if ok == nil {
+				collectOutputPaths(paths, root, schema, 0)
+			}
 		}
 	}
 	if scope != nil {
-		paths = append(paths, "$item", "$index")
+		paths["$item"], paths["$index"] = true, true
 		for name := range scope.VariableSchema {
-			paths = append(paths, "$vars/"+pointerPart(name))
+			paths["$vars/"+pointerPart(name)] = true
 		}
 	}
-	sort.Strings(paths)
+	// The engine resolves $input fields from the current draft's manual trigger.
+	for _, n := range g.Nodes {
+		if n.Type == "trigger.manual" && n.Config["input_schema"] != nil {
+			paths["$input"] = true
+			if raw, err := json.Marshal(n.Config["input_schema"]); err == nil {
+				var schema map[string]any
+				if json.Unmarshal(raw, &schema) == nil {
+					collectOutputPaths(paths, "$input", schema, 0)
+				}
+			}
+			break
+		}
+	}
+	for _, n := range g.Nodes {
+		collectReferencePaths(paths, n.Config, scope, parents)
+	}
+	ordered := slices.Sorted(maps.Keys(paths))
 	out := []OutputReference{}
-	for _, path := range paths {
+	for _, path := range ordered {
 		schema, ok := s.nodes.ScopedPathSchema(g, path, scope, actions)
 		if !ok {
-			out = append(out, OutputReference{Path: path, Known: false})
 			continue
 		}
 		out = append(out, OutputReference{Path: path, Schema: schema, Known: len(schema) > 0})
 	}
 	return out
+}
+
+func collectOutputPaths(paths map[string]bool, prefix string, schema map[string]any, depth int) {
+	if depth >= 4 || len(paths) >= 200 {
+		return
+	}
+	if properties, ok := schema["properties"].(map[string]any); ok {
+		for key, raw := range properties {
+			child, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			path := prefix + "/" + pointerPart(key)
+			paths[path] = true
+			collectOutputPaths(paths, path, child, depth+1)
+		}
+	}
+	if item, ok := schema["items"].(map[string]any); ok && len(paths) < 200 {
+		path := prefix + "/0"
+		paths[path] = true
+		collectOutputPaths(paths, path, item, depth+1)
+	}
+}
+
+func collectReferencePaths(paths map[string]bool, value any, scope *workflow.ItemScope, parents map[string]bool) {
+	switch current := value.(type) {
+	case string:
+		if workflow.ValidPath(current, scope) {
+			if source, mapped := workflow.PathSource(current); mapped && !parents[source] {
+				return
+			}
+			paths[current] = true
+		}
+	case map[string]any:
+		for _, child := range current {
+			collectReferencePaths(paths, child, scope, parents)
+		}
+	case []any:
+		for _, child := range current {
+			collectReferencePaths(paths, child, scope, parents)
+		}
+	}
 }

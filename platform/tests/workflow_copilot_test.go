@@ -3,11 +3,11 @@ package tests
 import (
 	"context"
 	"encoding/json"
-	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/workflowmedia"
 	"strings"
 	"testing"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/workflowmedia"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
