@@ -25,6 +25,12 @@ type longLookup struct {
 	calls atomic.Int32
 }
 
+func (l *longLookup) Definition() aitool.Definition {
+	definition := l.fakeRuntimeSlot.Definition()
+	definition.InputSchema = json.RawMessage(`{"type":"object","properties":{"step":{"type":"integer"}},"additionalProperties":false}`)
+	return definition
+}
+
 func (l *longLookup) Metadata() aitool.RuntimeMetadata {
 	meta := l.fakeRuntimeSlot.Metadata()
 	meta.MaxCallsPerRun = 0
@@ -71,7 +77,8 @@ func TestWorkflowAgentLongRunParity(t *testing.T) {
 					}
 					if index <= 105 {
 						reason = "tool_calls"
-						delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": fmt.Sprintf("lookup-%d", index), "index": 0, "type": "function", "function": map[string]string{"name": tooling.ModelToolName(slot.id), "arguments": "{}"}}}}
+						arguments := fmt.Sprintf(`{"step":%d}`, index)
+						delta = map[string]any{"role": "assistant", "tool_calls": []any{map[string]any{"id": fmt.Sprintf("lookup-%d", index), "index": 0, "type": "function", "function": map[string]string{"name": tooling.ModelToolName(slot.id), "arguments": arguments}}}}
 					} else {
 						delta["content"] = "done"
 					}

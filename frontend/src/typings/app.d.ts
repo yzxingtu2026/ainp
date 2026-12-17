@@ -1353,6 +1353,7 @@ declare namespace App {
           resume: string;
           retry: string;
           terminal: Record<
+            | 'repetitiveToolCall'
             | 'providerUnavailable'
             | 'modelUnavailable'
             | 'modelProtocolUnsupported'

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
@@ -20,7 +21,7 @@ var errEinoToolWait = errors.New("agent tool is waiting for user input")
 // runEinoTurn keeps the database as the source of truth for every Tool Call and
 // Result. ADK drives model and tool execution, then returns directly so the
 // next turn can use a freshly projected Scope.
-func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, version agentpkg.AgentVersion, request aimodelruntime.GenerateRequest, contextWindow int) (response aimodelruntime.GenerateResponse, reasoningText string, waitMode toolWaitMode, err error) {
+func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, version agentpkg.AgentVersion, request aimodelruntime.GenerateRequest, contextWindow int, repetition *aiagentruntime.ToolCallRepetition) (response aimodelruntime.GenerateResponse, reasoningText string, waitMode toolWaitMode, err error) {
 	if s.modelRuntime == nil || s.tools == nil {
 		return response, "", toolWaitNone, fmt.Errorf("Eino runtime is unavailable")
 	}
@@ -131,6 +132,7 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	assistantPersistSeq := 0
 	result, err := einoadapter.RunAgentTurn(ctx, native, request, definitions, middleware,
 		einoadapter.TurnCallbacks{
+			ToolCallRepetition: repetition,
 			AfterModelWithReasoning: func(ctx context.Context, answer aimodelruntime.GenerateResponse, reasoning string) error {
 				response = answer
 				reasoningText = reasoning

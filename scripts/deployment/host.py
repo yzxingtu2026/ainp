@@ -154,7 +154,7 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths={home}
+ReadWritePaths={home} /var/log/{project}-agent-turn-errors.jsonl
 [Install]
 WantedBy=multi-user.target
 """
@@ -328,6 +328,7 @@ def initial_deployment_tenant(c, result, home):
 def write_runtime_config(c, etc, home, gid):
     runtime = {k: c[k] for k in ("env", "worker_concurrency", "ai_concurrency")}
     runtime["home"] = str(home)
+    runtime["turn_error_log"] = f"/var/log/{c['project']}-agent-turn-errors.jsonl"
     atomic_json(etc / "runtime.json", runtime, 0o640)
     os.chown(etc / "runtime.json", 0, gid)
 
@@ -521,6 +522,14 @@ def perform(r, root, home):
         path.mkdir(mode=0o750, parents=True, exist_ok=True)
         os.chown(path, user.pw_uid, user.pw_gid)
         path.chmod(0o750)
+    # Root alone can read turn diagnostics. Services can only write the file.
+    fd = os.open(Path(f"/var/log/{project}-agent-turn-errors.jsonl"),
+                 os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    try:
+        os.fchown(fd, 0, user.pw_gid)
+        os.fchmod(fd, 0o620)
+    finally:
+        os.close(fd)
     shutil.copyfile(Path(__file__).with_name("launcher.py"), root / "launcher.py")
     os.chmod(root / "launcher.py", 0o644)
     write_runtime_config(c, etc, home, user.pw_gid)

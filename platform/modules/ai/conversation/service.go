@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -739,11 +740,24 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 		AttachmentManifest: aiconversation.AttachmentReferenceManifest{SchemaVersion: "1", Attachments: []aiconversation.AttachmentReference{}},
 	}
 	documentCharacters := 0
+	var deferredMedia []aiconversation.Message
+	mediaRunID := ""
 	for _, record := range records {
 		var content []aimodelruntime.ContentPart
 		if json.Unmarshal(record.Content, &content) != nil {
 			return nil, errs.New(errs.CodeInternal, "invalid canonical message")
 		}
+		// Keep detached media after the adjacent tool results from the same run
+		// in the provider view. The canonical sequence stays in commit order.
+		isMediaNotice := record.RunID != nil && record.Role == string(aimodelruntime.RoleAssistant) && strings.HasPrefix(record.IdempotencyKey, "background-task:") &&
+			slices.ContainsFunc(content, func(p aimodelruntime.ContentPart) bool {
+				return p.Type == aimodelruntime.PartOutputImage || p.Type == aimodelruntime.PartOutputVideo
+			})
+		if len(deferredMedia) > 0 && (record.RunID == nil || *record.RunID != mediaRunID || (!isMediaNotice && record.Role != string(aimodelruntime.RoleTool))) {
+			out.Messages = append(out.Messages, deferredMedia...)
+			deferredMedia = nil
+		}
+		messageStart := len(out.Messages)
 		expanded := make([]aimodelruntime.ContentPart, 0, len(content))
 		var captureImages []aimodelruntime.ContentPart
 		for partIndex, part := range content {
@@ -867,12 +881,17 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 			}
 			out.Budget.UsedBytes += len(captureJSON)
 		}
+		if isMediaNotice {
+			mediaRunID = *record.RunID
+			deferredMedia = append(deferredMedia, out.Messages[messageStart:]...)
+			out.Messages = out.Messages[:messageStart]
+		}
 		if out.SourceSequenceFrom == 0 || record.Sequence < out.SourceSequenceFrom {
 			out.SourceSequenceFrom = record.Sequence
 		}
 		out.SourceSequenceTo = max(out.SourceSequenceTo, record.Sequence)
 	}
-	out.Messages = aiconversation.ProjectToolCallRetries(out.Messages)
+	out.Messages = aiconversation.ProjectToolCallRetries(append(out.Messages, deferredMedia...))
 	manifestJSON, marshalErr := json.Marshal(out.AttachmentManifest)
 	if marshalErr != nil {
 		return nil, errs.New(errs.CodeInternal, "invalid attachment manifest")

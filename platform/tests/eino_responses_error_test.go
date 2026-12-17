@@ -39,6 +39,7 @@ func TestResponsesProviderFailureClassificationAndSafeSummary(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "text/event-stream")
+				w.Header().Set("X-Request-ID", "req-12345678")
 				w.WriteHeader(tc.status)
 				if tc.status == 200 {
 					fmt.Fprintf(w, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":%q,\"message\":%q}}}\n\n", tc.code, tc.message)
@@ -60,6 +61,9 @@ func TestResponsesProviderFailureClassificationAndSafeSummary(t *testing.T) {
 			}
 			if !strings.Contains(runtimeErr.Message, tc.code) || !strings.Contains(runtimeErr.Message, tc.wantDetail) || strings.Contains(runtimeErr.Message, secret) || len(runtimeErr.Message) > 200 {
 				t.Fatalf("unsafe or incomplete summary: %q", runtimeErr.Message)
+			}
+			if runtimeErr.ProviderRequestID != "req-12345678" || runtimeErr.HTTPStatus != tc.status {
+				t.Fatal("private request metadata missing")
 			}
 			if runtimeErr.Cause == nil || !strings.Contains(runtimeErr.Cause.Error(), tc.message) {
 				t.Fatal("provider cause was not preserved in process")

@@ -161,3 +161,9 @@ logging.Error(ctx, "purchase create failed", err, "purchase_id", id)
 ## 变更
 
 调整门面、字段表或级别语义时，同步更新本文档与 `.agents/rules/logging.md`，并 `agent-rules sync`。
+
+### Agent turn 私有诊断
+
+原生 Linux 部署由 root 创建 `/var/log/<project>-agent-turn-errors.jsonl`，所有者为 root、组为服务专用组、模式为 `0620`。Worker 通过 `AINP_TURN_ERROR_LOG` 以追加方式写入，管理员使用 root 权限按 `run_id` 或 `step_id` 查询。每条诊断包含错误分类、分类依据、截断并脱敏的原始错误，以及上游提供的请求 ID 和 HTTP 状态码。普通运行日志只记录分类和投递状态，Run、Step、Event 和 Outbox 沿用安全摘要。
+
+独立部署可预置相同权限的文件，放在 root 管理的目录，并配置上述环境变量。普通日志中的 `private_diagnostic` 为 `written` 表示已写入，`disabled` 表示未配置，`unavailable` 表示文件权限或写入异常。轮转时以相同所有者、组和模式创建新文件，排除在普通日志采集范围之外。

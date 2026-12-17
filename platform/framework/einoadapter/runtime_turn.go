@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
 	jsonschema "github.com/eino-contrib/jsonschema"
+	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 )
 
@@ -27,6 +28,7 @@ type RuntimeModel interface {
 }
 
 type TurnCallbacks struct {
+	ToolCallRepetition      *aiagentruntime.ToolCallRepetition
 	AfterModel              func(context.Context, aimodelruntime.GenerateResponse) error
 	AfterModelWithReasoning func(context.Context, aimodelruntime.GenerateResponse, string) error
 	ExecuteTool             func(context.Context, aimodelruntime.OutputItem) error
@@ -188,6 +190,11 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 			message := state.Messages[len(state.Messages)-1]
 			response := responseFromEino(message, request)
 			result.Response = response
+			if callbacks.ToolCallRepetition != nil {
+				if err := callbacks.ToolCallRepetition.Check(response.Output); err != nil {
+					return err
+				}
+			}
 			if callbacks.AfterModelWithReasoning != nil {
 				return callbacks.AfterModelWithReasoning(ctx, response, reasoningFromEino(message))
 			}

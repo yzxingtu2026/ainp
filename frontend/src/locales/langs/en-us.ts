@@ -1308,6 +1308,7 @@ const local: App.I18n.Schema = {
       resume: 'Resume',
       retry: 'Retry',
       terminal: {
+        repetitiveToolCall: 'The assistant stopped after repeating the same tool call.',
         providerUnavailable:
           'The model service is temporarily unavailable. Try again later or contact an administrator if it continues.',
         modelUnavailable: 'The configured model or required capability is unavailable. Contact an administrator.',

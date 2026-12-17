@@ -142,6 +142,11 @@ func DecideTerminal(in TerminalDecisionInput) TerminalDecision {
 		decision.SafeSummary = "model_or_capability_unavailable"
 		return decision
 	}
+	if category == RepetitiveToolCall {
+		decision.UserMessageKey = "ai.run.terminal.repetitive_tool_call"
+		decision.SafeSummary = "repeated_identical_tool_call"
+		return decision
+	}
 	if providerFailureCategories[category] {
 		decision.TerminalReason = "provider_failure"
 		decision.Retryable = true

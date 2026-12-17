@@ -50,6 +50,9 @@ func TestEinoCompatibleProviderPreservesSafeHTTPFailureClassification(t *testing
 			if !errors.As(err, &runtimeErr) || runtimeErr.Category != tc.category || runtimeErr.Retryable != tc.retryable {
 				t.Fatalf("classification: got %#v (%v)", runtimeErr, err)
 			}
+			if runtimeErr.HTTPStatus != tc.status || runtimeErr.Cause == nil || !strings.Contains(runtimeErr.Cause.Error(), secret) {
+				t.Fatal("private upstream cause or status missing")
+			}
 			if runtimeErr.Message != fmt.Sprintf("model provider returned HTTP %d", tc.status) || runtimeErr.ProviderCode != fmt.Sprintf("http_%d", tc.status) || strings.Contains(err.Error(), secret) {
 				t.Fatalf("provider diagnostic was not safely summarized: %q", runtimeErr.Message)
 			}
