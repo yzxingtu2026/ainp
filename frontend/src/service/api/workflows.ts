@@ -5,6 +5,7 @@ import { readJson, writeJson } from '@/utils/workflow/graph';
 import { request } from '../request';
 
 export interface Workflow {
+  id?: string;
   input_schema?: Schema | null;
   code: string;
   name: string;
@@ -194,6 +195,7 @@ export interface Snapshot {
   finished_at?: string;
 }
 export interface Run extends Snapshot {
+  workflow_id?: string;
   video_tasks?: (VideoProgress & {
     node_run_id: string;
     node_id: string;

@@ -14,6 +14,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/idempotency"
+	"github.com/yzxingtu2026/ainp/platform/framework/pagecontext"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	wf "github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow"
@@ -213,6 +214,32 @@ func TestWorkflowCopilotStorage(t *testing.T) {
 	must("create-1", "create", create)
 	must("publish-1", "publish", `{"code":"snapshot","revision":1}`)
 	before := must("", "get", code).(studio.Detail)
+	page := pagecontext.Envelope{
+		SchemaVersion: pagecontext.SchemaVersion, PageType: "workflow.editor", RouteName: "ai_workflow-editor", Mode: "edit",
+		ResourceRefs: []pagecontext.ResourceRef{{ResourceType: "workflow", ResourceID: before.Code, Revision: "2"}},
+		UIState:      map[string]any{"workflow_id": before.ID, "selection": "node", "node": "start", "save_state": "saved"},
+		Summary:      "untrusted canvas text",
+	}
+	resolved, err := a.PageContexts.Resolve(workflowActor("t1", "workflow.get"), page)
+	if err != nil || len(resolved.TrustedRefs) != 1 || !strings.Contains(resolved.SafeSummary, `Selected node "start"`) ||
+		strings.Contains(resolved.SafeSummary, page.Summary) {
+		t.Fatalf("wrong canvas snapshot: %+v, %v", resolved, err)
+	}
+	for _, actor := range []context.Context{workflowActor("t1"), workflowActor("t2", "workflow.get")} {
+		if _, err := a.PageContexts.Resolve(actor, page); err == nil {
+			t.Fatal("canvas exposed after permission or tenant change")
+		}
+	}
+	page.UIState["node"] = "missing"
+	if _, err := a.PageContexts.Resolve(workflowActor("t1", "workflow.get"), page); err == nil {
+		t.Fatal("unknown node promoted to selection")
+	}
+	page.UIState["selection"] = "multiple"
+	resolved, err = a.PageContexts.Resolve(workflowActor("t1", "workflow.get"), page)
+	if err != nil || !strings.Contains(resolved.SafeSummary, "Clarify") {
+		t.Fatal("multiple selection lost")
+	}
+
 	preview := `{"code":"snapshot","revision":2,"dry_run":true,"operations":[{"op":"add_node","type":"end","alias":"end"},{"op":"connect","from":"start","to":"end"}]}`
 	var emitted atomic.Int32
 	a.Actions.SetCompletionHandler(func(ctx context.Context, id string, _ action.Completion) error { emitted.Add(1); return nil })
@@ -261,6 +288,9 @@ func TestWorkflowCopilotStorage(t *testing.T) {
 	}
 	must(winner, "apply", save)
 	after := must("", "get", code).(studio.Detail)
+	if _, err := a.PageContexts.Resolve(workflowActor("t1", "workflow.get"), page); err == nil {
+		t.Fatal("accepted stale editor revision after concurrent draft updates")
+	}
 	if after.Revision != 3 || !after.Enabled || after.Version.ID == before.Version.ID || len(after.Version.GraphJSON.Nodes) != 2 || emitted.Load() != 1 {
 		t.Fatalf("save/replay changed the wrong state: %+v", after)
 	}

@@ -32,7 +32,7 @@ import {
 } from '@/service/ai-run-stream';
 import { createSmoothScrollFollower } from '@/service/ai-scroll';
 import { $t } from '@/locales';
-import { capturePageContext } from '@/composables/page-context';
+import { capturePageContext, preparePageContextRun } from '@/composables/page-context';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
 import { runFailurePresentation } from '@/components/ai/run-failure-message';
 import { runTerminalNotice } from '@/components/ai/run-terminal-notice';
@@ -152,6 +152,8 @@ function createAiConversationController() {
   let initializePromise: Promise<void> | null = null;
   const handledCaptureRequestIds = new Set<string>();
   const activeCaptureRequestIds = new Set<string>();
+  let identityGeneration = 0;
+  let pageRun: { id: string; receive: NonNullable<ReturnType<typeof preparePageContextRun>>; seen: Set<string> } | undefined;
   const messageRefreshGate = createLatestRequestGate();
 
   const canSend = computed(() =>
@@ -249,6 +251,21 @@ function createAiConversationController() {
     if (!messageRefreshGate.isCurrent(requestVersion) || conversation.value?.id !== currentConversation.id)
       return false;
     messages.value = nextMessages;
+    if (pageRun) {
+      const calls = new Map<string, string>();
+      for (const message of nextMessages) {
+        if (message.run_id !== pageRun.id || message.status !== 'committed') continue;
+        for (const part of message.content) {
+          const id = part.tool_call_id;
+          if (!id) continue;
+          if (message.role === 'assistant' && part.type === 'tool_call' && part.tool_name) calls.set(id, part.tool_name);
+          if (message.role === 'tool' && part.type === 'tool_result' && calls.has(id) && !pageRun.seen.has(id)) {
+            pageRun.seen.add(id);
+            pageRun.receive(calls.get(id)!, part.result);
+          }
+        }
+      }
+    }
     await scrollToBottom();
     return true;
   }
@@ -684,10 +701,12 @@ function createAiConversationController() {
 
   async function ensureConversation(title: string) {
     if (conversation.value) return conversation.value;
+    const generation = identityGeneration;
     const { data, error: createError } = await createAIConversationForSlot('workspace.default', {
       title: title.slice(0, 64) || $t('page.aiWorkspace.newConversation'),
       visibility: 'private'
     });
+    if (generation !== identityGeneration) throw new Error($t('page.aiWorkspace.sendFailed'));
     if (createError || !data) throw createError || new Error($t('page.aiWorkspace.createFailed'));
     conversation.value = data;
     storeConversationId(data.id);
@@ -699,12 +718,16 @@ function createAiConversationController() {
     if (!canSend.value) return;
     const selection = runOptions.snapshot();
     const requestedModelOptions = runOptions.requestOptions();
+    const generation = identityGeneration;
     const text = input.value.trim();
     const selectedAttachments = [...attachments.value];
     busy.value = true;
     error.value = '';
     try {
+      const page = capturePageContext();
+      const receive = preparePageContextRun(page, Boolean(activeRunId.value));
       const current = await ensureConversation(text);
+      if (generation !== identityGeneration) return;
       runOptions.carryTo(current.id, selection);
       const content: Api.AI.ConversationContentPart[] = [];
       if (text) content.push({ type: 'input_text', text });
@@ -750,21 +773,24 @@ function createAiConversationController() {
         {
           conversation_id: current.id,
           trigger_message_id: userMessage.id,
-          page_context: capturePageContext(),
+          page_context: page,
           ...requestedModelOptions
         },
         idempotencyKey('workspace-run')
       );
+      if (generation !== identityGeneration || conversation.value?.id !== current.id) return;
       if (runError || !started) throw runError || new Error($t('page.aiWorkspace.runFailed'));
+      pageRun = receive ? { id: started.id, receive, seen: new Set() } : undefined;
       runDetail.value = { run: started, steps: [] };
       void watchRun(started.id);
     } catch (cause) {
+      if (generation !== identityGeneration) return;
       if (!activeRunId.value) status.value = 'failed';
       if (!isRequestError(cause)) {
         error.value = getStandaloneErrorMessage(cause, $t('page.aiWorkspace.unavailableGeneric'));
       }
     } finally {
-      busy.value = false;
+      if (generation === identityGeneration) busy.value = false;
     }
   }
 
@@ -970,6 +996,8 @@ function createAiConversationController() {
   }
 
   function reset() {
+    identityGeneration++;
+    pageRun = undefined;
     dispose();
     handledCaptureRequestIds.clear();
     followupSignature = '';

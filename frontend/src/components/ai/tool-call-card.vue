@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { workflowReceipt } from '@/utils/workflow/copilot-receipt';
 import { $t } from '@/locales';
 import {
   formatToolPayload,
@@ -64,6 +65,7 @@ const statusText = computed(() => {
 });
 
 const summary = computed(() => toolResultSummary(props.result));
+const receipt = computed(() => workflowReceipt(props.toolName, props.result));
 const requestCode = computed(() => formatToolPayload(props.request));
 const resultCode = computed(() => formatToolPayload(props.result));
 const displayName = computed(() => props.presentation?.title || props.toolName || $t('page.agentBuilder.unknownTool'));
@@ -86,6 +88,8 @@ const displayName = computed(() => props.presentation?.title || props.toolName |
         <SvgIcon icon="mdi:chevron-down" class="tool-call__chevron" :class="{ 'tool-call__chevron--open': expanded }" />
       </button>
 
+      <span v-if="receipt?.changes" class="mx-3">{{ $t('workflow.copilotChanges', receipt.changes) }}</span>
+      <RouterLink v-if="receipt" :to="receipt.path" class="mx-3 text-primary">{{ $t('workflow.openEditor') }}</RouterLink>
       <div v-if="expanded" class="tool-call__detail">
         <p v-if="presentation?.description" class="tool-call__description">{{ presentation.description }}</p>
         <p v-if="summary" class="tool-call__summary">{{ summary }}</p>
