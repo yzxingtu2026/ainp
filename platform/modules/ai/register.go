@@ -327,6 +327,7 @@ func Register(a *app.App) error {
 	})
 	memoryRetriever := NewMemoryRetrievalService(a.DB, a.EmbeddingRuntime)
 	memoryRuntimeTool := NewMemoryTool(memoryRetriever)
+	memoryRuntimeTool.SetManagement(memoryManagement)
 	memoryRuntimeTool.SetWriter(memoryExtraction)
 	memoryConsolidation := NewMemoryConsolidationService(a.DB, invocations)
 	memoryConsolidation.SetWriter(writer)

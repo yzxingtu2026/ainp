@@ -56,6 +56,9 @@ func (s *MemoryGovernanceService) Decide(ctx context.Context, r MemoryDecisionRe
 		if result := tx.Where("idempotency_key=?", r.IdempotencyKey).Limit(1).Find(&prior); result.Error != nil {
 			return result.Error
 		} else if result.RowsAffected == 1 {
+			if prior.UserID != ac.PrincipalID || prior.ItemID != r.ItemID || prior.ItemRevision != r.Revision || prior.Action != r.Action {
+				return errs.New(errs.CodeConflict, "memory decision conflict")
+			}
 			return nil
 		}
 		var item MemoryItem
@@ -69,12 +72,15 @@ func (s *MemoryGovernanceService) Decide(ctx context.Context, r MemoryDecisionRe
 		if err := tx.Model(&MemoryEvidence{}).Where("user_id=? AND item_id=?", item.UserID, item.ID).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
-		res := tx.Model(&MemoryItem{}).Where("id=? AND revision=? AND status IN ?", item.ID, r.Revision, []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving}).Updates(updates)
+		res := tx.Model(&MemoryItem{}).Where("id=? AND revision=? AND status IN ?", item.ID, r.Revision, erasableStatuses).Updates(updates)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "memory revision conflict")
+		}
+		if err := eraseItems(ctx, tx, item.UserID, []string{item.ID}); err != nil {
+			return err
 		}
 		policyVersion := ""
 		var policy aimemory.Policy
@@ -91,6 +97,21 @@ func (s *MemoryGovernanceService) Decide(ctx context.Context, r MemoryDecisionRe
 		}
 		return nil
 	})
+}
+
+func eraseItems(ctx context.Context, tx *gorm.DB, user string, ids []string) error {
+	db, err := tenantdata.TenantDB(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if ids == nil {
+		ids = []string{}
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	return tenantdata.TenantExec(db, `WITH owner AS (SELECT ?::text tenant_id) SELECT ai_memory_erase(tenant_id,?,ARRAY(SELECT jsonb_array_elements_text(?::jsonb))) FROM owner`, user, string(encoded))
 }
 
 type memorySourceRef struct {

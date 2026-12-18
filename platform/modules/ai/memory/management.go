@@ -35,6 +35,7 @@ type MemoryListRequest struct {
 	Status      aimemory.ItemStatus  `json:"status" validate:"omitempty"`
 	Type        aimemory.ItemType    `json:"type" validate:"omitempty"`
 	Sensitivity aimemory.Sensitivity `json:"sensitivity" validate:"omitempty"`
+	ProjectID   string               `json:"project_id" validate:"omitempty,max=128"`
 	AgentID     string               `json:"agent_id" validate:"omitempty"`
 	DateFrom    string               `json:"date_from" validate:"omitempty"`
 	DateTo      string               `json:"date_to" validate:"omitempty"`
@@ -58,6 +59,7 @@ type MemoryClearRequest struct {
 	RevisionToken string `json:"revision_token" validate:"required"`
 	Scope         string `json:"scope" validate:"required"`
 	AgentID       string `json:"agent_id" validate:"omitempty"`
+	ProjectID     string `json:"project_id" validate:"omitempty,max=128"`
 	BeforeDate    string `json:"before_date" validate:"omitempty"`
 }
 type MemoryItemView struct {
@@ -68,6 +70,7 @@ type MemoryItemView struct {
 }
 
 type memoryProfileResult struct {
+	Experiences    []DreamResult     `json:"experiences" title:"个人经验"`
 	Profile        memoryProfileView `json:"profile" title:"记忆画像"`
 	SourceItems    []memorySourceRef `json:"source_items" title:"来源记忆"`
 	SourceRevision uint64            `json:"source_revision,omitempty" title:"来源修订号"`
@@ -97,6 +100,8 @@ type MemoryListResult struct {
 	RevisionToken string           `json:"revision_token" title:"修订令牌"`
 }
 
+var erasableStatuses = []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving, aimemory.StatusExpired, aimemory.StatusSuperseded}
+
 func memoryRevisionToken(tx *gorm.DB, userID string) (string, error) {
 	var rows []struct {
 		ID       string
@@ -104,7 +109,7 @@ func memoryRevisionToken(tx *gorm.DB, userID string) (string, error) {
 	}
 	err := tx.Model(&MemoryItem{}).
 		Select("id, revision").
-		Where("user_id=? AND status IN ?", userID, []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving}).
+		Where("user_id=? AND status IN ?", userID, erasableStatuses).
 		Order("id").Find(&rows).Error
 	if err != nil {
 		return "", err
@@ -131,6 +136,17 @@ func (s *MemoryManagementService) actor(ctx context.Context) (*auth.Context, err
 	if err != nil {
 		return nil, err
 	}
+	// Model-facing tool results must remain body-free. Direct bound slots
+	// implement those reads; only the verified forget command may delegate
+	// back into these owner-management operations.
+	if (ac.AgentRunID != "" || ac.ToolInvocationID != "") && ctx.Value(forgetAuthority{}) != true {
+		return nil, aimemory.ErrUnauthorized
+	}
+	if ac.AgentRunID != "" {
+		if t, ok := runtimecontext.FromContext(ctx); !ok || t.RunID != ac.AgentRunID {
+			return nil, aimemory.ErrUnauthorized
+		}
+	}
 	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
 		if _, err = checkRuntime(ctx, s.db.WithContext(ctx)); err != nil {
 			return nil, err
@@ -143,53 +159,65 @@ func (s *MemoryManagementService) List(ctx context.Context, r MemoryListRequest)
 	if err != nil {
 		return nil, err
 	}
-	r.Normalize()
-	q := s.db.WithContext(ctx).Where("user_id=?", ac.PrincipalID)
-	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
-		q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
-	}
-	if r.Keyword = strings.TrimSpace(r.Keyword); r.Keyword != "" {
-		like := "%" + r.Keyword + "%"
-		q = q.Where("(summary ILIKE ? OR content ILIKE ?)", like, like)
-	}
-	if r.Status != "" {
-		q = q.Where("status=?", r.Status)
-	}
-	if r.Type != "" {
-		q = q.Where("type=?", r.Type)
-	}
-	if r.Sensitivity != "" {
-		q = q.Where("sensitivity=?", r.Sensitivity)
-	}
-	if r.AgentID != "" {
-		q = q.Where("agent_id=?", r.AgentID)
-	}
-	if r.DateFrom != "" {
-		q = q.Where("local_date>=?", r.DateFrom)
-	}
-	if r.DateTo != "" {
-		q = q.Where("local_date<=?", r.DateTo)
-	}
-	var total int64
-	if err = q.Model(&MemoryItem{}).Count(&total).Error; err != nil {
-		return nil, err
-	}
-	var rows []MemoryItem
-	err = q.Order("COALESCE(local_date,DATE '0001-01-01') DESC,recorded_at DESC,id").Offset(r.Offset()).Limit(r.PageSize).Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	views := make([]MemoryItemView, len(rows))
-	now := time.Now().UTC()
-	for i, row := range rows {
-		views[i] = MemoryItemView{MemoryItem: row, Current: row.Status == aimemory.StatusActive && (row.ExpiresAt == nil || row.ExpiresAt.After(now)) && (row.ValidFrom == nil || !row.ValidFrom.After(now)) && (row.ValidTo == nil || row.ValidTo.After(now))}
-	}
-	token, err := memoryRevisionToken(s.db.WithContext(ctx), ac.PrincipalID)
-	if err != nil {
-		return nil, err
-	}
-	page := pagination.NewResult(views, total, r.Request)
-	return MemoryListResult{Items: page.Items, Total: page.Total, Page: page.Page, PageSize: page.PageSize, RevisionToken: token}, nil
+	var result MemoryListResult
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOwner(ctx, tx, ac.PrincipalID); err != nil {
+			return err
+		}
+		var err error
+		r.Normalize()
+		q := tx.Where("user_id=?", ac.PrincipalID)
+		if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
+			q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+		}
+		if r.Keyword = strings.TrimSpace(r.Keyword); r.Keyword != "" {
+			like := "%" + r.Keyword + "%"
+			q = q.Where("(summary ILIKE ? OR content ILIKE ?)", like, like)
+		}
+		if r.Status != "" {
+			q = q.Where("status=?", r.Status)
+		}
+		if r.Type != "" {
+			q = q.Where("type=?", r.Type)
+		}
+		if r.Sensitivity != "" {
+			q = q.Where("sensitivity=?", r.Sensitivity)
+		}
+		if r.ProjectID != "" {
+			q = q.Where("project_id=?", r.ProjectID)
+		}
+		if r.AgentID != "" {
+			q = q.Where("agent_id=?", r.AgentID)
+		}
+		if r.DateFrom != "" {
+			q = q.Where("local_date>=?", r.DateFrom)
+		}
+		if r.DateTo != "" {
+			q = q.Where("local_date<=?", r.DateTo)
+		}
+		var total int64
+		if err = q.Model(&MemoryItem{}).Count(&total).Error; err != nil {
+			return err
+		}
+		var rows []MemoryItem
+		err = q.Order("COALESCE(local_date,DATE '0001-01-01') DESC,recorded_at DESC,id").Offset(r.Offset()).Limit(r.PageSize).Find(&rows).Error
+		if err != nil {
+			return err
+		}
+		views := make([]MemoryItemView, len(rows))
+		now := time.Now().UTC()
+		for i, row := range rows {
+			views[i] = MemoryItemView{MemoryItem: row, Current: row.Status == aimemory.StatusActive && (row.ExpiresAt == nil || row.ExpiresAt.After(now)) && (row.ValidFrom == nil || !row.ValidFrom.After(now)) && (row.ValidTo == nil || row.ValidTo.After(now))}
+		}
+		token, err := memoryRevisionToken(tx, ac.PrincipalID)
+		if err != nil {
+			return err
+		}
+		page := pagination.NewResult(views, total, r.Request)
+		result = MemoryListResult{Items: page.Items, Total: page.Total, Page: page.Page, PageSize: page.PageSize, RevisionToken: token}
+		return nil
+	})
+	return result, err
 }
 func (s *MemoryManagementService) Get(ctx context.Context, r MemoryGetRequest) (any, error) {
 	ac, err := s.actor(ctx)
@@ -222,19 +250,30 @@ func (s *MemoryManagementService) Profile(ctx context.Context, _ json.RawMessage
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tenantdata.TenantRaw[MemoryCurrentProfile](tdb, aimemory.ProfileSQL, ac.PrincipalID)
+	query := aimemory.ManagedProfileSQL
+	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
+		query = aimemory.ProfileSQL
+	}
+	rows, err := tenantdata.TenantRaw[MemoryCurrentProfile](tdb, query, ac.PrincipalID)
 	if err != nil {
 		return nil, err
 	}
+	var experiences []DreamResult
+	if _, ok := runtimecontext.FromContext(ctx); !ok {
+		experiences, err = readDreamResults(ctx, s.db.WithContext(ctx), ac.PrincipalID, nil)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if len(rows) == 0 {
-		return map[string]any{"profile": map[string]any{}, "source_items": []any{}}, nil
+		return map[string]any{"experiences": experiences, "profile": map[string]any{}, "source_items": []any{}}, nil
 	}
 	row := rows[0]
 	var profile any
 	_ = json.Unmarshal(row.ProfileJSON, &profile)
 	var refs any
 	_ = json.Unmarshal(row.SourceItemsJSON, &refs)
-	return map[string]any{"profile": profile, "source_items": refs, "source_revision": row.SourceRevision, "updated_at": row.UpdatedAt}, nil
+	return map[string]any{"experiences": experiences, "profile": profile, "source_items": refs, "source_revision": row.SourceRevision, "updated_at": row.UpdatedAt}, nil
 }
 func (s *MemoryManagementService) Decision(ctx context.Context, r MemoryMutationRequest, action string) (any, error) {
 	ac, err := s.actor(ctx)
@@ -291,6 +330,9 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 		if res := tx.Where("idempotency_key=?", key).Find(&prior); res.Error != nil {
 			return res.Error
 		} else if res.RowsAffected == 1 {
+			if prior.UserID != ac.PrincipalID || prior.Action != "supersede" || prior.RelatedItemID == nil || *prior.RelatedItemID != r.ID {
+				return errs.New(errs.CodeConflict, "memory decision conflict")
+			}
 			return tx.Where("id=? AND user_id=?", prior.ItemID, ac.PrincipalID).First(&created).Error
 		}
 		var old MemoryItem
@@ -351,7 +393,12 @@ func (s *MemoryManagementService) Clear(ctx context.Context, r MemoryClearReques
 	if strings.TrimSpace(ac.IdempotencyKey) == "" {
 		return nil, errs.New(errs.CodeIdempotencyKeyRequired, "idempotency key required")
 	}
-	if !((r.Scope == "all") || (r.Scope == "agent" && r.AgentID != "") || (r.Scope == "before" && r.BeforeDate != "")) {
+	if r.Scope == "before" {
+		if _, err := time.Parse(time.DateOnly, r.BeforeDate); err != nil {
+			return nil, errs.New(errs.CodeValidation, "invalid date")
+		}
+	}
+	if !((r.Scope == "all") || (r.Scope == "project" && strings.TrimSpace(r.ProjectID) != "") || (r.Scope == "agent" && r.AgentID != "") || (r.Scope == "before" && r.BeforeDate != "")) {
 		return nil, errs.New(errs.CodeValidation, "invalid clear scope")
 	}
 	var count int64
@@ -367,26 +414,25 @@ func (s *MemoryManagementService) Clear(ctx context.Context, r MemoryClearReques
 			return errs.New(errs.CodeConflict, "memory revision conflict")
 		}
 		now := time.Now().UTC()
-		q := tx.Model(&MemoryItem{}).Where("user_id=? AND status IN ?", ac.PrincipalID, []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving})
-		if r.Scope == "agent" {
+		q := tx.Model(&MemoryItem{}).Where("user_id=? AND status IN ?", ac.PrincipalID, erasableStatuses)
+		if r.Scope == "project" {
+			q = q.Where("project_id=?", r.ProjectID)
+		} else if r.Scope == "agent" {
 			q = q.Where("agent_id=?", r.AgentID)
 		} else if r.Scope == "before" {
 			q = q.Where("local_date<?", r.BeforeDate)
 		}
-		tdb, e := tenantdata.TenantDB(ctx, tx)
-		if e != nil {
-			return e
-		}
-		if e = tenantdata.TenantExec(tdb, `UPDATE tenant_accounts SET memory_epoch=memory_epoch+1,memory_cutoff=clock_timestamp() WHERE tenant_id=? AND id=?`, ac.PrincipalID); e != nil {
-			return e
+		var ids []string
+		if err := q.Session(&gorm.Session{}).Pluck("id", &ids).Error; err != nil {
+			return err
 		}
 		res := q.Updates(map[string]any{"forgotten_at": now, "status": aimemory.StatusDeleted, "revision": gorm.Expr("revision+1"), "updated_at": now})
 		if res.Error != nil {
 			return res.Error
 		}
 		count = res.RowsAffected
-		if e = tenantdata.TenantExec(tdb, `WITH scoped AS (SELECT ?::text tenant_id) UPDATE ai_memory_evidence e SET revoked_at=? FROM ai_memory_items i,scoped WHERE e.tenant_id=scoped.tenant_id AND i.tenant_id=e.tenant_id AND i.id=e.item_id AND i.user_id=e.user_id AND i.user_id=? AND i.status='deleted' AND e.revoked_at IS NULL`, now, ac.PrincipalID); e != nil {
-			return e
+		if err := eraseItems(ctx, tx, ac.PrincipalID, ids); err != nil {
+			return err
 		}
 		if s.writer != nil {
 			version := now.UnixNano()

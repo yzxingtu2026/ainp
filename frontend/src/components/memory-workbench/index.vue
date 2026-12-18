@@ -1,22 +1,42 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { $t } from '@/locales';
+import { useAssistantPersonalization } from '@/composables/use-assistant-personalization';
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { clearMemories, correctMemory, fetchUserPreferences, updateUserPreferences } from '@/service/api';
 import { useAppStore } from '@/store/modules/app';
 import { useMemoryManagementStore } from '@/store/modules/memory-management';
 import { formatDateTime } from '@/utils/datetime';
 
+type Label = keyof App.I18n.Schema['page']['memoryWorkbench'];
+const tr = (key: Label) => $t(`page.memoryWorkbench.${key}`);
 const route = useRoute();
 const router = useRouter();
 const appStore = useAppStore();
 const store = useMemoryManagementStore();
-const view = ref(route.query.view === 'pending' ? 'all' : String(route.query.view || 'profile'));
+const view = ref(
+  ['timeline', 'all', 'experience'].includes(String(route.query.view)) ? String(route.query.view) : 'profile'
+);
 const detailOpen = ref(false);
 const correctionOpen = ref(false);
 const clearOpen = ref(false);
 const clearConfirm = ref('');
 const preference = ref<Api.Setting.Definition | null>(null);
-const autoMemoryEnabled = ref(true);
+const autoMemoryEnabled = computed(() => preference.value?.values.auto_memory_enabled !== false);
+const historyEnabled = computed(() => preference.value?.values.history_reference_enabled !== false);
+const scopeFields = { project: 'project_id', agent: 'agent_id', before: 'before_date' };
+const clearScope = ref<'all' | keyof typeof scopeFields>('all');
+const clearSelector = ref('');
+const clearToken = ref('');
+const personalization = useAssistantPersonalization();
+function startClear() {
+  clearToken.value = store.revisionToken;
+  clearScope.value = 'all';
+  clearSelector.value = '';
+  clearConfirm.value = '';
+  clearOpen.value = true;
+}
+
 const preferenceSaving = ref(false);
 const correction = reactive({
   summary: '',
@@ -28,22 +48,49 @@ const correction = reactive({
 const timeline = computed(() => {
   const groups = new Map<string, Api.Memory.Item[]>();
   for (const item of store.rows.filter(row => ['active', 'superseded'].includes(row.status))) {
-    const key = item.local_date?.slice(0, 10) || '日期未知';
+    const key = item.local_date?.slice(0, 10) || tr('unknownDate');
     groups.set(key, [...(groups.get(key) || []), item]);
   }
   return [...groups.entries()];
 });
-const profileEntries = computed(() => Object.entries(store.profile?.profile || {}));
-const drawerWidth = computed(() => (appStore.isMobile ? '100%' : 560));
-const statusLabel: Record<string, string> = {
-  active: '当前有效',
-  superseded: '历史版本',
-  revoked: '已删除',
-  deleted: '已清除',
-  rejected: '已拒绝',
-  observing: '短期观察',
-  expired: '已过期'
+const labels: Record<string, Label> = {
+  preferred_address: 'profileAddress',
+  preferences: 'preference',
+  facts: 'fact',
+  exact_day: 'exactDay',
+  exact_time: 'exactTime',
+  approximate: 'approx',
+  range: 'range',
+  unknown: 'unknown',
+  user_statement: 'userStatement',
+  assistant_inference: 'inference',
+  tool: 'toolSource',
+  knowledge: 'knowledgeSource',
+  web: 'webSource'
 };
+function displayLabel(value: string) {
+  return labels[value] ? tr(labels[value]) : value;
+}
+const profileEntries = computed(() =>
+  Object.entries(store.profile?.profile || {}).flatMap(([key, value]) => {
+    if (typeof value === 'string' && value) return [{ key, label: displayLabel(key), value }];
+    if (!value || typeof value !== 'object') return [];
+    return Object.entries(value).map(([field, text]) => ({
+      key: key + '.' + field,
+      label: displayLabel(key) + ' · ' + displayLabel(field),
+      value: String(text)
+    }));
+  })
+);
+const drawerWidth = computed(() => (appStore.isMobile ? '100%' : 560));
+const statusLabel = computed<Record<string, string>>(() => ({
+  active: tr('active'),
+  superseded: tr('superseded'),
+  revoked: tr('revoked'),
+  deleted: tr('deleted'),
+  observing: tr('observing'),
+  expired: tr('expired')
+}));
 
 watch(view, async value => {
   await router.replace({ query: { ...route.query, view: value } });
@@ -53,33 +100,29 @@ watch(view, async value => {
 
 async function loadPreference() {
   const { data } = await fetchUserPreferences();
-  if (data) {
-    preference.value = data;
-    autoMemoryEnabled.value = Boolean(data.values.auto_memory_enabled);
-  }
+  if (data) preference.value = data;
 }
 
-async function saveAutoMemory(value: boolean) {
+async function savePreference(key: 'auto_memory_enabled' | 'history_reference_enabled', value: boolean) {
   if (!preference.value) return;
   preferenceSaving.value = true;
-  const values = { ...preference.value.values, auto_memory_enabled: value };
+  const values = { ...preference.value.values, [key]: value };
   try {
     const { data, error } = await updateUserPreferences(preference.value.revision, values);
     if (error) {
-      autoMemoryEnabled.value = !value;
+      await loadPreference();
       return;
     }
     if (data) preference.value = data;
     await store.loadProfile();
-    window.$message?.success(value ? '自动记忆已开启' : '自动记忆已关闭');
+    personalization.reset();
   } finally {
     preferenceSaving.value = false;
   }
 }
 
-async function show(item: Api.Memory.Item) {
-  await store.open(item.id);
-  detailOpen.value = true;
+async function show(item: { id: string }) {
+  detailOpen.value = await store.open(item.id);
 }
 
 function startCorrection() {
@@ -105,25 +148,36 @@ async function saveCorrection() {
     correctionOpen.value = false;
     detailOpen.value = false;
     await Promise.all([store.load(), store.loadProfile()]);
-    window.$message?.success('纠正已保存，历史记录已保留');
+    personalization.reset();
+    window.$message?.success(tr('corrected'));
   }
 }
 
 async function clearAll() {
-  if (clearConfirm.value !== '清空记忆') return;
-  const { error } = await clearMemories({ scope: 'all', revision_token: store.revisionToken });
+  if (clearConfirm.value !== tr('confirmWord') || (clearScope.value !== 'all' && !clearSelector.value.trim())) return;
+  const { error } = await clearMemories({
+    scope: clearScope.value,
+    revision_token: clearToken.value,
+    ...(clearScope.value === 'all' ? {} : { [scopeFields[clearScope.value]]: clearSelector.value.trim() })
+  });
   if (!error) {
     clearOpen.value = false;
     clearConfirm.value = '';
     await Promise.all([store.load(), store.loadProfile()]);
-    window.$message?.success('已有记忆已退出召回');
+    personalization.reset();
+    window.$message?.success(tr('forgotten'));
+  } else {
+    clearOpen.value = false;
+    await store.load();
   }
 }
 
 async function deleteDetail() {
   if (!store.detail) return;
-  await store.remove(store.detail);
-  detailOpen.value = false;
+  if (await store.remove(store.detail)) {
+    detailOpen.value = false;
+    personalization.reset();
+  }
 }
 
 function search() {
@@ -131,6 +185,7 @@ function search() {
   store.load();
 }
 
+onUnmounted(store.reset);
 onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()]));
 </script>
 
@@ -138,34 +193,60 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
   <div class="min-h-500px flex-col-stretch gap-16px">
     <header class="flex flex-wrap items-center justify-between gap-12px">
       <div>
-        <h1 class="m-0 text-24px font-semibold">记忆管理</h1>
-        <NText depth="3">查看和管理 AI 为你保留的长期记忆</NText>
+        <h1 class="m-0 text-24px font-semibold">{{ tr('title') }}</h1>
+        <NText depth="3">{{ tr('intro') }}</NText>
       </div>
       <NSpace align="center">
-        <NSwitch v-model:value="autoMemoryEnabled" :loading="preferenceSaving" @update:value="saveAutoMemory" />
-        <NText>{{ autoMemoryEnabled ? '自动记忆' : '自动记忆已关闭' }}</NText>
+        <NSwitch
+          :value="autoMemoryEnabled"
+          :aria-label="tr('auto')"
+          :disabled="!preference || preferenceSaving"
+          @update:value="savePreference('auto_memory_enabled', $event)"
+        />
+        <NText>{{ tr('auto') }}</NText>
+        <NSwitch
+          :value="historyEnabled"
+          :aria-label="tr('history')"
+          :disabled="!preference || preferenceSaving"
+          @update:value="savePreference('history_reference_enabled', $event)"
+        />
+        <NText>{{ tr('history') }}</NText>
         <NButton quaternary @click="router.back()">
           <template #icon><SvgIcon icon="ph:arrow-left" /></template>
-          返回
+          {{ tr('back') }}
         </NButton>
-        <NButton type="error" ghost @click="clearOpen = true">清空记忆</NButton>
+        <NButton type="error" ghost :disabled="!store.revisionToken" @click="startClear">{{ tr('clear') }}</NButton>
       </NSpace>
     </header>
 
     <NCard :bordered="false">
       <NTabs v-model:value="view" type="line" animated>
-        <NTabPane name="profile" tab="当前画像">
+        <NTabPane name="profile" :tab="tr('profile')">
           <NSpin :show="store.loading">
             <NDescriptions v-if="profileEntries.length" bordered label-placement="left" :column="1">
-              <NDescriptionsItem v-for="[key, value] in profileEntries" :key="key" :label="key">
-                <NText strong>{{ typeof value === 'object' ? JSON.stringify(value) : value }}</NText>
+              <NDescriptionsItem v-for="entry in profileEntries" :key="entry.key" :label="entry.label">
+                <NText strong>{{ entry.value }}</NText>
               </NDescriptionsItem>
             </NDescriptions>
-            <NEmpty v-else description="暂时没有稳定画像" />
+            <NEmpty v-else :description="tr('noProfile')" />
           </NSpin>
         </NTabPane>
 
-        <NTabPane name="timeline" tab="按日时间线">
+        <NTabPane name="experience" :tab="tr('experience')">
+          <NList v-if="store.profile?.experiences?.length" bordered>
+            <NListItem
+              v-for="note in store.profile.experiences"
+              :key="note.title + note.sources.map(source => source.id).join()"
+            >
+              <NThing :title="note.title" :description="note.summary" />
+              <NButton v-for="source in note.sources" :key="source.id" text @click="show(source)">
+                {{ tr('source') }} · {{ source.id }}
+              </NButton>
+            </NListItem>
+          </NList>
+          <NEmpty v-else :description="tr('noExperience')" />
+        </NTabPane>
+        <NTabPane name="timeline" :tab="tr('timeline')">
           <div class="mb-16px grid gap-12px md:grid-cols-4">
             <NDatePicker
               v-model:formatted-value="store.filters.date_from"
@@ -182,61 +263,72 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
             <AppSelect
               v-model:value="store.filters.type"
               clearable
-              placeholder="记忆类型"
+              :placeholder="tr('type')"
               :options="[
-                { label: '偏好', value: 'preference' },
-                { label: '事实', value: 'fact' },
-                { label: '上下文', value: 'context' },
-                { label: '事件', value: 'event' }
+                { label: tr('preference'), value: 'preference' },
+                { label: tr('fact'), value: 'fact' },
+                { label: tr('context'), value: 'context' },
+                { label: tr('event'), value: 'event' }
               ]"
             />
-            <NButton @click="search">筛选</NButton>
+            <NButton @click="search">{{ tr('filter') }}</NButton>
           </div>
           <NSpin :show="store.loading">
             <section v-for="[date, items] in timeline" :key="date" class="mb-24px">
               <div class="timeline-date-header sticky top-0 z-1">
                 <div class="timeline-date-icon" aria-hidden="true">
-                  <SvgIcon :icon="date === '日期未知' ? 'ph:calendar-x' : 'ph:calendar-blank'" />
+                  <SvgIcon :icon="date === tr('unknownDate') ? 'ph:calendar-x' : 'ph:calendar-blank'" />
                 </div>
                 <NText strong class="timeline-date-label">{{ date }}</NText>
-                <NText depth="3" class="ml-auto text-13px">{{ items.length }} 条记忆</NText>
+                <NText depth="3" class="ml-auto text-13px">{{ items.length }} {{ tr('count') }}</NText>
               </div>
               <NList bordered class="timeline-memory-list">
                 <NListItem v-for="item in items" :key="item.id" class="cursor-pointer" @click="show(item)">
                   <NThing :title="item.summary" :description="item.content">
                     <template #header-extra>
-                      <NTag size="small">{{ item.date_precision }}</NTag>
+                      <NTag size="small">{{ displayLabel(item.date_precision) }}</NTag>
                     </template>
                   </NThing>
                 </NListItem>
               </NList>
             </section>
-            <NEmpty v-if="!timeline.length" description="所选日期内没有记忆" />
+            <NEmpty v-if="!timeline.length" :description="tr('noDates')" />
           </NSpin>
         </NTabPane>
 
-        <NTabPane name="all" tab="全部记忆">
+        <NTabPane name="all" :tab="tr('all')">
           <div class="mb-16px grid gap-12px md:grid-cols-[minmax(180px,1fr)_minmax(180px,1fr)_minmax(180px,1fr)_96px]">
-            <NInput v-model:value="store.filters.keyword" clearable placeholder="搜索记忆" @keyup.enter="search" />
+            <NInput
+              v-model:value="store.filters.project_id"
+              clearable
+              :placeholder="tr('project')"
+              @keyup.enter="search"
+            />
+            <NInput
+              v-model:value="store.filters.keyword"
+              clearable
+              :placeholder="tr('searchHint')"
+              @keyup.enter="search"
+            />
             <AppSelect
               v-model:value="store.filters.status"
               clearable
-              placeholder="状态"
+              :placeholder="tr('status')"
               :options="Object.entries(statusLabel).map(([value, label]) => ({ value, label }))"
             />
             <AppSelect
               v-model:value="store.filters.sensitivity"
               clearable
-              placeholder="敏感级别"
+              :placeholder="tr('sensitivity')"
               :options="[
-                { label: '普通', value: 'normal' },
-                { label: '敏感', value: 'sensitive' },
-                { label: '受限', value: 'restricted' }
+                { label: tr('normal'), value: 'normal' },
+                { label: tr('sensitive'), value: 'sensitive' },
+                { label: tr('restricted'), value: 'restricted' }
               ]"
             />
             <NButton class="w-full" @click="search">
               <template #icon><SvgIcon icon="ph:magnifying-glass" /></template>
-              搜索
+              {{ tr('search') }}
             </NButton>
           </div>
           <NList bordered>
@@ -249,7 +341,7 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
               </template>
             </NListItem>
           </NList>
-          <NEmpty v-if="!store.rows.length" description="没有符合条件的记忆" />
+          <NEmpty v-if="!store.rows.length" :description="tr('noMatches')" />
           <div v-if="store.total > store.filters.page_size" class="mt-16px flex justify-end">
             <NPagination
               v-model:page="store.filters.page"
@@ -263,42 +355,54 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
     </NCard>
 
     <NDrawer v-model:show="detailOpen" :width="drawerWidth" placement="right">
-      <NDrawerContent title="记忆详情" closable>
+      <NDrawerContent :title="tr('detail')" closable>
         <template v-if="store.detail">
           <NSpace vertical size="large">
             <div>
               <NTag>{{ statusLabel[store.detail.status] }}</NTag>
-              <NTag class="ml-8px">{{ store.detail.type }}</NTag>
+              <NTag class="ml-8px">{{ tr(store.detail.type) }}</NTag>
+              <NText v-if="store.detail.project_id">· {{ tr('project') }} {{ store.detail.project_id }}</NText>
             </div>
             <h2 class="m-0 break-words text-20px">{{ store.detail.summary }}</h2>
             <NText class="break-words">{{ store.detail.content }}</NText>
             <NDescriptions bordered :column="1" label-placement="left">
-              <NDescriptionsItem label="发生时间">
+              <NDescriptionsItem :label="tr('occurred')">
                 {{
                   store.detail.occurred_at
                     ? formatDateTime(store.detail.occurred_at)
-                    : store.detail.local_date || '未知'
+                    : store.detail.local_date || tr('unknown')
                 }}
               </NDescriptionsItem>
-              <NDescriptionsItem label="获知时间">{{ formatDateTime(store.detail.observed_at) }}</NDescriptionsItem>
-              <NDescriptionsItem label="记录时间">{{ formatDateTime(store.detail.recorded_at) }}</NDescriptionsItem>
-              <NDescriptionsItem label="时间精度">{{ store.detail.date_precision }}</NDescriptionsItem>
-              <NDescriptionsItem label="有效区间">
-                {{ store.detail.valid_from ? formatDateTime(store.detail.valid_from) : '未限定' }} -
-                {{ store.detail.valid_to ? formatDateTime(store.detail.valid_to) : '持续有效' }}
+              <NDescriptionsItem :label="tr('observed')">
+                {{ formatDateTime(store.detail.observed_at) }}
               </NDescriptionsItem>
-              <NDescriptionsItem label="置信度">{{ Math.round(store.detail.confidence * 100) }}%</NDescriptionsItem>
+              <NDescriptionsItem :label="tr('recorded')">
+                {{ formatDateTime(store.detail.recorded_at) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem :label="tr('precision')">
+                {{ displayLabel(store.detail.date_precision) }}
+              </NDescriptionsItem>
+              <NDescriptionsItem :label="tr('validity')">
+                {{ store.detail.valid_from ? formatDateTime(store.detail.valid_from) : tr('openStart') }} -
+                {{ store.detail.valid_to ? formatDateTime(store.detail.valid_to) : tr('openEnd') }}
+              </NDescriptionsItem>
+              <NDescriptionsItem :label="tr('confidence')">
+                {{ Math.round(store.detail.confidence * 100) }}%
+              </NDescriptionsItem>
             </NDescriptions>
             <div>
-              <h3>来源</h3>
+              <h3>{{ tr('source') }}</h3>
               <NList bordered>
                 <NListItem v-for="source in store.detail.evidence || []" :key="source.id">
                   <NThing
-                    :title="source.source_kind"
+                    :title="displayLabel(source.source_kind)"
                     :description="
-                      source.revoked_at ? '来源已撤权，正文不可访问' : `记录于 ${formatDateTime(source.created_at)}`
+                      source.revoked_at ? tr('sourceRevoked') : `${tr('recorded')} ${formatDateTime(source.created_at)}`
                     "
                   />
+                  <NText v-if="!source.revoked_at && source.conversation_id" depth="3">
+                    {{ tr('conversation') }} · {{ source.conversation_id }} / {{ source.message_id }}
+                  </NText>
                 </NListItem>
               </NList>
             </div>
@@ -306,25 +410,27 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
         </template>
         <template #footer>
           <NSpace v-if="store.detail" justify="end">
-            <NButton v-if="store.detail.status === 'active'" @click="startCorrection">纠正</NButton>
-            <NPopconfirm v-if="store.detail.status === 'active'" @positive-click="deleteDetail">
-              <template #trigger><NButton type="error" ghost>删除</NButton></template>
-              删除后将立即停止召回，是否继续？
+            <NButton v-if="store.detail.status === 'active'" @click="startCorrection">{{ tr('edit') }}</NButton>
+            <NPopconfirm v-if="!['deleted', 'revoked'].includes(store.detail.status)" @positive-click="deleteDetail">
+              <template #trigger>
+                <NButton type="error" ghost>{{ tr('remove') }}</NButton>
+              </template>
+              {{ tr('confirmDelete') }}
             </NPopconfirm>
           </NSpace>
         </template>
       </NDrawerContent>
     </NDrawer>
 
-    <NModal v-model:show="correctionOpen" preset="card" title="纠正记忆" class="w-620px max-w-95vw">
-      <NAlert type="info" class="mb-16px">纠正会创建新的当前事实，原记录会保留在历史中。</NAlert>
+    <NModal v-model:show="correctionOpen" preset="card" :title="tr('editTitle')" class="w-620px max-w-95vw">
+      <NAlert type="info" class="mb-16px">{{ tr('editHint') }}</NAlert>
       <NForm label-placement="top">
-        <NFormItem label="摘要"><NInput v-model:value="correction.summary" maxlength="512" /></NFormItem>
-        <NFormItem label="内容">
+        <NFormItem :label="tr('summary')"><NInput v-model:value="correction.summary" maxlength="512" /></NFormItem>
+        <NFormItem :label="tr('content')">
           <NInput v-model:value="correction.content" type="textarea" :autosize="{ minRows: 3, maxRows: 8 }" />
         </NFormItem>
         <div class="grid gap-12px sm:grid-cols-2">
-          <NFormItem label="发生日期">
+          <NFormItem :label="tr('date')">
             <NDatePicker
               v-model:formatted-value="correction.local_date"
               value-format="yyyy-MM-dd"
@@ -332,13 +438,13 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
               clearable
             />
           </NFormItem>
-          <NFormItem label="日期精度">
+          <NFormItem :label="tr('datePrecision')">
             <AppSelect
               v-model:value="correction.date_precision"
               :options="[
-                { label: '精确日期', value: 'exact_day' },
-                { label: '近似日期', value: 'approximate' },
-                { label: '未知', value: 'unknown' }
+                { label: tr('exactDay'), value: 'exact_day' },
+                { label: tr('approx'), value: 'approximate' },
+                { label: tr('unknown'), value: 'unknown' }
               ]"
             />
           </NFormItem>
@@ -346,21 +452,50 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
       </NForm>
       <template #footer>
         <NSpace justify="end">
-          <NButton @click="correctionOpen = false">取消</NButton>
-          <NButton type="primary" @click="saveCorrection">保存纠正</NButton>
+          <NButton @click="correctionOpen = false">{{ tr('cancel') }}</NButton>
+          <NButton type="primary" @click="saveCorrection">{{ tr('save') }}</NButton>
         </NSpace>
       </template>
     </NModal>
 
-    <NModal v-model:show="clearOpen" preset="card" title="清空已有记忆" class="w-480px max-w-95vw">
+    <NModal v-model:show="clearOpen" preset="card" :title="tr('clearTitle')" class="w-480px max-w-95vw">
       <NAlert type="error" class="mb-16px">
-        清空后所有当前记忆及短期观察会立即停止召回。自动记忆开关不会随之关闭。
+        {{ tr('clearHint') }}
       </NAlert>
-      <NInput v-model:value="clearConfirm" placeholder="输入“清空记忆”确认" />
+      <NSpace vertical>
+        <AppSelect
+          v-model:value="clearScope"
+          :options="
+            ['all', 'project', 'agent', 'before'].map(value => ({
+              value,
+              label: tr(value as 'all' | 'project' | 'agent' | 'before')
+            }))
+          "
+          @update:value="clearSelector = ''"
+        />
+        <NDatePicker
+          v-if="clearScope === 'before'"
+          v-model:formatted-value="clearSelector"
+          type="date"
+          value-format="yyyy-MM-dd"
+        />
+        <NInput
+          v-else-if="clearScope !== 'all'"
+          v-model:value="clearSelector"
+          :placeholder="tr(clearScope === 'agent' ? 'agent' : 'project')"
+        />
+        <NInput v-model:value="clearConfirm" :placeholder="tr('confirmHint')" />
+      </NSpace>
       <template #footer>
         <NSpace justify="end">
-          <NButton @click="clearOpen = false">取消</NButton>
-          <NButton type="error" :disabled="clearConfirm !== '清空记忆'" @click="clearAll">确认清空</NButton>
+          <NButton @click="clearOpen = false">{{ tr('cancel') }}</NButton>
+          <NButton
+            type="error"
+            :disabled="clearConfirm !== tr('confirmWord') || (clearScope !== 'all' && !clearSelector?.trim())"
+            @click="clearAll"
+          >
+            {{ tr('confirmClear') }}
+          </NButton>
         </NSpace>
       </template>
     </NModal>

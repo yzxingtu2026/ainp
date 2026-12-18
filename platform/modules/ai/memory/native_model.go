@@ -67,6 +67,15 @@ type MemoryCoordinationRecord struct {
 
 func (MemoryCoordinationRecord) TableName() string { return "ai_memory_coordination" }
 
+type MemoryForgetReceipt struct {
+	TenantID      string `gorm:"size:64;not null"`
+	UserID, RunID string
+	DeletedCount  int64
+	CreatedAt     time.Time
+}
+
+func (MemoryForgetReceipt) TableName() string { return "ai_memory_forget_receipts" }
+
 type MemoryDreamTouch struct {
 	TenantID  string
 	UserID    string

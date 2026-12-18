@@ -1,5 +1,5 @@
 declare namespace Api.Memory {
-  type Status = 'observing' | 'active' | 'superseded' | 'revoked' | 'expired' | 'deleted' | 'rejected';
+  type Status = 'observing' | 'active' | 'superseded' | 'revoked' | 'expired' | 'deleted';
   type ItemType = 'preference' | 'fact' | 'context' | 'event';
   interface Evidence {
     id: string;
@@ -51,6 +51,12 @@ declare namespace Api.Memory {
   }
   interface Profile {
     profile: Record<string, unknown>;
+    experiences?: Array<{
+      kind: string;
+      title: string;
+      summary: string;
+      sources: Array<{ id: string; revision: number }>;
+    }>;
     source_items: Array<{ id: string; revision: number }>;
     source_revision?: number;
     updated_at?: string;

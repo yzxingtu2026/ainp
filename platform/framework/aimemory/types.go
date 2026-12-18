@@ -13,6 +13,9 @@ type Policy struct {
 	Enabled                 bool   `json:"enabled"`
 	ExtractionModelAlias    string `json:"extraction_model_alias"`
 	ConsolidationModelAlias string `json:"consolidation_model_alias,omitempty"`
+	DisableAutoLearning     bool   `json:"disable_auto_learning,omitempty"`
+	DisableExperience       bool   `json:"disable_experience,omitempty"`
+	DisableHistoryReference bool   `json:"disable_history_reference,omitempty"`
 	AgentSpecificScope      bool   `json:"agent_specific_scope"`
 	MaxCandidatesPerTurn    int    `json:"max_candidates_per_turn"`
 	MaxConsolidationItems   int    `json:"max_consolidation_items"`
@@ -73,7 +76,6 @@ const (
 	StatusRevoked    ItemStatus = "revoked"
 	StatusExpired    ItemStatus = "expired"
 	StatusDeleted    ItemStatus = "deleted"
-	StatusRejected   ItemStatus = "rejected"
 
 	SourceUserStatement SourceKind = "user_statement"
 	SourceAssistant     SourceKind = "assistant_inference"
@@ -113,7 +115,7 @@ func ValidItemType(v ItemType) bool {
 }
 func ValidStatus(v ItemStatus) bool {
 	switch v {
-	case StatusObserving, StatusActive, StatusSuperseded, StatusRevoked, StatusExpired, StatusDeleted, StatusRejected:
+	case StatusObserving, StatusActive, StatusSuperseded, StatusRevoked, StatusExpired, StatusDeleted:
 		return true
 	}
 	return false

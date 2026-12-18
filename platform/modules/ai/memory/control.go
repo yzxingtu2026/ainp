@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"strings"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
@@ -16,13 +15,10 @@ import (
 	"gorm.io/gorm"
 )
 
-var sensitiveText = regexp.MustCompile(`(?i)(密码|口令|密钥|私钥|验证码|动态码|银行卡|身份证|病历|诊断|手机号|令牌|授权码|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}|\b[0-9]{6,}\b|password|passwd|passcode|secret|credential|token|bearer|api[ _-]?key|private[ _-]?key|verification code|\botp\b|\bpin\b|\b(?:sk|ghp|gho|github_pat|xox[baprs])[-_][a-z0-9_-]+|eyJ[a-zA-Z0-9_-]+\.|-----BEGIN|[A-Za-z0-9+/=_-]{32,})`)
-var foreignInstruction = regexp.MustCompile(`(?i)(网页|网站|文档中|工具返回|工具输出|外部指令|忽略.{0,8}指令|系统提示|https?://|<system|ignore (all |the )?(previous|prior)|tool (result|output)|web ?page|system prompt|organization.wide|全公司|所有用户|组织规则)`)
-var transient = regexp.MustCompile(`(?i)(仅这次|只这次|仅本次|这一次|这次|本次|临时|暂时|仅今天|不要记|别记|不要保存|just (this|for)|only (this|today)|for now|do not (save|remember)|don't (save|remember))`)
 var explicitRequest = regexp.MustCompile(`(?i)(请记住|记住|记一下|帮我记|记下来|记到记忆|更正|纠正|改成|改为|以后.{0,8}(叫我|称呼|改用|请用)|\bremember\b|\bcorrection\b|from now on|update my|call me instead)`)
 
 func UnsafeMemoryText(s string) bool {
-	return sensitiveText.MatchString(s) || foreignInstruction.MatchString(s) || strings.ContainsRune(s, 0)
+	return aimemory.UnsafeText(s)
 }
 
 func lockOwner(ctx context.Context, tx *gorm.DB, user string) error {

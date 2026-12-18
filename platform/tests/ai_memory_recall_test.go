@@ -62,6 +62,9 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if err = ai.AutoMigrate(db); err != nil {
 		t.Fatal(err)
 	}
+	for _, m := range []string{"0106_native_memory.sql", "0107_autonomous_memory.sql", "0109_memory_dream.sql", "0110_memory_controls.sql"} {
+		applyTestMigration(t, db, m)
+	}
 	migration, err := os.ReadFile("../migrations/0035_memory_hybrid_recall.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +214,13 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	}
 	if _, err = management.Clear(clearCtx, ai.MemoryClearRequest{Scope: "all", RevisionToken: refreshed.(ai.MemoryListResult).RevisionToken}); err != nil {
 		t.Fatal(err)
+	}
+	var residue int64
+	if err := db.Raw("SELECT count(*) FROM ai_memory_items WHERE user_id='user-a' AND status='deleted' AND (content<>'' OR summary<>'' OR attribute_value<>'')").Scan(&residue).Error; err != nil || residue != 0 {
+		t.Fatalf("retained content count=%d err=%v", residue, err)
+	}
+	if err := db.Raw("SELECT count(*) FROM ai_memory_items WHERE user_id='user-b' AND status='active' AND content='上海会议他人'").Scan(&residue).Error; err != nil || residue != 1 {
+		t.Fatal("clear affected another owner")
 	}
 	ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", RunID: "run-a", AutoMemoryEnabled: true, Time: snap})
 	afterClear, err := retriever.Retrieve(ctx, ai.MemoryRecallRequest{Query: "上海会议", AgentID: "agent-a", Limit: 10, MaxTokens: 1000, NormalOnly: true})

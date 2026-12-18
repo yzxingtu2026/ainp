@@ -116,6 +116,9 @@ const draft = reactive({
   memory_extraction_alias: '',
   memory_consolidation_alias: '',
   memory_agent_scope: false,
+  memory_auto_learning: true,
+  memory_experience: true,
+  memory_history: true,
   revision: 0
 });
 const selectedAlias = computed(() => aliases.value.find(item => item.code === draft.model_alias));
@@ -362,6 +365,9 @@ async function loadAgent(id: string) {
       memory_extraction_alias: memory?.extraction_model_alias || '',
       memory_consolidation_alias: memory?.consolidation_model_alias || '',
       memory_agent_scope: Boolean(memory?.agent_specific_scope),
+      memory_auto_learning: !memory?.disable_auto_learning,
+      memory_experience: !memory?.disable_experience,
+      memory_history: !memory?.disable_history_reference,
       revision: agent.value.revision
     });
     dirty.value = false;
@@ -451,6 +457,9 @@ function memoryPolicy(): Api.AI.MemoryPolicy | undefined {
     extraction_model_alias: draft.memory_extraction_alias,
     consolidation_model_alias: draft.memory_consolidation_alias,
     agent_specific_scope: draft.memory_agent_scope,
+    disable_auto_learning: !draft.memory_auto_learning,
+    disable_experience: !draft.memory_experience,
+    disable_history_reference: !draft.memory_history,
     max_candidates_per_turn: 8,
     max_consolidation_items: 50,
     max_recall_items: 10,
@@ -727,6 +736,9 @@ watch(
         memory_extraction_alias: '',
         memory_consolidation_alias: '',
         memory_agent_scope: false,
+        memory_auto_learning: true,
+        memory_experience: true,
+        memory_history: true,
         revision: 0
       });
       dirty.value = false;
@@ -975,6 +987,15 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                   <template v-else>
                     <NFormItem :label="$t('page.agentBuilder.memoryEnabled')">
                       <NSwitch v-model:value="draft.memory_enabled" />
+                    </NFormItem>
+                    <NFormItem :label="$t('page.memoryWorkbench.learning')">
+                      <NSwitch v-model:value="draft.memory_auto_learning" :disabled="!draft.memory_enabled" />
+                    </NFormItem>
+                    <NFormItem :label="$t('page.memoryWorkbench.experience')">
+                      <NSwitch v-model:value="draft.memory_experience" :disabled="!draft.memory_enabled" />
+                    </NFormItem>
+                    <NFormItem :label="$t('page.memoryWorkbench.history')">
+                      <NSwitch v-model:value="draft.memory_history" :disabled="!draft.memory_enabled" />
                     </NFormItem>
                     <NFormItem :label="$t('page.agentBuilder.memoryModel')">
                       <AppSelect
@@ -1336,14 +1357,39 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                     <NFormItem :label="$t('page.agentBuilder.memoryEnabled')">
                       <NSwitch v-model:value="draft.memory_enabled" />
                     </NFormItem>
+                    <NFormItem :label="$t('page.memoryWorkbench.learning')">
+                      <NSwitch v-model:value="draft.memory_auto_learning" :disabled="!draft.memory_enabled" />
+                    </NFormItem>
+                    <NFormItem :label="$t('page.memoryWorkbench.experience')">
+                      <NSwitch v-model:value="draft.memory_experience" :disabled="!draft.memory_enabled" />
+                    </NFormItem>
+                    <NFormItem :label="$t('page.memoryWorkbench.history')">
+                      <NSwitch v-model:value="draft.memory_history" :disabled="!draft.memory_enabled" />
+                    </NFormItem>
                     <NFormItem :label="$t('page.agentBuilder.memoryModel')">
                       <AppSelect
                         v-model:value="draft.memory_extraction_alias"
                         filterable
+                        clearable
                         :disabled="!draft.memory_enabled"
                         :options="memoryAliasOptions"
                       />
                     </NFormItem>
+                    <NFormItem :label="$t('page.agentBuilder.memoryConsolidationModel')">
+                      <AppSelect
+                        v-model:value="draft.memory_consolidation_alias"
+                        filterable
+                        clearable
+                        :disabled="!draft.memory_enabled"
+                        :options="memoryAliasOptions"
+                        :placeholder="$t('page.agentBuilder.memoryConsolidationFallback')"
+                      />
+                    </NFormItem>
+                    <div class="grid grid-cols-2 gap-12px">
+                      <NFormItem :label="$t('page.agentBuilder.memoryAgentScope')">
+                        <NSwitch v-model:value="draft.memory_agent_scope" />
+                      </NFormItem>
+                    </div>
                   </template>
                 </NCollapseItem>
                 <NCollapseItem :title="$t('page.agentBuilder.diagnostics')" name="diagnostics">

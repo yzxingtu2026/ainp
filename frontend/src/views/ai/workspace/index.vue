@@ -154,6 +154,9 @@ async function confirmRename() {
           </div>
         </div>
 
+        <NButton quaternary :disabled="workspace.busy.value" :title="$t('page.memoryWorkbench.temporary')" :aria-label="$t('page.memoryWorkbench.temporary')" @click="workspace.newTemporaryConversation">
+          <template #icon><SvgIcon icon="mdi:incognito" /></template>
+        </NButton>
         <BackgroundTaskIndicator />
 
         <NTooltip>

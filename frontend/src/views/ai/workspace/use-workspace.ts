@@ -101,6 +101,8 @@ function createAiConversationController() {
   const slot = ref<Api.AI.AgentSlotResolution | null>(null);
   const activeConversations = ref<Api.AI.Conversation[]>([]);
   const archivedConversations = ref<Api.AI.Conversation[]>([]);
+  const temporaryDraft = ref(false);
+  const temporary = computed(() => conversation.value?.temporary ?? temporaryDraft.value);
   const conversation = ref<Api.AI.Conversation | null>(null);
   const runOptions = useRunModelOptions(
     computed(() => conversation.value?.id || ''),
@@ -679,6 +681,7 @@ function createAiConversationController() {
   }
 
   function newConversation() {
+    temporaryDraft.value = false;
     runWatcher.stop();
     messageRefreshGate.invalidate();
     activeCaptureRequestIds.clear();
@@ -699,11 +702,17 @@ function createAiConversationController() {
     status.value = 'idle';
   }
 
+  function newTemporaryConversation() {
+    newConversation();
+    temporaryDraft.value = true;
+  }
+
   async function ensureConversation(title: string) {
     if (conversation.value) return conversation.value;
     const generation = identityGeneration;
     const { data, error: createError } = await createAIConversationForSlot('workspace.default', {
       title: title.slice(0, 64) || $t('page.aiWorkspace.newConversation'),
+      temporary: temporaryDraft.value,
       visibility: 'private'
     });
     if (generation !== identityGeneration) throw new Error($t('page.aiWorkspace.sendFailed'));
@@ -997,6 +1006,7 @@ function createAiConversationController() {
 
   function reset() {
     identityGeneration++;
+    temporaryDraft.value = false;
     pageRun = undefined;
     dispose();
     handledCaptureRequestIds.clear();
@@ -1063,6 +1073,8 @@ function createAiConversationController() {
     initialize,
     selectConversation,
     newConversation,
+    newTemporaryConversation,
+    temporary,
     send,
     stop,
     inspectRun,

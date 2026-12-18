@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAssistantPersonalization } from '@/composables/use-assistant-personalization';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { FormInst } from 'naive-ui';
@@ -209,6 +210,7 @@ async function savePreferences() {
   try {
     const { data, error } = await updateUserPreferences(definition.value.revision, { ...values });
     if (!error && data) {
+      useAssistantPersonalization().reset();
       definition.value = data;
       Object.assign(values, data.values);
       window.$message?.success('对话偏好已保存');
@@ -351,20 +353,24 @@ onMounted(load);
           </NForm>
         </NTabPane>
 
-        <NTabPane name="memory" tab="记忆与隐私">
+        <NTabPane name="memory" :tab="$t('page.memoryWorkbench.privacy')">
           <NSpace vertical size="large" class="max-w-680px">
-            <NCard size="small" title="当前生效称呼">
+            <NCard size="small" :title="$t('page.memoryWorkbench.currentName')">
               <NText strong>{{ address.value }}</NText>
               <NTag class="ml-12px">{{ address.source }}</NTag>
             </NCard>
-            <NCard size="small" title="记忆画像称呼">{{ profile?.memory_preferred_address || '暂无记忆画像' }}</NCard>
+            <NCard size="small" :title="$t('page.memoryWorkbench.profileAddress')">{{ profile?.memory_preferred_address || $t('page.memoryWorkbench.noProfile') }}</NCard>
             <div class="flex items-center gap-10px">
-              <NSwitch v-model:value="values.auto_memory_enabled" size="small" aria-label="自动记忆" />
-              <NText>{{ values.auto_memory_enabled ? '自动记忆已开启' : '自动记忆已关闭' }}</NText>
+              <NSwitch v-model:value="values.auto_memory_enabled" size="small" :aria-label="$t('page.memoryWorkbench.auto')" />
+              <NText>{{ $t('page.memoryWorkbench.auto') }}</NText>
+            </div>
+            <div class="flex items-center gap-10px">
+              <NSwitch v-model:value="values.history_reference_enabled" size="small" :aria-label="$t('page.memoryWorkbench.history')" />
+              <NText>{{ $t('page.memoryWorkbench.history') }}</NText>
             </div>
             <NSpace>
-              <NButton type="primary" :loading="saving" @click="savePreferences">保存隐私设置</NButton>
-              <NButton @click="router.push({ path: '/profile/memory', query: { from: 'profile' } })">管理记忆</NButton>
+              <NButton type="primary" :loading="saving" @click="savePreferences">{{ $t('page.memoryWorkbench.savePrivacy') }}</NButton>
+              <NButton @click="router.push({ path: '/profile/memory', query: { from: 'profile' } })">{{ $t('page.memoryWorkbench.manage') }}</NButton>
             </NSpace>
           </NSpace>
         </NTabPane>
