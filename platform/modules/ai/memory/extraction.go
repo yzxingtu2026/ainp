@@ -17,14 +17,17 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/diagnostic"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
+	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AgentRun = conversation.AgentRun
@@ -58,6 +61,7 @@ type MemoryExtractionService struct {
 	nativeStore         aimemory.NativeCoordinationStore
 	nativeAuth          aimemory.NamespaceAuthorizer
 	nativeModelResolver func(context.Context, string) (einoadapter.RuntimeModel, error)
+	writer              outbox.Writer
 	invocations         MemoryCandidateExtractor
 }
 
@@ -93,6 +97,25 @@ type memoryCandidate struct {
 }
 
 func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string) error {
+	return s.evaluate(ctx, runID, false)
+}
+
+// Immediate is called once before the main model. A positive receipt requires
+// a committed active item (including a merged evidence row), never model text.
+func (s *MemoryExtractionService) Immediate(ctx context.Context, runID string) (bool, error) {
+	if err := s.evaluate(ctx, runID, true); err != nil {
+		return false, err
+	}
+	ac := auth.MustFromContext(ctx)
+	db, err := s.db.Tenant(ctx)
+	if err != nil {
+		return false, err
+	}
+	rows, err := tenantdata.TenantRaw[struct{ ID string }](db, `SELECT i.id FROM ai_memory_items i JOIN ai_memory_evidence e ON e.tenant_id=i.tenant_id AND e.user_id=i.user_id AND e.item_id=i.id
+ WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.status='active' AND i.explicit_user_intent LIMIT 1`, ac.PrincipalID, runID)
+	return len(rows) == 1, err
+}
+func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, immediate bool) error {
 	started := time.Now()
 	if strings.TrimSpace(runID) == "" {
 		return jobPermanent(errs.New(errs.CodeValidation, "run id required"))
@@ -105,7 +128,10 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 	if run.WorkflowRunID != nil {
 		return nil
 	}
-	if run.Status != "completed" {
+	if ac, ok := auth.FromContext(ctx); !ok || ac == nil || ac.PrincipalID != run.UserID {
+		return aimemory.ErrUnauthorized
+	}
+	if (!immediate && run.Status != "completed") || (immediate && run.Status != "running") {
 		return jobPermanent(fmt.Errorf("run is not completed"))
 	}
 	var existing MemoryEvaluation
@@ -117,7 +143,7 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 		return nil
 	}
 	if existing.ID != "" && existing.Status == "running" && existing.UpdatedAt.After(time.Now().UTC().Add(-5*time.Minute)) {
-		return nil
+		return aimemory.ErrLeaseUnavailable
 	}
 	tdb, err := s.db.Tenant(ctx)
 	if err != nil {
@@ -132,84 +158,123 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 	}
 	version := versions[0]
 	var policy aimemory.Policy
+	if string(version.MemoryPolicy) == "{}" || len(version.MemoryPolicy) == 0 {
+		return s.recordSkipped(ctx, run, "policy_disabled")
+	}
 	if err := strictJSON(version.MemoryPolicy, &policy); err != nil || policy.Validate() != nil {
 		return jobPermanent(fmt.Errorf("invalid frozen memory policy"))
 	}
 	if !policy.Enabled {
 		return s.recordSkipped(ctx, run, "policy_disabled")
 	}
-	if s.nativeBackend != nil && s.nativeStore != nil && s.nativeAuth != nil && s.nativeModelResolver != nil {
-		return s.evaluateNativeRun(ctx, run, version, policy)
-	}
 	var trigger ConversationMessage
 	if err := db.Where("id=? AND conversation_id=? AND status='committed' AND role='user'", run.TriggerMessageID, run.ConversationID).First(&trigger).Error; err != nil {
 		return jobPermanent(fmt.Errorf("eligible trigger message missing"))
 	}
-	var replies []ConversationMessage
-	if err := db.Where("conversation_id=? AND run_id=? AND status='committed' AND role='assistant'", run.ConversationID, run.ID).Order("sequence").Find(&replies).Error; err != nil {
+	userText, ok := eligibleText(trigger, aimodelruntime.PartInputText)
+	if immediate && (!ok || !explicitRequest.MatchString(userText)) {
+		return nil
+	}
+	if !ok || trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID || UnsafeMemoryText(userText) || transient.MatchString(userText) {
+		return s.recordSkipped(ctx, run, "ineligible_delta")
+	}
+	source := trigger.CreatedAt
+	if trigger.CommittedAt != nil {
+		source = *trigger.CommittedAt
+	}
+	n, ctrl, err := checkRun(ctx, db, run, version.AgentID, source)
+	if errors.Is(err, aimemory.ErrUnauthorized) {
+		return s.recordSkipped(ctx, run, "control_denied")
+	}
+	if err != nil {
 		return err
 	}
-	userText, ok := eligibleText(trigger, aimodelruntime.PartInputText)
-	if !ok || len(replies) == 0 {
-		return s.recordSkipped(ctx, run, "ineligible_delta")
-	}
-	allowed := map[string]bool{trigger.ID: true}
-	assistantTexts := []map[string]any{}
-	sequenceTo := trigger.Sequence
-	for _, reply := range replies {
-		if text, eligible := eligibleText(reply, aimodelruntime.PartOutputText); eligible {
-			assistantTexts = append(assistantTexts, map[string]any{"id": reply.ID, "sequence": reply.Sequence, "text": text})
-			allowed[reply.ID] = true
-			if reply.Sequence > sequenceTo {
-				sequenceTo = reply.Sequence
-			}
+	if s.nativeAuth != nil {
+		if err := s.nativeAuth.Authorize(ctx, n); err != nil {
+			return err
 		}
 	}
-	if len(assistantTexts) == 0 {
-		return s.recordSkipped(ctx, run, "ineligible_delta")
+	// Drain the narrow upgrade window between the 0106 completion marker
+	// and the old job's Evaluation insert. New work uses only Evaluation.
+	if s.nativeStore != nil {
+		raw, found, err := s.nativeStore.Get(ctx, n, "native-run:"+run.ID)
+		if err != nil {
+			return err
+		}
+		if found && string(raw) == "completed" {
+			return s.recordSkipped(ctx, run, "native_memory")
+		}
 	}
-	arguments := map[string]any{"run_id": run.ID, "conversation_id": run.ConversationID, "observed_at": run.FinishedAt, "user_message": map[string]any{"id": trigger.ID, "sequence": trigger.Sequence, "text": userText}, "assistant_messages": assistantTexts, "allowed_source_message_ids": mapKeys(allowed), "max_candidates": policy.MaxCandidatesPerTurn, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion}
+	allowed := map[string]bool{trigger.ID: true}
+	sequenceTo := trigger.Sequence
+	if !immediate {
+		var reply ConversationMessage
+		q := db.Where("conversation_id=? AND run_id=? AND status='committed' AND role='assistant' AND sequence>?", run.ConversationID, run.ID, trigger.Sequence)
+		if run.TerminalMessageID != nil {
+			q = q.Where("id=?", *run.TerminalMessageID)
+		}
+		res := q.Order("sequence DESC").Limit(1).Find(&reply)
+		if res.Error != nil {
+			return res.Error
+		}
+		if _, ok := eligibleText(reply, aimodelruntime.PartOutputText); !ok || res.RowsAffected != 1 {
+			return s.recordSkipped(ctx, run, "ineligible_delta")
+		}
+		sequenceTo = reply.Sequence
+	}
+	// Assistant output, tools, attachments and external text cannot supply
+	// user evidence. Only the final canonical reply closes the delta.
+	hints, err := activeAttributes(db, n, policy)
+	if err != nil {
+		return err
+	}
+	arguments := map[string]any{"active_attributes": hints, "run_id": run.ID, "conversation_id": run.ConversationID, "observed_at": source, "user_message": map[string]any{"id": trigger.ID, "sequence": trigger.Sequence, "text": userText}, "allowed_source_message_ids": mapKeys(allowed), "max_candidates": policy.MaxCandidatesPerTurn, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion}
 	body, _ := json.Marshal(arguments)
 	hash := sha256Hex(body)
 	evaluation := existing
 	if evaluation.ID == "" {
 		evaluation = MemoryEvaluation{ID: uuid.NewString(), UserID: run.UserID, ConversationID: run.ConversationID, RunID: run.ID, AgentVersionID: run.AgentVersionID, SequenceFrom: trigger.Sequence, SequenceTo: sequenceTo, Status: "running", ArgumentsHash: hash, Attempts: 1}
-		if err := db.Create(&evaluation).Error; err != nil {
-			if findErr := db.Where("run_id=?", run.ID).First(&evaluation).Error; findErr != nil {
-				return err
-			}
-			if evaluation.Status == "completed" {
-				return nil
-			}
-		}
-	} else {
-		res := db.Model(&MemoryEvaluation{}).Where("id=? AND (status='failed' OR updated_at < ?)", evaluation.ID, time.Now().UTC().Add(-5*time.Minute)).Updates(map[string]any{"status": "running", "attempts": gorm.Expr("attempts+1"), "error_category": ""})
+		res := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "run_id"}}, DoNothing: true}).Create(&evaluation)
 		if res.Error != nil {
 			return res.Error
 		}
 		if res.RowsAffected != 1 {
-			return nil
+			return aimemory.ErrLeaseUnavailable
 		}
+	} else {
+		res := db.Model(&MemoryEvaluation{}).Where("id=? AND attempts=? AND (status='failed' OR (status='running' AND updated_at < ?))", evaluation.ID, evaluation.Attempts, time.Now().UTC().Add(-5*time.Minute)).Updates(map[string]any{"status": "running", "attempts": gorm.Expr("attempts+1"), "error_category": "", "sequence_to": sequenceTo, "arguments_hash": hash})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected != 1 {
+			return aimemory.ErrLeaseUnavailable
+		}
+		evaluation.Attempts++
 	}
 	max := int64(policy.MaxRecallTokens)
 	temp := float64(0)
-	value, err := s.invocations.Generate(ctx, aimodelruntime.GenerateRequest{
-		ModelAlias:       policy.ExtractionModelAlias,
-		Instructions:     prompt.MustGet("ai/memory-extraction"),
-		Messages:         []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: string(body)}}}},
-		StructuredOutput: &aimodelruntime.StructuredOutput{Name: "extract_memory_candidates", Description: "Extract memory candidates from the conversation", Schema: memoryCandidateSchema(), Strict: true},
-		MaxOutputTokens:  &max,
-		Temperature:      &temp,
-		TimeoutMS:        60000,
-		Metadata:         map[string]string{"purpose": "memory_candidate_extraction", "run_id": run.ID, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion},
-	})
+	var value any
+	if s.nativeBackend != nil && !immediate {
+		value, err = s.nativeProposal(ctx, run, n, evaluation, policy, body)
+	} else {
+		value, err = s.invocations.Generate(ctx, aimodelruntime.GenerateRequest{
+			ModelAlias:       policy.ExtractionModelAlias,
+			Instructions:     prompt.MustGet("ai/memory-extraction"),
+			Messages:         []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: string(body)}}}},
+			StructuredOutput: &aimodelruntime.StructuredOutput{Name: "extract_memory_candidates", Description: "Extract memory candidates from the conversation", Schema: memoryCandidateSchema(), Strict: true},
+			MaxOutputTokens:  &max,
+			Temperature:      &temp,
+			TimeoutMS:        60000,
+			Metadata:         map[string]string{"purpose": "memory_candidate_extraction", "run_id": run.ID, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion},
+		})
+	}
 	if err != nil {
-		_ = s.markFailed(ctx, evaluation.ID, "model_error")
+		_ = s.markFailed(ctx, evaluation, "model_error")
 		return err
 	}
 	response, ok := asGenerateResponse(value)
-	if !ok {
-		_ = s.markFailed(ctx, evaluation.ID, "invalid_response")
+	if !ok || aimodelruntime.ValidateStructuredResponse(&response, &aimodelruntime.StructuredOutput{Schema: memoryCandidateSchema()}) != nil {
+		_ = s.markFailed(ctx, evaluation, "invalid_response")
 		return jobPermanent(fmt.Errorf("invalid extraction response"))
 	}
 	text := ""
@@ -220,17 +285,17 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 	}
 	var output memoryExtractionOutput
 	if err = strictJSON([]byte(text), &output); err != nil || len(output.Candidates) > policy.MaxCandidatesPerTurn {
-		logging.Warn(ctx, "memory extraction schema mismatch", "run_id", run.ID, "error", err, "text_len", len(text), "candidate_count", len(output.Candidates), "max_allowed", policy.MaxCandidatesPerTurn)
-		_ = s.markFailed(ctx, evaluation.ID, "invalid_schema")
+		logging.Warn(ctx, "memory extraction schema mismatch", "run_id", run.ID, "text_len", len(text), "candidate_count", len(output.Candidates), "max_allowed", policy.MaxCandidatesPerTurn)
+		_ = s.markFailed(ctx, evaluation, "invalid_schema")
 		return jobPermanent(fmt.Errorf("invalid candidate schema"))
 	}
-	if err = s.persistCandidates(ctx, run, version, policy, evaluation, response.InvocationID, hash, allowed, output.Candidates); err != nil {
+	if err = s.persistCandidates(ctx, run, version, policy, evaluation, response.InvocationID, hash, allowed, output.Candidates, n, ctrl, source, userText); err != nil {
 		category := "persistence_error"
 		var validationErr memoryExtractionValidationError
 		if errors.As(err, &validationErr) {
 			category = validationErr.category
 		}
-		_ = s.markFailed(ctx, evaluation.ID, category)
+		_ = s.markFailed(ctx, evaluation, category)
 		return err
 	}
 	types, sensitivities := map[string]int{}, map[string]int{}
@@ -288,20 +353,6 @@ func strictJSON(body []byte, out any) error {
 	return nil
 }
 func sha256Hex(v []byte) string { sum := sha256.Sum256(v); return hex.EncodeToString(sum[:]) }
-func stripMarkdownCodeBlock(s string) string {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "```") {
-		// Remove opening fence (```json or ```)
-		if idx := strings.Index(s, "\n"); idx != -1 {
-			s = s[idx+1:]
-		}
-		// Remove closing fence
-		if idx := strings.LastIndex(s, "```"); idx != -1 {
-			s = s[:idx]
-		}
-	}
-	return strings.TrimSpace(s)
-}
 func mapKeys(v map[string]bool) []string {
 	out := make([]string, 0, len(v))
 	for k := range v {
@@ -313,31 +364,40 @@ func mapKeys(v map[string]bool) []string {
 func (s *MemoryExtractionService) recordSkipped(ctx context.Context, run AgentRun, reason string) error {
 	now := time.Now().UTC()
 	row := MemoryEvaluation{ID: uuid.NewString(), UserID: run.UserID, ConversationID: run.ConversationID, RunID: run.ID, AgentVersionID: run.AgentVersionID, Status: "completed", ErrorCategory: reason, Attempts: 1, CompletedAt: &now}
-	return s.db.WithContext(ctx).Where("run_id=?", run.ID).FirstOrCreate(&row).Error
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "run_id"}}, DoUpdates: clause.Assignments(map[string]any{"status": "completed", "completed_at": now, "error_category": reason}), Where: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "ai_memory_evaluations.status <> 'completed'"}}}}).Create(&row).Error
 }
-func (s *MemoryExtractionService) markFailed(ctx context.Context, id, category string) error {
-	return s.db.WithContext(ctx).Model(&MemoryEvaluation{}).Where("id=?", id).Updates(map[string]any{"status": "failed", "error_category": category}).Error
+func (s *MemoryExtractionService) markFailed(ctx context.Context, e MemoryEvaluation, category string) error {
+	return s.db.WithContext(ctx).Model(&MemoryEvaluation{}).Where("id=? AND status='running' AND attempts=?", e.ID, e.Attempts).Updates(map[string]any{"status": "failed", "error_category": category}).Error
 }
 
-func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run AgentRun, version agentVersionProjection, policy aimemory.Policy, evaluation MemoryEvaluation, invocationID, argsHash string, allowed map[string]bool, candidates []memoryCandidate) error {
+func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run AgentRun, version agentVersionProjection, policy aimemory.Policy, evaluation MemoryEvaluation, invocationID, argsHash string, allowed map[string]bool, candidates []memoryCandidate, n aimemory.Namespace, ctrl aimemory.Control, source time.Time, userText string) error {
 	now := time.Now().UTC()
 	policyJSON, _ := json.Marshal(policy)
 	db := s.db.WithContext(ctx)
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := lockOwner(ctx, tx, run.UserID); err != nil {
+			return err
+		}
+		fresh, latest, err := checkRun(ctx, tx, run, version.AgentID, source)
+		if err != nil {
+			return err
+		}
+		if latest.Epoch != ctrl.Epoch || fresh.Key() != n.Key() {
+			return aimemory.ErrUnauthorized
+		}
+		var state AgentRun
+		if err := tx.Where("id=? AND status=?", run.ID, run.Status).First(&state).Error; err != nil {
+			return err
+		}
+		claimed := tx.Model(&MemoryEvaluation{}).Where("id=? AND status='running' AND attempts=?", evaluation.ID, evaluation.Attempts).Update("status", "completed")
+		if claimed.Error != nil {
+			return claimed.Error
+		}
+		if claimed.RowsAffected != 1 {
+			return aimemory.ErrLeaseUnavailable
+		}
+		accepted := 0
 		for i := range candidates {
-			normalizeCandidate(&candidates[i])
-			// Fix invalid source_message_ids: replace hallucinated IDs with the trigger message ID
-			validIDs := make([]string, 0, len(candidates[i].SourceMessageIDs))
-			for _, id := range candidates[i].SourceMessageIDs {
-				if allowed[id] {
-					validIDs = append(validIDs, id)
-				}
-			}
-			if len(validIDs) == 0 {
-				// Fallback to trigger message ID
-				validIDs = []string{run.TriggerMessageID}
-			}
-			candidates[i].SourceMessageIDs = validIDs
 			c := candidates[i]
 			if err := validateCandidate(c, allowed); err != nil {
 				return jobPermanent(err)
@@ -358,6 +418,9 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 			if err != nil {
 				return jobPermanent(err)
 			}
+			if end != nil && occurred == nil || c.DatePrecision == aimemory.DateRange && (occurred == nil || end == nil) || occurred == nil && c.DatePrecision != aimemory.DateUnknown {
+				return jobPermanent(fmt.Errorf("invalid occurred precision"))
+			}
 			if occurred != nil && end != nil && end.Before(*occurred) {
 				return jobPermanent(fmt.Errorf("invalid occurred range"))
 			}
@@ -369,85 +432,39 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 				return jobPermanent(fmt.Errorf("invalid validity range"))
 			}
 			id := uuid.NewString()
-			agentID := version.AgentID
+			agentID := memoryAgent(n, policy)
 			evalID := evaluation.ID
 			verID := version.ID
 			contentHash := sha256Hex([]byte(c.Summary + "\x00" + c.Content))
-			item := MemoryItem{ID: id, UserID: run.UserID, AgentID: &agentID, Type: c.Kind, Status: aimemory.StatusCandidate, Summary: c.Summary, Content: c.Content, Confidence: c.Confidence, Sensitivity: c.Sensitivity, Importance: c.Importance, Revision: 1, OccurredAt: occurred, OccurredEndAt: end, OccurredTimezone: occurredTimezone, LocalDate: localDate, DatePrecision: c.DatePrecision, ObservedAt: now, RecordedAt: now, ValidFrom: validFrom, ValidTo: validTo, EvaluationID: &evalID, AgentVersionID: &verID, PolicyJSON: policyJSON, PromptVersion: policy.PromptVersion, SchemaVersion: policy.SchemaVersion, ArgumentsHash: argsHash, ExplicitUserIntent: c.ExplicitUserIntent, AttributeKey: strings.TrimSpace(c.AttributeKey), AttributeValue: strings.TrimSpace(c.AttributeValue)}
-			if err = tx.Create(&item).Error; err != nil {
-				return err
+			item := MemoryItem{ID: id, UserID: run.UserID, AgentID: agentID, ProjectID: n.ProjectID, MemoryClass: string(memoryClass(c)), Inferred: !c.ExplicitUserIntent, Type: c.Kind, Status: aimemory.StatusActive, Summary: c.Summary, Content: c.Content, Confidence: c.Confidence, Sensitivity: c.Sensitivity, Importance: c.Importance, Revision: 1, OccurredAt: occurred, OccurredEndAt: end, OccurredTimezone: occurredTimezone, LocalDate: localDate, DatePrecision: c.DatePrecision, ObservedAt: source, RecordedAt: now, ValidFrom: validFrom, ValidTo: validTo, EvaluationID: &evalID, AgentVersionID: &verID, PolicyJSON: policyJSON, PromptVersion: policy.PromptVersion, SchemaVersion: policy.SchemaVersion, ArgumentsHash: argsHash, ExplicitUserIntent: c.ExplicitUserIntent, AttributeKey: strings.TrimSpace(c.AttributeKey), AttributeValue: strings.TrimSpace(c.AttributeValue)}
+			if !grounded(c, userText) || c.Sensitivity != aimemory.SensitivityNormal || c.Confidence < 0.65 || !memoryClass(c).Durable() {
+				continue
 			}
-			iv := MemoryItemVersion{ID: uuid.NewString(), UserID: run.UserID, ItemID: id, Revision: 1, Summary: c.Summary, Content: c.Content, ContentHash: contentHash, CreatedAt: now}
-			if err = tx.Create(&iv).Error; err != nil {
-				return err
+			// Do not persist an unverified model paraphrase as user testimony.
+			if !strings.Contains(userText, c.Summary) {
+				item.Summary = string([]rune(c.Content)[:min(512, len([]rune(c.Content)))])
+				contentHash = sha256Hex([]byte(item.Summary + "\x00" + item.Content))
 			}
-			for _, messageID := range c.SourceMessageIDs {
-				mid := messageID
-				rid := run.ID
-				aid := version.AgentID
-				avid := version.ID
-				uid := run.UserID
-				var iid *string
-				if invocationID != "" {
-					value := invocationID
-					iid = &value
-				}
-				sourceKind := aimemory.SourceAssistant
-				if messageID == run.TriggerMessageID {
-					sourceKind = aimemory.SourceUserStatement
-				}
-				e := MemoryEvidence{ID: uuid.NewString(), UserID: run.UserID, ItemID: id, SourceKind: sourceKind, ConversationID: &run.ConversationID, MessageID: &mid, RunID: &rid, AgentID: &aid, AgentVersionID: &avid, ActorUserID: &uid, ExtractionInvocationID: iid, Citation: c.Reason, ContentHash: contentHash, SourceRevision: 1, CreatedAt: now}
-				if err = tx.Create(&e).Error; err != nil {
-					return err
-				}
+			accepted++
+			if err = s.form(ctx, tx, &item, run, version, invocationID, contentHash, c.Reason); err != nil {
+				return err
 			}
 		}
-		updates := map[string]any{"status": "completed", "candidate_count": len(candidates), "completed_at": now}
+		updates := map[string]any{"status": "completed", "candidate_count": accepted, "completed_at": now}
 		if invocationID != "" {
 			updates["invocation_id"] = invocationID
 		}
 		return tx.Model(&MemoryEvaluation{}).Where("id=?", evaluation.ID).Updates(updates).Error
 	})
 }
-func normalizeCandidate(c *memoryCandidate) {
-	if c.Kind == "" {
-		c.Kind = aimemory.TypePreference
-	}
-	if c.DatePrecision == "" {
-		c.DatePrecision = aimemory.DateUnknown
-	}
-	if c.Sensitivity == "" {
-		c.Sensitivity = aimemory.SensitivityNormal
-	}
-	if c.Reason == "" {
-		c.Reason = "preference"
-	}
-	if c.Confidence == 0 {
-		c.Confidence = 0.8
-	}
-	if c.Importance == 0 {
-		c.Importance = 50
-	}
-	// Auto-generate summary/content from attribute fields if missing
-	if strings.TrimSpace(c.Summary) == "" && c.AttributeKey != "" {
-		c.Summary = c.AttributeKey + ": " + c.AttributeValue
-	}
-	if strings.TrimSpace(c.Content) == "" {
-		if c.AttributeKey != "" {
-			c.Content = c.AttributeKey + ": " + c.AttributeValue
-		} else {
-			c.Content = c.Summary
-		}
-	}
-}
 func validateCandidate(c memoryCandidate, allowed map[string]bool) error {
-	if !aimemory.ValidItemType(c.Kind) || !aimemory.ValidDatePrecision(c.DatePrecision) || strings.TrimSpace(c.Summary) == "" || strings.TrimSpace(c.Content) == "" || c.Confidence < 0 || c.Confidence > 1 || c.Importance < 0 || c.Importance > 100 || len(c.SourceMessageIDs) == 0 {
+	if !aimemory.ValidItemType(c.Kind) || !aimemory.ValidDatePrecision(c.DatePrecision) || strings.TrimSpace(c.Summary) == "" || strings.TrimSpace(c.Content) == "" || c.Confidence < 0 || c.Confidence > 1 || c.Importance < 0 || c.Importance > 100 || len(c.SourceMessageIDs) != 1 || len([]rune(c.Summary)) > 512 || len(c.Content) > 4096 || len(c.AttributeKey) > 64 || len([]rune(c.AttributeValue)) > 512 {
 		return fmt.Errorf("invalid candidate")
 	}
 	if c.Sensitivity != aimemory.SensitivityNormal && c.Sensitivity != aimemory.SensitivitySensitive && c.Sensitivity != aimemory.SensitivityRestricted {
 		return fmt.Errorf("invalid sensitivity")
 	}
-	if c.Reason != "preference" && c.Reason != "stable_fact" && c.Reason != "context" && c.Reason != "event" {
+	if c.Reason != "preference" && c.Reason != "stable_fact" && c.Reason != "context" && c.Reason != "event" && c.Reason != "procedure" {
 		return fmt.Errorf("invalid reason")
 	}
 	for _, id := range c.SourceMessageIDs {
@@ -458,7 +475,7 @@ func validateCandidate(c memoryCandidate, allowed map[string]bool) error {
 	return nil
 }
 func parseOptionalTime(v *string) (*time.Time, error) {
-	if v == nil || strings.TrimSpace(*v) == "" {
+	if v == nil {
 		return nil, nil
 	}
 	t, err := time.Parse(time.RFC3339, *v)
@@ -466,7 +483,7 @@ func parseOptionalTime(v *string) (*time.Time, error) {
 		t, err = time.Parse("2006-01-02", *v)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid memory time")
 	}
 	return &t, nil
 }
@@ -492,7 +509,7 @@ func candidateLocalDate(occurred *time.Time, candidateTimezone, runtimeTimezone 
 	return &date, timezone, nil
 }
 func memoryCandidateSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["candidates"],"properties":{"candidates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","summary","content","occurred_at","occurred_end_at","occurred_timezone","date_precision","valid_from","valid_to","confidence","sensitivity","importance","explicit_user_intent","source_message_ids","reason","attribute_key","attribute_value"],"properties":{"kind":{"type":"string","enum":["preference","fact","context","event"]},"summary":{"type":"string"},"content":{"type":"string"},"occurred_at":{"type":["string","null"]},"occurred_end_at":{"type":["string","null"]},"occurred_timezone":{"type":"string","description":"IANA timezone name such as Asia/Shanghai for occurred_at; use an empty string when the timezone cannot be determined. Do not emit abbreviations, UTC offsets, or localized names."},"date_precision":{"type":"string","enum":["exact_time","exact_day","range","approximate","unknown"]},"valid_from":{"type":["string","null"]},"valid_to":{"type":["string","null"]},"confidence":{"type":"number","minimum":0,"maximum":1},"sensitivity":{"type":"string","enum":["normal","sensitive","restricted"]},"importance":{"type":"integer","minimum":0,"maximum":100},"explicit_user_intent":{"type":"boolean"},"source_message_ids":{"type":"array","items":{"type":"string"}},"reason":{"type":"string","enum":["preference","stable_fact","context","event"]},"attribute_key":{"type":"string"},"attribute_value":{"type":"string"}}}}}}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["candidates"],"properties":{"candidates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","summary","content","occurred_at","occurred_end_at","occurred_timezone","date_precision","valid_from","valid_to","confidence","sensitivity","importance","explicit_user_intent","source_message_ids","reason","attribute_key","attribute_value"],"properties":{"kind":{"type":"string","enum":["preference","fact","context","event"]},"summary":{"type":"string"},"content":{"type":"string"},"occurred_at":{"type":["string","null"]},"occurred_end_at":{"type":["string","null"]},"occurred_timezone":{"type":"string","description":"IANA timezone name such as Asia/Shanghai for occurred_at; use an empty string when the timezone cannot be determined. Do not emit abbreviations, UTC offsets, or localized names."},"date_precision":{"type":"string","enum":["exact_time","exact_day","range","approximate","unknown"]},"valid_from":{"type":["string","null"]},"valid_to":{"type":["string","null"]},"confidence":{"type":"number","minimum":0,"maximum":1},"sensitivity":{"type":"string","enum":["normal","sensitive","restricted"]},"importance":{"type":"integer","minimum":0,"maximum":100},"explicit_user_intent":{"type":"boolean"},"source_message_ids":{"type":"array","items":{"type":"string"}},"reason":{"type":"string","enum":["preference","stable_fact","context","event","procedure"]},"attribute_key":{"type":"string"},"attribute_value":{"type":"string"}}}}}}`)
 }
 
 func (s *MemoryExtractionService) FlushBeforeCompaction(ctx context.Context, conversationID string, from, to uint64) error {
@@ -503,8 +520,12 @@ func (s *MemoryExtractionService) FlushBeforeCompaction(ctx context.Context, con
 	}
 	for _, run := range runs {
 		var trigger ConversationMessage
-		if s.db.WithContext(ctx).Where("id=? AND sequence BETWEEN ? AND ?", run.TriggerMessageID, from, to).First(&trigger).Error == nil {
-			if err = s.EvaluateRun(ctx, run.ID); err != nil {
+		res := s.db.WithContext(ctx).Where("id=? AND conversation_id=? AND sequence BETWEEN ? AND ?", run.TriggerMessageID, conversationID, from, to).Limit(1).Find(&trigger)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 1 {
+			if err = s.EvaluateRun(ctx, run.ID); err != nil && !errors.Is(err, aimemory.ErrLeaseUnavailable) {
 				return err
 			}
 		}

@@ -138,6 +138,7 @@ type TrustedRuntimeContext struct {
 	PreferredAddressSource string       `json:"preferred_address_source"`
 	Locale                 string       `json:"locale"`
 	LocaleSource           string       `json:"locale_source"`
+	MemoryProjectID        *string      `json:"-"`
 	AutoMemoryEnabled      bool         `json:"auto_memory_enabled"`
 	ConversationID         string       `json:"conversation_id"`
 	ConversationCreatedAt  time.Time    `json:"conversation_created_at"`
@@ -150,6 +151,7 @@ type TrustedRuntimeContext struct {
 }
 
 type BuildRequest struct {
+	MemoryDisabled        bool
 	TenantID              string
 	PrincipalID           string
 	PrincipalKind         string

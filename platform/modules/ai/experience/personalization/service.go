@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"sort"
 	"strings"
 	"time"
@@ -158,6 +159,21 @@ func (s *PersonalizationService) Read(ctx context.Context, _ struct{}) (Personal
 	if e != nil {
 		return result, e
 	}
+	var sources map[string]any
+	if json.Unmarshal(row.SourceVersionsJSON, &sources) == nil && sources["memory_profile_revision"] != nil {
+		tdb, err := tenantdata.TenantDB(ctx, s.db)
+		if err != nil {
+			return result, err
+		}
+		current, err := tenantdata.TenantRaw[memoryProfileProjection](tdb, aimemory.ProfileSQL, ac.PrincipalID)
+		if err != nil {
+			return result, err
+		}
+		if len(current) != 1 || fmt.Sprint(current[0].SourceRevision) != fmt.Sprint(sources["memory_profile_revision"]) {
+			result.Freshness = "stale"
+			return result, nil
+		}
+	}
 	_ = json.Unmarshal(row.SuggestionsJSON, &result.Suggestions)
 	result.Greeting = renderTimeGreeting(row.Greeting, trusted.Locale, trusted.Time)
 	result.GeneratedAt = &row.GeneratedAt
@@ -276,11 +292,11 @@ func (s *PersonalizationService) buildContext(ctx context.Context, user, slot st
 	if err != nil {
 		return input, nil, err
 	}
-	if rows, e := tenantdata.TenantRaw[memoryProfileProjection](tdb, `SELECT profile_json,source_revision FROM ai_memory_current_profiles WHERE tenant_id=? AND user_id=? AND status='ready' ORDER BY source_revision DESC LIMIT 1`, user); e == nil && len(rows) == 1 {
+	if rows, e := tenantdata.TenantRaw[memoryProfileProjection](tdb, aimemory.ProfileSQL, user); e == nil && len(rows) == 1 {
 		input.MemoryProfile = safeProfile(rows[0].ProfileJSON)
 		versions["memory_profile_revision"] = rows[0].SourceRevision
 	}
-	if rows, e := tenantdata.TenantRaw[runProjection](tdb, `SELECT conversation_id,page_context_type,finished_at,revision FROM ai_agent_runs WHERE tenant_id=? AND user_id=? AND status='completed' ORDER BY finished_at DESC LIMIT 5`, user); e == nil {
+	if rows, e := tenantdata.TenantRaw[runProjection](tdb, `SELECT conversation_id,page_context_type,finished_at,revision FROM ai_agent_runs WHERE tenant_id=? AND user_id=? AND status='completed' AND EXISTS (SELECT 1 FROM ai_conversations c WHERE c.tenant_id=ai_agent_runs.tenant_id AND c.id=ai_agent_runs.conversation_id AND NOT c.temporary) ORDER BY finished_at DESC LIMIT 5`, user); e == nil {
 		for _, run := range rows {
 			item := map[string]any{"page_context_type": run.PageContextType, "finished_at": run.FinishedAt}
 			if matches, lookupErr := tenantdata.TenantRaw[conversationProjection](tdb, `SELECT id,title,revision,last_message_at FROM ai_conversations WHERE tenant_id=? AND id=? LIMIT 1`, run.ConversationID); lookupErr == nil && len(matches) == 1 {
@@ -438,6 +454,19 @@ func (s *PersonalizationService) Generate(ctx context.Context, user, slot string
 	}
 	if err := validatePersonalization(value.Greeting, value.Suggestions); err != nil {
 		return fmt.Errorf("personalization output invalid: %w", err)
+	}
+	if contextInput.MemoryProfile != nil {
+		tdb, err := tenantdata.TenantDB(ctx, s.db)
+		if err != nil {
+			return err
+		}
+		current, err := tenantdata.TenantRaw[memoryProfileProjection](tdb, aimemory.ProfileSQL, user)
+		if err != nil {
+			return err
+		}
+		if len(current) != 1 || current[0].SourceRevision != sourceVersions["memory_profile_revision"] {
+			return aimemory.ErrRevisionConflict
+		}
 	}
 	suggestions, _ := json.Marshal(value.Suggestions)
 	versionsJSON, _ := json.Marshal(sourceVersions)

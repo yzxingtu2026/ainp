@@ -60,7 +60,7 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	middleware.UsageBaselineTokens = baseline
 	if trusted, ok := runtimecontext.FromContext(ctx); ok && trusted.AutoMemoryEnabled && s.nativeMemory != nil && s.nativeMemoryStore != nil && s.nativeMemoryAuth != nil {
 		agentID := trusted.AgentID
-		namespace, err := s.nativeMemoryAuth.Resolve(ctx, &agentID, nil)
+		namespace, err := s.nativeMemoryAuth.Resolve(ctx, &agentID, trusted.MemoryProjectID)
 		if err != nil {
 			return response, "", toolWaitNone, err
 		}

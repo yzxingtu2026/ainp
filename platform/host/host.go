@@ -140,6 +140,9 @@ func (c *Composition) loadRuntimeAssets(cfg *config.Config) ([]RuntimeAssetDescr
 func requiredPromptKeys() []string {
 	return []string{
 		"ai/memory-extraction",
+		"ai/memory-saved",
+		"ai/memory-unconfirmed",
+		"ai/memory-native-write",
 		"ai/memory-consolidation",
 		"ai/context-compaction",
 		"ai/trusted-runtime-context",

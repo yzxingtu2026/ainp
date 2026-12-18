@@ -13,19 +13,21 @@ const (
 )
 
 type Conversation struct {
-	ID             string     `gorm:"primaryKey;size:64" json:"id" title:"标识"`
-	TenantID       string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:1" json:"-"`
-	OwnerUserID    string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:2" json:"owner_user_id" title:"所有者标识"`
-	Title          string     `gorm:"size:256;not null" json:"title" title:"标题"`
-	AgentID        string     `gorm:"size:64;not null;index" json:"agent_id" title:"智能体标识"`
-	AgentVersionID string     `gorm:"size:64;not null;index" json:"agent_version_id" title:"智能体版本标识"`
-	Purpose        string     `gorm:"size:32;not null;default:workspace;index" json:"purpose" title:"用途"`
-	Visibility     string     `gorm:"size:16;not null;index;check:ck_ai_conversations_visibility,visibility IN ('private','tenant')" json:"visibility" title:"可见范围"`
-	Status         string     `gorm:"size:16;not null;index:idx_ai_conversation_list,priority:3;check:ck_ai_conversations_status,status IN ('active','archived')" json:"status" title:"状态"`
-	LastMessageAt  *time.Time `gorm:"index:idx_ai_conversation_list,priority:4" json:"last_message_at,omitempty" title:"最近消息时间"`
-	Revision       uint64     `gorm:"not null;default:1" json:"revision" title:"修订号"`
-	CreatedAt      time.Time  `json:"created_at" title:"创建时间"`
-	UpdatedAt      time.Time  `json:"updated_at" title:"更新时间"`
+	Temporary       bool       `gorm:"not null;default:false" json:"temporary" title:"临时对话"`
+	MemoryProjectID *string    `gorm:"size:128" json:"memory_project_id,omitempty" title:"记忆项目标识"`
+	ID              string     `gorm:"primaryKey;size:64" json:"id" title:"标识"`
+	TenantID        string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:1" json:"-"`
+	OwnerUserID     string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:2" json:"owner_user_id" title:"所有者标识"`
+	Title           string     `gorm:"size:256;not null" json:"title" title:"标题"`
+	AgentID         string     `gorm:"size:64;not null;index" json:"agent_id" title:"智能体标识"`
+	AgentVersionID  string     `gorm:"size:64;not null;index" json:"agent_version_id" title:"智能体版本标识"`
+	Purpose         string     `gorm:"size:32;not null;default:workspace;index" json:"purpose" title:"用途"`
+	Visibility      string     `gorm:"size:16;not null;index;check:ck_ai_conversations_visibility,visibility IN ('private','tenant')" json:"visibility" title:"可见范围"`
+	Status          string     `gorm:"size:16;not null;index:idx_ai_conversation_list,priority:3;check:ck_ai_conversations_status,status IN ('active','archived')" json:"status" title:"状态"`
+	LastMessageAt   *time.Time `gorm:"index:idx_ai_conversation_list,priority:4" json:"last_message_at,omitempty" title:"最近消息时间"`
+	Revision        uint64     `gorm:"not null;default:1" json:"revision" title:"修订号"`
+	CreatedAt       time.Time  `json:"created_at" title:"创建时间"`
+	UpdatedAt       time.Time  `json:"updated_at" title:"更新时间"`
 }
 
 func (Conversation) TableName() string { return "ai_conversations" }

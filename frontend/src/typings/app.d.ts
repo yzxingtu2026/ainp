@@ -1275,12 +1275,7 @@ declare namespace App {
           memoryModel: string;
           memoryConsolidationModel: string;
           memoryConsolidationFallback: string;
-          memoryAutoSave: string;
           memoryAgentScope: string;
-          memoryApproval: string;
-          memoryApprovalAlways: string;
-          memoryApprovalSensitive: string;
-          memoryApprovalNever: string;
           tools: string;
           openToolPicker: string;
           toolPickerTitle: string;

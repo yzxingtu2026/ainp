@@ -190,8 +190,6 @@ func registerMemoryPolicySetting(a *app.App) error {
 		{Key: "enabled", Type: setting.FieldBoolean, Label: "启用长期记忆", Default: d.Enabled},
 		{Key: "extraction_model_alias", Type: setting.FieldRemoteSelect, Label: "记忆处理模型 Alias", LabelKey: "setting.field.ai.memory_policy.extraction_model_alias.label", Default: d.ExtractionModelAlias, Required: true, RemoteSource: aliasRemoteSource("chat"), VisibleWhen: whenEnabled()},
 		{Key: "consolidation_model_alias", Type: setting.FieldRemoteSelect, Label: "整理模型 Alias", LabelKey: "setting.field.ai.memory_policy.consolidation_model_alias.label", Default: "", RemoteSource: aliasRemoteSource("chat"), VisibleWhen: whenEnabled()},
-		{Key: "auto_save_low_sensitive", Type: setting.FieldBoolean, Label: "低敏候选自动保存", Default: d.AutoSaveLowSensitive, VisibleWhen: whenEnabled()},
-		{Key: "write_approval_mode", Type: setting.FieldSelect, Label: "写入审批", Default: string(d.WriteApprovalMode), Required: true, Options: []setting.FieldOption{{Value: "always", Label: "始终审批"}, {Value: "sensitive_only", Label: "仅敏感内容"}, {Value: "never", Label: "无需审批"}}, VisibleWhen: whenEnabled()},
 		{Key: "agent_specific_scope", Type: setting.FieldBoolean, Label: "Agent 专属作用域", Default: false, VisibleWhen: whenEnabled()},
 		{Key: "max_candidates_per_turn", Type: setting.FieldNumber, Label: "每轮候选上限", Default: float64(d.MaxCandidatesPerTurn), Min: &minOne, Max: &maxCandidates, VisibleWhen: whenEnabled()},
 		{Key: "max_consolidation_items", Type: setting.FieldNumber, Label: "批量整理上限", Default: float64(d.MaxConsolidationItems), Min: &minOne, Max: &maxBatch, VisibleWhen: whenEnabled()},

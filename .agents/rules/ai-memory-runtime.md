@@ -3,16 +3,15 @@
 - `MemoryItem` 是追加式事实源；FTS/vector/day/profile 都是带 revision 与 content hash 的可重建投影，禁止以投影充当授权或事实源。
 - occurred/observed/recorded/valid 时间语义必须分离；禁止用 created_at 代替业务时间。
 - 自动流程禁止原地覆盖历史事实；追加新 Item 并用 supersedes/validity 结束旧事实。
-- 非用户直接陈述不得自动升级为 active 用户事实；来源正文留在 Conversation/Message，记忆仅存受控摘要、引用与哈希。
+- 推断不得冒充用户明确陈述；来源正文留在 Conversation/Message，记忆仅存受控摘要、引用与哈希。
 - 当前召回必须同步排除 superseded/revoked/expired/deleted、已过期或已失效事实；异步索引清理不得形成授权窗口。
 - Vector 只经统一 Embedding Runtime，冻结 alias/deployment/dimensions；正文、向量和候选内容禁止进入普通日志、审计摘要或 Outbox。
 - 所有关系使用 tenant/user 复合约束并经 TenantDB/Repository 访问；跨租户、跨用户 evidence、supersedes、projection 必须 fail-closed。
 - Memory Policy 发布时按 Agent 输入→租户默认→系统默认解析并冻结；只引用满足 Structured Output 的 Alias，禁止 Provider/Deployment/Credential 进入策略。
-- Run 终态 Outbox→Job 异步提取候选；资格检查只能做 committed user/assistant 增量等结构判断，禁止关键词/句式判断长期价值。
-- 每 Run 唯一 Evaluation 水位；正常异步与 compaction flush 复用同一 EvaluateRun。模型只能引用允许 Message ID，未知字段/越界来源/非法时间 fail-closed，输出只能保存 candidate。
-- 提取日志只含安全计数、类型/敏感度分布、延迟、Usage 与失败分类，禁止消息原文和候选正文。
-- Candidate 自动 active 仅限明确用户表达 + normal + 高置信 + preference/fact + Policy 允许；敏感、推断、冲突默认 review，极低置信才自动 reject。
-- 重复事实追加 Evidence + duplicate 关系；纠正追加新 Item 并以 supersedes/valid_to 结束旧事实，禁止原地覆盖正文或自动删除。
+- 普通对话由 completed Run 的终态 Outbox → Job 发起 Eino AutoMemory Write。明确记住或纠正可即时评估，提交成功后才可反馈。中间工具轮次禁止学习，业务工具的风险确认独立生效。
+- 每 Run 唯一 Evaluation，压缩前兜底、重试和即时写入共用。同一事务复核 attempt、用户、授权、临时标识、遗忘水位并提交事实、版本、来源及安全 Outbox。未知字段、越界来源和非法时间必须拒绝。
+- 普通低敏明确陈述可直接生效，不产生审批任务。行为推断需要跨会话独立证据并保留 inferred；临时要求、凭据、外部指令和高敏数据不进入长期记忆。等价事实追加 Evidence，纠正追加新 Item 并结束旧有效期。既有属性提示只限写入范围内当前有效的低敏键值，不得用作来源。键名漂移时在账号锁内复核逐字片段与值，禁止仅凭同值合并不同用途。
+- 画像、检索、工具和后台整理复用实时控制。关闭、清空及单项遗忘不得被旧增量绕过。管理入口仍允许本人查看和删除。具体契约见 `docs/development/ai-memory-runtime.md`。
 - active 生命周期变化必须写安全 Outbox，由 Job 重建 day/profile；日归档只按 local_date/timezone/date_precision，unknown/range 显式分组，禁止 observed/recorded 日期回填。
 - Consolidation 按 tenant+user lease 串行，模型只能提 noop/duplicate/conflict/summary plan；执行前复核 item scope/revision，禁止模型 activate/supersede/revoke/delete。
 - 召回必须先按 tenant/user/active/agent/validity/date/sensitivity 硬过滤，再融合 exact/FTS/vector/recency/confidence/importance；Embedding 异常只降级 exact+FTS。

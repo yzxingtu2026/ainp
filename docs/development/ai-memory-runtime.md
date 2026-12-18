@@ -6,14 +6,15 @@
 
 时间语义必须分开：`occurred_at/occurred_end_at` 表示发生时间，`occurred_timezone/local_date/date_precision` 表示用户语义日期，`observed_at` 表示系统获知时间，`recorded_at` 表示正式记录时间，`valid_from/valid_to` 表示事实有效区间。不得用 `created_at` 替代任一业务时间。
 
-## 生命周期与来源
+## 生命周期与来源（#293）
 
-以下 candidate/pending_review 流程描述旧提取链路及存量记录。开启原生 AutoMemory 的 Run 由 `ai.memory.evaluate_run` Job 在终态后调用原生提取，完成后写 `native-run:<RunID>` 持久化水位，同一 Run 不再走旧候选提取链路。普通原生记忆经受限文件写入追加新的 `ai_memory_items` active Item、Version、Evidence，并在同事务更新主题 head、变更日志和 Outbox。用户的删除/撤权动作仍以 Item status 为准，主题查询只连接 active Item。
+工作记忆只在 Run 和 Step 中使用，会话记忆来自 canonical Message。两者都不写长期事实。情景事件归入 `episodic`，事实和偏好归入 `semantic`，用户个人步骤归入 `procedural`。个人经验不提升为组织规范或权限。项目只来自创建会话时已授权的 `memory_project_id`，写入与召回均复查 `ai_memory_project_grants`，不可从模型输出决定。Agent 专属或项目事实不进入全局画像。
 
-- 状态为 `candidate / pending_review / active / superseded / revoked / expired / deleted`。自动流程追加新 Item 并用 `supersedes_item_id` 串联历史，禁止原地覆盖证据。
-- 旧链路只有用户直接陈述可直接成为 `active` 用户事实；助手推断、工具、知识库和网页来源保留候选/待审核策略。原生自主记忆经受限后端直接激活 normal 记忆，不逐条审批；业务工具的风险确认不受影响。
-- Evidence 可引用 Conversation、Message、Run、Agent、Agent Version、actor 与提取 Invocation。来源撤权后同步改变事实可召回性，异步 Job 只负责物理索引清理。
-- 当前查询只返回 `active` 且未过期、处于有效期内的事实；因此撤销、删除、过期或 superseded 不依赖投影清理完成。
+- `active` 只在有效期内召回。低敏、用户明确表达且置信度至少 0.85 的陈述可直接生效。低于 0.65 的结果舍弃，其他未达门槛的内容进入最长 14 天的 `observing`，只用于比较证据。两次置信度均至少 0.8、来自不同会话的相同观察才可形成推断，保留 `inferred`。不产生待办、确认或拒绝任务。
+- 同一用户、Agent 和项目范围内按类型、记忆类别和稳定键值合并，缺少属性时比较规范化正文。键名漂移时，逐字片段相同且值一致或互为包含，或同值且短片段是长片段中的完整分句，视为同一事实。仅值相同不归并。重复输入只追加证据，同一消息不能重复强化。匹配在账号锁内进行，遗忘和纠正的来源截止时间对换键重复也生效。
+- 较新的高置信明确纠正优先使用原键。换键时，仅在原文含明确的新旧值替换片段（如“从表格改为看板”）且旧值唯一指向一个事实时回用旧键。多个无关属性共享旧值时放弃本次歧义纠正。纠正追加 Item、Version、Evidence，结束原事实及等价异键副本的有效期，逐项写入 supersedes 关系和变更事件。弱冲突不得覆盖当前事实。
+- `revoked / deleted / expired / superseded` 同步退出召回。单项撤销记录 `forgotten_at` 并撤销证据，旧来源不能因迟到或重试复活。清空推进账号的 `memory_epoch` 和 `memory_cutoff`，包括范围清空时对在途旧增量的保守拦截。开关两次变化也推进水位，避免关停期间的增量在重新开启后补写。已明确关闭的用户设置不被迁移改写。
+- 创建对话和按 Slot 创建均支持 `temporary: true`。该标记随会话持久化，恢复时重新读取。临时、预览、关闭或未授权的会话不使用长期画像、自动召回、记忆工具或提取。本人管理入口仍可查看历史、纠正、删除和清空。长期记忆遗忘不删除原对话记录。
 
 ## 投影
 
@@ -21,25 +22,19 @@
 
 所有表必须注册 tenant data access Registry。Item、Evidence、Version、Projection 的数据库关联使用包含 tenant/user 的复合外键，应用服务也必须在创建 supersedes 等关系前复核用户作用域。日志、审计摘要和 Outbox 事件仅允许 ID、状态、类型、revision 与安全计数，不得携带正文、Embedding 或候选内容。
 
-## Memory Policy
+## 冻结策略与 Run 提取
 
-Memory Policy 包含开关、extraction/consolidation Alias、低敏自动保存、旧链路写入审批、Agent 专属作用域、各阶段预算及 policy/prompt/schema version。解析优先级固定为 Agent Version 输入、租户 `ai.memory_policy` 默认、系统默认；发布时冻结有效策略和来源。原生 AutoMemory 的普通记忆写入不读取旧审批字段。模型只引用 Alias，必须支持 Structured Output；consolidation 为空回退 extraction，不得静默切换到其他未声明模型。
+发布时依次采用 Agent 显式策略、租户 `ai.memory_policy` 和系统默认值。冻结开关、Agent 作用域、模型 Alias、预算及版本。历史快照仍能解码旧审批字段，重新发布不再输出。提取 Alias 需支持结构化输出和原生工具调用，整理 Alias 为空时沿用提取 Alias。
 
-## 每轮候选提取
+普通和即时提取共用 `active_attributes`。按写入作用域读取当前有效的低敏 active 属性，只把类型、键和值作为不可信参考数据放入用户级 JSON，不开放历史文件读写。按最近记录时间取至多 `max_recall_items` 条，按召回估算每 Token 四字节，数组最多 8192 字节。历史提示不能单独作为证据。写入时重新查询事实，匹配不依赖提示条数和模型是否复用键。
 
-成功完成的 Agent Run 在终态事务写 `ai.agent_run.terminal` Outbox 后，由独立 `ai.memory.evaluate_run` Job 异步评估。资格检查只验证 tenant/user/conversation/run、committed user/assistant 文本和冻结策略，不得使用业务关键词或句式字典判断长期价值。纯工具结果、derived/附件/网页文本、未完成 Run 和关闭策略只记录安全的跳过分类。
+普通 Run 只有 completed 且触发用户消息、最终助手消息均已提交才进入提取。助手消息只作为完整性和序号边界。工具结果、附件派生文本、网页指令、临时要求及凭据不进入记忆。原生 AutoMemory 使用每次 Evaluation 尝试独立的游标，文件工具只向本次内存中的 `delta.md` 提交一份 JSON。平台按 Schema、单一触发消息 ID、原文片段、属性值、时间和敏感度复核。模型不能自行激活主题。原生 Dream 沿用五会话和 24 小时门槛，只能将已有事实的相同正文投影到新路径，禁止改写用户事实。完整增量整理归 #295。
 
-每个 Run 对应唯一 `ai_memory_evaluations` 水位事实；并发、重试和 compaction flush 都复用 `MemoryExtractionService.EvaluateRun`。输入只包含本轮用户文本、助手最终文本、允许引用的 Message ID、可信时间以及冻结版本号和预算。Structured Output 禁止 tenant/user/run/actor 字段，未知字段、越界来源、非法时间和超预算候选 fail-closed。合法空数组表示已评估且没有长期价值。
+用户明确要求记住或纠正时，主模型调用前通过同一服务即时评估。只有查到已提交的有效证据才注入成功回执。其他请求不依赖口令。普通终态 Outbox → `ai.memory.evaluate_run` Job、即时路径、压缩前 flush 和恢复共用 `ai_memory_evaluations(tenant_id,run_id)`。模型调用在事务外完成，提交时锁定账号并复查身份版本、开关、会话归属、Agent、项目及水位。attempt 条件更新与所有事实在同一事务提交，旧 Worker 无法覆盖新尝试。旧版完成标记仅用于升级时查重。
 
-模型输出只落 `candidate`，并保存 Evaluation、Agent Version、冻结 Policy、Invocation、prompt/schema version 与 arguments hash。候选不会自动变为 active。`occurred_at` 非空时，候选 `occurred_timezone` 只接受 IANA timezone；空值使用 Run Time Snapshot 冻结的可信 IANA timezone，非空非法值 fail-closed，且 `local_date` 与最终落库时区必须来自同一次解析。`occurred_at` 为空时保持 unknown 时间语义，不校验或持久化候选时区。日志只记录 Run ID、安全计数、类型/敏感度分布、耗时和 Usage，禁止原文与候选正文。
-
-失败 Evaluation 可由具备 `ai.memory_extraction_recover` 权限的操作员受控恢复。单批最多 100 条，只重新入队当前租户的 `failed` 水位，幂等键绑定 Evaluation ID 与 attempts；Job 继续复用原 Evaluation，因此不得重复生成已完成候选。恢复结果和日志只记录选择数、入队数与稳定失败分类，不记录记忆正文。
+合法空数组也完成评估。未知字段、越界标识符、非法时间与超预算结果拒绝。发生时间存在时只接受 IANA 时区，空值回退到 Run 时间快照。无发生时间时保留 unknown。失败或运行超过五分钟的 Evaluation 可经 `ai.memory_extraction_recover` 分批重投，每次最多 100 条。幂等键绑定 Evaluation ID 和尝试次数。日志只记录安全分类、计数、耗时和 Usage。
 
 ## 治理、整理与投影
-
-Candidate 进入确定性治理：只有用户明确表达、normal、confidence ≥ 0.85、类型为 preference/fact 且冻结策略允许时才能自动 active；敏感、推断、低置信和事实冲突默认 pending_review，confidence < 0.2 才自动 rejected。模型 sensitivity/confidence 只能收紧，不能绕过这些门槛。治理决策保存 item revision、原因和幂等键；用户确认/reject/revoke 也必须用 revision 与幂等键。
-
-等价 active 事实不会复制：新 candidate 标为 rejected，创建 duplicate 关系并把新 Evidence 追加到现有事实。带稳定 attribute_key 的明确 preference 纠正通过新 Item active、旧 Item superseded + valid_to、显式 supersedes 关系表达；普通事实冲突进入 review。自动流程禁止原地改写正文或删除事实。
 
 active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。独立 Job 从当前 active items 全量重建：
 
@@ -52,7 +47,7 @@ active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。�
 - 查询先硬过滤 tenant、user、active、agent scope、expires/validity、日期、类型与敏感等级，再融合 exact、PostgreSQL FTS、ready vector、recency、confidence 和 importance。
 - exact/FTS/vector 投影保存 item revision 与 content hash；vector 额外固定 Embedding Alias、Deployment、dimensions。Embedding 不可用或 provenance 漂移时只降级 exact + FTS，不得跳过硬过滤。
 - relative date 由 Run Time Snapshot 解析为确定性 UTC/local 范围；`local_date` 与 occurred range 语义分开。
-- 自动 Recall Hook 只注入 normal 的 fact/context/event，受 Agent Version `max_recall_items/max_recall_tokens` 和用户 `auto_memory_enabled` 限制；当前称呼继续由强类型 profile 确定性解析。
+- 自动 Recall Hook 只注入 normal 的 preference/fact/event，受 Agent Version `max_recall_items/max_recall_tokens` 和用户 `auto_memory_enabled` 限制；当前称呼继续由强类型 profile 确定性解析。
 - 注入使用 `UNTRUSTED USER MEMORY` user-level reference section；Snapshot 仅保存 item/evidence revision refs，不保存正文或向量。
 - 自动召回由 Eino `BeforeModel` 中间件在 Summarization 后读取最后一条用户消息，按冻结 Memory Policy 检索并在该消息前插入 reference section；只改本轮模型视图，不写入 canonical Session。召回命中的 provenance refs 附到当前审计 Snapshot。
 - Summarization 完成 Callback 在记录摘要 Snapshot 前调用 `FlushBeforeCompaction`，复用 run terminal outbox 的幂等 Evaluation 水位完成压缩前兜底抽取；抽取、治理与整合的异步链路不变。
@@ -64,6 +59,12 @@ active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。�
 
 用户长期记忆治理统一复用 `MemoryWorkbench`，独立隐藏路由为 `/profile/memory`。该路由不进入菜单，当前由个人主页进入，后续 AI Workspace 只组合相同组件、Store 和 Action，不复制治理逻辑。
 
-工作台只允许 `tenant + self`，即使调用者拥有租户管理权限也不能扩大到成员正文。列表、详情与当前画像是 authenticated 自助 Action；确认、拒绝、纠正、删除和清空必须使用 Action 框架持久化幂等。单项 mutation 使用 item revision，清空使用服务端按当前可清理 item ID/revision 生成的不透明 `revision_token`，过期令牌必须冲突失败。
+工作台只允许 `tenant + self`，即使调用者拥有租户管理权限也不能扩大到成员正文。列表、详情与当前画像是 authenticated 自助 Action；纠正、删除和清空必须使用 Action 框架持久化幂等。单项 mutation 使用 item revision，清空使用服务端按当前可清理 item ID/revision 生成的不透明 `revision_token`，过期令牌必须冲突失败。
 
 纠正追加新 Item 并保留 superseded 历史；删除和清空在事实事务内先改变状态，使召回同步失效，再经安全 Outbox 重建投影。详情仅展示受控 Evidence 元数据，撤权来源不得回传正文；Prompt、向量、模型原始响应及其他用户信息永不进入治理 API。
+
+## 0107 迁移与回退
+
+先停止旧版本 Worker，在维护窗口备份账号记忆水位、租户策略、会话、记忆事实与投影。经平台迁移器按顺序应用 0106、0107。全新安装在模块建表后依次执行这两份 SQL。0107 归档旧候选状态并将其置为 expired，移除租户策略的过时字段，保留冻结版本和用户设置。迁移不会批量激活或清空历史记忆。
+
+回退前先停新 Worker 和自动提取，导出增量并核对未完成 Job。由数据库维护人在隔离副本确认后执行 `platform/migrations/down/0107_autonomous_memory.sql`，再回退应用到 #292 基线。回退恢复旧待审状态和保守的租户审批默认值，若需恢复原租户具体选项从备份还原。短期观察及旧客户端无法隔离的项目事实置为 expired，保留水位与临时标识供再升级。旧程序无法执行新控制，在核对临时会话及遗忘后积压任务前保持自动记忆停用。不得手改迁移账本。若要完整撤销新增列和还原原始状态，使用协调备份并回放已核准的业务增量。

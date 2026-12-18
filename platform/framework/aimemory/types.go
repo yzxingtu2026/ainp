@@ -1,43 +1,46 @@
 package aimemory
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
 
 const SettingKeyPolicyDefaults = "ai.memory_policy"
 
-type WriteApprovalMode string
-
-const (
-	ApprovalAlways        WriteApprovalMode = "always"
-	ApprovalSensitiveOnly WriteApprovalMode = "sensitive_only"
-	ApprovalNever         WriteApprovalMode = "never"
-)
-
 type Policy struct {
-	Enabled                 bool              `json:"enabled"`
-	ExtractionModelAlias    string            `json:"extraction_model_alias"`
-	ConsolidationModelAlias string            `json:"consolidation_model_alias,omitempty"`
-	AutoSaveLowSensitive    bool              `json:"auto_save_low_sensitive"`
-	WriteApprovalMode       WriteApprovalMode `json:"write_approval_mode"`
-	AgentSpecificScope      bool              `json:"agent_specific_scope"`
-	MaxCandidatesPerTurn    int               `json:"max_candidates_per_turn"`
-	MaxConsolidationItems   int               `json:"max_consolidation_items"`
-	MaxRecallItems          int               `json:"max_recall_items"`
-	MaxRecallTokens         int               `json:"max_recall_tokens"`
-	PolicyVersion           string            `json:"policy_version"`
-	PromptVersion           string            `json:"prompt_version"`
-	SchemaVersion           string            `json:"schema_version"`
+	Enabled                 bool   `json:"enabled"`
+	ExtractionModelAlias    string `json:"extraction_model_alias"`
+	ConsolidationModelAlias string `json:"consolidation_model_alias,omitempty"`
+	AgentSpecificScope      bool   `json:"agent_specific_scope"`
+	MaxCandidatesPerTurn    int    `json:"max_candidates_per_turn"`
+	MaxConsolidationItems   int    `json:"max_consolidation_items"`
+	MaxRecallItems          int    `json:"max_recall_items"`
+	MaxRecallTokens         int    `json:"max_recall_tokens"`
+	PolicyVersion           string `json:"policy_version"`
+	PromptVersion           string `json:"prompt_version"`
+	SchemaVersion           string `json:"schema_version"`
 }
 
 func SystemDefaultPolicy() Policy {
-	return Policy{Enabled: false, ExtractionModelAlias: "default", AutoSaveLowSensitive: false, WriteApprovalMode: ApprovalAlways, MaxCandidatesPerTurn: 8, MaxConsolidationItems: 50, MaxRecallItems: 10, MaxRecallTokens: 2000, PolicyVersion: "1", PromptVersion: "2", SchemaVersion: "2"}
+	return Policy{Enabled: false, ExtractionModelAlias: "default", MaxCandidatesPerTurn: 8, MaxConsolidationItems: 50, MaxRecallItems: 10, MaxRecallTokens: 2000, PolicyVersion: "1", PromptVersion: "2", SchemaVersion: "2"}
 }
+
+// UnmarshalJSON accepts immutable v1 snapshots without restoring review semantics.
+func (p *Policy) UnmarshalJSON(data []byte) error {
+	type canonical Policy
+	v := struct {
+		*canonical
+		LegacyAutoSave *bool   `json:"auto_save_low_sensitive"`
+		LegacyApproval *string `json:"write_approval_mode"`
+	}{canonical: (*canonical)(p)}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(&v)
+}
+
 func (p Policy) Validate() error {
-	if p.WriteApprovalMode != ApprovalAlways && p.WriteApprovalMode != ApprovalSensitiveOnly && p.WriteApprovalMode != ApprovalNever {
-		return fmt.Errorf("%w: invalid approval mode", ErrInvalidMemory)
-	}
 	if p.Enabled && p.ExtractionModelAlias == "" {
 		return fmt.Errorf("%w: extraction alias required", ErrInvalidMemory)
 	}
@@ -64,14 +67,13 @@ const (
 	TypeContext    ItemType = "context"
 	TypeEvent      ItemType = "event"
 
-	StatusCandidate     ItemStatus = "candidate"
-	StatusPendingReview ItemStatus = "pending_review"
-	StatusActive        ItemStatus = "active"
-	StatusSuperseded    ItemStatus = "superseded"
-	StatusRevoked       ItemStatus = "revoked"
-	StatusExpired       ItemStatus = "expired"
-	StatusDeleted       ItemStatus = "deleted"
-	StatusRejected      ItemStatus = "rejected"
+	StatusObserving  ItemStatus = "observing"
+	StatusActive     ItemStatus = "active"
+	StatusSuperseded ItemStatus = "superseded"
+	StatusRevoked    ItemStatus = "revoked"
+	StatusExpired    ItemStatus = "expired"
+	StatusDeleted    ItemStatus = "deleted"
+	StatusRejected   ItemStatus = "rejected"
 
 	SourceUserStatement SourceKind = "user_statement"
 	SourceAssistant     SourceKind = "assistant_inference"
@@ -111,7 +113,7 @@ func ValidItemType(v ItemType) bool {
 }
 func ValidStatus(v ItemStatus) bool {
 	switch v {
-	case StatusCandidate, StatusPendingReview, StatusActive, StatusSuperseded, StatusRevoked, StatusExpired, StatusDeleted, StatusRejected:
+	case StatusObserving, StatusActive, StatusSuperseded, StatusRevoked, StatusExpired, StatusDeleted, StatusRejected:
 		return true
 	}
 	return false
@@ -129,4 +131,20 @@ func ValidDatePrecision(v DatePrecision) bool {
 		return true
 	}
 	return false
+}
+
+// Class distinguishes short-lived execution state from durable user memory.
+// Working data lives in Run/Step, session data in canonical messages.
+type Class string
+
+const (
+	ClassWorking    Class = "working"
+	ClassSession    Class = "session"
+	ClassEpisodic   Class = "episodic"
+	ClassSemantic   Class = "semantic"
+	ClassProcedural Class = "procedural"
+)
+
+func (c Class) Durable() bool {
+	return c == ClassEpisodic || c == ClassSemantic || c == ClassProcedural
 }

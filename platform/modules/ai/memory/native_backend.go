@@ -53,7 +53,23 @@ func (b *NativeBackend) scoped(ctx context.Context, n aimemory.Namespace) (tenan
 		return tenantdata.TenantDatabase{}, "", err
 	}
 	db, err := b.db.Tenant(ctx)
-	return db, scopeKey(n), err
+	if err != nil {
+		return db, "", err
+	}
+	ctrl, err := aimemory.CurrentControl(ctx, db, n.UserID)
+	if err != nil {
+		return db, "", err
+	}
+	if !ctrl.Enabled {
+		return db, "", aimemory.ErrUnauthorized
+	}
+	if trusted, ok := runtimecontext.FromContext(ctx); ok && trusted.ConversationID != "" {
+		fresh, err := checkRuntime(ctx, b.db.WithContext(ctx))
+		if err != nil || fresh.Key() != n.Key() {
+			return db, "", aimemory.ErrUnauthorized
+		}
+	}
+	return db, scopeKey(n), nil
 }
 
 type nativeTopicRow struct {
@@ -69,7 +85,7 @@ type nativeTopicRow struct {
 func topicRow(db tenantdata.TenantDatabase, n aimemory.Namespace, key, name string) (nativeTopicRow, error) {
 	rows, err := tenantdata.TenantRaw[nativeTopicRow](db, `SELECT h.path,h.item_id,i.revision AS item_revision,h.revision,h.content_hash,i.content,h.updated_at
  FROM ai_memory_topic_heads h JOIN ai_memory_items i ON i.tenant_id=h.tenant_id AND i.user_id=h.user_id AND i.id=h.item_id
- WHERE h.tenant_id=? AND h.user_id=? AND h.scope_key=? AND h.path=? AND i.status='active' LIMIT 1`, n.UserID, key, name)
+ WHERE h.tenant_id=? AND h.user_id=? AND h.scope_key=? AND h.path=? AND i.project_id IS NOT DISTINCT FROM ? AND i.status='active' AND i.sensitivity='normal' AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now()) LIMIT 1`, n.UserID, key, name, n.ProjectID)
 	if err != nil {
 		return nativeTopicRow{}, err
 	}
@@ -131,7 +147,7 @@ func (b *NativeBackend) List(ctx context.Context, n aimemory.Namespace, prefix s
 	}
 	rows, err := tenantdata.TenantRaw[nativeTopicRow](db, `SELECT h.path,h.item_id,i.revision AS item_revision,h.revision,h.content_hash,i.content,h.updated_at
  FROM ai_memory_topic_heads h JOIN ai_memory_items i ON i.tenant_id=h.tenant_id AND i.user_id=h.user_id AND i.id=h.item_id
- WHERE h.tenant_id=? AND h.user_id=? AND h.scope_key=? AND h.path LIKE ? AND i.status='active' ORDER BY h.path LIMIT 201`, n.UserID, key, prefix+"%")
+ WHERE h.tenant_id=? AND h.user_id=? AND h.scope_key=? AND h.path LIKE ? AND i.project_id IS NOT DISTINCT FROM ? AND i.status='active' AND i.sensitivity='normal' AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now()) ORDER BY h.path LIMIT 201`, n.UserID, key, prefix+"%", n.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -156,12 +172,12 @@ func (b *NativeBackend) importLegacy(ctx context.Context, db tenantdata.TenantDa
 		RecordedAt time.Time
 	}
 	rows, err := tenantdata.TenantRaw[legacy](db, `SELECT i.id,i.content,i.summary,i.recorded_at FROM ai_memory_items i
- WHERE i.tenant_id=? AND i.user_id=? AND i.status='active' AND i.sensitivity='normal'
+ WHERE i.tenant_id=? AND i.user_id=? AND i.status='active' AND i.sensitivity='normal' AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now()) AND i.project_id IS NOT DISTINCT FROM ?
  AND (i.agent_id IS NULL OR i.agent_id=?) AND NOT EXISTS
  (SELECT 1 FROM ai_memory_topic_heads h WHERE h.tenant_id=i.tenant_id AND h.user_id=i.user_id AND h.scope_key=? AND h.item_id=i.id)
  AND NOT EXISTS
- (SELECT 1 FROM ai_memory_topic_changes c WHERE c.tenant_id=i.tenant_id AND c.user_id=i.user_id AND c.item_id=i.id AND c.scope_key<>?)
- ORDER BY i.recorded_at DESC LIMIT 201`, n.UserID, n.AgentID, key, key)
+ (SELECT 1 FROM ai_memory_topic_changes c WHERE c.tenant_id=i.tenant_id AND c.user_id=i.user_id AND c.item_id=i.id AND c.scope_key<>? AND c.idempotency_key NOT LIKE 'legacy:%')
+ ORDER BY i.recorded_at DESC LIMIT 201`, n.UserID, n.ProjectID, n.AgentID, key, key)
 	if err != nil {
 		return err
 	}
@@ -193,7 +209,7 @@ func (b *NativeBackend) Write(ctx context.Context, n aimemory.Namespace, req aim
 	if err := req.Validate(); err != nil {
 		return aimemory.File{}, aimemory.Change{}, err
 	}
-	if len(req.Content) > maxNativeTopicBytes || len(req.IdempotencyKey) > 191 {
+	if UnsafeMemoryText(req.Content+"\n"+req.Name+"\n"+req.Path) || len(req.Content) > maxNativeTopicBytes || len(req.IdempotencyKey) > 191 {
 		return aimemory.File{}, aimemory.Change{}, aimemory.ErrInvalidMemory
 	}
 	_, key, err := b.scoped(ctx, n)
@@ -203,6 +219,18 @@ func (b *NativeBackend) Write(ctx context.Context, n aimemory.Namespace, req aim
 	var file aimemory.File
 	var change aimemory.Change
 	err = b.db.WithContext(ctx).Transaction(func(raw *gorm.DB) error {
+		if err := lockOwner(ctx, raw, n.UserID); err != nil {
+			return err
+		}
+		scoped := *b
+		scoped.db = tenantdata.GuardedDB(raw)
+		if a, ok := b.authorizer.(TrustedNamespaceAuthorizer); ok {
+			a.DB = scoped.db
+			scoped.authorizer = a
+		}
+		if _, _, err := scoped.scoped(ctx, n); err != nil {
+			return err
+		}
 		tx, err := tenantdata.TenantDB(ctx, raw)
 		if err != nil {
 			return err
@@ -222,7 +250,7 @@ func (b *NativeBackend) Write(ctx context.Context, n aimemory.Namespace, req aim
 			ContentHash string
 			Content     string
 			UpdatedAt   time.Time
-		}](tx, `SELECT c.path,c.item_id,c.revision,c.content_hash,i.content,c.created_at AS updated_at FROM ai_memory_topic_changes c JOIN ai_memory_items i ON i.tenant_id=c.tenant_id AND i.user_id=c.user_id AND i.id=c.item_id WHERE c.tenant_id=? AND c.user_id=? AND c.scope_key=? AND c.idempotency_key=? LIMIT 1`, n.UserID, key, req.IdempotencyKey)
+		}](tx, `SELECT c.path,c.item_id,c.revision,c.content_hash,i.content,c.created_at AS updated_at FROM ai_memory_topic_changes c JOIN ai_memory_items i ON i.tenant_id=c.tenant_id AND i.user_id=c.user_id AND i.id=c.item_id WHERE c.tenant_id=? AND c.user_id=? AND c.scope_key=? AND c.idempotency_key=? AND i.status='active' AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_to IS NULL OR i.valid_to>now()) LIMIT 1`, n.UserID, key, req.IdempotencyKey)
 		if err != nil {
 			return err
 		}
@@ -267,8 +295,8 @@ func (b *NativeBackend) Write(ctx context.Context, n aimemory.Namespace, req aim
 				return err
 			}
 		}
-		if err := tenantdata.TenantExec(tx, `INSERT INTO ai_memory_items(tenant_id,id,user_id,agent_id,type,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,valid_from,occurred_timezone,explicit_user_intent,attribute_key,attribute_value,created_at,updated_at,supersedes_item_id)
- VALUES (?,?,?,?,?,'active',?,?,1,'normal',50,1,'unknown',?,?,?,'',false,'','',?,?,?)`, id, n.UserID, n.AgentID, "fact", req.Name, req.Content, now, now, now, now, now, nullable(previousID)); err != nil {
+		if err := tenantdata.TenantExec(tx, `INSERT INTO ai_memory_items(tenant_id,id,user_id,agent_id,type,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,valid_from,occurred_timezone,explicit_user_intent,attribute_key,attribute_value,created_at,updated_at,supersedes_item_id,project_id,inferred)
+ VALUES (?,?,?,?,?,'active',?,?,1,'normal',50,1,'unknown',?,?,?,'',false,'','',?,?,?,?,true)`, id, n.UserID, n.AgentID, "fact", req.Name, req.Content, now, now, now, now, now, nullable(previousID), n.ProjectID); err != nil {
 			return err
 		}
 		if err := tenantdata.TenantExec(tx, `INSERT INTO ai_memory_item_versions(tenant_id,id,user_id,item_id,revision,summary,content,content_hash,created_at) VALUES (?,?,?,?,1,?,?,?,?)`, uuid.NewString(), n.UserID, id, req.Name, req.Content, hash, now); err != nil {
@@ -409,7 +437,7 @@ func (b *NativeBackend) RebuildTopicHeads(ctx context.Context, n aimemory.Namesp
 		return tenantdata.TenantExec(tx, `INSERT INTO ai_memory_topic_heads(tenant_id,user_id,scope_key,path,item_id,revision,content_hash,created_at,updated_at)
  SELECT DISTINCT ON (c.path) c.tenant_id,c.user_id,c.scope_key,c.path,c.item_id,c.revision,c.content_hash,c.created_at,c.created_at
  FROM ai_memory_topic_changes c JOIN ai_memory_items i ON i.tenant_id=c.tenant_id AND i.user_id=c.user_id AND i.id=c.item_id
- WHERE c.tenant_id=? AND c.user_id=? AND c.scope_key=? AND i.status='active' ORDER BY c.path,c.revision DESC`, n.UserID, key)
+ WHERE c.tenant_id=? AND c.user_id=? AND c.scope_key=? AND i.status='active' AND i.sensitivity='normal' AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now()) ORDER BY c.path,c.revision DESC`, n.UserID, key)
 	})
 }
 

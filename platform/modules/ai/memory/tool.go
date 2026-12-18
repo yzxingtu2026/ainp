@@ -20,11 +20,17 @@ func (t *MemoryTool) Project(ctx context.Context, scope aitool.RuntimeScope, d a
 	if !ok || scope.AgentRunID == "" || trusted.RunID != scope.AgentRunID || trusted.PrincipalID != scope.PrincipalID {
 		return d, false, nil
 	}
+	if !trusted.AutoMemoryEnabled || t.retriever == nil {
+		return d, false, nil
+	}
+	if _, err := checkRuntime(ctx, t.retriever.db.WithContext(ctx)); err != nil {
+		return d, false, nil
+	}
 	return d, true, nil
 }
 func (t *MemoryTool) Execute(ctx context.Context, _ aitool.LoadedTool, args json.RawMessage) (*aitool.Result, error) {
 	trusted, ok := runtimecontext.FromContext(ctx)
-	if !ok {
+	if !ok || !trusted.AutoMemoryEnabled {
 		return &aitool.Result{Status: "failed", Summary: "trusted runtime context unavailable", ErrorCategory: "runtime_context_missing"}, nil
 	}
 	var input aitool.MemorySearchInput

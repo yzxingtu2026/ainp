@@ -45,6 +45,8 @@ type MemoryProvenanceRef struct {
 }
 
 type MemoryRecallItem struct {
+	Inferred         bool                   `json:"inferred"`
+	MemoryClass      string                 `json:"memory_class"`
 	Type             aimemory.ItemType      `json:"type"`
 	Summary          string                 `json:"summary"`
 	Content          string                 `json:"content"`

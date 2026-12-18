@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
 )
@@ -104,7 +104,7 @@ func memoryRevisionToken(tx *gorm.DB, userID string) (string, error) {
 	}
 	err := tx.Model(&MemoryItem{}).
 		Select("id, revision").
-		Where("user_id=? AND status IN ?", userID, []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusPendingReview, aimemory.StatusCandidate}).
+		Where("user_id=? AND status IN ?", userID, []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving}).
 		Order("id").Find(&rows).Error
 	if err != nil {
 		return "", err
@@ -117,19 +117,37 @@ func memoryRevisionToken(tx *gorm.DB, userID string) (string, error) {
 }
 
 func memoryActor(ctx context.Context) (*auth.Context, error) {
-	ac := auth.MustFromContext(ctx)
-	if !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" {
+	ac, ok := auth.FromContext(ctx)
+	if !ok || ac == nil || ac.Realm != auth.RealmTenant || !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" {
 		return nil, errs.New(errs.CodeUnauthorized, "unauthorized")
 	}
 	return ac, nil
 }
-func (s *MemoryManagementService) List(ctx context.Context, r MemoryListRequest) (any, error) {
+
+const runtimeItemPredicate = "status='active' AND (agent_id IS NULL OR agent_id=?) AND project_id IS NOT DISTINCT FROM ? AND sensitivity='normal' AND (expires_at IS NULL OR expires_at>now()) AND (valid_from IS NULL OR valid_from<=now()) AND (valid_to IS NULL OR valid_to>now())"
+
+func (s *MemoryManagementService) actor(ctx context.Context) (*auth.Context, error) {
 	ac, err := memoryActor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
+		if _, err = checkRuntime(ctx, s.db.WithContext(ctx)); err != nil {
+			return nil, err
+		}
+	}
+	return ac, nil
+}
+func (s *MemoryManagementService) List(ctx context.Context, r MemoryListRequest) (any, error) {
+	ac, err := s.actor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	r.Normalize()
 	q := s.db.WithContext(ctx).Where("user_id=?", ac.PrincipalID)
+	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
+		q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+	}
 	if r.Keyword = strings.TrimSpace(r.Keyword); r.Keyword != "" {
 		like := "%" + r.Keyword + "%"
 		q = q.Where("(summary ILIKE ? OR content ILIKE ?)", like, like)
@@ -174,12 +192,16 @@ func (s *MemoryManagementService) List(ctx context.Context, r MemoryListRequest)
 	return MemoryListResult{Items: page.Items, Total: page.Total, Page: page.Page, PageSize: page.PageSize, RevisionToken: token}, nil
 }
 func (s *MemoryManagementService) Get(ctx context.Context, r MemoryGetRequest) (any, error) {
-	ac, err := memoryActor(ctx)
+	ac, err := s.actor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var item MemoryItem
-	if err = s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID).First(&item).Error; err != nil {
+	q := s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID)
+	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
+		q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+	}
+	if err = q.First(&item).Error; err != nil {
 		return nil, errs.New(errs.CodeNotFound, "memory not found")
 	}
 	var evidence []MemoryEvidence
@@ -192,17 +214,22 @@ func (s *MemoryManagementService) Get(ctx context.Context, r MemoryGetRequest) (
 	return MemoryItemView{MemoryItem: item, Evidence: evidence, Current: item.Status == aimemory.StatusActive}, nil
 }
 func (s *MemoryManagementService) Profile(ctx context.Context, _ json.RawMessage) (any, error) {
-	ac, err := memoryActor(ctx)
+	ac, err := s.actor(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var row MemoryCurrentProfile
-	if err = s.db.WithContext(ctx).Where("user_id=? AND status=?", ac.PrincipalID, aimemory.ProjectionReady).Order("source_revision DESC").First(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return map[string]any{"profile": map[string]any{}, "source_items": []any{}}, nil
-		}
+	tdb, err := s.db.Tenant(ctx)
+	if err != nil {
 		return nil, err
 	}
+	rows, err := tenantdata.TenantRaw[MemoryCurrentProfile](tdb, aimemory.ProfileSQL, ac.PrincipalID)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return map[string]any{"profile": map[string]any{}, "source_items": []any{}}, nil
+	}
+	row := rows[0]
 	var profile any
 	_ = json.Unmarshal(row.ProfileJSON, &profile)
 	var refs any
@@ -210,12 +237,16 @@ func (s *MemoryManagementService) Profile(ctx context.Context, _ json.RawMessage
 	return map[string]any{"profile": profile, "source_items": refs, "source_revision": row.SourceRevision, "updated_at": row.UpdatedAt}, nil
 }
 func (s *MemoryManagementService) Decision(ctx context.Context, r MemoryMutationRequest, action string) (any, error) {
-	ac, err := memoryActor(ctx)
+	ac, err := s.actor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var item MemoryItem
-	if err = s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID).First(&item).Error; err != nil {
+	q := s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID)
+	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
+		q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+	}
+	if err = q.First(&item).Error; err != nil {
 		return nil, errs.New(errs.CodeNotFound, "memory not found")
 	}
 	key := strings.TrimSpace(ac.IdempotencyKey)
@@ -229,7 +260,7 @@ func (s *MemoryManagementService) Decision(ctx context.Context, r MemoryMutation
 	return map[string]any{"id": item.ID, "status": action}, nil
 }
 func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRequest) (any, error) {
-	ac, err := memoryActor(ctx)
+	ac, err := s.actor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +270,7 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 	}
 	r.Summary = strings.TrimSpace(r.Summary)
 	r.Content = strings.TrimSpace(r.Content)
-	if r.ID == "" || r.Revision == 0 || r.Summary == "" || r.Content == "" || !aimemory.ValidDatePrecision(r.DatePrecision) {
+	if UnsafeMemoryText(r.Summary+"\n"+r.Content) || r.ID == "" || r.Revision == 0 || r.Summary == "" || r.Content == "" || !aimemory.ValidDatePrecision(r.DatePrecision) {
 		return nil, errs.New(errs.CodeValidation, "invalid correction")
 	}
 	var local *time.Time
@@ -253,6 +284,9 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 	now := time.Now().UTC()
 	var created MemoryItem
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOwner(ctx, tx, ac.PrincipalID); err != nil {
+			return err
+		}
 		var prior MemoryGovernanceDecision
 		if res := tx.Where("idempotency_key=?", key).Find(&prior); res.Error != nil {
 			return res.Error
@@ -260,13 +294,28 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 			return tx.Where("id=? AND user_id=?", prior.ItemID, ac.PrincipalID).First(&created).Error
 		}
 		var old MemoryItem
-		if e := tx.Where("id=? AND user_id=? AND revision=? AND status='active'", r.ID, ac.PrincipalID, r.Revision).First(&old).Error; e != nil {
+		query := tx.Where("id=? AND user_id=? AND revision=? AND status='active'", r.ID, ac.PrincipalID, r.Revision)
+		if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
+			if _, e := checkRuntime(ctx, tx); e != nil {
+				return e
+			}
+			query = query.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+		}
+		if e := query.First(&old).Error; e != nil {
 			return errs.New(errs.CodeConflict, "memory revision conflict")
 		}
-		if res := tx.Model(&old).Where("revision=?", r.Revision).Updates(map[string]any{"status": aimemory.StatusSuperseded, "valid_to": now, "revision": gorm.Expr("revision+1")}); res.Error != nil || res.RowsAffected != 1 {
+		if old.ProjectID != nil || old.AgentID != nil {
+			if _, err := (TrustedNamespaceAuthorizer{DB: tenantdata.GuardedDB(tx)}).Resolve(ctx, old.AgentID, old.ProjectID); err != nil {
+				return err
+			}
+		}
+		if res := tx.Model(&old).Where("revision=?", r.Revision).Updates(map[string]any{"status": aimemory.StatusSuperseded, "valid_to": now, "forgotten_at": now, "revision": gorm.Expr("revision+1")}); res.Error != nil || res.RowsAffected != 1 {
 			return errs.New(errs.CodeConflict, "memory revision conflict")
 		}
-		created = MemoryItem{ID: uuid.NewString(), UserID: ac.PrincipalID, AgentID: old.AgentID, Type: old.Type, Status: aimemory.StatusActive, Summary: r.Summary, Content: r.Content, Confidence: 1, Sensitivity: old.Sensitivity, Importance: old.Importance, Revision: 1, OccurredTimezone: old.OccurredTimezone, LocalDate: local, DatePrecision: r.DatePrecision, ObservedAt: now, RecordedAt: now, ValidFrom: &now, SupersedesItemID: &old.ID, ExplicitUserIntent: true, CreatedAt: now, UpdatedAt: now}
+		created = MemoryItem{ID: uuid.NewString(), UserID: ac.PrincipalID, AgentID: old.AgentID, ProjectID: old.ProjectID, MemoryClass: old.MemoryClass, AttributeKey: old.AttributeKey, PolicyJSON: old.PolicyJSON, Type: old.Type, Status: aimemory.StatusActive, Summary: r.Summary, Content: r.Content, Confidence: 1, Sensitivity: old.Sensitivity, Importance: old.Importance, Revision: 1, OccurredTimezone: old.OccurredTimezone, LocalDate: local, DatePrecision: r.DatePrecision, ObservedAt: now, RecordedAt: now, ValidFrom: &now, SupersedesItemID: &old.ID, ExplicitUserIntent: true, CreatedAt: now, UpdatedAt: now}
+		if old.AttributeKey != "" && len([]rune(r.Content)) <= 512 {
+			created.AttributeValue = r.Content
+		}
 		if e := tx.Create(&created).Error; e != nil {
 			return e
 		}
@@ -280,7 +329,7 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 		if e := tx.Create(&MemoryRelation{ID: uuid.NewString(), UserID: ac.PrincipalID, FromItemID: created.ID, ToItemID: old.ID, Kind: "supersedes", CreatedAt: now}).Error; e != nil {
 			return e
 		}
-		if e := tx.Create(&MemoryGovernanceDecision{ID: uuid.NewString(), UserID: ac.PrincipalID, ItemID: created.ID, ItemRevision: 1, Action: "correct", Reason: "user_correction", RelatedItemID: &old.ID, IdempotencyKey: key, CreatedAt: now}).Error; e != nil {
+		if e := tx.Create(&MemoryGovernanceDecision{ID: uuid.NewString(), UserID: ac.PrincipalID, ItemID: created.ID, ItemRevision: 1, Action: "supersede", Reason: "user_correction", RelatedItemID: &old.ID, IdempotencyKey: key, CreatedAt: now}).Error; e != nil {
 			return e
 		}
 		if s.writer != nil {
@@ -295,7 +344,7 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 	return created, err
 }
 func (s *MemoryManagementService) Clear(ctx context.Context, r MemoryClearRequest) (any, error) {
-	ac, err := memoryActor(ctx)
+	ac, err := s.actor(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -307,6 +356,9 @@ func (s *MemoryManagementService) Clear(ctx context.Context, r MemoryClearReques
 	}
 	var count int64
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOwner(ctx, tx, ac.PrincipalID); err != nil {
+			return err
+		}
 		currentToken, e := memoryRevisionToken(tx, ac.PrincipalID)
 		if e != nil {
 			return e
@@ -315,22 +367,29 @@ func (s *MemoryManagementService) Clear(ctx context.Context, r MemoryClearReques
 			return errs.New(errs.CodeConflict, "memory revision conflict")
 		}
 		now := time.Now().UTC()
-		q := tx.Model(&MemoryItem{}).Where("user_id=? AND status IN ?", ac.PrincipalID, []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusPendingReview, aimemory.StatusCandidate})
+		q := tx.Model(&MemoryItem{}).Where("user_id=? AND status IN ?", ac.PrincipalID, []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving})
 		if r.Scope == "agent" {
 			q = q.Where("agent_id=?", r.AgentID)
 		} else if r.Scope == "before" {
 			q = q.Where("local_date<?", r.BeforeDate)
 		}
-		res := q.Updates(map[string]any{"status": aimemory.StatusDeleted, "revision": gorm.Expr("revision+1"), "updated_at": now})
+		tdb, e := tenantdata.TenantDB(ctx, tx)
+		if e != nil {
+			return e
+		}
+		if e = tenantdata.TenantExec(tdb, `UPDATE tenant_accounts SET memory_epoch=memory_epoch+1,memory_cutoff=clock_timestamp() WHERE tenant_id=? AND id=?`, ac.PrincipalID); e != nil {
+			return e
+		}
+		res := q.Updates(map[string]any{"forgotten_at": now, "status": aimemory.StatusDeleted, "revision": gorm.Expr("revision+1"), "updated_at": now})
 		if res.Error != nil {
 			return res.Error
 		}
 		count = res.RowsAffected
+		if e = tenantdata.TenantExec(tdb, `WITH scoped AS (SELECT ?::text tenant_id) UPDATE ai_memory_evidence e SET revoked_at=? FROM ai_memory_items i,scoped WHERE e.tenant_id=scoped.tenant_id AND i.tenant_id=e.tenant_id AND i.id=e.item_id AND i.user_id=e.user_id AND i.user_id=? AND i.status='deleted' AND e.revoked_at IS NULL`, now, ac.PrincipalID); e != nil {
+			return e
+		}
 		if s.writer != nil {
-			version := int64(1)
-			if count > 0 {
-				version = now.UnixNano()
-			}
+			version := now.UnixNano()
 			_, e := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: MemoryItemChangedEvent, AggregateType: "ai_memory_user", AggregateID: ac.PrincipalID, AggregateVersion: version, Payload: map[string]any{"user_id": ac.PrincipalID, "status": aimemory.StatusDeleted, "action": "clear", "count": count}})
 			return e
 		}

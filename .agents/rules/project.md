@@ -64,7 +64,7 @@
 - `global-ai-assistant`：应用壳入口、单例 controller、共享 Surface 与身份清理 → `docs/development/global-ai-assistant.md`
 - `navigation-search`：Menu Registry 唯一事实源、实时授权投影、稳定路径与词法搜索 → `docs/development/navigation-search.md`
 - `ai-memory-runtime`：追加式时态事实、来源证据、投影与当前召回边界 → `docs/development/ai-memory-runtime.md`
-- Issue #292 起，开启自主记忆的正常对话由 Eino 原生 AutoMemory 写入；普通记忆不逐条等待审批。业务 Action/Tool 的风险确认规则继续独立生效。新旧链路及数据回退边界见 `docs/development/issue-292-eino-memory-boundary.md`。
+- Issue #293 起，普通记忆自主生效，不产生确认或拒绝任务。业务 Action/Tool 风险确认独立生效。Run 水位、遗忘、临时对话和迁移回退见 `docs/development/ai-memory-runtime.md`，Eino 依赖边界见 `docs/development/issue-292-eino-memory-boundary.md`。
 - `prompt-management`：Markdown 源文件、编译内嵌、启动校验、模板安全与受信开发热重载 → `docs/development/prompt-management.md`
 - `runtime-assets`：Prompt/i18n 内嵌、owner 命名空间、冲突门禁、安全摘要与显式开发 reload → `docs/development/downstream-composition.md`
 - `mcp-oauth`：官方 SDK、独立 audience、PKCE、Grant 与实时授权边界 → `docs/development/mcp-oauth.md`

@@ -50,8 +50,6 @@ declare namespace Api.AI {
     enabled: boolean;
     extraction_model_alias: string;
     consolidation_model_alias?: string;
-    auto_save_low_sensitive: boolean;
-    write_approval_mode: 'always' | 'sensitive_only' | 'never';
     agent_specific_scope: boolean;
     max_candidates_per_turn: number;
     max_consolidation_items: number;
@@ -120,6 +118,8 @@ declare namespace Api.AI {
   type ConversationVisibility = 'private' | 'tenant';
   type ConversationPurpose = 'workspace' | 'builder_preview';
   interface Conversation {
+    temporary?: boolean;
+    memory_project_id?: string;
     id: string;
     owner_user_id: string;
     title: string;

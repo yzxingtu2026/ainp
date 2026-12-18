@@ -47,10 +47,12 @@ func TestRuntimeContextProviderPrecedenceAndRunSnapshotReuse(t *testing.T) {
 	if err := testDB.Create(&model.TenantAccount{ID: "user-a", TenantID: "tenant-a", Username: "alice", DisplayName: "Alice", PasswordHash: "x", Status: status.ActivationEnabled}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := testDB.Exec(`CREATE TABLE ai_memory_current_profiles (tenant_id text NOT NULL,user_id text NOT NULL,agent_id text,status text,source_revision bigint,profile_json jsonb NOT NULL)`).Error; err != nil {
+	if err := testDB.Exec(`CREATE TABLE ai_memory_items(tenant_id text,user_id text,id text,revision bigint,status text,agent_id text,project_id text,sensitivity text,valid_from timestamptz,valid_to timestamptz,expires_at timestamptz);
+ INSERT INTO ai_memory_items VALUES('tenant-a','user-a','item',1,'active',NULL,NULL,'normal',NULL,NULL,NULL);
+ CREATE TABLE ai_memory_current_profiles (source_items_json jsonb,updated_at timestamptz,tenant_id text NOT NULL,user_id text NOT NULL,agent_id text,status text,source_revision bigint,profile_json jsonb NOT NULL)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := testDB.Exec(`INSERT INTO ai_memory_current_profiles VALUES ('tenant-a','user-a',NULL,'ready',1,'{"preferred_address":"同学"}')`).Error; err != nil {
+	if err := testDB.Exec(`INSERT INTO ai_memory_current_profiles VALUES ('[{"id":"item","revision":1}]',now(),'tenant-a','user-a',NULL,'ready',1,'{"preferred_address":"同学"}')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	application := app.New(&config.Config{}, testDB, nil, nil)

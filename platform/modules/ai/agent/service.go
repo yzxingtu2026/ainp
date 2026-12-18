@@ -662,7 +662,7 @@ func agentRuntimeModelRequirements() aimodel.CapabilityRequirements {
 }
 
 func memoryModelRequirements() aimodel.CapabilityRequirements {
-	return aimodel.CapabilityRequirements{ModelType: aimodel.ModelTypeChat, InputModalities: []aimodel.Modality{aimodel.ModalityText}, OutputModalities: []aimodel.Modality{aimodel.ModalityText}, Features: []aimodel.Feature{aimodel.FeatureStructuredOutput}}
+	return aimodel.CapabilityRequirements{ModelType: aimodel.ModelTypeChat, InputModalities: []aimodel.Modality{aimodel.ModalityText}, OutputModalities: []aimodel.Modality{aimodel.ModalityText}, Features: []aimodel.Feature{aimodel.FeatureStructuredOutput, aimodel.FeatureToolCalling}}
 }
 
 func (s *AgentService) resolveMemoryPolicy(ctx context.Context, override *aimemory.Policy) (aimemory.Policy, string, error) {
@@ -725,12 +725,6 @@ func memoryPolicyFromValues(v map[string]any) aimemory.Policy {
 	}
 	if x, ok := v["consolidation_model_alias"].(string); ok {
 		d.ConsolidationModelAlias = x
-	}
-	if x, ok := v["auto_save_low_sensitive"].(bool); ok {
-		d.AutoSaveLowSensitive = x
-	}
-	if x, ok := v["write_approval_mode"].(string); ok {
-		d.WriteApprovalMode = aimemory.WriteApprovalMode(x)
 	}
 	if x, ok := v["agent_specific_scope"].(bool); ok {
 		d.AgentSpecificScope = x
