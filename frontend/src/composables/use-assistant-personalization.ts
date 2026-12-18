@@ -6,21 +6,25 @@ const loading = ref(false);
 const frozen = ref(false);
 const pendingPrompt = ref('');
 let identity = '';
+let generation = 0;
 
 export function useAssistantPersonalization() {
   async function load(currentIdentity = '', allowReplace = true) {
     if (currentIdentity !== identity) {
+      generation++;
+      loading.value = false;
       identity = currentIdentity;
       snapshot.value = null;
       frozen.value = false;
     }
     if (loading.value || (frozen.value && snapshot.value)) return;
+    const version = generation;
     loading.value = true;
     try {
       const { data } = await fetchAssistantPersonalization();
-      if (data && (allowReplace || !snapshot.value) && !frozen.value) snapshot.value = data;
+      if (version === generation && data && (allowReplace || !snapshot.value) && !frozen.value) snapshot.value = data;
     } finally {
-      loading.value = false;
+      if (version === generation) loading.value = false;
     }
   }
 
@@ -40,6 +44,8 @@ export function useAssistantPersonalization() {
   }
 
   function reset() {
+    generation++;
+    loading.value = false;
     snapshot.value = null;
     frozen.value = false;
     pendingPrompt.value = '';

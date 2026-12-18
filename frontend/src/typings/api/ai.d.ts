@@ -50,6 +50,9 @@ declare namespace Api.AI {
     enabled: boolean;
     extraction_model_alias: string;
     consolidation_model_alias?: string;
+    disable_auto_learning?: boolean;
+    disable_experience?: boolean;
+    disable_history_reference?: boolean;
     agent_specific_scope: boolean;
     max_candidates_per_turn: number;
     max_consolidation_items: number;

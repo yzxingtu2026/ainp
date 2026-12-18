@@ -115,18 +115,18 @@ func memoryRegistry(t *testing.T, tool *memory.MemoryTool) *aitool.Registry {
 	}
 	return reg
 }
-func TestMemoryReadSixSlotContracts(t *testing.T) {
+func TestMemoryReadSevenSlotContracts(t *testing.T) {
 	reg := memoryRegistry(t, memory.NewMemoryTool(nil))
-	if len(reg.DirectSlotIDs()) != 6 {
-		t.Fatal("expected six slots")
+	if len(reg.DirectSlotIDs()) != 7 {
+		t.Fatal("expected seven slots")
 	}
-	for _, name := range []string{"search", "read", "list", "history", "save", "update"} {
+	for _, name := range []string{"search", "read", "list", "history", "save", "update", "forget"} {
 		id := "builtin:memory." + name
 		d, ok := reg.Get(id)
 		if !ok || !reg.IsBindable(id) || d.LoadingMode != aitool.LoadingConditional {
 			t.Fatalf("binding %s", name)
 		}
-		if ask, _ := aitool.PermissionAsk.Confirmation(d); ask != (name == "save" || name == "update") {
+		if ask, _ := aitool.PermissionAsk.Confirmation(d); ask != (name == "save" || name == "update" || name == "forget") {
 			t.Fatal("write confirmation policy changed")
 		}
 		if _, visible, err := reg.Project(context.Background(), aitool.RuntimeScope{}, d); visible || err != nil {

@@ -192,7 +192,7 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	fake.during = nil
 	evaluate(id)
 	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-11'`)
-	count(1, `SELECT count(*) FROM tenant_accounts WHERE id='user-a' AND memory_epoch=2 AND memory_cutoff IS NOT NULL`)
+	count(1, `SELECT count(*) FROM tenant_accounts WHERE id='user-a' AND memory_epoch=2 AND memory_access_cutoff IS NOT NULL AND memory_cutoff IS NULL`)
 	var active struct {
 		ID       string
 		Revision uint64
@@ -329,6 +329,7 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 		t.Fatalf("revoked grant: %v", err)
 	}
 	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-16'`)
+	applyTestMigration(t, db, "down/0110_memory_controls.sql")
 	applyTestMigration(t, db, "down/0109_memory_dream.sql")
 	applyTestMigration(t, db, "down/0107_autonomous_memory.sql")
 	count(1, `SELECT count(*) FROM ai_memory_items WHERE id=? AND status='revoked'`, active.ID)

@@ -181,7 +181,7 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	if immediate && (!ok || !explicitRequest.MatchString(userText)) {
 		return nil
 	}
-	if !ok || trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID || UnsafeMemoryText(userText) || transient.MatchString(userText) {
+	if !ok || trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID || UnsafeMemoryText(userText) || aimemory.TransientText(userText) || forgetCommand.MatchString(strings.TrimSpace(userText)) {
 		return s.recordSkipped(ctx, run, "ineligible_delta")
 	}
 	source := trigger.CreatedAt
@@ -189,11 +189,14 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 		source = *trigger.CommittedAt
 	}
 	n, ctrl, err := checkRun(ctx, db, run, version.AgentID, source)
-	if errors.Is(err, aimemory.ErrUnauthorized) {
+	if errors.Is(err, aimemory.ErrUnauthorized) || err == nil && ctrl.WriteCutoff != nil && !source.After(*ctrl.WriteCutoff) {
 		return s.recordSkipped(ctx, run, "control_denied")
 	}
 	if err != nil {
 		return err
+	}
+	if (!ctrl.AutoLearning || policy.DisableAutoLearning) && !explicitRequest.MatchString(userText) {
+		return s.recordSkipped(ctx, run, "learning_disabled")
 	}
 	if s.nativeAuth != nil {
 		if err := s.nativeAuth.Authorize(ctx, n); err != nil {
@@ -388,7 +391,9 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 		if err != nil {
 			return err
 		}
-		if latest.Epoch != ctrl.Epoch || fresh.Key() != n.Key() {
+		if latest.WriteCutoff != nil && !source.After(*latest.WriteCutoff) {
+			candidates = nil
+		} else if latest.Epoch != ctrl.Epoch || fresh.Key() != n.Key() {
 			return aimemory.ErrUnauthorized
 		}
 		var state AgentRun

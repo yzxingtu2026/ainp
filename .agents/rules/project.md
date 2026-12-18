@@ -66,6 +66,7 @@
 - `ai-memory-runtime`：追加式时态事实、来源证据、投影与当前召回边界 → `docs/development/ai-memory-runtime.md`
 - Issue #293 起，普通记忆自主生效，不产生确认或拒绝任务。业务 Action/Tool 风险确认独立生效。Run 水位、遗忘、临时对话和迁移回退见 `docs/development/ai-memory-runtime.md`，Eino 依赖边界见 `docs/development/issue-292-eino-memory-boundary.md`。
 - #295 的 Dream 按租户、用户、Agent 和项目空间协调。派生主题和经验只作个人参考，不能成为新证据、权限、Skill 或共享规则。写回与读取复核来源、版本、授权和遗忘水位，调度及 0109 回退见 `docs/development/ai-memory-runtime.md`。
+- #296 在 #294 六个有条件绑定的记忆 Slot 上新增 `builtin:memory.forget`。用户自动记忆总开关、历史参考、临时会话及租户限制在读取和后台写回时复核。遗忘只接受本人明确指令，处理混合来源并在同事务清理正文与派生投影。契约与 0110 回退见 `docs/development/ai-memory-runtime.md`。
 - `prompt-management`：Markdown 源文件、编译内嵌、启动校验、模板安全与受信开发热重载 → `docs/development/prompt-management.md`
 - `runtime-assets`：Prompt/i18n 内嵌、owner 命名空间、冲突门禁、安全摘要与显式开发 reload → `docs/development/downstream-composition.md`
 - `mcp-oauth`：官方 SDK、独立 audience、PKCE、Grant 与实时授权边界 → `docs/development/mcp-oauth.md`

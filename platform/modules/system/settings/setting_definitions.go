@@ -187,10 +187,13 @@ func registerMemoryPolicySetting(a *app.App) error {
 	d := aimemory.SystemDefaultPolicy()
 	whenEnabled := func() *setting.VisibleWhen { return &setting.VisibleWhen{Field: "enabled", Eq: true} }
 	return a.RegisterSettingDefinition(setting.Definition{Key: aimemory.SettingKeyPolicyDefaults, CategoryKey: "ai", GroupKey: "assistant", Title: "长期记忆默认策略", Description: "Agent Version 未覆盖时使用的租户默认值", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 10, SchemaVersion: 1, Fields: []setting.Field{
-		{Key: "enabled", Type: setting.FieldBoolean, Label: "启用长期记忆", Default: d.Enabled},
+		{Key: "enabled", Type: setting.FieldBoolean, Label: "启用长期记忆", LabelKey: "setting.field.ai.memory_policy.enabled.label", Default: d.Enabled},
 		{Key: "extraction_model_alias", Type: setting.FieldRemoteSelect, Label: "记忆处理模型 Alias", LabelKey: "setting.field.ai.memory_policy.extraction_model_alias.label", Default: d.ExtractionModelAlias, Required: true, RemoteSource: aliasRemoteSource("chat"), VisibleWhen: whenEnabled()},
 		{Key: "consolidation_model_alias", Type: setting.FieldRemoteSelect, Label: "整理模型 Alias", LabelKey: "setting.field.ai.memory_policy.consolidation_model_alias.label", Default: "", RemoteSource: aliasRemoteSource("chat"), VisibleWhen: whenEnabled()},
-		{Key: "agent_specific_scope", Type: setting.FieldBoolean, Label: "Agent 专属作用域", Default: false, VisibleWhen: whenEnabled()},
+		{Key: "disable_auto_learning", Type: setting.FieldBoolean, Label: "仅接受明确写入请求", LabelKey: "setting.field.ai.memory_policy.disable_auto_learning.label", Default: false, VisibleWhen: whenEnabled()},
+		{Key: "disable_history_reference", Type: setting.FieldBoolean, Label: "禁用历史会话参考", LabelKey: "setting.field.ai.memory_policy.disable_history_reference.label", Default: false, VisibleWhen: whenEnabled()},
+		{Key: "disable_experience", Type: setting.FieldBoolean, Label: "禁用个人经验整理与参考", LabelKey: "setting.field.ai.memory_policy.disable_experience.label", Default: false, VisibleWhen: whenEnabled()},
+		{Key: "agent_specific_scope", Type: setting.FieldBoolean, Label: "Agent 专属作用域", LabelKey: "setting.field.ai.memory_policy.agent_specific_scope.label", Default: false, VisibleWhen: whenEnabled()},
 		{Key: "max_candidates_per_turn", Type: setting.FieldNumber, Label: "每轮候选上限", Default: float64(d.MaxCandidatesPerTurn), Min: &minOne, Max: &maxCandidates, VisibleWhen: whenEnabled()},
 		{Key: "max_consolidation_items", Type: setting.FieldNumber, Label: "批量整理上限", Default: float64(d.MaxConsolidationItems), Min: &minOne, Max: &maxBatch, VisibleWhen: whenEnabled()},
 		{Key: "max_recall_items", Type: setting.FieldNumber, Label: "召回条数上限", Default: float64(d.MaxRecallItems), Min: &minOne, Max: &maxRecall, VisibleWhen: whenEnabled()},

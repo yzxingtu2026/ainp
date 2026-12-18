@@ -17,6 +17,7 @@ const controller = useAiConversationController();
 let detachSurface: (() => void) | null = null;
 const online = useOnline();
 const personalization = useAssistantPersonalization();
+const restored = ref(false);
 const runActive = computed(
   () =>
     controller.status.value === 'running' ||
@@ -67,7 +68,7 @@ const fallbackSuggestions = computed<BentoSuggestion[]>(() =>
 
 const suggestions = computed<BentoSuggestion[]>(() => {
   const limit = props.density === 'sidebar' ? 3 : 4;
-  if (personalization.suggestions.value.length > 0) {
+  if (restored.value && !controller.temporary.value && personalization.suggestions.value.length > 0) {
     return personalization.suggestions.value.slice(0, limit).map((item, index) => ({
       key: `personal-${index}-${item.prompt}`,
       title: item.title && item.title !== item.prompt ? item.title : undefined,
@@ -79,7 +80,7 @@ const suggestions = computed<BentoSuggestion[]>(() => {
 });
 
 const welcomeGreeting = computed(
-  () => personalization.greeting.value || $t('page.aiWorkspace.greeting', { name: greetingName.value })
+  () => (restored.value && !controller.temporary.value && personalization.greeting.value) || $t('page.aiWorkspace.greeting', { name: greetingName.value })
 );
 
 const showScrollBottom = ref(false);
@@ -145,12 +146,14 @@ watch(
     void nextTick(updateScrollState);
   }
 );
-onMounted(() => {
+onMounted(async () => {
   detachSurface = controller.attachSurface();
-  void controller.initialize();
-  void personalization.load(`${authStore.userInfo.userId || ''}`);
+  await controller.initialize();
+  if (!detachSurface) return;
+  restored.value = true;
+  if (!controller.temporary.value) void personalization.load(`${authStore.userInfo.userId || ''}`);
   const pendingPrompt = personalization.consumePrompt();
-  if (pendingPrompt && !controller.conversation.value) controller.input.value = pendingPrompt;
+  if (pendingPrompt && !controller.conversation.value && !controller.temporary.value) controller.input.value = pendingPrompt;
   void nextTick(updateScrollState);
 });
 onBeforeUnmount(() => {
@@ -162,6 +165,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="ai-conversation-surface" :class="`ai-conversation-surface--${density}`">
+    <NAlert v-if="controller.temporary.value" type="info" :title="$t('page.memoryWorkbench.temporary')">{{ $t('page.memoryWorkbench.temporaryHint') }}</NAlert>
     <div class="ai-conversation-surface__viewport">
       <section
         :ref="setMessageListElement"

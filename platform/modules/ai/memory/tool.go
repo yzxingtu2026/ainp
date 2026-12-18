@@ -44,9 +44,13 @@ func memoryInvalidDate() *aitool.Result {
 }
 
 type MemoryTool struct {
-	retriever *MemoryRetrievalService
-	writer    *MemoryExtractionService
+	retriever  *MemoryRetrievalService
+	writer     *MemoryExtractionService
+	management *MemoryManagementService
 }
+
+func memoryWrite(id string) bool                               { return id == SaveID || id == UpdateID || id == ForgetID }
+func (t *MemoryTool) SetManagement(s *MemoryManagementService) { t.management = s }
 
 func NewMemoryTool(r *MemoryRetrievalService) *MemoryTool  { return &MemoryTool{retriever: r} }
 func (t *MemoryTool) SetWriter(w *MemoryExtractionService) { t.writer = w }
@@ -54,7 +58,7 @@ func (t *MemoryTool) SetWriter(w *MemoryExtractionService) { t.writer = w }
 // Approval arrives on a new authenticated request. Restore only the waiting
 // Run bound by ToolService, never a run, timezone or project from arguments.
 func (t *MemoryTool) toolContext(ctx context.Context, runID, toolID string) (context.Context, bool) {
-	write := toolID == SaveID || toolID == UpdateID
+	write := memoryWrite(toolID)
 	if t.retriever == nil || runID == "" {
 		return ctx, false
 	}
@@ -103,8 +107,8 @@ func (t *MemoryTool) toolContext(ctx context.Context, runID, toolID string) (con
 
 func (t *MemoryTool) Project(ctx context.Context, scope aitool.RuntimeScope, d aitool.Definition) (aitool.Definition, bool, error) {
 	ac, ok := auth.FromContext(ctx)
-	write := d.ID == SaveID || d.ID == UpdateID
-	if !ok || ac == nil || scope.TenantID != ac.TenantID || scope.PrincipalID != ac.PrincipalID || write && t.writer == nil {
+	write := memoryWrite(d.ID)
+	if !ok || ac == nil || scope.TenantID != ac.TenantID || scope.PrincipalID != ac.PrincipalID || write && t.writer == nil || d.ID == ForgetID && t.management == nil {
 		return d, false, nil
 	}
 	_, ok = t.toolContext(ctx, scope.AgentRunID, d.ID)
@@ -119,7 +123,7 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 	if !ok || ac == nil || ac.AgentRunID == "" || aitool.ScopeIDFromContext(ctx) == "" {
 		return invalidTool("runtime_context_missing"), nil
 	}
-	write := id == SaveID || id == UpdateID
+	write := memoryWrite(id)
 	ctx, ok = t.toolContext(ctx, ac.AgentRunID, id)
 	if !ok {
 		return invalidTool("runtime_context_missing"), nil
@@ -128,6 +132,9 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 	if write {
 		if t.writer == nil || strictJSON(args, &struct{}{}) != nil || strings.TrimSpace(string(args)) == "null" {
 			return invalidTool("invalid_request"), nil
+		}
+		if id == ForgetID {
+			return t.forget(ctx, trusted)
 		}
 		return t.write(ctx, trusted, id)
 	}

@@ -8,20 +8,23 @@ import (
 
 // TenantAccount represents one tenant-console login account. OrgID/DeptID are reserved.
 type TenantAccount struct {
-	MemoryEpoch        uint64                  `gorm:"->;not null;default:0" json:"-"`
-	MemoryCutoff       *time.Time              `gorm:"->" json:"-"`
-	ID                 string                  `gorm:"primaryKey;size:64"`
-	TenantID           string                  `gorm:"size:64;uniqueIndex:ux_tenant_accounts_tenant_username;not null"`
-	Username           string                  `gorm:"size:64;uniqueIndex:ux_tenant_accounts_tenant_username;not null"`
-	PasswordHash       string                  `gorm:"size:255;not null"`
-	DisplayName        string                  `gorm:"size:128"`
-	AvatarAttachmentID *string                 `gorm:"size:64"`
-	Status             status.ActivationStatus `gorm:"size:32;not null;default:enabled"`
-	AuthVersion        uint64                  `gorm:"not null;default:1"`
-	OrgID              string                  `gorm:"size:64"`
-	DeptID             string                  `gorm:"size:64"`
-	CreatedAt          time.Time               `gorm:"autoCreateTime"`
-	UpdatedAt          time.Time               `gorm:"autoUpdateTime"`
+	MemoryEpoch         uint64                  `gorm:"->;not null;default:0" json:"-"`
+	MemoryAccessCutoff  *time.Time              `gorm:"->" json:"-"`
+	MemoryWriteCutoff   *time.Time              `gorm:"->" json:"-"`
+	MemoryHistoryCutoff *time.Time              `gorm:"->" json:"-"`
+	MemoryCutoff        *time.Time              `gorm:"->" json:"-"`
+	ID                  string                  `gorm:"primaryKey;size:64"`
+	TenantID            string                  `gorm:"size:64;uniqueIndex:ux_tenant_accounts_tenant_username;not null"`
+	Username            string                  `gorm:"size:64;uniqueIndex:ux_tenant_accounts_tenant_username;not null"`
+	PasswordHash        string                  `gorm:"size:255;not null"`
+	DisplayName         string                  `gorm:"size:128"`
+	AvatarAttachmentID  *string                 `gorm:"size:64"`
+	Status              status.ActivationStatus `gorm:"size:32;not null;default:enabled"`
+	AuthVersion         uint64                  `gorm:"not null;default:1"`
+	OrgID               string                  `gorm:"size:64"`
+	DeptID              string                  `gorm:"size:64"`
+	CreatedAt           time.Time               `gorm:"autoCreateTime"`
+	UpdatedAt           time.Time               `gorm:"autoUpdateTime"`
 }
 
 func (TenantAccount) TableName() string { return "tenant_accounts" }

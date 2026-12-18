@@ -89,7 +89,8 @@ func dreamDB(t *testing.T) (*gorm.DB, context.Context, aimemory.Namespace) {
 			t.Fatal(err)
 		}
 	}
-	exec(`CREATE TABLE tenant_accounts(tenant_id text,id text,status text,auth_version bigint,memory_epoch bigint,memory_cutoff timestamptz,PRIMARY KEY(tenant_id,id));
+	exec(`CREATE TABLE tenant_accounts(tenant_id text,id text,status text,auth_version bigint,memory_epoch bigint,memory_cutoff timestamptz,memory_access_cutoff timestamptz,memory_write_cutoff timestamptz,memory_history_cutoff timestamptz,PRIMARY KEY(tenant_id,id));
+ CREATE TABLE tenant_setting_values(tenant_id text,setting_key text,value_json jsonb);
  CREATE TABLE user_setting_values(tenant_id text,account_id text,setting_key text,value_json jsonb);
  CREATE TABLE ai_agents(tenant_id text,id text,owner_user_id text,status text,visibility text,PRIMARY KEY(tenant_id,id));
  CREATE TABLE ai_conversations(tenant_id text,id text,owner_user_id text,agent_id text,agent_version_id text,status text,purpose text,temporary bool,memory_project_id text);

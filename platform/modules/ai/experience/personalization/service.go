@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
+	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"sort"
 	"strings"
 	"time"
@@ -160,7 +161,20 @@ func (s *PersonalizationService) Read(ctx context.Context, _ struct{}) (Personal
 		return result, e
 	}
 	var sources map[string]any
-	if json.Unmarshal(row.SourceVersionsJSON, &sources) == nil && sources["memory_profile_revision"] != nil {
+	db, err := tenantdata.TenantDB(ctx, s.db)
+	if err != nil {
+		return result, err
+	}
+	ctrl, err := aimemory.CurrentControl(ctx, db, ac.PrincipalID)
+	if err != nil {
+		return result, err
+	}
+	if json.Unmarshal(row.SourceVersionsJSON, &sources) != nil || !snapshotAllowed(ctrl, sources) {
+		result.Freshness = "stale"
+		_ = s.request(ctx, row.GenerationRevision+1)
+		return result, nil
+	}
+	if sources["memory_profile_revision"] != nil {
 		tdb, err := tenantdata.TenantDB(ctx, s.db)
 		if err != nil {
 			return result, err
@@ -269,12 +283,15 @@ func (s *PersonalizationService) buildContext(ctx context.Context, user, slot st
 	ac := auth.MustFromContext(ctx)
 	input := personalizationContext{Locale: "zh-CN", Timezone: "UTC", AllowedSourceTypes: []string{"general", "recent_work", "recent_conversation", "memory_profile"}}
 	versions := map[string]any{"prompt": assistantPersonalizationPromptVersion}
+	historyAllowed := false
 	var agentID string
 	if s.slots != nil {
 		resolved, err := s.slots.Resolve(ctx, agent.AgentSlotGetRequest{SlotKey: slot})
 		if err == nil && resolved.AgentVersion != nil {
 			input.AgentVersionID = resolved.AgentVersion.ID
 			agentID = resolved.Agent.ID
+			var policy aimemory.Policy
+			historyAllowed = json.Unmarshal(resolved.AgentVersion.MemoryPolicy, &policy) == nil && policy.Enabled && !policy.DisableHistoryReference
 			versions["agent_version_id"] = resolved.AgentVersion.ID
 		}
 	}
@@ -292,11 +309,24 @@ func (s *PersonalizationService) buildContext(ctx context.Context, user, slot st
 	if err != nil {
 		return input, nil, err
 	}
+	ctrl, err := aimemory.CurrentControl(ctx, tdb, user)
+	if err != nil {
+		return input, nil, err
+	}
+	versions["memory_epoch"] = fmt.Sprint(ctrl.Epoch)
+	versions["memory_enabled"] = ctrl.Enabled
+	versions["history_enabled"] = ctrl.HistoryEnabled
+	if !ctrl.Enabled {
+		return input, versions, nil
+	}
 	if rows, e := tenantdata.TenantRaw[memoryProfileProjection](tdb, aimemory.ProfileSQL, user); e == nil && len(rows) == 1 {
 		input.MemoryProfile = safeProfile(rows[0].ProfileJSON)
 		versions["memory_profile_revision"] = rows[0].SourceRevision
 	}
-	if rows, e := tenantdata.TenantRaw[runProjection](tdb, `SELECT conversation_id,page_context_type,finished_at,revision FROM ai_agent_runs WHERE tenant_id=? AND user_id=? AND status='completed' AND EXISTS (SELECT 1 FROM ai_conversations c WHERE c.tenant_id=ai_agent_runs.tenant_id AND c.id=ai_agent_runs.conversation_id AND NOT c.temporary) ORDER BY finished_at DESC LIMIT 5`, user); e == nil {
+	if !historyAllowed || !ctrl.HistoryEnabled {
+		return input, versions, nil
+	}
+	if rows, e := tenantdata.TenantRaw[runProjection](tdb, `SELECT conversation_id,page_context_type,finished_at,revision FROM ai_agent_runs WHERE tenant_id=? AND user_id=? AND status='completed' AND EXISTS (SELECT 1 FROM ai_conversations c WHERE c.tenant_id=ai_agent_runs.tenant_id AND c.id=ai_agent_runs.conversation_id AND c.agent_id=? AND c.owner_user_id=ai_agent_runs.user_id AND c.purpose='workspace' AND c.status='active' AND NOT c.temporary AND c.created_at>coalesce(?::timestamptz,'-infinity') AND c.memory_project_id IS NULL AND EXISTS(SELECT 1 FROM ai_agent_versions v WHERE v.tenant_id=c.tenant_id AND v.id=c.agent_version_id AND v.memory_policy->>'enabled'='true' AND v.memory_policy->>'disable_history_reference' IS DISTINCT FROM 'true')) ORDER BY finished_at DESC LIMIT 5`, user, agentID, ctrl.HistoryCutoff); e == nil {
 		for _, run := range rows {
 			item := map[string]any{"page_context_type": run.PageContextType, "finished_at": run.FinishedAt}
 			if matches, lookupErr := tenantdata.TenantRaw[conversationProjection](tdb, `SELECT id,title,revision,last_message_at FROM ai_conversations WHERE tenant_id=? AND id=? LIMIT 1`, run.ConversationID); lookupErr == nil && len(matches) == 1 {
@@ -304,7 +334,9 @@ func (s *PersonalizationService) buildContext(ctx context.Context, user, slot st
 				if len([]rune(title)) > 120 {
 					title = string([]rune(title)[:120])
 				}
-				item["title"] = title
+				if aimemory.HistoryTextAllowed(title) {
+					item["title"] = title
+				}
 			}
 			input.RecentWork = append(input.RecentWork, item)
 		}
@@ -312,10 +344,10 @@ func (s *PersonalizationService) buildContext(ctx context.Context, user, slot st
 			versions["recent_run_revision"] = rows[0].Revision
 		}
 	}
-	if rows, e := tenantdata.TenantRaw[conversationProjection](tdb, `SELECT id,title,revision,last_message_at FROM ai_conversations WHERE tenant_id=? AND owner_user_id=? AND purpose='workspace' AND last_message_at IS NOT NULL ORDER BY last_message_at DESC LIMIT 1`, user); e == nil && len(rows) == 1 {
-		if records, messageErr := tenantdata.TenantRaw[messageProjection](tdb, `SELECT role,content,sequence FROM ai_messages WHERE tenant_id=? AND conversation_id=? AND status='committed' AND role IN ('user','assistant') ORDER BY sequence DESC LIMIT 4`, rows[0].ID); messageErr == nil {
+	if rows, e := tenantdata.TenantRaw[conversationProjection](tdb, `SELECT id,title,revision,last_message_at FROM ai_conversations WHERE tenant_id=? AND owner_user_id=? AND purpose='workspace' AND status='active' AND NOT temporary AND agent_id=? AND memory_project_id IS NULL AND created_at>coalesce(?::timestamptz,'-infinity') AND EXISTS(SELECT 1 FROM ai_agent_versions v WHERE v.tenant_id=ai_conversations.tenant_id AND v.id=ai_conversations.agent_version_id AND v.memory_policy->>'enabled'='true' AND v.memory_policy->>'disable_history_reference' IS DISTINCT FROM 'true') AND last_message_at IS NOT NULL ORDER BY last_message_at DESC LIMIT 1`, user, agentID, ctrl.HistoryCutoff); e == nil && len(rows) == 1 {
+		if records, messageErr := tenantdata.TenantRaw[messageProjection](tdb, `SELECT role,content,sequence FROM ai_messages WHERE tenant_id=? AND conversation_id=? AND status='committed' AND role='user' AND (author_user_id IS NULL OR author_user_id=?) ORDER BY sequence DESC LIMIT 4`, rows[0].ID, user); messageErr == nil {
 			projected := projectConversationEnding(records, 1200)
-			if len(projected) > 0 {
+			if len(projected) > 0 && aimemory.HistoryTextAllowed(rows[0].Title) {
 				input.RecentConversation = &recentConversationContext{Title: truncateRunes(strings.TrimSpace(rows[0].Title), 120), Messages: projected, Untrusted: true}
 				versions["recent_conversation_revision"] = rows[0].Revision
 			}
@@ -337,15 +369,17 @@ func projectConversationEnding(records []messageProjection, budget int) []recent
 		}
 		var text strings.Builder
 		for _, part := range parts {
-			if part.Type == aimodelruntime.PartInputText || part.Type == aimodelruntime.PartOutputText {
-				if text.Len() > 0 {
-					text.WriteString("\n")
-				}
-				text.WriteString(part.Text)
+			if part.Type != aimodelruntime.PartInputText || part.DerivedSource != nil {
+				text.Reset()
+				break
 			}
+			if text.Len() > 0 {
+				text.WriteString("\n")
+			}
+			text.WriteString(part.Text)
 		}
 		value := strings.TrimSpace(text.String())
-		if value == "" {
+		if value == "" || !aimemory.HistoryTextAllowed(value) {
 			continue
 		}
 		remaining := budget - used
@@ -418,13 +452,28 @@ func safeProfile(raw []byte) map[string]any {
 	return out
 }
 
+func snapshotAllowed(c aimemory.Control, sources map[string]any) bool {
+	return sources["memory_epoch"] == fmt.Sprint(c.Epoch) && sources["memory_enabled"] == c.Enabled && sources["history_enabled"] == c.HistoryEnabled
+}
+
 func (s *PersonalizationService) Generate(ctx context.Context, user, slot string, revision uint64) error {
 	ac := auth.MustFromContext(ctx)
 	enabled, alias, _, e := s.config(ctx, ac.TenantID)
 	if e != nil || !enabled || alias == "" {
 		return e
 	}
-	contextInput, sourceVersions, e := s.buildContext(ctx, user, slot)
+	var contextInput personalizationContext
+	var sourceVersions map[string]any
+	e = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := dblock.LockForTenant(tx, "tenant_accounts", ac.TenantID, user); err != nil {
+			return err
+		}
+		reader := *s
+		reader.db = tx
+		var err error
+		contextInput, sourceVersions, err = reader.buildContext(ctx, user, slot)
+		return err
+	})
 	if e != nil {
 		return e
 	}
@@ -455,40 +504,56 @@ func (s *PersonalizationService) Generate(ctx context.Context, user, slot string
 	if err := validatePersonalization(value.Greeting, value.Suggestions); err != nil {
 		return fmt.Errorf("personalization output invalid: %w", err)
 	}
-	if contextInput.MemoryProfile != nil {
-		tdb, err := tenantdata.TenantDB(ctx, s.db)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := dblock.LockForTenant(tx, "tenant_accounts", ac.TenantID, user); err != nil {
+			return err
+		}
+		db, err := tenantdata.TenantDB(ctx, tx)
 		if err != nil {
 			return err
 		}
-		current, err := tenantdata.TenantRaw[memoryProfileProjection](tdb, aimemory.ProfileSQL, user)
+		ctrl, err := aimemory.CurrentControl(ctx, db, user)
 		if err != nil {
 			return err
 		}
-		if len(current) != 1 || current[0].SourceRevision != sourceVersions["memory_profile_revision"] {
+		if !snapshotAllowed(ctrl, sourceVersions) {
 			return aimemory.ErrRevisionConflict
 		}
-	}
-	suggestions, _ := json.Marshal(value.Suggestions)
-	versionsJSON, _ := json.Marshal(sourceVersions)
-	contextDigest := sha256.Sum256(body)
-	now := s.now()
-	row := AssistantPersonalizationSnapshot{ID: uuid.NewString(), TenantID: ac.TenantID, AccountID: user, SlotKey: slot, AgentVersionID: contextInput.AgentVersionID, Locale: contextInput.Locale, Timezone: contextInput.Timezone, ContextScope: "global", ContextHash: fmt.Sprintf("%x", contextDigest), Greeting: canonicalGreeting(value.Greeting), SuggestionsJSON: suggestions, SourceVersionsJSON: versionsJSON, ModelAlias: alias, PromptVersion: assistantPersonalizationPromptVersion, Status: "ready", GenerationRevision: revision, GeneratedAt: now, ExpiresAt: now.Add(24 * time.Hour)}
-	repo, e := personalizationRepository(ctx, s.db)
-	if e != nil {
-		return e
-	}
-	old, found, e := optionalPersonalizationSnapshot(repo, user, slot)
-	if e == nil && found && old.GenerationRevision > revision {
-		return nil
-	}
-	if e == nil && found {
-		values := map[string]any{"agent_version_id": row.AgentVersionID, "locale": row.Locale, "timezone": row.Timezone, "context_scope": row.ContextScope, "context_hash": row.ContextHash, "greeting": row.Greeting, "suggestions_json": row.SuggestionsJSON, "source_versions_json": row.SourceVersionsJSON, "model_alias": row.ModelAlias, "prompt_version": row.PromptVersion, "status": row.Status, "generation_revision": row.GenerationRevision, "generated_at": row.GeneratedAt, "expires_at": row.ExpiresAt, "last_error_category": ""}
-		return repo.Where("id=? AND generation_revision<=?", old.ID, revision).Updates(values).Error
-	}
-	if e != nil {
-		return e
-	}
-	return repo.Create(&row)
+		if contextInput.MemoryProfile != nil {
+			tdb, err := tenantdata.TenantDB(ctx, tx)
+			if err != nil {
+				return err
+			}
+			current, err := tenantdata.TenantRaw[memoryProfileProjection](tdb, aimemory.ProfileSQL, user)
+			if err != nil {
+				return err
+			}
+			if len(current) != 1 || current[0].SourceRevision != sourceVersions["memory_profile_revision"] {
+				return aimemory.ErrRevisionConflict
+			}
+		}
+		suggestions, _ := json.Marshal(value.Suggestions)
+		versionsJSON, _ := json.Marshal(sourceVersions)
+		contextDigest := sha256.Sum256(body)
+		now := s.now()
+		row := AssistantPersonalizationSnapshot{ID: uuid.NewString(), TenantID: ac.TenantID, AccountID: user, SlotKey: slot, AgentVersionID: contextInput.AgentVersionID, Locale: contextInput.Locale, Timezone: contextInput.Timezone, ContextScope: "global", ContextHash: fmt.Sprintf("%x", contextDigest), Greeting: canonicalGreeting(value.Greeting), SuggestionsJSON: suggestions, SourceVersionsJSON: versionsJSON, ModelAlias: alias, PromptVersion: assistantPersonalizationPromptVersion, Status: "ready", GenerationRevision: revision, GeneratedAt: now, ExpiresAt: now.Add(24 * time.Hour)}
+		repo, e := personalizationRepository(ctx, tx)
+		if e != nil {
+			return e
+		}
+		old, found, e := optionalPersonalizationSnapshot(repo, user, slot)
+		if e == nil && found && old.GenerationRevision > revision {
+			return nil
+		}
+		if e == nil && found {
+			values := map[string]any{"agent_version_id": row.AgentVersionID, "locale": row.Locale, "timezone": row.Timezone, "context_scope": row.ContextScope, "context_hash": row.ContextHash, "greeting": row.Greeting, "suggestions_json": row.SuggestionsJSON, "source_versions_json": row.SourceVersionsJSON, "model_alias": row.ModelAlias, "prompt_version": row.PromptVersion, "status": row.Status, "generation_revision": row.GenerationRevision, "generated_at": row.GeneratedAt, "expires_at": row.ExpiresAt, "last_error_category": ""}
+			return repo.Where("id=? AND generation_revision<=?", old.ID, revision).Updates(values).Error
+		}
+		if e != nil {
+			return e
+		}
+		return repo.Create(&row)
+	})
 }
 
 func optionalPersonalizationSnapshot(repo *tenantdata.Repository[AssistantPersonalizationSnapshot], userID, slotKey string) (AssistantPersonalizationSnapshot, bool, error) {

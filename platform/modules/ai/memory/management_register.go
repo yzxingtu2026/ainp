@@ -29,7 +29,14 @@ func RegisterMemoryManagement(a *app.App, s *MemoryManagementService) error {
 		{ID: ActionMemoryGet, Handler: action.JSON(s.Get), Meta: memoryMeta("记忆详情", "/api/v1/ai/memories/get", &auditOff, nil, readAIMeta("按 ID 查询当前用户的记忆详情", "查询我的记忆详情", "按 ID 查询当前用户的记忆详情", "已返回记忆详情", action.InputSchemaFor[MemoryGetRequest](), action.SchemaFor[MemoryItemView](), "AI", "记忆", "详情"))},
 		{ID: ActionMemoryProfile, Handler: func(ctx context.Context, _ json.RawMessage) (any, error) { return s.Profile(ctx, nil) }, Meta: memoryMeta("当前记忆画像", "/api/v1/ai/memories/profile", &auditOff, nil, readAIMeta("查询当前用户的聚合记忆画像", "查询我的记忆画像", "查询当前用户的聚合记忆画像", "已返回当前记忆画像", action.InputSchemaFor[struct{}](), action.SchemaFor[memoryProfileResult](), "AI", "记忆", "画像"))},
 		{ID: ActionMemoryDelete, Handler: action.JSON(func(ctx context.Context, r MemoryMutationRequest) (any, error) { return s.Decision(ctx, r, "revoke") }), Meta: memoryMeta("删除记忆", "/api/v1/ai/memories/delete", &auditOn, required, mutationAIMeta("撤销并删除一条当前用户记忆", "删除记忆", "撤销并删除一条当前用户记忆", "记忆已删除", "high", "destructive", action.InputSchemaFor[MemoryMutationRequest](), action.SchemaFor[memoryDecisionResult](), "AI", "记忆", "删除"))},
-		{ID: ActionMemoryCorrect, Handler: action.JSON(s.Correct), Meta: memoryMeta("纠正记忆", "/api/v1/ai/memories/correct", &auditOn, required, mutationAIMeta("纠正当前用户的一条记忆内容", "纠正记忆", "纠正当前用户的一条记忆内容", "记忆已纠正", "high", "write", action.InputSchemaFor[MemoryCorrectRequest](), action.SchemaFor[MemoryItem](), "AI", "记忆", "纠正"))},
+		{ID: ActionMemoryCorrect, Handler: action.JSON(func(ctx context.Context, r MemoryCorrectRequest) (any, error) {
+			value, err := s.Correct(ctx, r)
+			if err != nil {
+				return nil, err
+			}
+			item := value.(MemoryItem)
+			return memoryDecisionResult{ID: item.ID, Status: string(item.Status)}, nil
+		}), Meta: memoryMeta("纠正记忆", "/api/v1/ai/memories/correct", &auditOn, required, mutationAIMeta("纠正当前用户的一条记忆内容", "纠正记忆", "纠正当前用户的一条记忆内容", "记忆已纠正", "high", "write", action.InputSchemaFor[MemoryCorrectRequest](), action.SchemaFor[memoryDecisionResult](), "AI", "记忆", "纠正"))},
 		{ID: ActionMemoryClear, Handler: action.JSON(s.Clear), Meta: memoryMeta("清空记忆", "/api/v1/ai/memories/clear", &auditOn, required, mutationAIMeta("按范围清空当前用户记忆", "清空记忆", "按范围清空当前用户记忆", "指定范围的记忆已清空", "critical", "destructive", action.InputSchemaFor[MemoryClearRequest](), action.SchemaFor[memoryClearResult](), "AI", "记忆", "清空"))},
 	}
 	for _, item := range actions {

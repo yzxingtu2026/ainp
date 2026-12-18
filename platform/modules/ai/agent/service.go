@@ -668,7 +668,8 @@ func memoryModelRequirements() aimodel.CapabilityRequirements {
 func (s *AgentService) resolveMemoryPolicy(ctx context.Context, override *aimemory.Policy) (aimemory.Policy, string, error) {
 	policy, source := aimemory.SystemDefaultPolicy(), "system_default"
 	ac := auth.MustFromContext(ctx)
-	if override == nil && s.settings != nil {
+	var limits *aimemory.Policy
+	if s.settings != nil {
 		effective, err := s.settings.Get(ctx, ac.TenantID, aimemory.SettingKeyPolicyDefaults)
 		if err != nil {
 			return policy, source, err
@@ -676,10 +677,23 @@ func (s *AgentService) resolveMemoryPolicy(ctx context.Context, override *aimemo
 		policy = memoryPolicyFromValues(effective.Values)
 		if effective.Source == "tenant" {
 			source = "tenant_default"
+			tenantPolicy := policy
+			limits = &tenantPolicy
 		}
 	}
 	if override != nil {
+		inheritedAlias := policy.ExtractionModelAlias
 		policy, source = *override, "agent_version"
+		if policy.ExtractionModelAlias == "" {
+			policy.ExtractionModelAlias = inheritedAlias
+		}
+		if limits != nil {
+			policy.Enabled = policy.Enabled && limits.Enabled
+			policy.DisableAutoLearning = policy.DisableAutoLearning || limits.DisableAutoLearning
+			policy.DisableExperience = policy.DisableExperience || limits.DisableExperience
+			policy.DisableHistoryReference = policy.DisableHistoryReference || limits.DisableHistoryReference
+			policy.AgentSpecificScope = policy.AgentSpecificScope || limits.AgentSpecificScope
+		}
 	}
 	policy.ExtractionModelAlias = strings.TrimSpace(policy.ExtractionModelAlias)
 	policy.ConsolidationModelAlias = strings.TrimSpace(policy.ConsolidationModelAlias)
@@ -717,6 +731,9 @@ func (s *AgentService) ResolveMemoryPolicy(ctx context.Context, override *aimemo
 
 func memoryPolicyFromValues(v map[string]any) aimemory.Policy {
 	d := aimemory.SystemDefaultPolicy()
+	d.DisableAutoLearning, _ = v["disable_auto_learning"].(bool)
+	d.DisableHistoryReference, _ = v["disable_history_reference"].(bool)
+	d.DisableExperience, _ = v["disable_experience"].(bool)
 	if x, ok := v["enabled"].(bool); ok {
 		d.Enabled = x
 	}

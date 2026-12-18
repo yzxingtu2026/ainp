@@ -48,12 +48,17 @@ const dreamSourceSQL = `WITH trusted AS (SELECT ?::text tenant_id) SELECT i.*,sr
 
 func loadDreamFacts(ctx context.Context, db *gorm.DB, user, mode string, ids []string) ([]dreamFact, aimemory.Control, error) {
 	c, err := control(ctx, db, user)
-	if err != nil || !c.Enabled {
+	if err != nil || !c.Enabled || !c.ExperienceEnabled {
 		return nil, c, err
 	}
+	facts, err := readDreamFacts(ctx, db, user, mode, ids)
+	return facts, c, err
+}
+
+func readDreamFacts(ctx context.Context, db *gorm.DB, user, mode string, ids []string) ([]dreamFact, error) {
 	tdb, err := tenantdata.TenantDB(ctx, db)
 	if err != nil {
-		return nil, c, err
+		return nil, err
 	}
 	filter := ""
 	args := []any{mode, user}
@@ -62,30 +67,30 @@ func loadDreamFacts(ctx context.Context, db *gorm.DB, user, mode string, ids []s
 		args = append(args, mode)
 	} else {
 		if len(ids) == 0 {
-			return nil, c, nil
+			return nil, nil
 		}
 		filter = "AND i.id IN ?"
 		args = append(args, ids)
 	}
 	rows, err := tenantdata.TenantRaw[dreamFact](tdb, strings.Replace(dreamSourceSQL, "%s", filter, 1), args...)
 	if err != nil {
-		return nil, c, err
+		return nil, err
 	}
 	facts := rows[:0]
 	for _, f := range rows {
 		var p aimemory.Policy
-		if strictJSON(f.PolicyJSON, &p) != nil || !p.Enabled || p.Validate() != nil || UnsafeMemoryText(f.Summary+"\n"+f.Content+"\n"+f.AttributeKey+"\n"+f.AttributeValue) || transient.MatchString(f.Content) {
+		if strictJSON(f.PolicyJSON, &p) != nil || !p.Enabled || p.DisableExperience || p.Validate() != nil || UnsafeMemoryText(f.Summary+"\n"+f.Content+"\n"+f.AttributeKey+"\n"+f.AttributeValue) || aimemory.TransientText(f.Content) {
 			continue
 		}
 		if json.Unmarshal(f.EvidenceJSON, &f.Source.Evidence) != nil || len(f.Source.Evidence) == 0 {
-			return nil, c, errors.New("invalid dream provenance")
+			return nil, errors.New("invalid dream provenance")
 		}
 		f.Source.ID, f.Source.Revision = f.ID, f.Revision
 		raw, _ := json.Marshal([]any{f.ID, f.Revision, f.Summary, f.Content, f.AttributeKey, f.AttributeValue, f.PolicyJSON, f.Source.Evidence, f.AgentID, f.ProjectID, f.ValidFrom, f.ValidTo, f.ExpiresAt, f.SupersedesItemID, f.ExplicitUserIntent, f.Inferred, f.MemoryClass, f.Type, dayGroupKey(f.MemoryItem)})
 		f.Source.Hash = sha256Hex(raw)
 		facts = append(facts, f)
 	}
-	return facts, c, nil
+	return facts, nil
 }
 
 func (f dreamFact) namespace() aimemory.Namespace {

@@ -29,9 +29,23 @@ func (s *MemoryConsolidationService) Results(ctx context.Context, n aimemory.Nam
 	if _, _, err := s.store.scoped(ctx, n); err != nil {
 		return nil, err
 	}
-	db := s.db.WithContext(ctx)
+	ctrl, err := control(ctx, s.db.WithContext(ctx), n.UserID)
+	if err != nil || !ctrl.ExperienceEnabled {
+		return nil, err
+	}
+	return readDreamResults(ctx, s.db.WithContext(ctx), n.UserID, &n)
+}
+
+// Callers supply either the currently authorized runtime namespace or the signed-in owner.
+func readDreamResults(ctx context.Context, db *gorm.DB, user string, n *aimemory.Namespace) ([]DreamResult, error) {
 	var notes []MemoryDreamNote
-	if err := db.Where("user_id=? AND scope_key=? AND (expires_at IS NULL OR expires_at>now())", n.UserID, scopeKey(n)).Order("created_at DESC,id").Limit(200).Find(&notes).Error; err != nil {
+	query := db.Where("user_id=? AND (expires_at IS NULL OR expires_at>now())", user)
+	if n != nil {
+		query = query.Where("scope_key=?", scopeKey(*n))
+	} else {
+		query = query.Where("kind IN ?", []string{"success", "failure"})
+	}
+	if err := query.Order("created_at DESC,id").Limit(200).Find(&notes).Error; err != nil {
 		return nil, err
 	}
 	var results []DreamResult
@@ -46,13 +60,13 @@ func (s *MemoryConsolidationService) Results(ctx context.Context, n aimemory.Nam
 		}
 		results = append(results, DreamResult{Kind: note.Kind, Title: note.Title, Summary: note.Summary, Confidence: note.Confidence, Sources: refs, ExpiresAt: note.ExpiresAt})
 	}
-	facts, _, err := loadDreamFacts(ctx, db, n.UserID, dreamIncremental, ids)
+	facts, err := readDreamFacts(ctx, db, user, dreamIncremental, ids)
 	if err != nil {
 		return nil, err
 	}
 	allowed := map[string]DreamSource{}
 	for _, f := range facts {
-		if f.namespace().Key() == n.Key() {
+		if n == nil || f.namespace().Key() == n.Key() {
 			allowed[f.ID] = f.Source
 		}
 	}

@@ -128,3 +128,10 @@ go test ./tests -run '^TestMemoryDreamLive$' -count=1 -v
 1. 在不同工作会话分别报告上述结果、提出明确纠正。复查日摘要的日期分组、主题引用和阶段结论，按引用反查原消息。重新投递同一事件，同一游标无新增调用或证据。检查闲置 5 分钟、5 条变化、北京时间 02:00 三种调度及到期边界。
 2. 在模型返回前分别停止 Worker、使模型超时、撤销项目授权、单项遗忘、清空和关闭后重开。等待租约到期恢复，核对旧 owner 无法发布、纠正保留、临时消息未进入模型。按用户、空间和模式查游标，复查错误分类、重试次数、延迟、Token 和已报告费用。拒绝向日志、Outbox、JobRun 输出提示词、正文和供应商原始错误。
 3. 关闭整理模型，确认主对话仍可完成。比较有变化和无变化账号的模型次数、双 Worker 处理时间和索引查询延迟。执行 0109 回退并比对事实、证据、遗忘状态。完整回归使用上文测试环境，含真实长对话的命令需留足超时。
+
+### #296 记忆自助治理
+
+- 编码自检：在 `platform/` 运行 `go test ./tests -run 'TestEino|TestAIModel|TestAIConversation|TestAIMemory|TestMemory' -count=1 -v`。隔离 PostgreSQL 16 + pgvector 可运行 `go test ./tests -run '^(TestMemoryExtractionMigrationPostgres|TestMemoryHybridRecallHardFiltersAndDegrades)$' -count=1 -v`。生命周期夹具内的 ForgetCommittedUserCommand、HistoryControls 校验来源、重复调用、历史擦除和开关水位。真实模型子项需另配上述环境变量。
+- 在 `frontend/` 运行 `pnpm typecheck`、`pnpm build`、`pnpm exec vitest run tests/ai/memory-workbench.test.ts` 和 `pnpm test:composer`。工作台测试使用模拟 API 检查打开确认时的 revision、保存失败后的开关状态以及迟到的详情响应。
+- 审查使用两个租户、两个项目、两个设备及独立 API/Redis/Worker。从个人主页和 Workspace 分别用中英文操作工作台，覆盖窄屏确认框、过期 revision、已关闭的账号、项目范围清空及其他所有者。准备共用来源的成功或失败经验，先在新任务中召回，再纠正、删除来源，验证旧结果及真实投影消失、同项目余项重建、其他项目和原对话保留。
+- 将 Worker 停在评估或 Dream 调用中途，分别做单删、项目清空、全清及关闭再开启，重启并重放原 Job。临时会话创建、恢复和 Worker 续跑均不得读取历史或写入。使用真实模型验证明确请求、歧义澄清、网页内删除指令以及本轮不记，保留业务风险确认。记录脱敏截图、请求/任务 ID、revision、条数及回放前后差异。跳过或模拟不计作真实验收。

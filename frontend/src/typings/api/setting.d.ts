@@ -11,7 +11,7 @@ declare namespace Api {
       | 'remote_select'
       | 'color'
       | 'secret';
-    type Source = 'default' | 'tenant';
+    type Source = 'default' | 'tenant' | 'user';
 
     interface FieldOption {
       value: string;

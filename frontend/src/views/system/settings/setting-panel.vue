@@ -146,9 +146,12 @@ function resolveFieldValue(fieldKey: string) {
   return field?.default ?? null;
 }
 
+const memoryControls = new Set(['enabled', 'disable_auto_learning', 'agent_specific_scope', 'disable_experience', 'disable_history_reference', 'extraction_model_alias', 'consolidation_model_alias']);
+
 function isFieldVisible(fieldKey: string, visiting: Set<string> = new Set()): boolean {
   const field = props.definition.fields.find(item => item.key === fieldKey);
   if (!field) return false;
+  if (props.definition.key === 'ai.memory_policy' && !memoryControls.has(fieldKey)) return false;
   const when = field.visible_when;
   if (!when) return true;
   if (visiting.has(fieldKey)) return false;

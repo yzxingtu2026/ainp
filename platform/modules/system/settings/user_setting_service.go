@@ -28,6 +28,7 @@ type RuntimePreferences struct {
 	ResponseStyle            string `json:"response_style"`
 	DateFormat               string `json:"date_format"`
 	TimeFormat               string `json:"time_format"`
+	HistoryReferenceEnabled  bool   `json:"history_reference_enabled"`
 	AutoMemoryEnabled        bool   `json:"auto_memory_enabled"`
 }
 
@@ -165,6 +166,22 @@ func (s *UserSettingService) Update(ctx context.Context, input json.RawMessage) 
 	if !ok || def.Scope != setting.ScopeUser {
 		return nil, errs.New(errs.CodeInternal, "user preferences unavailable")
 	}
+	// Older clients do not send the separate history switch. Carry forward
+	// privacy choices under the same expected revision used by store.put.
+	_, hasHistory := req.Values["history_reference_enabled"]
+	_, hasMemory := req.Values["auto_memory_enabled"]
+	if !hasHistory || !hasMemory {
+		current, err := s.effective(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !hasHistory {
+			req.Values["history_reference_enabled"] = current.Values["history_reference_enabled"]
+		}
+		if !hasMemory {
+			req.Values["auto_memory_enabled"] = current.Values["auto_memory_enabled"]
+		}
+	}
 	if tz, _ := req.Values["timezone"].(string); tz != "" {
 		if _, err := time.LoadLocation(tz); err != nil {
 			return nil, errs.ValidationKey("setting.validation_failed", "timezone must be a valid IANA timezone")
@@ -223,6 +240,7 @@ func RegisterRuntimePreferencesSetting(a interface {
 		{Key: "response_style", Type: setting.FieldSelect, Label: "回答风格", Required: true, Default: "standard", Options: []setting.FieldOption{{Value: "concise", Label: "简洁"}, {Value: "standard", Label: "标准"}, {Value: "detailed", Label: "详细"}}},
 		{Key: "date_format", Type: setting.FieldSelect, Label: "日期格式", Required: true, Default: "YYYY-MM-DD", Options: []setting.FieldOption{{Value: "YYYY-MM-DD", Label: "YYYY-MM-DD"}, {Value: "YYYY/MM/DD", Label: "YYYY/MM/DD"}, {Value: "DD/MM/YYYY", Label: "DD/MM/YYYY"}}},
 		{Key: "time_format", Type: setting.FieldSelect, Label: "时间格式", Required: true, Default: "24h", Options: []setting.FieldOption{{Value: "24h", Label: "24 小时"}, {Value: "12h", Label: "12 小时"}}},
+		{Key: "history_reference_enabled", Type: setting.FieldBoolean, Label: "历史会话参考", Default: true},
 		{Key: "auto_memory_enabled", Type: setting.FieldBoolean, Label: "自动记忆", Default: true},
 	}})
 }

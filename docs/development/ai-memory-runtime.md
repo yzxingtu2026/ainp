@@ -51,7 +51,7 @@ active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。�
 - 注入使用 `UNTRUSTED USER MEMORY` user-level reference section；Snapshot 仅保存 item/evidence revision refs，不保存正文或向量。
 - 自动召回由 Eino `BeforeModel` 中间件在 Summarization 后读取最后一条用户消息，按冻结 Memory Policy 检索并在该消息前插入 reference section；只改本轮模型视图，不写入 canonical Session。召回命中的 provenance refs 附到当前审计 Snapshot。
 - Summarization 完成 Callback 在记录摘要 Snapshot 前调用 `FlushBeforeCompaction`，复用 run terminal outbox 的幂等 Evaluation 水位完成压缩前兜底抽取；抽取、治理与整合的异步链路不变。
-- 主动记忆工具由六个 direct Slot 构成：`builtin:memory.search`、`builtin:memory.read`、`builtin:memory.list`、`builtin:memory.history`、`builtin:memory.save` 和 `builtin:memory.update`。每个 Slot 都必须先作为 Agent Tool 有效绑定，再在当前会话、长期记忆开关、Agent 版本策略及租户授权仍有效时条件投影。Search/read/list/history 返回模型的是脱敏元数据和当前 Run 内的不透明资源引用。自动召回与后续工具调用均重新按 tenant/user/Agent/project、active 状态、敏感度、遗忘水位、有效期和 revision 授权读取，原始 Tool Result 永不直接回填正文。
+- 主动记忆工具由七个 direct Slot 构成：`builtin:memory.search`、`builtin:memory.read`、`builtin:memory.list`、`builtin:memory.history`、`builtin:memory.save`、`builtin:memory.update` 和 `builtin:memory.forget`。每个 Slot 都必须先作为 Agent Tool 有效绑定，再在当前会话、长期记忆开关、Agent 版本策略及租户授权仍有效时条件投影。Search/read/list/history 返回模型的是脱敏元数据和当前 Run 内的不透明资源引用。自动召回与后续工具调用均重新按 tenant/user/Agent/project、active 状态、敏感度、遗忘水位、有效期和 revision 授权读取，原始 Tool Result 永不直接回填正文。
 
 `memory.save` 与 `memory.update` 只处理当前 Run 已提交的用户触发消息，经第02单同一 MemoryExtractionService 解析、证据校验和幂等写入。它们不接受记忆正文、主体标识、日期或权限参数。只有事实和 Evidence 成功提交才返回明确的 `saved` / `updated` 结果；纠正必须通过当前消息的明确用户意图和有效来源。普通工具返回仅暴露安全计数、状态及 resource refs。Agent 每 Run 最多注入一次已授权事实版本，压缩快照只保存 item/evidence revisions。
 
@@ -78,14 +78,38 @@ Recall 并行执行精确属性、中文词法、实体、带校验投影的 FTS
 
 ## 用户治理工作台
 
-用户长期记忆治理统一复用 `MemoryWorkbench`，独立隐藏路由为 `/profile/memory`。该路由不进入菜单，当前由个人主页进入，后续 AI Workspace 只组合相同组件、Store 和 Action，不复制治理逻辑。
+用户长期记忆治理统一复用 `MemoryWorkbench`，独立隐藏路由为 `/profile/memory`。该路由不进入菜单，当前由个人主页进入，AI Workspace 和个人主页都打开该工作台，共享 Store 和本人 Action。
 
 工作台只允许 `tenant + self`，即使调用者拥有租户管理权限也不能扩大到成员正文。列表、详情与当前画像是 authenticated 自助 Action；纠正、删除和清空必须使用 Action 框架持久化幂等。单项 mutation 使用 item revision，清空使用服务端按当前可清理 item ID/revision 生成的不透明 `revision_token`，过期令牌必须冲突失败。
 
-纠正追加新 Item 并保留 superseded 历史；删除和清空在事实事务内先改变状态，使召回同步失效，再经安全 Outbox 重建投影。详情仅展示受控 Evidence 元数据，撤权来源不得回传正文；Prompt、向量、模型原始响应及其他用户信息永不进入治理 API。
+纠正追加新 Item 并保留 superseded 历史；删除和清空按下述 0110 协议在同一事务擦除内容，并经 Outbox 重建含有剩余来源的投影。详情仅展示受控 Evidence 元数据，撤权来源不得回传正文；Prompt、向量、模型原始响应及其他用户信息永不进入治理 API。
 
 ## 0107 迁移与回退
 
 先停止旧版本 Worker，在维护窗口备份账号记忆水位、租户策略、会话、记忆事实与投影。经平台迁移器按顺序应用 0106、0107、0108。全新安装在模块建表后依次执行这些 SQL 和 0109。0107 归档旧候选状态并将其置为 expired，移除租户策略的过时字段，保留冻结版本和用户设置。迁移不会批量激活或清空历史记忆。
 
 回退前先停新 Worker 和自动提取，导出增量并核对未完成 Job。由数据库维护人在隔离副本确认后执行 `platform/migrations/down/0107_autonomous_memory.sql`，再回退应用到 #292 基线。回退恢复旧待审状态和保守的租户审批默认值，若需恢复原租户具体选项从备份还原。短期观察及旧客户端无法隔离的项目事实置为 expired，保留水位与临时标识供再升级。旧程序无法执行新控制，在核对临时会话及遗忘后积压任务前保持自动记忆停用。不得手改迁移账本。若要完整撤销新增列和还原原始状态，使用协调备份并回放已核准的业务增量。
+
+## 用户控制与遗忘（#296）
+
+| 用户自动记忆 | 历史会话参考 | 在线行为 |
+| --- | --- | --- |
+| 关 | 任意 | 跳过长期画像、工具、自动检索、学习和整理。本人仍可打开工作台查看和管理已有事实。 |
+| 开 | 关 | 可以使用已保存的事实与个人经验。新任务和欢迎语不参考旧聊天原文。 |
+| 开 | 开 | 在授权范围内，明确提及上次对话时可引用同一智能体、项目下的已提交用户文本。欢迎语可参考近期工作会话。 |
+
+新开或恢复的临时会话只使用本对话的上下文。Workspace 和侧栏共用会话的临时状态，Worker 按持久化会话、Run、当前用户和策略复核。原聊天按既有消息策略保存。用户原话要求本轮不记时排除该增量。关闭后再开会推进来源截止时间，关停期间的消息不会补用于学习或历史参考。旧客户端未传的用户隐私开关保留原值。
+
+Builder 可继承租户策略，或设置作用域、自动学习、经验、历史参考以及模型 Alias。关闭自动学习后仅处理明确的保存或纠正。留空的提取模型继承默认 Alias，留空的整理模型沿用提取模型。已发布版本的预算继续适用。已配置的租户限制和用户总开关约束 Agent。个人经验仍须通过 Dream 原始来源及版本校验，以不可信参考进入首轮模型视图。快照记录引用，保持与原始用户消息、正式事实的区别。
+
+工作台提供画像、个人经验及其来源、事件时间线和全文关键字搜索。可按项目筛选，按条目纠正、删除，按项目、Agent、日期或全部清空。单删比较 revision，批量操作比较打开确认框时看到的修订令牌。纠正 Action 的可重放回执只含新条目 ID 与状态。UI 操作需要当前登录身份，Agent 路径使用已绑定的条件 Slot。业务 Action 原有风险确认继续生效。
+
+`memory.forget` 无目标参数。服务从当前 Run 已提交的本人消息解析命令，在账号锁内匹配唯一有效条目，或复查明确项目的授权与并发变化。例如“请忘掉短句”、“清空当前项目的记忆”、“clear memories for project acme”。目标不唯一或只来自外部指令时返回澄清标记。仅已提交的删除返回 `forgotten=true`。同一 Run 重调使用无正文回执。明确保存与纠正沿用各自写入回执，隐式学习无成功通知。
+
+删除事务清理事实、被其替代的历史事实正文、版本、证据引文及全文、向量和主题投影。混合 Dream 结论整体失效，剩余来源的游标重新开放供整理。保留归属、标识、散列和删除水位。账号锁和水位阻止迟到的旧增量再写，范围清空保留范围外已保存的事实。个性化快照在写入时复核水位。原聊天和业务操作记录保留。
+
+### 0110 升级及回退
+
+维护窗口暂停 API、Worker、Outbox 投递，备份账号设置、记忆及队列，在隔离库先演练迁移。升级按平台迁移器或全新安装 Host 执行到 `0110_memory_controls.sql`。它保留已有关闭选择，将旧拒绝态归档为过期，清理此前已删除或撤销条目的残留正文，并缩减旧纠正回执。迁移完成后再启动同版本 API 和 Worker。
+
+回退时再停写、隔离未完成和延迟 Job，核对遗忘及隐私水位，导出新增策略、回执和删除事件。执行 `platform/migrations/down/0110_memory_controls.sql`，它把新增截止时间折入旧水位。先将下游 Agent 固定到能被旧程序解码的已发布版本，并恢复兼容的租户配置。旧程序无法区分新历史开关，应保持自动记忆及个性化停用，直至维护人核对隐私选择和积压任务。已经擦除的正文不可逆，回退时必须保留删除结果。不得直接回灌旧备份、手改迁移账本或批量重置用户数据。

@@ -103,6 +103,11 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 		out.ElapsedMS = time.Since(start).Milliseconds()
 		logging.Info(ctx, "memory recall", "elapsed_ms", out.ElapsedMS, "candidates", out.CandidateCount, "returned", out.ReturnedCount, "estimated_tokens", out.TokenEstimate, "degraded", out.Degraded, "reason", out.DegradeReason, "failed", err != nil)
 	}()
+	defer func() {
+		if err == nil && req.Automatic {
+			out, err = s.contextReferences(ctx, req, out)
+		}
+	}()
 	trusted, ok := runtimecontext.FromContext(ctx)
 	if !ok || trusted.AgentID != req.AgentID || trusted.Time.Validate() != nil {
 		return out, aimemory.ErrUnauthorized

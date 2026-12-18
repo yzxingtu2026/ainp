@@ -64,6 +64,9 @@ export function useBuilderPreview(options: {
     memory_extraction_alias: string;
     memory_consolidation_alias: string;
     memory_agent_scope: boolean;
+    memory_auto_learning: boolean;
+    memory_experience: boolean;
+    memory_history: boolean;
     revision: number;
   };
   diagnostics: Ref<Api.AI.AgentDiagnostics | null>;
@@ -260,6 +263,9 @@ export function useBuilderPreview(options: {
             extraction_model_alias: options.draft.memory_extraction_alias,
             consolidation_model_alias: options.draft.memory_consolidation_alias,
             agent_specific_scope: options.draft.memory_agent_scope,
+            disable_auto_learning: !options.draft.memory_auto_learning,
+            disable_experience: !options.draft.memory_experience,
+            disable_history_reference: !options.draft.memory_history,
             max_candidates_per_turn: 8,
             max_consolidation_items: 50,
             max_recall_items: 10,
