@@ -20,14 +20,20 @@ func (r topicReader) files(ctx context.Context, n aimemory.Namespace, path strin
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tenantdata.TenantRaw[nativeTopicRow](db, `WITH trusted AS (SELECT ?::text tenant_id) SELECT h.path,h.item_id,i.revision AS item_revision,h.revision,h.content_hash,h.updated_at,
+	rows, err := tenantdata.TenantRaw[nativeTopicRow](db, `WITH trusted AS (SELECT ?::text tenant_id), heads AS (
+ SELECT h.path,h.item_id,h.revision,h.content_hash,h.updated_at,h.tenant_id,h.user_id FROM ai_memory_topic_heads h
+ WHERE h.tenant_id=(SELECT tenant_id FROM trusted) AND h.user_id=? AND h.scope_key=? AND h.path NOT LIKE 'legacy/%'
+ UNION ALL
+ SELECT d.path,d.item_id,d.revision,d.content_hash,d.updated_at,d.tenant_id,d.user_id FROM ai_memory_dream_topics d
+ WHERE d.tenant_id=(SELECT tenant_id FROM trusted) AND d.user_id=? AND (d.scope_key=? OR d.scope_key=?)
+ ) SELECT h.path,h.item_id,i.revision AS item_revision,h.revision,h.content_hash,h.updated_at,
  CASE WHEN ?='' THEN left(i.summary||' '||i.content,128) ELSE i.content END AS content
- FROM ai_memory_topic_heads h JOIN ai_memory_items i ON i.tenant_id=h.tenant_id AND i.user_id=h.user_id AND i.id=h.item_id
- WHERE h.tenant_id=(SELECT tenant_id FROM trusted) AND h.user_id=? AND h.scope_key=? AND h.path NOT LIKE 'legacy/%' AND (?='' OR h.path=?)
+ FROM heads h JOIN ai_memory_items i ON i.tenant_id=h.tenant_id AND i.user_id=h.user_id AND i.id=h.item_id
+ WHERE (?='' OR h.path=?)
  AND (i.agent_id IS NULL OR i.agent_id=?) AND i.project_id IS NOT DISTINCT FROM ?
  AND i.status='active' AND i.sensitivity='normal' AND i.forgotten_at IS NULL
  AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now())
- ORDER BY h.path LIMIT 200`, path, n.UserID, key, path, path, n.AgentID, n.ProjectID)
+ ORDER BY h.path LIMIT 200`, n.UserID, key, n.UserID, key, scopeKey(aimemory.Namespace{TenantID: n.TenantID, UserID: n.UserID}), path, path, path, n.AgentID, n.ProjectID)
 	if err != nil {
 		return nil, err
 	}

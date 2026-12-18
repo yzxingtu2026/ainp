@@ -1,0 +1,11 @@
+{
+  "operations": [
+    {"operation":"summary","kind":"topic","title":"库存导入","summary":"先校验表头，再分批导入。","sources":[1,2]},
+    {"operation":"summary","kind":"stage","title":"试运行","summary":"全量导入失败后，已完成分批校验。","sources":[1,2]},
+    {"operation":"summary","kind":"decision","title":"拆分批次","summary":"整批导入超时，因此按仓库拆分。","sources":[1,2]},
+    {"operation":"summary","kind":"progress","title":"导入进度","summary":"分批校验已通过。","sources":[2]},
+    {"operation":"summary","kind":"failure","title":"导入超时","summary":"库存整批导入曾超时，可先试小批次。","sources":[1]},
+    {"operation":"summary","kind":"success","title":"分批校验","summary":"库存导入时，按仓库分批并预检表头。","sources":[2]},
+    {"operation":"summary","kind":"preference","title":"进度展示","summary":"汇报导入进度时使用看板。","sources":[3]}
+  ]
+}

@@ -95,7 +95,7 @@ func TestMemoryReadMigrationAndHostOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(host), "[]int{106, 107, 108}") {
+	if !strings.Contains(string(host), "[]int{106, 107, 108, 109}") {
 		t.Fatal("memory read migration is absent from baseline host installation")
 	}
 }
@@ -143,6 +143,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	applyTestMigration(t, db, "0054_tenant_accounts.sql")
 	applyTestMigration(t, db, "0106_native_memory.sql")
 	applyTestMigration(t, db, "0107_autonomous_memory.sql")
+	applyTestMigration(t, db, "0109_memory_dream.sql")
 	var count int64
 	if err = db.Raw(`SELECT COUNT(*) FROM pg_constraint WHERE conname IN ('fk_ai_memory_items_evaluation_tenant','fk_ai_memory_items_version_tenant')`).Scan(&count).Error; err != nil {
 		t.Fatal(err)

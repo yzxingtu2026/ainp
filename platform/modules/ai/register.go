@@ -329,6 +329,7 @@ func Register(a *app.App) error {
 	memoryRuntimeTool := NewMemoryTool(memoryRetriever)
 	memoryRuntimeTool.SetWriter(memoryExtraction)
 	memoryConsolidation := NewMemoryConsolidationService(a.DB, invocations)
+	memoryConsolidation.SetWriter(writer)
 	compactions.SetMemoryFlushHook(memoryExtraction)
 	agentRuntime := NewAgentRuntimeService(a.DB, conversations, invocations, tools, compactions, writer, a.Authorization, a.PageContexts, a.RuntimeContextProvider)
 	agentRuntime.SetModelRuntime(svc)

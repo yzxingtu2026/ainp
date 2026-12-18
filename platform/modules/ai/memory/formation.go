@@ -89,12 +89,19 @@ func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *M
 				independent = true
 			}
 		}
-		if duplicate.Status == aimemory.StatusObserving && (strong || independent && item.Confidence >= 0.8 && duplicate.Confidence >= 0.8) || strong && duplicate.Inferred {
+		promote := duplicate.Status == aimemory.StatusObserving && (strong || independent && item.Confidence >= 0.8 && duplicate.Confidence >= 0.8)
+		reinforce := duplicate.Status == aimemory.StatusActive && duplicate.Inferred && (strong || independent && item.Confidence >= 0.8)
+		if promote || reinforce {
 			duplicate.Status = aimemory.StatusActive
 			duplicate.Inferred = !strong
 			duplicate.ExplicitUserIntent = strong
 			duplicate.Revision++
-			if err := tx.Model(duplicate).Updates(map[string]any{"status": duplicate.Status, "revision": duplicate.Revision, "inferred": duplicate.Inferred, "explicit_user_intent": strong, "expires_at": nil}).Error; err != nil {
+			duplicate.ExpiresAt = nil
+			if !strong {
+				expiry := now.Add(90 * 24 * time.Hour)
+				duplicate.ExpiresAt = &expiry
+			}
+			if err := tx.Model(duplicate).Updates(map[string]any{"status": duplicate.Status, "revision": duplicate.Revision, "inferred": duplicate.Inferred, "explicit_user_intent": strong, "expires_at": duplicate.ExpiresAt}).Error; err != nil {
 				return err
 			}
 			if err := s.changed(ctx, tx, *duplicate, "reinforce"); err != nil {
@@ -142,5 +149,14 @@ func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *M
 		}
 	}
 	evidence := MemoryEvidence{ID: uuid.NewString(), UserID: item.UserID, ItemID: item.ID, SourceKind: aimemory.SourceUserStatement, ConversationID: &run.ConversationID, MessageID: &run.TriggerMessageID, RunID: &run.ID, AgentID: &version.AgentID, AgentVersionID: &version.ID, ActorUserID: &run.UserID, ExtractionInvocationID: nullable(invocationID), Citation: reason, ContentHash: hash, SourceRevision: 1, CreatedAt: now}
-	return tx.Create(&evidence).Error
+	if err := tx.Create(&evidence).Error; err != nil {
+		return err
+	}
+	// Repeated evidence need not change Item revision. Give the event its own
+	// aggregate so redelivery cannot collide with the original activation.
+	if s.writer != nil && (duplicate != nil || item.Status == aimemory.StatusObserving) {
+		_, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: MemoryItemChangedEvent, AggregateType: "ai_memory_evidence", AggregateID: evidence.ID, AggregateVersion: 1, Payload: map[string]any{"item_id": item.ID, "user_id": item.UserID, "action": "evidence"}})
+		return err
+	}
+	return nil
 }

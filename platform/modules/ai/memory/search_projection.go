@@ -22,6 +22,7 @@ func scopedIndexItems(ctx context.Context, db *gorm.DB, user string) ([]MemoryIt
 	}
 	return tenantdata.TenantRaw[MemoryItem](tdb, `SELECT i.* FROM ai_memory_items i
  WHERE i.tenant_id=? AND i.user_id=? AND (i.agent_id IS NOT NULL OR i.project_id IS NOT NULL)
+ AND (i.policy_json IS NULL OR EXISTS (SELECT 1 FROM ai_memory_dream_sources s WHERE (s.tenant_id,s.user_id,s.item_id)=(i.tenant_id,i.user_id,i.id)))
  AND i.status='active' AND i.forgotten_at IS NULL AND i.sensitivity='normal'
  AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now())
  AND (i.agent_id IS NULL OR EXISTS(SELECT 1 FROM ai_agents a WHERE a.tenant_id=i.tenant_id AND a.id=i.agent_id AND a.status='enabled' AND (a.visibility='tenant' OR a.owner_user_id=i.user_id)))
