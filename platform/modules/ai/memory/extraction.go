@@ -224,7 +224,11 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	}
 	// Assistant output, tools, attachments and external text cannot supply
 	// user evidence. Only the final canonical reply closes the delta.
-	arguments := map[string]any{"run_id": run.ID, "conversation_id": run.ConversationID, "observed_at": source, "user_message": map[string]any{"id": trigger.ID, "sequence": trigger.Sequence, "text": userText}, "allowed_source_message_ids": mapKeys(allowed), "max_candidates": policy.MaxCandidatesPerTurn, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion}
+	hints, err := activeAttributes(db, n, policy)
+	if err != nil {
+		return err
+	}
+	arguments := map[string]any{"active_attributes": hints, "run_id": run.ID, "conversation_id": run.ConversationID, "observed_at": source, "user_message": map[string]any{"id": trigger.ID, "sequence": trigger.Sequence, "text": userText}, "allowed_source_message_ids": mapKeys(allowed), "max_candidates": policy.MaxCandidatesPerTurn, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion}
 	body, _ := json.Marshal(arguments)
 	hash := sha256Hex(body)
 	evaluation := existing
@@ -428,10 +432,7 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 				return jobPermanent(fmt.Errorf("invalid validity range"))
 			}
 			id := uuid.NewString()
-			var agentID *string
-			if policy.AgentSpecificScope || n.ProjectID != nil {
-				agentID = &version.AgentID
-			}
+			agentID := memoryAgent(n, policy)
 			evalID := evaluation.ID
 			verID := version.ID
 			contentHash := sha256Hex([]byte(c.Summary + "\x00" + c.Content))

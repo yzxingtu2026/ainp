@@ -61,7 +61,21 @@ func TestMemoryControlCutoffAndSensitiveSources(t *testing.T) {
 	}
 }
 
+type preferenceQuote struct {
+	key, value, content string
+}
+
+func preferenceBatch(id string, quotes []preferenceQuote) string {
+	var candidates []string
+	for _, q := range quotes {
+		candidates = append(candidates, fmt.Sprintf(`{"kind":"preference","summary":%q,"content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}`, q.content, q.content, id, q.key, q.value))
+	}
+	return `{"candidates":[` + strings.Join(candidates, ",") + `]}`
+}
+
 type lifecycleExtractor struct {
+	key      string
+	hints    map[string]string
 	calls    int
 	value    string
 	explicit bool
@@ -72,10 +86,18 @@ type lifecycleExtractor struct {
 func (f *lifecycleExtractor) Generate(_ context.Context, r aimodelruntime.GenerateRequest) (any, error) {
 	f.calls++
 	var args struct {
-		User struct{ ID, Text string } `json:"user_message"`
+		User  struct{ ID, Text string } `json:"user_message"`
+		Hints []struct {
+			Key   string `json:"attribute_key"`
+			Value string `json:"attribute_value"`
+		} `json:"active_attributes"`
 	}
 	if err := json.Unmarshal([]byte(r.Messages[0].Content[0].Text), &args); err != nil {
 		return nil, err
+	}
+	f.hints = make(map[string]string)
+	for _, h := range args.Hints {
+		f.hints[h.Key] = h.Value
 	}
 	if f.during != nil {
 		f.during()
@@ -83,7 +105,11 @@ func (f *lifecycleExtractor) Generate(_ context.Context, r aimodelruntime.Genera
 	if f.invalid {
 		args.User.ID = "not-a-source"
 	}
-	body := fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"展示偏好","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":%t,"source_message_ids":[%q],"reason":"preference","attribute_key":"report_format","attribute_value":%q}]}`, args.User.Text, f.explicit, args.User.ID, f.value)
+	key := f.key
+	if key == "" {
+		key = "report_format"
+	}
+	body := fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"展示偏好","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":%t,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}]}`, args.User.Text, f.explicit, args.User.ID, key, f.value)
 	return aimodelruntime.GenerateResponse{FinishReason: aimodelruntime.FinishCompleted, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: body}}}, nil
 }
 
@@ -103,7 +129,7 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 			t.Fatalf("expected %d got %d (%v) %s", want, n, err, query)
 		}
 	}
-	for _, id := range []string{"b", "c", "temp"} {
+	for _, id := range []string{"b", "c", "d", "e", "f", "temp"} {
 		exec(`INSERT INTO ai_conversations(id,tenant_id,owner_user_id,title,agent_id,agent_version_id,purpose,visibility,status,revision,temporary) VALUES(?,'tenant-a','user-a','C','agent-a','version-a','workspace','private','active',1,?)`, id, id == "temp")
 	}
 	seed := func(i int, conv, text, status string) string {
@@ -217,13 +243,14 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var nativeID string
+	var nativeID, nativeBody string
 	native := memory.NewMemoryExtractionService(db, nil)
 	native.SetNativeMemory(backend, memory.NewNativeCoordination(backend), authorizer, func(context.Context, string) (einoadapter.RuntimeModel, error) {
-		return einoadapter.NativeProposalFixture(fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"我偏好列表","content":"我偏好列表","occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"preference","attribute_key":"report_format","attribute_value":"列表"}]}`, nativeID)), nil
+		return einoadapter.NativeProposalFixture(nativeBody), nil
 	})
 	for i := 14; i <= 15; i++ {
 		nativeID = seed(i, "c", "我偏好列表", "completed")
+		nativeBody = preferenceBatch(nativeID, []preferenceQuote{{"report_format", "列表", "我偏好列表"}})
 		if err := native.EvaluateRun(ctx, nativeID); err != nil {
 			t.Fatal(err)
 		}
@@ -233,6 +260,68 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 		count(1, `SELECT count(*) FROM ai_memory_evidence WHERE run_id=?`, nativeID)
 	}
 	count(1, `SELECT count(*) FROM ai_memory_items WHERE attribute_key='report_format' AND status='active'`)
+	// The same preference arrives via two native sessions with different keys.
+	// Each batch also contains a second, distinct assertion from the same text.
+	const progress = "以后请叫我小王，用表格看进度"
+	for i, key := range []string{"progress_display_format", "progress_presentation_format"} {
+		nativeID = seed(17+i, []string{"d", "e"}[i], progress, "completed")
+		nativeBody = preferenceBatch(nativeID, []preferenceQuote{
+			{"preferred_address", "小王", "以后请叫我小王"},
+			{key, "表格", "用表格看进度"},
+		})
+		if err := native.EvaluateRun(ctx, nativeID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count(1, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND user_id='user-a' AND status='active' AND content='用表格看进度'`)
+	count(2, `SELECT count(*) FROM ai_memory_evidence e JOIN ai_memory_items i ON (i.tenant_id,i.user_id,i.id)=(e.tenant_id,e.user_id,e.item_id)
+		WHERE i.tenant_id='tenant-a' AND i.attribute_key='progress_display_format' AND i.status='active' AND e.revoked_at IS NULL AND e.run_id IN ('life-17','life-18')`)
+	count(1, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND attribute_key='preferred_address' AND attribute_value='小王' AND status='active'`)
+	late := seed(19, "d", progress, "completed")
+	// Simulate an already-published alias from the previous writer, plus an
+	// identical Agent-only fact that must not enter global hints or corrections.
+	for _, alias := range []struct {
+		key   string
+		agent any
+	}{{"legacy_progress_format", nil}, {"private_progress_format", "agent-a"}} {
+		exec(`INSERT INTO ai_memory_items (tenant_id,user_id,id,agent_id,type,memory_class,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,attribute_key,attribute_value,explicit_user_intent,created_at,updated_at)
+			SELECT tenant_id,user_id,?,?,type,memory_class,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,now(),?,attribute_value,explicit_user_intent,now(),now()
+			FROM ai_memory_items WHERE tenant_id='tenant-a' AND attribute_key='progress_display_format' AND status='active'`, alias.key, alias.agent, alias.key)
+	}
+	// A third key still resolves through a unique explicit old-to-new value.
+	fake.key, fake.value, fake.during = "progress_report_style", "看板", nil
+	correction := seed(20, "f", "请记住，进度展示从表格改为看板", "running")
+	if saved, err := service.Immediate(ctx, correction); err != nil || !saved {
+		t.Fatalf("drifting key correction: %t %v", saved, err)
+	}
+	if fake.hints["progress_display_format"] != "表格" || fake.hints["private_progress_format"] != "" || fake.hints["preferred_address"] != "小王" {
+		t.Fatal("active attribute hints missing or outside write scope")
+	}
+	count(2, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND agent_id IS NULL AND content='用表格看进度' AND status='superseded' AND valid_to IS NOT NULL`)
+	count(2, `SELECT count(*) FROM ai_memory_relations r JOIN ai_memory_items i ON (i.tenant_id,i.user_id,i.id)=(r.tenant_id,r.user_id,r.from_item_id)
+		WHERE i.tenant_id='tenant-a' AND i.attribute_value='看板' AND i.status='active' AND i.supersedes_item_id IS NOT NULL AND r.kind='supersedes'`)
+	count(1, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND attribute_key='private_progress_format' AND status='active'`)
+	nativeID = late
+	nativeBody = preferenceBatch(late, []preferenceQuote{{"progress_layout", "表格", "用表格看进度"}})
+	if err := native.EvaluateRun(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE tenant_id='tenant-a' AND run_id='life-19'`)
+	count(0, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND agent_id IS NULL AND content='用表格看进度' AND status='active'`)
+	// The same value for a different use is not a duplicate.
+	fake.key = "invoice_layout"
+	evaluate(seed(21, "e", "发票展示用看板", "completed"))
+	count(2, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND attribute_value='看板' AND status='active'`)
+	if fake.hints["legacy_progress_format"] != "" || fake.hints["progress_display_format"] != "看板" {
+		t.Fatal("correction must retain the original key and exclude superseded hints")
+	}
+	// Two unrelated active preferences share the old value. A third key
+	// without a unique target must not overwrite either one.
+	fake.key, fake.value = "new_layout", "图形"
+	evaluate(seed(22, "e", "请把看板改为图形", "completed"))
+	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE tenant_id='tenant-a' AND run_id='life-22'`)
+	count(2, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND attribute_value='看板' AND status='active'`)
+	fake.key, fake.value = "", "列表"
 	id = seed(16, "c", "我偏好列表", "completed")
 	fake.during = func() { exec("UPDATE ai_agents SET status='disabled' WHERE id='agent-a'") }
 	if err := service.EvaluateRun(ctx, id); !errors.Is(err, aimemory.ErrUnauthorized) {

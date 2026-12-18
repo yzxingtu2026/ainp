@@ -16,7 +16,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// A native extraction sees only this Run's delta. File tools propose one
+// Only the current delta can supply evidence. File tools propose one
 // typed batch; they never edit an existing user fact or publish partial work.
 type proposalBackend struct {
 	mu      sync.Mutex

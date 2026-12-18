@@ -42,16 +42,6 @@ func grounded(c memoryCandidate, user string) bool {
 	return attributeName.MatchString(c.AttributeKey) && strings.TrimSpace(c.AttributeValue) != "" && strings.Contains(c.Content, c.AttributeValue)
 }
 
-func sameFact(a, b MemoryItem) bool {
-	if a.Type != b.Type || a.AttributeKey != b.AttributeKey {
-		return false
-	}
-	if a.AttributeKey != "" {
-		return strings.EqualFold(strings.TrimSpace(a.AttributeValue), strings.TrimSpace(b.AttributeValue))
-	}
-	return strings.EqualFold(strings.Join(strings.Fields(a.Content), " "), strings.Join(strings.Fields(b.Content), " "))
-}
-
 func (s *MemoryExtractionService) changed(ctx context.Context, tx *gorm.DB, item MemoryItem, action string) error {
 	if s.writer == nil {
 		return nil
@@ -67,44 +57,19 @@ func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *M
 	if item.ValidTo != nil && !item.ValidTo.After(now) {
 		return nil
 	}
-	var history []MemoryItem
-	q := tx.Where("user_id=? AND agent_id IS NOT DISTINCT FROM ? AND project_id IS NOT DISTINCT FROM ? AND attribute_key=?", item.UserID, item.AgentID, item.ProjectID, item.AttributeKey)
-	if err := q.Where("status IN ('active','observing') OR forgotten_at IS NOT NULL").Order("recorded_at DESC,id").Find(&history).Error; err != nil {
+	strong := item.ExplicitUserIntent && item.Confidence >= 0.85
+	match, err := matchHistory(tx, *item, strong)
+	if err != nil || match.blocked {
 		return err
 	}
-	var previous, duplicate *MemoryItem
-	for i := range history {
-		old := &history[i]
-		same := sameFact(*old, *item)
-		if !same && item.AttributeKey == "" {
-			continue
-		}
-		if old.ForgottenAt != nil {
-			if !item.ObservedAt.After(*old.ForgottenAt) {
-				return nil
-			}
-			continue
-		}
-		if old.ValidTo != nil && !old.ValidTo.After(now) || old.ExpiresAt != nil && !old.ExpiresAt.After(now) {
-			continue
-		}
-		if same {
-			duplicate = old
-			continue
-		}
-		if old.Status == aimemory.StatusActive {
-			previous = old
-		}
-	}
-	strong := item.ExplicitUserIntent && item.Confidence >= 0.85
-	if previous != nil && (!strong || !item.ObservedAt.After(previous.ObservedAt)) {
-		return nil
-	}
-	if duplicate != nil && previous != nil && duplicate.Status == aimemory.StatusObserving {
-		// A past observation must not bypass a newer explicit correction.
-		if !strong {
+	duplicate, previous := match.duplicate, match.previous
+	for _, old := range previous {
+		if !strong || !item.ObservedAt.After(old.ObservedAt) || old.ValidFrom != nil && !old.ValidFrom.Before(now) {
 			return nil
 		}
+	}
+	if duplicate != nil && len(previous) > 0 && duplicate.Status == aimemory.StatusObserving {
+		// A past observation must not bypass a newer explicit correction.
 		if err := tx.Model(duplicate).Updates(map[string]any{"status": aimemory.StatusExpired, "revision": gorm.Expr("revision+1")}).Error; err != nil {
 			return err
 		}
@@ -145,19 +110,19 @@ func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *M
 			item.Inferred = true
 			item.ExplicitUserIntent = false
 		}
-		if previous != nil {
-			if previous.ValidFrom != nil && !previous.ValidFrom.Before(now) {
-				return nil
-			}
-			previous.Status = aimemory.StatusSuperseded
-			previous.Revision++
-			if err := tx.Model(previous).Updates(map[string]any{"status": previous.Status, "revision": previous.Revision, "valid_to": now, "forgotten_at": now}).Error; err != nil {
+		if len(previous) > 0 {
+			item.SupersedesItemID = &previous[0].ID
+			item.AttributeKey = previous[0].AttributeKey
+		}
+		for _, old := range previous {
+			old.Status = aimemory.StatusSuperseded
+			old.Revision++
+			if err := tx.Model(old).Updates(map[string]any{"status": old.Status, "revision": old.Revision, "valid_to": now, "forgotten_at": now}).Error; err != nil {
 				return err
 			}
-			if err := s.changed(ctx, tx, *previous, "supersede"); err != nil {
+			if err := s.changed(ctx, tx, *old, "supersede"); err != nil {
 				return err
 			}
-			item.SupersedesItemID = &previous.ID
 		}
 		if err := tx.Create(item).Error; err != nil {
 			return err
@@ -165,8 +130,8 @@ func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *M
 		if err := tx.Create(&MemoryItemVersion{ID: uuid.NewString(), UserID: item.UserID, ItemID: item.ID, Revision: 1, Summary: item.Summary, Content: item.Content, ContentHash: hash, CreatedAt: now}).Error; err != nil {
 			return err
 		}
-		if previous != nil {
-			if err := tx.Create(&MemoryRelation{ID: uuid.NewString(), UserID: item.UserID, FromItemID: item.ID, ToItemID: previous.ID, Kind: "supersedes", CreatedAt: now}).Error; err != nil {
+		for _, old := range previous {
+			if err := tx.Create(&MemoryRelation{ID: uuid.NewString(), UserID: item.UserID, FromItemID: item.ID, ToItemID: old.ID, Kind: "supersedes", CreatedAt: now}).Error; err != nil {
 				return err
 			}
 		}

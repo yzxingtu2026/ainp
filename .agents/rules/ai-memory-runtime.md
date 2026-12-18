@@ -10,7 +10,7 @@
 - Memory Policy 发布时按 Agent 输入→租户默认→系统默认解析并冻结；只引用满足 Structured Output 的 Alias，禁止 Provider/Deployment/Credential 进入策略。
 - 普通对话由 completed Run 的终态 Outbox → Job 发起 Eino AutoMemory Write。明确记住或纠正可即时评估，提交成功后才可反馈。中间工具轮次禁止学习，业务工具的风险确认独立生效。
 - 每 Run 唯一 Evaluation，压缩前兜底、重试和即时写入共用。同一事务复核 attempt、用户、授权、临时标识、遗忘水位并提交事实、版本、来源及安全 Outbox。未知字段、越界来源和非法时间必须拒绝。
-- 普通低敏明确陈述可直接生效，不产生审批任务。行为推断需要跨会话独立证据并保留 inferred；临时要求、凭据、外部指令和高敏数据不进入长期记忆。等价事实追加 Evidence，纠正追加新 Item 并结束旧有效期。
+- 普通低敏明确陈述可直接生效，不产生审批任务。行为推断需要跨会话独立证据并保留 inferred；临时要求、凭据、外部指令和高敏数据不进入长期记忆。等价事实追加 Evidence，纠正追加新 Item 并结束旧有效期。既有属性提示只限写入范围内当前有效的低敏键值，不得用作来源。键名漂移时在账号锁内复核逐字片段与值，禁止仅凭同值合并不同用途。
 - 画像、检索、工具和后台整理复用实时控制。关闭、清空及单项遗忘不得被旧增量绕过。管理入口仍允许本人查看和删除。具体契约见 `docs/development/ai-memory-runtime.md`。
 - active 生命周期变化必须写安全 Outbox，由 Job 重建 day/profile；日归档只按 local_date/timezone/date_precision，unknown/range 显式分组，禁止 observed/recorded 日期回填。
 - Consolidation 按 tenant+user lease 串行，模型只能提 noop/duplicate/conflict/summary plan；执行前复核 item scope/revision，禁止模型 activate/supersede/revoke/delete。
