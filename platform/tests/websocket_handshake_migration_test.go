@@ -64,6 +64,16 @@ func TestWebSocketHandshakeMigrationThenAutoMigratePostgres(t *testing.T) {
 	if err = ai.AutoMigrate(db); err != nil {
 		t.Fatal(err)
 	}
+	// A v66 install carries the batch table created by 0032. Current
+	// AutoMigrate no longer registers it after 0111 retirement, so the
+	// simulated legacy schema must recreate it before pending migrations run.
+	if err = db.Exec(`CREATE TABLE ai_memory_consolidation_batches (
+		id varchar(64) PRIMARY KEY,
+		tenant_id varchar(64) NOT NULL,
+		user_id varchar(64) NOT NULL,
+		plan_json jsonb NOT NULL DEFAULT '{}'::jsonb)`).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err = db.Migrator().DropTable("auth_websocket_handshake_grants"); err != nil {
 		t.Fatal(err)
 	}

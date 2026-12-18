@@ -8,7 +8,7 @@
 cd platform
 go mod verify
 go build ./...
-go test ./tests -run 'TestEino|TestAIModel|TestAIConversation|TestAIMemory' -count=1
+go test ./tests -run 'TestEino|TestAIModel|TestAIConversation|TestAIMemory|TestMemory|TestNativeMemory' -count=1
 go test ./...
 ```
 
@@ -25,3 +25,7 @@ go test ./...
 5. 前端人工验收由 @yangmingfeng 在本地完成：Workspace 和 Builder Preview 的逐字显示、断线恢复、工具确认、错误/取消终态、刷新后历史消息与移动端布局。通过后在 Issue 留下结论，再关闭 Issue 与里程碑。
 
 没有部署实例、Go 工具链或测试租户时，需在 PR 明确记录未运行的项，交由具备环境的审查方执行；不能把静态代码检查写成 API/SSE 冒烟已通过。自动审查也不能替代 @yangmingfeng 的前端验收。
+
+## 六单自主记忆验收
+
+执行 [Memory Evaluation Suite](../../platform/tests/memory-evaluation.md) 和其中的十项手验。将三个协议的供应商实测与本地 SSE 替身分列。数据库与多进程、真实模型、浏览器验收由审查执行。质量分母不足、任一泄露或尚未复测的失败均不能签为通过。杨明锋负责最终产品结论。

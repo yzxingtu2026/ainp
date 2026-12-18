@@ -84,3 +84,7 @@ agentRuntime.SetMiddlewareConfig(einoadapter.MiddlewareConfig{
 4. 在 `platform/tests/` 用 fake 模型验证提示只在本轮出现、重建后不重复进入 canonical 历史、nil/错误路径、长文本限制及租户隔离；再执行 `go test ./tests -run 'TestEinoImportsStayInsideAdapter|TestEinoRuntime'` 和 `go build ./...`。涉及真实模型时按 `platform/tests/README.md` 的显式环境变量运行，不使用编码代理凭据。
 
 现成的测试扩展示例是 `platform/framework/einoadapter/fixture/live_observer.go` 的 `SummaryState.Extension`，其生产调用位置和每轮工厂用法与上述相同。
+
+## 自主记忆接入
+
+`MiddlewareConfig.NativeMemory` 已移除。扩展不再挂载第二个 AutoMemory 或 Dream 中间件。主题选择仅返回候选引用，由服务复核后交给 `MemoryRecall`。参考段和错误同时返回时丢弃参考段，调用方已取消则继续取消。压缩前提取故障不影响审计写入。扩展不得读取归档、直接写事实或借正常对话学习取消业务确认。修改顺序时同时跑 [Memory Evaluation Suite](../../platform/tests/memory-evaluation.md) 的预算、故障、确认恢复与跨会话用例。

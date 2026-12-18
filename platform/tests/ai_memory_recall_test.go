@@ -62,7 +62,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if err = ai.AutoMigrate(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range []string{"0106_native_memory.sql", "0107_autonomous_memory.sql", "0109_memory_dream.sql", "0110_memory_controls.sql"} {
+	for _, m := range []string{"0106_native_memory.sql", "0107_autonomous_memory.sql", "0109_memory_dream.sql", "0110_memory_controls.sql", "0111_memory_retirement.sql"} {
 		applyTestMigration(t, db, m)
 	}
 	migration, err := os.ReadFile("../migrations/0035_memory_hybrid_recall.sql")
@@ -104,7 +104,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	for _, row := range []struct {
 		id, state string
 		local     time.Time
-	}{{"pending-confirm", "expired", day}, {"pending-reject", "expired", day}, {"active-delete", "active", day.Add(-72 * time.Hour)}} {
+	}{{"expired-a", "expired", day}, {"expired-b", "expired", day}, {"active-delete", "active", day.Add(-72 * time.Hour)}} {
 		if err = db.Exec(`INSERT INTO ai_memory_items(id,tenant_id,user_id,type,status,summary,content,confidence,sensitivity,importance,revision,occurred_timezone,local_date,date_precision,observed_at,recorded_at,policy_json,created_at,updated_at) VALUES (?,'tenant-a','user-a','event',?,?,'并发测试',0.9,'normal',80,2,'Asia/Shanghai',?,'exact_day',?,?, '{}'::jsonb,?,?)`, row.id, row.state, row.id, row.local, now, now, now, now).Error; err != nil {
 			t.Fatal(err)
 		}

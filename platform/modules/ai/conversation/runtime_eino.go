@@ -58,7 +58,6 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	middleware := s.middleware
 	middleware.ContextWindowTokens = contextWindow
 	middleware.UsageBaselineTokens = baseline
-	middleware.NativeMemory = nil
 	middleware.MemoryRecall = s.memoryView(ctx, run, version, native, request.Messages, contextWindow-estimatedInput)
 	middleware.OnSummaryFallback = func(ctx context.Context) {
 		logging.Warn(ctx, "agent summary degraded to compacted context", "run_id", run.ID)

@@ -85,7 +85,6 @@ var tenantModelClassifications = map[string]tenantModelClassification{
 	"modules/ai/memory/native_model.go:MemoryDreamCursor":                              {Registered: true},
 	"modules/ai/memory/native_model.go:MemoryDreamNote":                                {Registered: true},
 	"modules/ai/memory/native_model.go:MemoryForgetReceipt":                            {Registered: true},
-	"modules/ai/memory/model.go:MemoryConsolidationBatch":                              {Registered: true},
 	"modules/demo/showcase/note_service.go:RevisionDoc":                                {Registered: true},
 	"modules/demo/showcase/outbox_demo.go:Note":                                        {Registered: true},
 	"modules/system/attachments/model/attachment.go:Attachment":                        {Registered: true},

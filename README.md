@@ -121,7 +121,7 @@ app.RegisterMenu(Menu{ /* directory | menu | button，见 docs */ })
 | ark_video（Seedance 视频） | `AINP_TEST_VIDEO_ARK_BASE_URL` / `AINP_TEST_VIDEO_ARK_MODEL` / `AINP_TEST_VIDEO_ARK_API_KEY`；可选 `AINP_TEST_VIDEO_ARK_I2V_MODEL` |
 | anthropic（/v1/messages） | `AINP_TEST_LLM_RESPONSES_BASE_URL` / `AINP_TEST_LLM_RESPONSES_MODEL` / `AINP_TEST_LLM_RESPONSES_API_KEY` |
 
-注意：第二组变量名带 `RESPONSES` 但**实为 anthropic 协议**（历史命名），勿按名猜协议；OpenAI Responses 协议由 fake/SSE 用例覆盖。变量语义、注入位置（Gitea Actions Variables/Secrets）与数据库夹具变量详见 `platform/tests/README.md`。
+注意：第二组变量名带 `RESPONSES` 但**实为 anthropic 协议**（历史命名），勿按名猜协议；OpenAI Responses 另有可选的 `AINP_TEST_LLM_OPENAI_RESPONSES_*` 记忆流式测试，缺失时只报告 fake/SSE 覆盖。变量语义、注入位置（Gitea Actions Variables/Secrets）与数据库夹具变量详见 `platform/tests/README.md`。
 
 实施工单与审查验收按本契约执行：工单正文引用本节或 `platform/tests/README.md` 即可，无需重复粘贴全表；智能体相关验收须覆盖**分进程拓扑**（API + 独立 worker），不得只测同进程 embedded worker。
 

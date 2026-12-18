@@ -2,7 +2,6 @@ package einoadapter
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/adk/middlewares/automemory"
-	"github.com/cloudwego/eino/adk/middlewares/automemory/dream"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
@@ -66,19 +64,12 @@ func (c NativeMemoryConfig) backend() *nativeFileBackend {
 	return &nativeFileBackend{root: c.directory(), namespace: c.Namespace, backend: c.Backend}
 }
 
-// NativeAutoMemory loads topic files and delegates extraction to Eino's native
-// middleware. A production caller can invoke ExtractNativeMemory at Run end.
-func NativeAutoMemory(ctx context.Context, c NativeMemoryConfig, write bool) (adk.ChatModelAgentMiddleware, error) {
-	if err := c.validate(); err != nil {
-		return nil, err
-	}
-	mode := automemory.WriteModeDisabled
-	if write {
-		mode = automemory.WriteModeSync
-	}
+// Only the staged proposal writer uses AfterAgent. Topic selection runs
+// independently of the main model and never writes the conversation.
+func nativeWriter(ctx context.Context, c NativeMemoryConfig) (adk.ChatModelAgentMiddleware, error) {
 	return automemory.New[*schema.Message](ctx, &automemory.Config[*schema.Message]{
 		MemoryDirectory: c.directory(), MemoryBackend: c.backend(), Model: c.Model,
-		Write:        &automemory.WriteConfig[*schema.Message]{Mode: mode, MaxTurns: 8, GenInstruction: c.WritePolicy},
+		Write:        &automemory.WriteConfig[*schema.Message]{Mode: automemory.WriteModeSync, MaxTurns: 8, GenInstruction: c.WritePolicy},
 		Coordination: &automemory.CoordinationConfig[*schema.Message]{SessionID: c.SessionID, Coordinator: nativeCoordinator{config: c}, LockTTL: time.Minute},
 		OnError:      c.OnError,
 	})
@@ -86,21 +77,17 @@ func NativeAutoMemory(ctx context.Context, c NativeMemoryConfig, write bool) (ad
 
 // ExtractNativeMemory invokes native AutoMemory once for a committed Run.
 // The caller must provide canonical messages after the Run reaches terminal
-// completed state. The durable run marker suppresses duplicate extraction.
+// completed state. The caller fences retries with the durable Evaluation.
 func ExtractNativeMemory(ctx context.Context, c NativeMemoryConfig, messages []*schema.Message, tools []*schema.ToolInfo) error {
 	if len(messages) == 0 {
 		return nil
 	}
+	if err := c.validate(); err != nil {
+		return err
+	}
 	if c.RunID != "" {
 		if trusted, ok := runtimecontext.FromContext(ctx); !ok || trusted.RunID != c.RunID {
 			return aimemory.ErrUnauthorized
-		}
-	}
-	if c.RunID != "" {
-		if raw, ok, err := c.Store.Get(ctx, c.Namespace, "native-run:"+c.RunID); err != nil {
-			return err
-		} else if ok && string(raw) == "completed" {
-			return nil
 		}
 	}
 	unlock, ok, err := c.Store.AcquireLock(ctx, c.Namespace, "native-run-lock:"+c.RunID, time.Minute)
@@ -111,18 +98,11 @@ func ExtractNativeMemory(ctx context.Context, c NativeMemoryConfig, messages []*
 		return aimemory.ErrLeaseUnavailable
 	}
 	defer func() { _ = unlock(ctx) }()
-	if c.RunID != "" {
-		if raw, ok, err := c.Store.Get(ctx, c.Namespace, "native-run:"+c.RunID); err != nil {
-			return err
-		} else if ok && string(raw) == "completed" {
-			return nil
-		}
-	}
 	var extractionErr error
 	c.OnError = func(_ context.Context, stage automemory.ErrorStage, err error) {
 		extractionErr = errors.Join(extractionErr, fmt.Errorf("native memory %s: %w", stage, err))
 	}
-	h, err := NativeAutoMemory(ctx, c, true)
+	h, err := nativeWriter(ctx, c)
 	if err != nil {
 		return err
 	}
@@ -131,67 +111,6 @@ func ExtractNativeMemory(ctx context.Context, c NativeMemoryConfig, messages []*
 		return joined
 	}
 	return nil
-}
-
-func RunNativeDream(ctx context.Context, c NativeMemoryConfig) error {
-	if err := c.validate(); err != nil {
-		return err
-	}
-	return dream.Run[*schema.Message](ctx, &dream.Config[*schema.Message]{MemoryDirectory: c.directory(), MemoryBackend: c.backend(), Model: c.Model, SessionID: c.SessionID}, &dream.RunRequest{SessionID: c.SessionID})
-}
-
-func NativeDreamMiddleware(ctx context.Context, c NativeMemoryConfig) (adk.ChatModelAgentMiddleware, error) {
-	if err := c.validate(); err != nil {
-		return nil, err
-	}
-	return dream.New[*schema.Message](ctx, &dream.Config[*schema.Message]{MemoryDirectory: c.directory(), MemoryBackend: c.backend(), Model: c.Model, SessionID: c.SessionID, Schedule: &dream.ScheduleConfig{Store: nativeDreamStore{config: c}}})
-}
-
-// RunScheduledNativeDream uses the durable Dream Store to gate consolidation
-// across workers. The caller may enqueue it on the existing memory job queue.
-func RunScheduledNativeDream(ctx context.Context, c NativeMemoryConfig, minInterval time.Duration) (bool, error) {
-	if err := c.validate(); err != nil {
-		return false, err
-	}
-	if minInterval <= 0 {
-		minInterval = 24 * time.Hour
-	}
-	store := nativeDreamStore{config: c}
-	state, err := store.GetScheduleState(ctx, c.directory())
-	if err != nil {
-		return false, err
-	}
-	now := time.Now().UTC()
-	if state != nil && !state.LastConsolidatedAt.IsZero() && now.Sub(state.LastConsolidatedAt) < minInterval {
-		return false, nil
-	}
-	unlock, ok, err := store.AcquireRunLock(ctx, c.directory(), time.Hour)
-	if err != nil || !ok {
-		return false, err
-	}
-	defer func() { _ = unlock(ctx) }()
-	state, err = store.GetScheduleState(ctx, c.directory())
-	if err != nil {
-		return false, err
-	}
-	if state != nil && !state.LastConsolidatedAt.IsZero() && now.Sub(state.LastConsolidatedAt) < minInterval {
-		return false, nil
-	}
-	since := time.Time{}
-	if state != nil {
-		since = state.LastConsolidatedAt
-	}
-	sessions, err := store.ListSessionsTouchedSince(ctx, c.directory(), since)
-	if err != nil {
-		return false, err
-	}
-	if len(sessions) < 5 {
-		return false, nil
-	}
-	if err := RunNativeDream(ctx, c); err != nil {
-		return false, err
-	}
-	return true, store.SetScheduleState(ctx, c.directory(), &dream.ScheduleState{LastConsolidatedAt: now, NextCheckAt: now.Add(minInterval)})
 }
 
 type nativeFileBackend struct {
@@ -364,42 +283,6 @@ func (c nativeCoordinator) Set(ctx context.Context, key string, value []byte, tt
 }
 func (c nativeCoordinator) GetAndDelete(ctx context.Context, key string) ([]byte, bool, error) {
 	return c.config.Store.GetAndDelete(ctx, c.config.Namespace, "automemory:"+key)
-}
-
-type nativeDreamStore struct{ config NativeMemoryConfig }
-
-var _ dream.Store = nativeDreamStore{}
-
-func (s nativeDreamStore) RecordSessionTouch(ctx context.Context, dir, session string, at time.Time) error {
-	return s.config.Store.RecordSessionTouch(ctx, s.config.Namespace, session, at)
-}
-func (s nativeDreamStore) ListSessionsTouchedSince(ctx context.Context, dir string, since time.Time) ([]string, error) {
-	return s.config.Store.ListSessionsTouchedSince(ctx, s.config.Namespace, since)
-}
-func (s nativeDreamStore) GetScheduleState(ctx context.Context, dir string) (*dream.ScheduleState, error) {
-	raw, ok, err := s.config.Store.Get(ctx, s.config.Namespace, "dream:schedule")
-	if err != nil || !ok {
-		return &dream.ScheduleState{}, err
-	}
-	var state dream.ScheduleState
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return nil, err
-	}
-	return &state, nil
-}
-func (s nativeDreamStore) SetScheduleState(ctx context.Context, dir string, state *dream.ScheduleState) error {
-	if state == nil {
-		_, _, err := s.config.Store.GetAndDelete(ctx, s.config.Namespace, "dream:schedule")
-		return err
-	}
-	raw, err := json.Marshal(state)
-	if err != nil {
-		return err
-	}
-	return s.config.Store.Set(ctx, s.config.Namespace, "dream:schedule", raw, 0)
-}
-func (s nativeDreamStore) AcquireRunLock(ctx context.Context, dir string, ttl time.Duration) (func(context.Context) error, bool, error) {
-	return s.config.Store.AcquireLock(ctx, s.config.Namespace, "dream:run", ttl)
 }
 
 type topicSelection struct {

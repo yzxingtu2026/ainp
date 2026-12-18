@@ -1,7 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import type { AxiosResponse } from 'axios';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
 import Workbench from '@/components/memory-workbench/index.vue';
 import { useMemoryManagementStore } from '@/store/modules/memory-management';
 import * as api from '@/service/api';
@@ -10,6 +10,7 @@ vi.mock('@/locales', () => ({ $t: (key: string) => key.split('.').pop() }));
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }));
 vi.mock('@/store/modules/app', () => ({ useAppStore: () => ({ isMobile: true }) }));
 vi.mock('@/utils/datetime', () => ({ formatDateTime: String }));
+vi.mock('@/service/request', () => ({ request: vi.fn() }));
 vi.mock('@/service/api', () => ({
   clearMemories: vi.fn(),
   correctMemory: vi.fn(),
@@ -152,4 +153,21 @@ it('discards private detail arriving after the workbench is reset', async () => 
   finish({ data: { id: 'old' }, error: null, response } as Awaited<ReturnType<typeof api.fetchMemory>>);
   expect(await pending).toBe(false);
   expect(store.detail).toBeNull();
+});
+
+it('keeps retired approval controls out of the personal workbench and client contracts', async () => {
+  const wrapper = render();
+  await flushPromises();
+  expect(wrapper.text()).not.toMatch(/pendingReview|approveMemory|rejectMemory|confirmMemory/i);
+  expect(wrapper.find('[aria-label="auto"]').exists()).toBe(true);
+  expect(wrapper.find('[aria-label="history"]').exists()).toBe(true);
+  wrapper.unmount();
+  expectTypeOf<Api.Memory.Status>().toEqualTypeOf<
+    'active' | 'observing' | 'superseded' | 'revoked' | 'expired' | 'deleted'
+  >();
+  expectTypeOf<Extract<keyof Api.AI.MemoryPolicy, 'auto_save_low_sensitive' | 'write_approval_mode'>>().toBeNever();
+  const client = await import('@/service/api/memory');
+  expect(Object.keys(client).sort()).toEqual([
+    'clearMemories', 'correctMemory', 'deleteMemory', 'fetchMemory', 'fetchMemoryList', 'fetchMemoryProfile'
+  ]);
 });

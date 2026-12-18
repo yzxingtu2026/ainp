@@ -11,4 +11,4 @@ python scripts/reset_ai_dev_data.py
 PGHOST=localhost PGDATABASE=ainp_dev PGUSER=ainp python scripts/reset_ai_dev_data.py --execute
 ```
 
-脚本仅使用 Python 标准库，通过跨平台的 `psql` 执行与 0074 相同的 SQL，并开启单一事务和错误即停止。重复执行不会重新创建旧表。`TRUNCATE ... CASCADE` 还会清除引用上述数据的临时工具作用域及调用记录；Agent 定义、知识库和其他业务表不在显式重置集合内。此操作仅用于确认可以丢弃存量数据的开发环境。
+脚本仅使用 Python 标准库，通过跨平台的 `psql` 执行与 0074 相同的 SQL（0111 已归档并移除的批次表除外），并开启单一事务和错误即停止。重复执行不会重新创建旧表。`TRUNCATE ... CASCADE` 还会清除引用上述数据的临时工具作用域及调用记录；Agent 定义、知识库和其他业务表不在显式重置集合内。此操作仅用于确认可以丢弃存量数据的开发环境。

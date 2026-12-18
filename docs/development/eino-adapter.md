@@ -2,9 +2,9 @@
 
 `platform/framework/einoadapter`（含子包）是 `github.com/cloudwego/eino` 和 `github.com/cloudwego/eino-ext` 的唯一直接导入位置。业务模块和其他 framework 包只依赖本仓库接口与类型；`platform/tests/eino_import_architecture_test.go` 扫描所有 Go import 并执行该约束。
 
-Eino `v0.9.23` 的 ChatModel（三种现有协议）已装配到 Agent Run Execute；ADK TurnLoop 顺序调度 ChatModelAgent / Runner，每轮重建工具投影。Session Store 与 CheckPoint Store 契约仍用于持久化边界。ChatModel 仍需经现有模型解析、凭证和能力校验。事件适配必须保持 `run.delta`、`step.*` 和 `run.*` 的既有契约，并在持久化前应用现有脱敏、安全与租户规则。
+Eino `v0.10.0-alpha.35` 的 ChatModel（三种现有协议）已装配到 Agent Run Execute；ADK TurnLoop 顺序调度 ChatModelAgent / Runner，每轮重建工具投影。Session Store 与 CheckPoint Store 契约仍用于持久化边界。ChatModel 仍需经现有模型解析、凭证和能力校验。事件适配必须保持 `run.delta`、`step.*` 和 `run.*` 的既有契约，并在持久化前应用现有脱敏、安全与租户规则。
 
-Eino v0.9.23 的 ADK 提供 `CheckPointStore`，但没有公开的持久化 Session Store 接口，因此会话存储采用本仓库契约，按 tenant、principal 和 conversation 隔离并以 revision 进行并发控制。新 ChatModel 工厂位于 `framework/einoadapter/model`：调用方先以租户 Alias 经 `Factory.Resolve` 解析并校验能力，再创建三协议模型。OpenAI 使用独立 Responses API 薄适配器，Anthropic 和 OpenAI-Compatible 使用 eino-ext 组件。旧 `aimodelruntime` 手写 Chat Adapter 已移除，保留的平台请求、响应与流事件类型仍供内部模型任务使用。
+当前 ADK 的 Session 与 `CheckPointStore` 由适配器隔离。平台持久化会话存储采用本仓库契约，按 tenant、principal 和 conversation 隔离并以 revision 进行并发控制。新 ChatModel 工厂位于 `framework/einoadapter/model`：调用方先以租户 Alias 经 `Factory.Resolve` 解析并校验能力，再创建三协议模型。OpenAI 使用独立 Responses API 薄适配器，Anthropic 和 OpenAI-Compatible 使用 eino-ext 组件。旧 `aimodelruntime` 手写 Chat Adapter 已移除，保留的平台请求、响应与流事件类型仍供内部模型任务使用。
 
 新 ChatModel 的结构化输出按已解析 Deployment 的有序 `structured_output_strategies` 与协议适配器支持集取第一个交集；空交集拒绝请求。OpenAI Responses 支持 `openai_json_schema` 与 `response_only_function`；Anthropic 支持 `anthropic_output_config` 与 `response_only_function`；OpenAI-Compatible 支持 `openai_json_schema`、`response_only_function`、`json_mode`、`text_json`。`strict` 不选 `text_json`。内部 response function 只映射为结构化文本，不向工具执行层暴露；Generate 和 Stream 都在完成前按请求 Schema 校验响应。
 
@@ -18,7 +18,7 @@ Eino v0.9.23 的 ADK 提供 `CheckPointStore`，但没有公开的持久化 Sess
 
 ## 渐进工具发现（Issue #10）
 
-Eino v0.9.23 的官方 `toolsearch` 中间件在构造时接收完整 `DynamicTools`，用进程内关键词检索并从消息历史恢复可见列表。它无法复用按租户/主体/ToolScope 过滤的 Registry、PostgreSQL FTS 与可选向量召回，也不持久化 Scope 和 Conversation 工作集。本仓库只向模型暴露 `meta:tool.search`，由 `ToolService.ModelSearch` 统一处理旧循环、Meta Executor 和 Eino 包装；内部 `Search` / `Load` 仍保持原有语义。普通搜索沿用原召回和 degraded 标记，前三个候选自动激活；其余候选及预算或权限变化导致的激活失败会留在结果中，并给出 `select:<name1>,<name2>` 指引。直选最多三个名称，可用模型投影名或 Registry ID，仍经过 Scope、实时权限和预算校验。结果返回新激活 Definition 和状态，不含 Handle。
+最初评估的 Eino v0.9.23 官方 `toolsearch` 中间件在构造时接收完整 `DynamicTools`，用进程内关键词检索并从消息历史恢复可见列表。它无法复用按租户/主体/ToolScope 过滤的 Registry、PostgreSQL FTS 与可选向量召回，也不持久化 Scope 和 Conversation 工作集。本仓库只向模型暴露 `meta:tool.search`，由 `ToolService.ModelSearch` 统一处理旧循环、Meta Executor 和 Eino 包装；内部 `Search` / `Load` 仍保持原有语义。普通搜索沿用原召回和 degraded 标记，前三个候选自动激活；其余候选及预算或权限变化导致的激活失败会留在结果中，并给出 `select:<name1>,<name2>` 指引。直选最多三个名称，可用模型投影名或 Registry ID，仍经过 Scope、实时权限和预算校验。结果返回新激活 Definition 和状态，不含 Handle。
 
 `tooling.NewEinoProgressiveProjection` 每轮从持久化 Scope 重新读取直接工具和已激活 Action。初始投影没有未激活 Action Schema；搜索激活写入 Scope 和工作集后，下一轮模型调用前重新取投影。Action 执行时仍由内部 `ToolService.Load` 刷新 Handle，再经 `ToolService.Execute` 重验。非 Action 的直接工具由后续 Agent 主循环装配，不借此投影绕过 RuntimeSlot 治理。
 
