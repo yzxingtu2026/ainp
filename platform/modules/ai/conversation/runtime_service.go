@@ -1223,7 +1223,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		// Each provider connection has its own timeout. The Run has no turn count
 		// or cumulative duration budget; cancellation remains authoritative.
 		request.TimeoutMS = 300000
-		response, reasoningText, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens, &repetition)
+		response, reasoningText, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens, estimatedInput, &repetition)
 		if ctx.Err() != nil {
 			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
 				return false, err
@@ -1844,62 +1844,6 @@ func (s *AgentRuntimeService) attachRuntimeContextRefs(ctx context.Context, snap
 		return fmt.Errorf("snapshot runtime context refs conflict")
 	}
 	return nil
-}
-
-func (s *AgentRuntimeService) injectMemoryRecall(ctx context.Context, run *AgentRun, version agentpkg.AgentVersion, messages []aimodelruntime.Message, trusted *runtimecontext.TrustedRuntimeContext) ([]aimodelruntime.Message, []MemoryProvenanceRef) {
-	if s.memoryRetriever == nil || trusted == nil || !trusted.AutoMemoryEnabled {
-		return messages, nil
-	}
-	var policy aimemory.Policy
-	if json.Unmarshal(version.MemoryPolicy, &policy) != nil || !policy.Enabled {
-		return messages, nil
-	}
-	query := ""
-	for i := len(messages) - 1; i >= 0 && query == ""; i-- {
-		if messages[i].Role != aimodelruntime.RoleUser {
-			continue
-		}
-		for _, part := range messages[i].Content {
-			if part.Type == aimodelruntime.PartInputText {
-				query = strings.TrimSpace(part.Text)
-				if query != "" {
-					break
-				}
-			}
-		}
-	}
-	if query == "" {
-		return messages, nil
-	}
-	response, err := s.memoryRetriever(ctx, MemoryRecallRequest{Query: query, AgentID: trusted.AgentID, Types: []aimemory.ItemType{aimemory.TypePreference, aimemory.TypeFact, aimemory.TypeEvent}, Limit: policy.MaxRecallItems, MaxTokens: policy.MaxRecallTokens, NormalOnly: true})
-	if err != nil || len(response.Items) == 0 {
-		return messages, nil
-	}
-	refs := make([]MemoryProvenanceRef, len(response.Items))
-	safe := make([]map[string]any, len(response.Items))
-	for i, item := range response.Items {
-		refs[i] = item.Provenance
-		safe[i] = map[string]any{"type": item.Type, "inferred": item.Inferred, "memory_class": item.MemoryClass, "summary": item.Summary, "content": item.Content, "occurred_at": item.OccurredAt, "occurred_end_at": item.OccurredEndAt, "occurred_timezone": item.OccurredTimezone, "local_date": item.LocalDate, "date_precision": item.DatePrecision, "score": item.Score, "provenance": item.Provenance}
-	}
-	body, _ := json.Marshal(safe)
-	section := aimodelruntime.Message{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: prompt.Render("ai/untrusted-user-memory", map[string]any{"Payload": string(body)})}}}
-	index := len(messages)
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == aimodelruntime.RoleUser {
-			index = i
-			break
-		}
-	}
-	out := make([]aimodelruntime.Message, 0, len(messages)+1)
-	out = append(out, messages[:index]...)
-	out = append(out, section)
-	out = append(out, messages[index:]...)
-	return out, refs
-}
-
-func (s *AgentRuntimeService) attachMemoryRecallRefs(ctx context.Context, snapshotID string, refs []MemoryProvenanceRef) error {
-	body, _ := json.Marshal(refs)
-	return s.db.WithContext(ctx).Model(&ContextSnapshot{}).Where("id=? AND memory_recall_refs='[]'::jsonb", snapshotID).Update("memory_recall_refs", body).Error
 }
 
 func (s *AgentRuntimeService) attachModelInvocation(ctx context.Context, run *AgentRun, step *AgentStep, invocationID string) error {

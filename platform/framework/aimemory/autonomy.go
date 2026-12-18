@@ -79,12 +79,14 @@ func ValidateTopicPath(value string) error {
 }
 
 type File struct {
-	Path        string    `json:"path"`
-	Content     string    `json:"content"`
-	Revision    uint64    `json:"revision"`
-	ContentHash string    `json:"content_hash"`
-	ModifiedAt  time.Time `json:"modified_at"`
-	Index       bool      `json:"index"`
+	ItemID       string    `json:"-"`
+	ItemRevision uint64    `json:"-"`
+	Path         string    `json:"path"`
+	Content      string    `json:"content"`
+	Revision     uint64    `json:"revision"`
+	ContentHash  string    `json:"content_hash"`
+	ModifiedAt   time.Time `json:"modified_at"`
+	Index        bool      `json:"index"`
 }
 
 type Topic struct {

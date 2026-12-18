@@ -1,0 +1,81 @@
+package memory
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
+	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+)
+
+// TopicReader is the read-only AutoMemory view. It never materializes legacy
+// heads. Ordinary facts have their own unbounded-by-topic-count SQL routes.
+func (b *NativeBackend) TopicReader() aimemory.Backend { return topicReader{backend: b} }
+
+type topicReader struct{ backend *NativeBackend }
+
+func (r topicReader) files(ctx context.Context, n aimemory.Namespace, path string) ([]aimemory.File, error) {
+	db, key, err := r.backend.scoped(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tenantdata.TenantRaw[nativeTopicRow](db, `WITH trusted AS (SELECT ?::text tenant_id) SELECT h.path,h.item_id,i.revision AS item_revision,h.revision,h.content_hash,h.updated_at,
+ CASE WHEN ?='' THEN left(i.summary||' '||i.content,128) ELSE i.content END AS content
+ FROM ai_memory_topic_heads h JOIN ai_memory_items i ON i.tenant_id=h.tenant_id AND i.user_id=h.user_id AND i.id=h.item_id
+ WHERE h.tenant_id=(SELECT tenant_id FROM trusted) AND h.user_id=? AND h.scope_key=? AND h.path NOT LIKE 'legacy/%' AND (?='' OR h.path=?)
+ AND (i.agent_id IS NULL OR i.agent_id=?) AND i.project_id IS NOT DISTINCT FROM ?
+ AND i.status='active' AND i.sensitivity='normal' AND i.forgotten_at IS NULL
+ AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now())
+ ORDER BY h.path LIMIT 200`, path, n.UserID, key, path, path, n.AgentID, n.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]aimemory.File, 0, len(rows))
+	for _, row := range rows {
+		if aimemory.ValidateTopicPath(row.Path) != nil || path != "" && aimemory.ContentHash(row.Content) != row.ContentHash {
+			continue
+		}
+		f := toFile(row)
+		f.ItemID, f.ItemRevision = row.ItemID, row.ItemRevision
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+func (r topicReader) List(ctx context.Context, n aimemory.Namespace, prefix string) ([]aimemory.File, error) {
+	if prefix != "" {
+		return nil, aimemory.ErrInvalidMemory
+	}
+	return r.files(ctx, n, "")
+}
+func (r topicReader) Read(ctx context.Context, n aimemory.Namespace, path string) (aimemory.File, error) {
+	if err := aimemory.ValidatePath(path); err != nil {
+		return aimemory.File{}, err
+	}
+	if path == "MEMORY.md" {
+		files, err := r.List(ctx, n, "")
+		if err != nil {
+			return aimemory.File{}, err
+		}
+		var index strings.Builder
+		for _, f := range files {
+			fmt.Fprintf(&index, "- [%s](%s) (revision %d)\n", f.Path, f.Path, f.Revision)
+		}
+		return aimemory.File{Path: path, Content: index.String(), Index: true, ContentHash: aimemory.ContentHash(index.String())}, nil
+	}
+	files, err := r.files(ctx, n, path)
+	if err != nil {
+		return aimemory.File{}, err
+	}
+	if len(files) != 1 {
+		return aimemory.File{}, aimemory.ErrPathNotFound
+	}
+	return files[0], nil
+}
+func (topicReader) Write(context.Context, aimemory.Namespace, aimemory.TopicWriteRequest) (aimemory.File, aimemory.Change, error) {
+	return aimemory.File{}, aimemory.Change{}, aimemory.ErrUnauthorized
+}
+func (topicReader) Edit(context.Context, aimemory.Namespace, aimemory.EditRequest) (aimemory.File, aimemory.Change, error) {
+	return aimemory.File{}, aimemory.Change{}, aimemory.ErrUnauthorized
+}

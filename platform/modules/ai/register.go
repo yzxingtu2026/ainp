@@ -327,6 +327,7 @@ func Register(a *app.App) error {
 	})
 	memoryRetriever := NewMemoryRetrievalService(a.DB, a.EmbeddingRuntime)
 	memoryRuntimeTool := NewMemoryTool(memoryRetriever)
+	memoryRuntimeTool.SetWriter(memoryExtraction)
 	memoryConsolidation := NewMemoryConsolidationService(a.DB, invocations)
 	compactions.SetMemoryFlushHook(memoryExtraction)
 	agentRuntime := NewAgentRuntimeService(a.DB, conversations, invocations, tools, compactions, writer, a.Authorization, a.PageContexts, a.RuntimeContextProvider)
@@ -342,7 +343,7 @@ func Register(a *app.App) error {
 		return err
 	}
 	nativeStore := memorypkg.NewNativeCoordination(nativeBackend)
-	agentRuntime.SetNativeMemory(nativeBackend, nativeStore, nativeAuthorizer)
+	agentRuntime.SetNativeMemory(nativeBackend.TopicReader(), nativeStore, nativeAuthorizer)
 	memoryExtraction.SetNativeMemory(nativeBackend, nativeStore, nativeAuthorizer, func(ctx context.Context, alias string) (einoadapter.RuntimeModel, error) {
 		model, err := svc.NewChatModel(ctx, alias, aimodel.FeatureToolCalling)
 		if err != nil {
@@ -590,7 +591,9 @@ func Register(a *app.App) error {
 	if err := toolRegistry.RegisterProvider(&aitool.ActionProvider{Actions: a.Actions}, &aitool.ActionExecutor{Actions: a.Actions}); err != nil {
 		return err
 	}
-	if err := tooling.RegisterBuiltins(toolRegistry, knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, sandboxSlot, imagegeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)); err != nil {
+	runtimeSlots := []aitool.RuntimeSlot{knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, sandboxSlot, imagegeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)}
+	runtimeSlots = append(runtimeSlots, memorypkg.AdditionalSlots(memoryRuntimeTool)...)
+	if err := tooling.RegisterBuiltins(toolRegistry, runtimeSlots...); err != nil {
 		return err
 	}
 	meta := []aitool.Definition{{ID: "meta:tool.search", Source: aitool.SourceMeta, Name: "tool.search", TitleForHuman: "工具搜索", DescriptionForLLM: "Search visible tools and activate the top 3 immediately. Use query select:<name1>,<name2> to activate other candidates by projected name or registry ID. Search results include activated definitions without handles.", DescriptionForHuman: "按意图搜索并激活当前智能体可用的工具", Capability: "ai", InputSchema: action.SchemaFor[aitool.MetaSearchInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead, BindingMode: aitool.BindingOptional, LoadingMode: aitool.LoadingDirect, BindingGroup: "tool_discovery", RuntimeRef: "tool.search", SchemaVersion: 1, Status: "enabled"},

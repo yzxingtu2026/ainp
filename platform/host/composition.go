@@ -303,7 +303,7 @@ func (c *Composition) autoMigrate(db *gorm.DB) error {
 	// 0106 constrains tenant-scoped memory against the account and agent
 	// tables owned by other modules, so it runs after every module migration
 	// instead of inside the AI module's own AutoMigrate.
-	for _, version := range []int{106, 107} {
+	for _, version := range []int{106, 107, 108} {
 		nativeMemory, err := migrations.Find(version)
 		if err != nil {
 			return err
