@@ -3,16 +3,14 @@ package memory
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strings"
-
-	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -122,8 +120,8 @@ func (s *MemoryProjectionService) Rebuild(ctx context.Context, userID string) er
 	if err != nil || !ctrl.Enabled {
 		return err
 	}
-	var items []MemoryItem
-	if err := currentItems(db, userID).Order("recorded_at,id").Find(&items).Error; err != nil {
+	items, err := currentItems(ctx, db, userID)
+	if err != nil {
 		return err
 	}
 	scoped, err := scopedIndexItems(ctx, db, userID)
@@ -136,13 +134,6 @@ func (s *MemoryProjectionService) Rebuild(ctx context.Context, userID string) er
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := recheckItems(ctx, tx, userID, ctrl.Epoch, items); err != nil {
 			return err
-		}
-		var total int64
-		if err := currentItems(tx, userID).Model(&MemoryItem{}).Count(&total).Error; err != nil {
-			return err
-		}
-		if total != int64(len(items)) {
-			return aimemory.ErrRevisionConflict
 		}
 		latest, err := scopedIndexItems(ctx, tx, userID)
 		if err != nil {
@@ -201,7 +192,8 @@ func (s *MemoryProjectionService) Rebuild(ctx context.Context, userID string) er
 			date, dateGroup := projectionDate(group[0])
 			refs, revision, policy := sourceRefs(group)
 			encoded, _ := json.Marshal(refs)
-			row := MemoryDaySummary{ID: uuid.NewString(), UserID: userID, LocalDate: date, Timezone: group[0].OccurredTimezone, SourceRevision: revision, Status: aimemory.ProjectionReady, Summary: fmt.Sprintf("%d active memory items", len(group)), ContentHash: sha256Hex(encoded), DateGroup: dateGroup, PolicyVersion: policy, SourceItemsJSON: encoded, CreatedAt: now, UpdatedAt: now}
+			digest := dayDigest(group)
+			row := MemoryDaySummary{ID: uuid.NewString(), UserID: userID, LocalDate: date, Timezone: group[0].OccurredTimezone, SourceRevision: revision, Status: aimemory.ProjectionReady, Summary: digest, ContentHash: sha256Hex(append(encoded, []byte(digest)...)), DateGroup: dateGroup, PolicyVersion: policy, SourceItemsJSON: encoded, CreatedAt: now, UpdatedAt: now}
 			if err := tx.Create(&row).Error; err != nil {
 				return err
 			}
@@ -209,7 +201,7 @@ func (s *MemoryProjectionService) Rebuild(ctx context.Context, userID string) er
 		profile := map[string]any{"preferred_address": "", "preferences": map[string]string{}, "facts": map[string]string{}}
 		preferences := profile["preferences"].(map[string]string)
 		facts := profile["facts"].(map[string]string)
-		for _, item := range items {
+		for _, item := range uniqueAssertions(items) {
 			if item.AttributeKey == "preferred_address" {
 				profile["preferred_address"] = item.AttributeValue
 			}

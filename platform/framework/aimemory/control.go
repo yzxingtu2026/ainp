@@ -46,6 +46,7 @@ const ProfileSQL = `SELECT p.profile_json,p.source_revision,p.source_items_json,
  AND NOT EXISTS (SELECT 1 FROM user_setting_values u WHERE u.tenant_id=p.tenant_id AND u.account_id=p.user_id AND u.setting_key='profile.runtime_preferences' AND u.value_json->>'auto_memory_enabled'='false')
  AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(p.source_items_json) r WHERE NOT EXISTS (
  SELECT 1 FROM ai_memory_items i WHERE i.tenant_id=p.tenant_id AND i.user_id=p.user_id AND i.id=r->>'id' AND i.revision=(r->>'revision')::bigint
+ AND EXISTS (SELECT 1 FROM ai_memory_dream_sources s WHERE (s.tenant_id,s.user_id,s.item_id)=(i.tenant_id,i.user_id,i.id))
  AND i.status='active' AND i.agent_id IS NULL AND i.project_id IS NULL AND i.sensitivity='normal'
  AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now()) AND (i.expires_at IS NULL OR i.expires_at>now())))
  ORDER BY p.source_revision DESC LIMIT 1`

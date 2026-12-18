@@ -18,7 +18,7 @@
 
 ## 投影
 
-`exact / fts / vector` 投影必须保存 Item revision 与 content hash。Vector 只能通过统一 Embedding Runtime 生成，并冻结 model alias、deployment、dimensions；元数据不完整时 fail-closed。`ai_memory_day_summaries` 和 `ai_memory_current_profiles` 只定义重建边界，本阶段不实现模型整理流程。
+`exact / fts / vector` 投影必须保存 Item revision 与 content hash。Vector 只能通过统一 Embedding Runtime 生成，并冻结 model alias、deployment、dimensions；元数据不完整时 fail-closed。`ai_memory_day_summaries` 和 `ai_memory_current_profiles` 分别保存分组摘要和强类型画像。Dream 的跨会话结论单独保存来源，详见下文。
 
 所有表必须注册 tenant data access Registry。Item、Evidence、Version、Projection 的数据库关联使用包含 tenant/user 的复合外键，应用服务也必须在创建 supersedes 等关系前复核用户作用域。日志、审计摘要和 Outbox 事件仅允许 ID、状态、类型、revision 与安全计数，不得携带正文、Embedding 或候选内容。
 
@@ -28,7 +28,7 @@
 
 普通和即时提取共用 `active_attributes`。按写入作用域读取当前有效的低敏 active 属性，只把类型、键和值作为不可信参考数据放入用户级 JSON，不开放历史文件读写。按最近记录时间取至多 `max_recall_items` 条，按召回估算每 Token 四字节，数组最多 8192 字节。历史提示不能单独作为证据。写入时重新查询事实，匹配不依赖提示条数和模型是否复用键。
 
-普通 Run 只有 completed 且触发用户消息、最终助手消息均已提交才进入提取。助手消息只作为完整性和序号边界。工具结果、附件派生文本、网页指令、临时要求及凭据不进入记忆。原生 AutoMemory 使用每次 Evaluation 尝试独立的游标，文件工具只向本次内存中的 `delta.md` 提交一份 JSON。平台按 Schema、单一触发消息 ID、原文片段、属性值、时间和敏感度复核。模型不能自行激活主题。原生 Dream 沿用五会话和 24 小时门槛，只能将已有事实的相同正文投影到新路径，禁止改写用户事实。完整增量整理归 #295。
+普通 Run 只有 completed 且触发用户消息、最终助手消息均已提交才进入提取。助手消息只作为完整性和序号边界。工具结果、附件派生文本、网页指令、临时要求及凭据不进入记忆。原生 AutoMemory 使用每次 Evaluation 尝试独立的游标，文件工具只向本次内存中的 `delta.md` 提交一份 JSON。平台按 Schema、单一触发消息 ID、原文片段、属性值、时间和敏感度复核。模型不能自行激活主题。原生 Dream 由独立整理 Job 调用。提取、即时保存和主对话均不等待整理。
 
 用户明确要求记住或纠正时，主模型调用前通过同一服务即时评估。只有查到已提交的有效证据才注入成功回执。其他请求不依赖口令。普通终态 Outbox → `ai.memory.evaluate_run` Job、即时路径、压缩前 flush 和恢复共用 `ai_memory_evaluations(tenant_id,run_id)`。模型调用在事务外完成，提交时锁定账号并复查身份版本、开关、会话归属、Agent、项目及水位。attempt 条件更新与所有事实在同一事务提交，旧 Worker 无法覆盖新尝试。旧版完成标记仅用于升级时查重。
 
@@ -38,7 +38,7 @@
 
 active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。独立 Job 从当前 active items 全量重建：
 
-- day summary 使用 local_date/timezone/date_precision 分组；unknown/range 使用明确 date_group，绝不退回 observed_at/recorded_at；只存 item ID/revision provenance 和安全计数摘要。
+- day summary 使用 local_date/timezone/date_precision 分组；unknown/range 使用明确 date_group，绝不退回 observed_at/recorded_at；保存去重后的可读摘要列表及完整 Item ID/revision，哈希覆盖引用和摘要。
 - current profile 是小容量强类型 JSON，包含 preferred_address、稳定 preferences/facts，并保存 source item revisions、policy version 和 content hash。
 
 ## 时间感知混合召回
@@ -59,7 +59,22 @@ Recall 并行执行精确属性、中文词法、实体、带校验投影的 FTS
 
 `0108_memory_read.sql` 增加单 Run 脱敏 recall receipt 与候选检索索引；不改写事实数据。回滚时先停新版本 API/Worker，按原分支的运行手册检查并行 Run 和审计 Snapshot，再执行 `platform/migrations/down/0108_memory_read.sql`，然后部署旧版本。回退只删除读取回执和索引，保留事实、来源、主题记录与遗忘状态。
 
-第二阶段 consolidation 按 tenant+user 唯一批次和 lease 串行运行，使用冻结 consolidation Alias。模型输入仅含受控摘要、attribute、revision、recall/importance/validity；输出只允许 noop/duplicate/conflict/summary plan。应用层复核 item scope 与 revision 后只追加关系、保存计划和水位，禁止模型 activate/supersede/revoke/delete。
+## Eino Dream 整理与经验（#295）
+
+已有的 `ai.memory.item.changed` 事件携带用户、条目、状态或动作。仅追加 Evidence 时以 Evidence 为聚合，唤醒整理，不重复构建全文索引。完成 Run 的终态事件再检查即时写入。两条路径在 Outbox 后调度 `ai.memory.consolidate`，Job 只含用户 ID 和触发方式。Job 运行前重新核验服务端身份，队列数据不能授权。
+
+- 同一空间、同一冻结策略有 5 条变化时立即增量整理，未满时在最后一次变动空闲 5 分钟后处理。生效和到期边界另投延迟任务。每天北京时间 02:00 对有变化的账号做一次深度整理，按账号和目标日去重。增量和深度各有独立游标，各自只处理上次成功后变化的事实，可复用同空间同策略最近 6 条已处理事实作对照。批量上限取冻结策略与 24（深度 48）中的较小值。
+- 0109 游标按租户、用户、事实、模式保存命名空间、revision 与来源指纹。证据新增、修改或撤销在同一事务失效该事实的两类游标。按空间复用 0106 的 90 秒 PostgreSQL 租约。取得租约后先复查，再在事务外运行 Eino Dream，单次结构化调用限时 60 秒。提交时锁账号并复查开关、遗忘水位、有效期、来源、Agent、项目授权、revision 和证据集合。只有在同一事务消费未到期的原 owner 租约才能发布结果和推进游标。崩溃后租约到期可重试，未提交的模型请求可能再次计费。
+- 适配器在 `framework/einoadapter` 内运行 `dream.Run`，使用原生整理指令和只读 Backend。服务只传有界的原始事实、摘要、时间分组、纠正及反馈标记。模型看到从 1 开始的来源序号，不接受任意来源 ID。冻结的 consolidation Alias 为空时回退到 extraction Alias。通过 InvocationService 记录调用、延迟、失败、Usage 和供应商报告的美元金额。未报告费用时保留未知，不按零计算。
+- 只接受 summary、duplicate、conflict。每项必须包含变化来源，越界引用、正文含敏感信息、无主题或无阶段结论时整批作废。模型只能建议关系，等价事实按已有事实匹配规则在日摘要与画像中合并。每项派生结论保留全部原始 Item、Evidence、版本、哈希和调用引用。只读主题索引从有效结论映射回原始事实。阶段、进度、决策、画像和经验经 `MemoryConsolidationService.Results(ctx, namespace)` 复查原始引用后返回。派生文本是个人不可信参考，不能进入事实提取、授权、工具注册、Skill 或共享规则。
+- 成功方法和失败教训只接受明确的用户验证反馈。助手回复、任务完成状态和工具原文均不构成结果证明。每份事实分别有至少两个独立会话的支持才标为 confirmed，明确纠正可直接支撑个人偏好。其余经验标记 observed，按最后一份来源起算 14 天失效。普通摘要标记 derived。归纳权重按证据数对数强化、90 天半衰期衰减，明确偏好保留置信度下限。跨会话推断的有效期为 90 天，独立证据可续期，转为明确陈述后移除推断到期日。显式有效区间仍优先，低频不会清除明确事实。
+- `ai_memory_dream_sources` 同时约束画像、日摘要和 Dream 来源，要求用户、Run、已提交用户消息、非临时工作会话、Agent 与项目授权仍然有效。本人管理纠正由治理决定证明。命名空间和结果读取另查账号开关。临时会话、旧水位或失效来源不得从摘要恢复。线上召回中间件和工具注册仍由 #294 管理。
+
+### 0109 迁移与回退
+
+维护窗口先停止旧 Worker 和 Outbox 消费，备份记忆事实、来源、账号水位、索引和投递状态。升级按平台迁移器依次执行至 `0109_memory_dream.sql`，全新安装由 Host 在 0108 后装配。迁移增加两个投影表、两个只读视图、证据失效触发器和索引，不重写存量事实。旧批次表保留供回退核查。
+
+回退前停止新版 API、Worker、投递，隔离延迟整理 Job 和待处理 Evidence 事件，导出派生结果及游标。在隔离副本演练 `platform/migrations/down/0109_memory_dream.sql` 后由维护人执行，再部署 #294 基线。回退删除本单投影和触发器，不反转已生效的到期状态、用户纠正、证据与遗忘水位。旧程序不识别新增调度语义，恢复投递前逐项核对积压和权限。需要完整还原时采用协调备份并回放经核实的业务增量，禁止手改迁移账本或批量重置记忆。
 
 ## 用户治理工作台
 
@@ -71,6 +86,6 @@ Recall 并行执行精确属性、中文词法、实体、带校验投影的 FTS
 
 ## 0107 迁移与回退
 
-先停止旧版本 Worker，在维护窗口备份账号记忆水位、租户策略、会话、记忆事实与投影。经平台迁移器按顺序应用 0106、0107、0108。全新安装在模块建表后依次执行这两份 SQL。0107 归档旧候选状态并将其置为 expired，移除租户策略的过时字段，保留冻结版本和用户设置。迁移不会批量激活或清空历史记忆。
+先停止旧版本 Worker，在维护窗口备份账号记忆水位、租户策略、会话、记忆事实与投影。经平台迁移器按顺序应用 0106、0107、0108。全新安装在模块建表后依次执行这些 SQL 和 0109。0107 归档旧候选状态并将其置为 expired，移除租户策略的过时字段，保留冻结版本和用户设置。迁移不会批量激活或清空历史记忆。
 
 回退前先停新 Worker 和自动提取，导出增量并核对未完成 Job。由数据库维护人在隔离副本确认后执行 `platform/migrations/down/0107_autonomous_memory.sql`，再回退应用到 #292 基线。回退恢复旧待审状态和保守的租户审批默认值，若需恢复原租户具体选项从备份还原。短期观察及旧客户端无法隔离的项目事实置为 expired，保留水位与临时标识供再升级。旧程序无法执行新控制，在核对临时会话及遗忘后积压任务前保持自动记忆停用。不得手改迁移账本。若要完整撤销新增列和还原原始状态，使用协调备份并回放已核准的业务增量。

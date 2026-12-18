@@ -111,9 +111,12 @@ func recheckItems(ctx context.Context, tx *gorm.DB, user string, epoch uint64, i
 	if !c.Enabled || c.Epoch != epoch {
 		return aimemory.ErrUnauthorized
 	}
-	var latest []MemoryItem
-	if err := currentItems(tx, user).Find(&latest).Error; err != nil {
+	latest, err := currentItems(ctx, tx, user)
+	if err != nil {
 		return err
+	}
+	if len(latest) != len(items) {
+		return aimemory.ErrRevisionConflict
 	}
 	versions := map[string]uint64{}
 	for _, item := range latest {
@@ -127,10 +130,16 @@ func recheckItems(ctx context.Context, tx *gorm.DB, user string, epoch uint64, i
 	return nil
 }
 
-// All profile and consolidation inputs are personal and unscoped. Scoped
+// The global profile has no Agent or project dimension. Scoped
 // facts are retrieved directly, under the current Agent and project grant.
-func currentItems(db *gorm.DB, user string) *gorm.DB {
-	return db.Where("user_id=? AND status='active' AND forgotten_at IS NULL AND sensitivity='normal' AND project_id IS NULL AND agent_id IS NULL AND (expires_at IS NULL OR expires_at>now()) AND (valid_from IS NULL OR valid_from<=now()) AND (valid_to IS NULL OR valid_to>now())", user)
+func currentItems(ctx context.Context, db *gorm.DB, user string) ([]MemoryItem, error) {
+	tdb, err := tenantdata.TenantDB(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	return tenantdata.TenantRaw[MemoryItem](tdb, `SELECT i.* FROM ai_memory_items i
+ JOIN ai_memory_dream_sources src ON (src.tenant_id,src.user_id,src.item_id)=(i.tenant_id,i.user_id,i.id)
+ WHERE i.tenant_id=? AND i.user_id=? AND i.agent_id IS NULL AND i.project_id IS NULL ORDER BY i.recorded_at,i.id`, user)
 }
 
 func memoryAllowed(ctx context.Context, db *gorm.DB, user string) (bool, error) {

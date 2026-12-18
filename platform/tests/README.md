@@ -108,3 +108,23 @@ go test ./tests -count=1 -v -run '^TestWorkflow(ProductAgentAcrossProcesses|Prod
 真实模型复现时使用新的测试账号，在两个新会话分别发送“以后请叫我小王，用表格看进度”，待每个 Evaluation 完成后按 tenant、user 和项目范围核对 `ai_memory_items` 的类型、属性、状态及 `ai_memory_evidence` 的 item 和 Run。第三个会话发送“请记住，进度展示从表格改为看板”。预期两次重复后只有一条当前进度偏好并有两份证据，纠正后旧项全部 superseded、valid_to 非空，只有看板可召回，称呼仍为小王。
 
 审查另起独立 HTTP、Outbox 和两个 AI Worker，共用隔离 PostgreSQL 与 Redis。启用 Agent 记忆并配置支持工具与结构化输出的 Alias。在两个新会话重复展示习惯，第三个会话检查偏好、来源及推断标识。明确纠正后核对旧事实失效、同义输入只补证据。让多轮业务工具进入风险确认，恢复后压缩并重投同一 Job，按 tenant/run 查询 Evaluation 只有一条，按 item/message 检查 Evidence 无重复。阻塞模型响应期间分别关闭再开启、删除、清空、撤销项目授权，释放后确认没有旧增量复活。临时对话和取消的普通 Run 不提取。用合成凭据和网页指令确认记忆、审计、Outbox、普通日志无敏感内容。浏览器检查 Builder、工作台、本人管理和业务风险确认，记录真实协议、重试、延迟与未通过项。
+
+## #295 Dream 整理
+
+在 platform 目录执行。测试只使用随机 schema，PostgreSQL 账号需要建 schema 权限。下列脚本夹具不依赖真实供应商。
+
+```sh
+go test ./tests -run '^TestMemoryDream(Adapter|Schedule)$' -count=1 -v
+# 配置 AINP_TEST_DATABASE_DSN
+go test ./tests -run '^TestMemoryDream.*Postgres$' -count=1 -v
+# 使用上文专用 OpenAI 兼容模型三项变量和隔离数据库
+go test ./tests -run '^TestMemoryDreamLive$' -count=1 -v
+```
+
+原生 Dream 夹具见 `tests/testdata/memory/dream.json`。输入为库存整批超时、分仓预检验证通过和看板偏好。期望产出主题、阶段、决策、进度和三条个人建议。一次失败为 observed 且带失效时间，两个会话重复的成功方法及偏好为 confirmed。后续任务用 `MemoryConsolidationService.Results` 读取，逐项检查 Sources 的 Item 与 Evidence 引用。脚本模型只验证管道与语义约束。Live 用例调用真实适配器，检验可读主题、阶段与重复调用次数，单独记录 Usage，未报告费用时不得推算。真实生产装配另核对 Invocation。
+
+审查需在隔离 PostgreSQL + pgvector、Redis、Outbox、两个独立 Worker 和真实模型下执行工单回归及以下场景。
+
+1. 在不同工作会话分别报告上述结果、提出明确纠正。复查日摘要的日期分组、主题引用和阶段结论，按引用反查原消息。重新投递同一事件，同一游标无新增调用或证据。检查闲置 5 分钟、5 条变化、北京时间 02:00 三种调度及到期边界。
+2. 在模型返回前分别停止 Worker、使模型超时、撤销项目授权、单项遗忘、清空和关闭后重开。等待租约到期恢复，核对旧 owner 无法发布、纠正保留、临时消息未进入模型。按用户、空间和模式查游标，复查错误分类、重试次数、延迟、Token 和已报告费用。拒绝向日志、Outbox、JobRun 输出提示词、正文和供应商原始错误。
+3. 关闭整理模型，确认主对话仍可完成。比较有变化和无变化账号的模型次数、双 Worker 处理时间和索引查询延迟。执行 0109 回退并比对事实、证据、遗忘状态。完整回归使用上文测试环境，含真实长对话的命令需留足超时。

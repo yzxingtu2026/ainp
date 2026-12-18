@@ -90,3 +90,7 @@ jobs:
 ## 非目标
 
 管理前端、完整 Scheduler UI、Workflow/DAG、Redis Cluster、具体转码/AI Job 实现、exactly-once。
+
+### 记忆整理（#295）
+
+`ai.memory.consolidate` 使用 ai 队列，超时 2 分钟，最多 5 次尝试。Outbox 消费者 `ai.enqueue_memory_dream` 根据生命周期、证据和终态事件投递阈值、空闲、边界及低峰任务。旧载荷只有 user_id 时仍可处理。不得把记忆正文或计划放入 JobRun。进度以空间租约和每条事实的游标为准，安全分类、重试及回退见 [记忆运行时](ai-memory-runtime.md)。

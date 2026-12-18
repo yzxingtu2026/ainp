@@ -76,3 +76,24 @@ type MemoryDreamTouch struct {
 }
 
 func (MemoryDreamTouch) TableName() string { return "ai_memory_dream_touches" }
+
+type MemoryDreamCursor struct {
+	ItemRevision                               uint64
+	TenantID                                   string `gorm:"size:64;not null"`
+	UserID, ScopeKey, ItemID, Mode, SourceHash string
+	ProcessedAt                                time.Time
+}
+
+func (MemoryDreamCursor) TableName() string { return "ai_memory_dream_cursors" }
+
+type MemoryDreamNote struct {
+	TenantID                                   string `gorm:"size:64;not null"`
+	UserID, ScopeKey, ID, Kind, Title, Summary string
+	Sources                                    []byte `gorm:"type:jsonb"`
+	Confidence, PolicyVersion, ContentHash     string
+	InvocationID                               *string
+	CreatedAt                                  time.Time
+	ExpiresAt                                  *time.Time
+}
+
+func (MemoryDreamNote) TableName() string { return "ai_memory_dream_notes" }

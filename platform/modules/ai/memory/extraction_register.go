@@ -59,9 +59,6 @@ func RegisterMemoryExtraction(a *app.App, service *MemoryExtractionService, gove
 				return job.Permanent(err)
 			}
 			err := service.EvaluateRun(ctx, p.RunID)
-			if err == nil {
-				err = service.afterEvaluation(ctx, p.RunID)
-			}
 			var permanent permanentExtractionError
 			if errors.As(err, &permanent) {
 				return job.Permanent(err)
