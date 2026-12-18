@@ -167,8 +167,11 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	evaluate(id)
 	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-11'`)
 	count(1, `SELECT count(*) FROM tenant_accounts WHERE id='user-a' AND memory_epoch=2 AND memory_cutoff IS NOT NULL`)
-	var active memory.MemoryItem
-	if err := db.Where("attribute_key='report_format' AND status='active'").First(&active).Error; err != nil {
+	var active struct {
+		ID       string
+		Revision uint64
+	}
+	if err := db.Raw(`SELECT id,revision FROM ai_memory_items WHERE tenant_id='tenant-a' AND attribute_key='report_format' AND status='active' LIMIT 1`).Scan(&active).Error; err != nil || active.ID == "" {
 		t.Fatal(err)
 	}
 	fake.during = func() {

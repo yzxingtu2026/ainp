@@ -230,7 +230,7 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	evaluation := existing
 	if evaluation.ID == "" {
 		evaluation = MemoryEvaluation{ID: uuid.NewString(), UserID: run.UserID, ConversationID: run.ConversationID, RunID: run.ID, AgentVersionID: run.AgentVersionID, SequenceFrom: trigger.Sequence, SequenceTo: sequenceTo, Status: "running", ArgumentsHash: hash, Attempts: 1}
-		res := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&evaluation)
+		res := db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "run_id"}}, DoNothing: true}).Create(&evaluation)
 		if res.Error != nil {
 			return res.Error
 		}
