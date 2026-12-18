@@ -18,6 +18,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/diagnostic"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
@@ -52,12 +53,20 @@ type MemoryCandidateExtractor interface {
 	Generate(context.Context, aimodelruntime.GenerateRequest) (any, error)
 }
 type MemoryExtractionService struct {
-	db          tenantdata.GuardedDatabase
-	invocations MemoryCandidateExtractor
+	db                  tenantdata.GuardedDatabase
+	nativeBackend       aimemory.Backend
+	nativeStore         aimemory.NativeCoordinationStore
+	nativeAuth          aimemory.NamespaceAuthorizer
+	nativeModelResolver func(context.Context, string) (einoadapter.RuntimeModel, error)
+	invocations         MemoryCandidateExtractor
 }
 
 func NewMemoryExtractionService(db *gorm.DB, invocations MemoryCandidateExtractor) *MemoryExtractionService {
 	return &MemoryExtractionService{db: tenantdata.GuardedDB(db), invocations: invocations}
+}
+
+func (s *MemoryExtractionService) SetNativeMemory(backend aimemory.Backend, store aimemory.NativeCoordinationStore, authorizer aimemory.NamespaceAuthorizer, resolver func(context.Context, string) (einoadapter.RuntimeModel, error)) {
+	s.nativeBackend, s.nativeStore, s.nativeAuth, s.nativeModelResolver = backend, store, authorizer, resolver
 }
 
 type memoryExtractionOutput struct {
@@ -128,6 +137,9 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 	}
 	if !policy.Enabled {
 		return s.recordSkipped(ctx, run, "policy_disabled")
+	}
+	if s.nativeBackend != nil && s.nativeStore != nil && s.nativeAuth != nil && s.nativeModelResolver != nil {
+		return s.evaluateNativeRun(ctx, run, version, policy)
 	}
 	var trigger ConversationMessage
 	if err := db.Where("id=? AND conversation_id=? AND status='committed' AND role='user'", run.TriggerMessageID, run.ConversationID).First(&trigger).Error; err != nil {

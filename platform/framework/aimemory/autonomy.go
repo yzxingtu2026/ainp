@@ -191,6 +191,17 @@ type Coordinator interface {
 	AdvanceCursor(context.Context, Namespace, Cursor, uint64) (Cursor, error)
 }
 
+// NativeCoordinationStore supplies the atomic operations required by Eino's
+// AutoMemory and Dream. Implementations must persist them across workers.
+type NativeCoordinationStore interface {
+	AcquireLock(context.Context, Namespace, string, time.Duration) (func(context.Context) error, bool, error)
+	Get(context.Context, Namespace, string) ([]byte, bool, error)
+	Set(context.Context, Namespace, string, []byte, time.Duration) error
+	GetAndDelete(context.Context, Namespace, string) ([]byte, bool, error)
+	RecordSessionTouch(context.Context, Namespace, string, time.Time) error
+	ListSessionsTouchedSince(context.Context, Namespace, time.Time) ([]string, error)
+}
+
 func ContentHash(content string) string {
 	sum := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(sum[:])

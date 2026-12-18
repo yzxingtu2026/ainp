@@ -29,6 +29,7 @@ type MiddlewareConfig struct {
 	ReductionLength     int
 	ReductionTokens     int
 	Extensions          []MiddlewareExtension
+	NativeMemory        *NativeMemoryConfig
 	// MemoryRecall returns an untrusted reference section for the latest user text.
 	// The business callback owns retrieval and provenance persistence.
 	MemoryRecall        func(context.Context, string) (string, error)
@@ -157,6 +158,15 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 	handlers := []adk.ChatModelAgentMiddleware{reduce, &summaryFallback{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, summary: summary, notify: c.OnSummaryFallback, failed: c.OnSummaryFailed, started: &summaryStarted, maxTokens: c.ContextWindowTokens}}
 	if c.MemoryRecall != nil {
 		handlers = append(handlers, &memoryRecallMiddleware{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, recall: c.MemoryRecall})
+	}
+	if c.NativeMemory != nil {
+		native := *c.NativeMemory
+		native.Model = summaryModel
+		handler, err := NativeAutoMemory(ctx, native, false)
+		if err != nil {
+			return nil, err
+		}
+		handlers = append(handlers, handler)
 	}
 	for _, extension := range c.Extensions {
 		if extension == nil {

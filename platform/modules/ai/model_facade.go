@@ -103,5 +103,12 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := db.Exec(taskMigration.SQL).Error; err != nil {
 		return err
 	}
-	return knowledge.AutoMigrateKnowledge(db)
+	if err := knowledge.AutoMigrateKnowledge(db); err != nil {
+		return err
+	}
+	nativeMemoryMigration, err := migrations.Find(106)
+	if err != nil {
+		return err
+	}
+	return db.Exec(nativeMemoryMigration.SQL).Error
 }

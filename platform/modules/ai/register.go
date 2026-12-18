@@ -18,12 +18,14 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
@@ -333,6 +335,24 @@ func Register(a *app.App) error {
 	agentRuntime.SetAgentContracts(contracts)
 	agentRuntime.SetSettingProvider(a.SettingValues)
 	agentRuntime.SetMemoryRetriever(memoryRecallAdapter(memoryRetriever))
+	nativeAuthorizer := memorypkg.TrustedNamespaceAuthorizer{DB: tenantdata.GuardedDB(a.DB)}
+	nativeBackend, err := memorypkg.NewNativeBackend(a.DB, nativeAuthorizer, writer)
+	if err != nil {
+		return err
+	}
+	nativeStore := memorypkg.NewNativeCoordination(nativeBackend)
+	agentRuntime.SetNativeMemory(nativeBackend, nativeStore, nativeAuthorizer)
+	memoryExtraction.SetNativeMemory(nativeBackend, nativeStore, nativeAuthorizer, func(ctx context.Context, alias string) (einoadapter.RuntimeModel, error) {
+		model, err := svc.NewChatModel(ctx, alias, aimodel.FeatureToolCalling)
+		if err != nil {
+			return nil, err
+		}
+		native, ok := model.(einoadapter.RuntimeModel)
+		if !ok {
+			return nil, fmt.Errorf("memory model does not support Eino ADK")
+		}
+		return native, nil
+	})
 	agentRuntime.SetPageCaptureDependencies(a.AIAssetResolver, a.AttachmentResourceLinker)
 	videoSlot := videogeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)
 	agentRuntime.SetGeneratedVideoLookup(a.LookupGeneratedVideo)

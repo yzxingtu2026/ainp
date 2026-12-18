@@ -8,8 +8,10 @@
 
 ## 生命周期与来源
 
+以下 candidate/pending_review 流程描述旧提取链路及存量记录。开启原生 AutoMemory 的 Run 由 `ai.memory.evaluate_run` Job 在终态后调用原生提取，完成后写 `native-run:<RunID>` 持久化水位，同一 Run 不再走旧候选提取链路。普通原生记忆经受限文件写入追加新的 `ai_memory_items` active Item、Version、Evidence，并在同事务更新主题 head、变更日志和 Outbox。用户的删除/撤权动作仍以 Item status 为准，主题查询只连接 active Item。
+
 - 状态为 `candidate / pending_review / active / superseded / revoked / expired / deleted`。自动流程追加新 Item 并用 `supersedes_item_id` 串联历史，禁止原地覆盖证据。
-- 只有用户直接陈述可直接成为 `active` 用户事实；助手推断、工具、知识库和网页来源必须停留在候选或待审核状态。
+- 旧链路只有用户直接陈述可直接成为 `active` 用户事实；助手推断、工具、知识库和网页来源保留候选/待审核策略。原生自主记忆经受限后端直接激活 normal 记忆，不逐条审批；业务工具的风险确认不受影响。
 - Evidence 可引用 Conversation、Message、Run、Agent、Agent Version、actor 与提取 Invocation。来源撤权后同步改变事实可召回性，异步 Job 只负责物理索引清理。
 - 当前查询只返回 `active` 且未过期、处于有效期内的事实；因此撤销、删除、过期或 superseded 不依赖投影清理完成。
 
@@ -21,7 +23,7 @@
 
 ## Memory Policy
 
-Memory Policy 包含开关、extraction/consolidation Alias、低敏自动保存、写入审批、Agent 专属作用域、各阶段预算及 policy/prompt/schema version。解析优先级固定为 Agent Version 输入、租户 `ai.memory_policy` 默认、系统默认；发布时冻结有效策略和来源。模型只引用 Alias，必须支持 Structured Output；consolidation 为空回退 extraction，不得静默切换到其他未声明模型。
+Memory Policy 包含开关、extraction/consolidation Alias、低敏自动保存、旧链路写入审批、Agent 专属作用域、各阶段预算及 policy/prompt/schema version。解析优先级固定为 Agent Version 输入、租户 `ai.memory_policy` 默认、系统默认；发布时冻结有效策略和来源。原生 AutoMemory 的普通记忆写入不读取旧审批字段。模型只引用 Alias，必须支持 Structured Output；consolidation 为空回退 extraction，不得静默切换到其他未声明模型。
 
 ## 每轮候选提取
 
