@@ -83,6 +83,9 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if err = db.Create(&model.TenantAccount{ID: "user-c", TenantID: "tenant-b", Username: "carol", PasswordHash: "x", Status: status.ActivationEnabled}).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err = db.Exec(`INSERT INTO ai_agents(id,tenant_id,owner_user_id,code,name,description,source,visibility,status,current_version,revision) VALUES('agent-a','tenant-a','user-a','a','A','','personal','private','enabled',1,1)`).Error; err != nil {
+		t.Fatal(err)
+	}
 	now := time.Date(2026, 7, 19, 10, 0, 0, 0, time.UTC)
 	day := time.Date(2026, 7, 18, 0, 0, 0, 0, time.UTC)
 	future := now.Add(24 * time.Hour)
@@ -98,7 +101,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	for _, row := range []struct {
 		id, state string
 		local     time.Time
-	}{{"pending-confirm", "pending_review", day}, {"pending-reject", "pending_review", day}, {"active-delete", "active", day.Add(-72 * time.Hour)}} {
+	}{{"pending-confirm", "expired", day}, {"pending-reject", "expired", day}, {"active-delete", "active", day.Add(-72 * time.Hour)}} {
 		if err = db.Exec(`INSERT INTO ai_memory_items(id,tenant_id,user_id,type,status,summary,content,confidence,sensitivity,importance,revision,occurred_timezone,local_date,date_precision,observed_at,recorded_at,policy_json,created_at,updated_at) VALUES (?,'tenant-a','user-a','event',?,?,'并发测试',0.9,'normal',80,2,'Asia/Shanghai',?,'exact_day',?,?, '{}'::jsonb,?,?)`, row.id, row.state, row.id, row.local, now, now, now, now).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -118,7 +121,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	}
 	ctx := auth.WithContext(context.Background(), &auth.Context{TenantID: "tenant-a", PrincipalID: "user-a", Realm: auth.RealmTenant, Authenticated: true})
 	snap, _ := runtimecontext.NewTimeSnapshot(now, "Asia/Shanghai", "user_preference")
-	ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", RunID: "run-a", Time: snap})
+	ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", RunID: "run-a", AutoMemoryEnabled: true, Time: snap})
 	from := time.Date(2026, 7, 17, 16, 0, 0, 0, time.UTC)
 	to := time.Date(2026, 7, 18, 16, 0, 0, 0, time.UTC)
 	retriever := ai.NewMemoryRetrievalService(db, recallEmbedding{})
@@ -136,6 +139,8 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if !degraded.Degraded || degraded.DegradeReason != "embedding_provenance" || len(degraded.Items) != 1 {
 		t.Fatalf("unsafe degradation: %#v", degraded)
 	}
+	// Self-service history has a different boundary from a runtime tool.
+	ctx = auth.WithContext(context.Background(), auth.MustFromContext(ctx))
 	governance := ai.NewMemoryGovernanceService(db, nil)
 	management := ai.NewMemoryManagementService(db, governance, nil)
 	capabilities := capability.NewRegistry()
@@ -160,12 +165,12 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if _, err = application.Actions.Invoke(ctx, ai.ActionMemoryGet, json.RawMessage(`{"id":"tenant-b-memory"}`)); errorCode(err) != errs.CodeNotFound {
 		t.Fatalf("cross-tenant detail did not fail closed: %v", err)
 	}
-	for _, actionID := range []string{ai.ActionMemoryConfirm, ai.ActionMemoryReject, ai.ActionMemoryDelete} {
+	for _, actionID := range []string{ai.ActionMemoryDelete} {
 		if _, err = application.Actions.Invoke(ctx, actionID, json.RawMessage(`{"id":"active"}`)); errorCode(err) != errs.CodeValidation {
 			t.Fatalf("mutation %s accepted missing revision: %v", actionID, err)
 		}
 	}
-	staleMutations := []struct{ actionID, itemID string }{{ai.ActionMemoryConfirm, "pending-confirm"}, {ai.ActionMemoryReject, "pending-reject"}, {ai.ActionMemoryDelete, "active-delete"}}
+	staleMutations := []struct{ actionID, itemID string }{{ai.ActionMemoryDelete, "active-delete"}}
 	for _, mutation := range staleMutations {
 		staleCtx := auth.WithContext(context.Background(), &auth.Context{TenantID: "tenant-a", PrincipalID: "user-a", Realm: auth.RealmTenant, Authenticated: true, IdempotencyKey: "stale-" + mutation.actionID})
 		input := json.RawMessage(fmt.Sprintf(`{"id":%q,"revision":1}`, mutation.itemID))
@@ -207,7 +212,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if _, err = management.Clear(clearCtx, ai.MemoryClearRequest{Scope: "all", RevisionToken: refreshed.(ai.MemoryListResult).RevisionToken}); err != nil {
 		t.Fatal(err)
 	}
-	ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", RunID: "run-a", Time: snap})
+	ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", RunID: "run-a", AutoMemoryEnabled: true, Time: snap})
 	afterClear, err := retriever.Retrieve(ctx, ai.MemoryRecallRequest{Query: "上海会议", AgentID: "agent-a", Limit: 10, MaxTokens: 1000, NormalOnly: true})
 	if err != nil {
 		t.Fatal(err)

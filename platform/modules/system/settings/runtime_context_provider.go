@@ -3,6 +3,7 @@ package settings
 import (
 	"context"
 	"encoding/json"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"strings"
 	"time"
 
@@ -97,8 +98,10 @@ func (p *RuntimeContextProvider) Build(ctx context.Context, req runtimecontext.B
 		}
 	}
 	preferred, preferredSource := strings.TrimSpace(prefs.PreferredAddressOverride), "user_preference"
-	if preferred == "" {
-		rows, queryErr := tenant.TenantRaw[struct{ Profile json.RawMessage }](tdb, `SELECT profile_json AS profile FROM ai_memory_current_profiles WHERE tenant_id=? AND user_id=? AND agent_id IS NULL AND status='ready' ORDER BY source_revision DESC LIMIT 1`, req.PrincipalID)
+	if preferred == "" && prefs.AutoMemoryEnabled && !req.MemoryDisabled {
+		rows, queryErr := tenant.TenantRaw[struct {
+			Profile json.RawMessage `gorm:"column:profile_json"`
+		}](tdb, aimemory.ProfileSQL, req.PrincipalID)
 		if queryErr != nil {
 			return nil, queryErr
 		}
@@ -122,7 +125,7 @@ func (p *RuntimeContextProvider) Build(ctx context.Context, req runtimecontext.B
 	if prefSource != "user" {
 		locale, localeSource = tenantLocale, tenantSource
 	}
-	return &runtimecontext.TrustedRuntimeContext{TenantID: req.TenantID, PrincipalID: req.PrincipalID, PrincipalKind: req.PrincipalKind, ClientSurface: req.ClientSurface, Audience: req.Audience, Username: user.Username, DisplayName: user.DisplayName, PreferredAddress: preferred, PreferredAddressSource: preferredSource, Locale: locale, LocaleSource: localeSource, AutoMemoryEnabled: prefs.AutoMemoryEnabled, ConversationID: req.ConversationID, ConversationCreatedAt: req.ConversationCreatedAt, AgentID: req.AgentID, AgentVersionID: req.AgentVersionID, RunID: req.RunID, Time: snap, ContextVersion: runtimecontext.ContextVersion, PolicyVersion: runtimecontext.PolicyVersion}, nil
+	return &runtimecontext.TrustedRuntimeContext{TenantID: req.TenantID, PrincipalID: req.PrincipalID, PrincipalKind: req.PrincipalKind, ClientSurface: req.ClientSurface, Audience: req.Audience, Username: user.Username, DisplayName: user.DisplayName, PreferredAddress: preferred, PreferredAddressSource: preferredSource, Locale: locale, LocaleSource: localeSource, AutoMemoryEnabled: prefs.AutoMemoryEnabled && !req.MemoryDisabled, ConversationID: req.ConversationID, ConversationCreatedAt: req.ConversationCreatedAt, AgentID: req.AgentID, AgentVersionID: req.AgentVersionID, RunID: req.RunID, Time: snap, ContextVersion: runtimecontext.ContextVersion, PolicyVersion: runtimecontext.PolicyVersion}, nil
 }
 
 func RegisterRuntimeContextDefaultsSetting(a interface {

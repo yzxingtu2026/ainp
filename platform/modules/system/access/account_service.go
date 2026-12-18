@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"regexp"
 	"sort"
 	"strings"
@@ -120,11 +121,14 @@ func (s *AccountService) SelfProfile(ctx context.Context, _ json.RawMessage) (an
 		return nil, err
 	}
 	view := AccountSelfProfileView{AccountView: accountView(*account, roleMap[accountID]), AvatarAttachmentID: account.AvatarAttachmentID}
-	rows, qerr := tenant.TenantRaw[struct{ PreferredAddress string }](tdb, `SELECT COALESCE(profile_json->>'preferred_address','') AS preferred_address
-FROM ai_memory_current_profiles WHERE tenant_id = ? AND user_id = ? AND agent_id IS NULL AND status = 'ready'
-ORDER BY source_revision DESC LIMIT 1`, accountID)
-	if qerr == nil && len(rows) > 0 {
-		view.MemoryPreferredAddress = strings.TrimSpace(rows[0].PreferredAddress)
+	rows, qerr := tenant.TenantRaw[struct{ ProfileJSON json.RawMessage }](tdb, aimemory.ProfileSQL, accountID)
+	if qerr == nil && len(rows) == 1 {
+		var profile struct {
+			PreferredAddress string `json:"preferred_address"`
+		}
+		if json.Unmarshal(rows[0].ProfileJSON, &profile) == nil {
+			view.MemoryPreferredAddress = strings.TrimSpace(profile.PreferredAddress)
+		}
 	}
 	view.EffectiveAddress, view.AddressSource = view.MemoryPreferredAddress, "memory_profile"
 	if view.EffectiveAddress == "" {

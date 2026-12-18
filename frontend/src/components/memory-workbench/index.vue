@@ -10,7 +10,7 @@ const route = useRoute();
 const router = useRouter();
 const appStore = useAppStore();
 const store = useMemoryManagementStore();
-const view = ref(String(route.query.view || 'profile'));
+const view = ref(route.query.view === 'pending' ? 'all' : String(route.query.view || 'profile'));
 const detailOpen = ref(false);
 const correctionOpen = ref(false);
 const clearOpen = ref(false);
@@ -25,7 +25,6 @@ const correction = reactive({
   date_precision: 'exact_day'
 });
 
-const pending = computed(() => store.rows.filter(item => item.status === 'pending_review'));
 const timeline = computed(() => {
   const groups = new Map<string, Api.Memory.Item[]>();
   for (const item of store.rows.filter(row => ['active', 'superseded'].includes(row.status))) {
@@ -38,19 +37,17 @@ const profileEntries = computed(() => Object.entries(store.profile?.profile || {
 const drawerWidth = computed(() => (appStore.isMobile ? '100%' : 560));
 const statusLabel: Record<string, string> = {
   active: '当前有效',
-  pending_review: '待确认',
   superseded: '历史版本',
   revoked: '已删除',
   deleted: '已清除',
   rejected: '已拒绝',
-  candidate: '候选',
+  observing: '短期观察',
   expired: '已过期'
 };
 
 watch(view, async value => {
   await router.replace({ query: { ...route.query, view: value } });
   store.filters.page = 1;
-  store.filters.status = value === 'pending' ? 'pending_review' : null;
   await store.load();
 });
 
@@ -73,6 +70,7 @@ async function saveAutoMemory(value: boolean) {
       return;
     }
     if (data) preference.value = data;
+    await store.loadProfile();
     window.$message?.success(value ? '自动记忆已开启' : '自动记忆已关闭');
   } finally {
     preferenceSaving.value = false;
@@ -106,7 +104,7 @@ async function saveCorrection() {
   if (!error) {
     correctionOpen.value = false;
     detailOpen.value = false;
-    await Promise.all([store.load(), store.loadProfile(), store.loadPendingTotal()]);
+    await Promise.all([store.load(), store.loadProfile()]);
     window.$message?.success('纠正已保存，历史记录已保留');
   }
 }
@@ -117,14 +115,14 @@ async function clearAll() {
   if (!error) {
     clearOpen.value = false;
     clearConfirm.value = '';
-    await Promise.all([store.load(), store.loadProfile(), store.loadPendingTotal()]);
+    await Promise.all([store.load(), store.loadProfile()]);
     window.$message?.success('已有记忆已退出召回');
   }
 }
 
 async function deleteDetail() {
   if (!store.detail) return;
-  await store.decide(store.detail, 'delete');
+  await store.remove(store.detail);
   detailOpen.value = false;
 }
 
@@ -133,7 +131,7 @@ function search() {
   store.load();
 }
 
-onMounted(() => Promise.all([store.load(), store.loadProfile(), store.loadPendingTotal(), loadPreference()]));
+onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()]));
 </script>
 
 <template>
@@ -217,33 +215,6 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), store.loadPendin
           </NSpin>
         </NTabPane>
 
-        <NTabPane name="pending">
-          <template #tab>
-            待确认
-            <NBadge :value="store.pendingTotal" :max="99" :show="store.pendingTotal > 0" />
-          </template>
-          <NList v-if="pending.length" bordered>
-            <NListItem v-for="item in pending" :key="item.id">
-              <NThing :title="item.summary">
-                <template #description>
-                  <div class="line-clamp-3 break-words">{{ item.content }}</div>
-                  <NText depth="3">
-                    {{ item.sensitivity === 'normal' ? '需要你确认后才会生效' : '涉及敏感信息，需要明确确认' }}
-                  </NText>
-                </template>
-              </NThing>
-              <template #suffix>
-                <NSpace>
-                  <NButton size="small" @click="store.decide(item, 'reject')">拒绝</NButton>
-                  <NButton size="small" type="primary" @click="store.decide(item, 'confirm')">确认</NButton>
-                  <NButton size="small" @click="show(item)">详情</NButton>
-                </NSpace>
-              </template>
-            </NListItem>
-          </NList>
-          <NEmpty v-else description="没有待确认记忆" />
-        </NTabPane>
-
         <NTabPane name="all" tab="全部记忆">
           <div class="mb-16px grid gap-12px md:grid-cols-[minmax(180px,1fr)_minmax(180px,1fr)_minmax(180px,1fr)_96px]">
             <NInput v-model:value="store.filters.keyword" clearable placeholder="搜索记忆" @keyup.enter="search" />
@@ -272,12 +243,7 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), store.loadPendin
             <NListItem v-for="item in store.rows" :key="item.id" class="cursor-pointer" @click="show(item)">
               <NThing :title="item.summary" :description="item.content" />
               <template #suffix>
-                <NTag
-                  size="small"
-                  :type="
-                    item.status === 'active' ? 'success' : item.status === 'pending_review' ? 'warning' : 'default'
-                  "
-                >
+                <NTag size="small" :type="item.status === 'active' ? 'success' : 'default'">
                   {{ statusLabel[item.status] || item.status }}
                 </NTag>
               </template>
@@ -387,7 +353,9 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), store.loadPendin
     </NModal>
 
     <NModal v-model:show="clearOpen" preset="card" title="清空已有记忆" class="w-480px max-w-95vw">
-      <NAlert type="error" class="mb-16px">清空后所有当前及待确认记忆会立即停止召回。自动记忆开关不会随之关闭。</NAlert>
+      <NAlert type="error" class="mb-16px">
+        清空后所有当前记忆及短期观察会立即停止召回。自动记忆开关不会随之关闭。
+      </NAlert>
       <NInput v-model:value="clearConfirm" placeholder="输入“清空记忆”确认" />
       <template #footer>
         <NSpace justify="end">

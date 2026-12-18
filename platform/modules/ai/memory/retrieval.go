@@ -40,6 +40,8 @@ type MemoryProvenanceRef struct {
 	EvidenceIDs  []string `json:"evidence_ids"`
 }
 type MemoryRecallItem struct {
+	Inferred         bool                   `json:"inferred"`
+	MemoryClass      string                 `json:"memory_class"`
 	ID               string                 `json:"id"`
 	Type             aimemory.ItemType      `json:"type"`
 	Summary          string                 `json:"summary"`
@@ -86,6 +88,13 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 	if !ok || trusted.TenantID == "" || trusted.PrincipalID == "" {
 		return out, errors.New("memory recall requires trusted runtime context")
 	}
+	if req.AgentID != trusted.AgentID {
+		return out, aimemory.ErrUnauthorized
+	}
+	n, err := checkRuntime(ctx, s.db.WithContext(ctx))
+	if err != nil {
+		return out, err
+	}
 	now := trusted.Time.EvaluatedAtUTC
 	if err := trusted.Time.Validate(); err != nil {
 		return out, err
@@ -119,8 +128,8 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 	if req.DateTo != nil {
 		localTo = req.DateTo.In(loc).Format("2006-01-02")
 	}
-	sql := `WITH trusted_tenant AS (SELECT ?::text tenant_id) SELECT i.*,COALESCE(ep.search_text,i.summary||' '||i.content) exact_text,CASE WHEN ?='' THEN 0 ELSE ts_rank_cd(to_tsvector('simple',COALESCE(fp.search_text,i.summary||' '||i.content)),plainto_tsquery('simple',?)) END fts_score,0::float8 vector_score FROM ai_memory_items i CROSS JOIN trusted_tenant tt LEFT JOIN ai_memory_projections ep ON ep.tenant_id=i.tenant_id AND ep.item_id=i.id AND ep.kind='exact' AND ep.status='ready' AND ep.item_revision=i.revision LEFT JOIN ai_memory_projections fp ON fp.tenant_id=i.tenant_id AND fp.item_id=i.id AND fp.kind='fts' AND fp.status='ready' AND fp.item_revision=i.revision WHERE i.tenant_id=tt.tenant_id AND i.user_id=? AND i.status='active' AND (i.agent_id IS NULL OR i.agent_id=?) AND (i.expires_at IS NULL OR i.expires_at>?) AND (i.valid_from IS NULL OR i.valid_from<=?) AND (i.valid_to IS NULL OR i.valid_to>?) AND (?::date IS NULL OR (i.local_date IS NOT NULL AND i.local_date>=?::date) OR (i.local_date IS NULL AND COALESCE(i.occurred_end_at,i.occurred_at,i.observed_at)>=?)) AND (?::date IS NULL OR (i.local_date IS NOT NULL AND i.local_date<?::date) OR (i.local_date IS NULL AND COALESCE(i.occurred_at,i.observed_at)<?)) ORDER BY i.importance DESC,i.confidence DESC,i.recorded_at DESC LIMIT 500`
-	rows, err := tenantdata.TenantRaw[memoryRecallCandidate](tdb, sql, query, query, trusted.PrincipalID, req.AgentID, now, now, now, localFrom, localFrom, req.DateFrom, localTo, localTo, req.DateTo)
+	sql := `WITH trusted_tenant AS (SELECT ?::text tenant_id) SELECT i.*,COALESCE(ep.search_text,i.summary||' '||i.content) exact_text,CASE WHEN ?='' THEN 0 ELSE ts_rank_cd(to_tsvector('simple',COALESCE(fp.search_text,i.summary||' '||i.content)),plainto_tsquery('simple',?)) END fts_score,0::float8 vector_score FROM ai_memory_items i CROSS JOIN trusted_tenant tt LEFT JOIN ai_memory_projections ep ON ep.tenant_id=i.tenant_id AND ep.item_id=i.id AND ep.kind='exact' AND ep.status='ready' AND ep.item_revision=i.revision LEFT JOIN ai_memory_projections fp ON fp.tenant_id=i.tenant_id AND fp.item_id=i.id AND fp.kind='fts' AND fp.status='ready' AND fp.item_revision=i.revision WHERE i.tenant_id=tt.tenant_id AND i.user_id=? AND i.status='active' AND i.sensitivity='normal' AND i.project_id IS NOT DISTINCT FROM ? AND (i.agent_id IS NULL OR i.agent_id=?) AND (i.expires_at IS NULL OR i.expires_at>?) AND (i.valid_from IS NULL OR i.valid_from<=?) AND (i.valid_to IS NULL OR i.valid_to>?) AND (?::date IS NULL OR (i.local_date IS NOT NULL AND i.local_date>=?::date) OR (i.local_date IS NULL AND COALESCE(i.occurred_end_at,i.occurred_at,i.observed_at)>=?)) AND (?::date IS NULL OR (i.local_date IS NOT NULL AND i.local_date<?::date) OR (i.local_date IS NULL AND COALESCE(i.occurred_at,i.observed_at)<?)) ORDER BY i.importance DESC,i.confidence DESC,i.recorded_at DESC LIMIT 500`
+	rows, err := tenantdata.TenantRaw[memoryRecallCandidate](tdb, sql, query, query, trusted.PrincipalID, n.ProjectID, req.AgentID, now, now, now, localFrom, localFrom, req.DateFrom, localTo, localTo, req.DateTo)
 	if err != nil {
 		return out, err
 	}
@@ -182,11 +191,25 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 			continue
 		}
 		tokens += estimate
-		out.Items = append(out.Items, MemoryRecallItem{ID: row.ID, Type: row.Type, Summary: row.Summary, Content: row.Content, Score: row.FTSScore, OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: true, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}})
+		out.Items = append(out.Items, MemoryRecallItem{ID: row.ID, Inferred: row.Inferred, MemoryClass: row.MemoryClass, Type: row.Type, Summary: row.Summary, Content: row.Content, Score: row.FTSScore, OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: true, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}})
 	}
 	out.TokenEstimate = tokens
 	out.ReturnedCount = len(out.Items)
 	if len(out.Items) > 0 {
+		if fresh, err := checkRuntime(ctx, s.db.WithContext(ctx)); err != nil || fresh.Key() != n.Key() {
+			return MemoryRecallResponse{}, aimemory.ErrUnauthorized
+		}
+		ids := make([]string, len(out.Items))
+		for i, item := range out.Items {
+			ids[i] = item.ID
+		}
+		var count int64
+		if err := s.db.WithContext(ctx).Model(&MemoryItem{}).Where("user_id=? AND id IN ? AND status='active'", trusted.PrincipalID, ids).Count(&count).Error; err != nil {
+			return MemoryRecallResponse{}, err
+		}
+		if count != int64(len(ids)) {
+			return MemoryRecallResponse{}, aimemory.ErrRevisionConflict
+		}
 		s.loadEvidence(ctx, tdb, out.Items)
 	}
 	return out, nil

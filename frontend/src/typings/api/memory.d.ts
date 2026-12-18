@@ -1,13 +1,5 @@
 declare namespace Api.Memory {
-  type Status =
-    | 'candidate'
-    | 'pending_review'
-    | 'active'
-    | 'superseded'
-    | 'revoked'
-    | 'expired'
-    | 'deleted'
-    | 'rejected';
+  type Status = 'observing' | 'active' | 'superseded' | 'revoked' | 'expired' | 'deleted' | 'rejected';
   type ItemType = 'preference' | 'fact' | 'context' | 'event';
   interface Evidence {
     id: string;
@@ -24,6 +16,9 @@ declare namespace Api.Memory {
     id: string;
     user_id: string;
     agent_id?: string;
+    project_id?: string;
+    memory_class?: 'semantic' | 'episodic' | 'procedural';
+    inferred?: boolean;
     type: ItemType;
     status: Status;
     summary: string;

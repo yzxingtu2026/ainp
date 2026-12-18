@@ -51,6 +51,9 @@ func (s *MemoryService) Create(ctx context.Context, req MemoryCreateRequest) (*M
 	if err := ValidateMemoryCreateRequest(req); err != nil {
 		return nil, err
 	}
+	if allowed, err := memoryAllowed(ctx, s.db.WithContext(ctx), req.UserID); err != nil || !allowed {
+		return nil, aimemory.ErrUnauthorized
+	}
 	if req.SupersedesItemID != nil {
 		previous, err := s.repo.Get(ctx, s.db, *req.SupersedesItemID)
 		if err != nil {
@@ -76,7 +79,7 @@ func (s *MemoryService) Create(ctx context.Context, req MemoryCreateRequest) (*M
 
 func ValidateMemoryCreateRequest(req MemoryCreateRequest) error {
 	req.UserID, req.Summary, req.Content = strings.TrimSpace(req.UserID), strings.TrimSpace(req.Summary), strings.TrimSpace(req.Content)
-	if req.UserID == "" || req.Summary == "" || req.Content == "" || !aimemory.ValidItemType(req.Type) || !aimemory.ValidStatus(req.Status) || !aimemory.ValidSource(req.SourceKind) || !aimemory.ValidDatePrecision(req.DatePrecision) || req.Confidence < 0 || req.Confidence > 1 || req.Importance < 0 || req.Importance > 100 {
+	if UnsafeMemoryText(req.Summary+"\n"+req.Content+"\n"+req.Citation) || req.UserID == "" || req.Summary == "" || req.Content == "" || !aimemory.ValidItemType(req.Type) || !aimemory.ValidStatus(req.Status) || !aimemory.ValidSource(req.SourceKind) || !aimemory.ValidDatePrecision(req.DatePrecision) || req.Confidence < 0 || req.Confidence > 1 || req.Importance < 0 || req.Importance > 100 {
 		return aimemory.ErrInvalidMemory
 	}
 	if req.Status == aimemory.StatusActive && req.SourceKind != aimemory.SourceUserStatement {
@@ -93,6 +96,9 @@ func ValidateMemoryCreateRequest(req MemoryCreateRequest) error {
 func (s *MemoryService) Current(ctx context.Context, userID string, now time.Time) ([]MemoryItem, error) {
 	if strings.TrimSpace(userID) == "" {
 		return nil, aimemory.ErrInvalidMemory
+	}
+	if allowed, err := memoryAllowed(ctx, s.db.WithContext(ctx), userID); err != nil || !allowed {
+		return nil, aimemory.ErrUnauthorized
 	}
 	return s.repo.Current(ctx, s.db, userID, now)
 }

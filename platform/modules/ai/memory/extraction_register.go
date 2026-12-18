@@ -29,6 +29,9 @@ func (e permanentExtractionError) Unwrap() error { return e.err }
 func jobPermanent(err error) error               { return permanentExtractionError{err: err} }
 
 func RegisterMemoryExtraction(a *app.App, service *MemoryExtractionService, governance *MemoryGovernanceService) error {
+	if governance != nil {
+		service.writer = governance.writer
+	}
 	if a.Outbox != nil {
 		if err := a.Outbox.RegisterHandler(outbox.HandlerFunc{HandlerName: "ai.enqueue_memory_extraction", Types: []string{aiagentruntime.EventRunTerminal}, Fn: func(ctx context.Context, env outbox.Envelope) error {
 			var payload struct {
@@ -50,14 +53,14 @@ func RegisterMemoryExtraction(a *app.App, service *MemoryExtractionService, gove
 		}
 	}
 	if a.Jobs != nil {
-		if err := a.Jobs.Register(job.Definition{Type: MemoryExtractionJobType, SchemaVersion: 1, Queue: job.QueueAI, MaxAttempts: 5, Timeout: 2 * time.Minute, Description: "Evaluate one completed Agent Run for memory candidates"}, job.HandlerFunc{JobType: MemoryExtractionJobType, Fn: func(ctx context.Context, env job.Envelope, payload json.RawMessage, reporter job.Reporter) error {
+		if err := a.Jobs.Register(job.Definition{Type: MemoryExtractionJobType, SchemaVersion: 1, Queue: job.QueueAI, MaxAttempts: 5, Timeout: 2 * time.Minute, Description: "Evaluate one completed Agent Run for autonomous memory"}, job.HandlerFunc{JobType: MemoryExtractionJobType, Fn: func(ctx context.Context, env job.Envelope, payload json.RawMessage, reporter job.Reporter) error {
 			var p memoryExtractionJobPayload
 			if err := json.Unmarshal(payload, &p); err != nil {
 				return job.Permanent(err)
 			}
 			err := service.EvaluateRun(ctx, p.RunID)
-			if err == nil && governance != nil {
-				err = governance.GovernRun(ctx, p.RunID)
+			if err == nil {
+				err = service.afterEvaluation(ctx, p.RunID)
 			}
 			var permanent permanentExtractionError
 			if errors.As(err, &permanent) {
@@ -86,7 +89,7 @@ func RegisterMemoryExtraction(a *app.App, service *MemoryExtractionService, gove
 				limit = 100
 			}
 			var evaluations []MemoryEvaluation
-			if err := service.db.WithContext(ctx).Where("status = ?", "failed").Order("updated_at ASC").Limit(limit).Find(&evaluations).Error; err != nil {
+			if err := service.db.WithContext(ctx).Where("status = ? OR (status = ? AND updated_at < ?)", "failed", "running", time.Now().UTC().Add(-5*time.Minute)).Order("updated_at ASC").Limit(limit).Find(&evaluations).Error; err != nil {
 				return nil, err
 			}
 			requested := 0
@@ -99,6 +102,7 @@ func RegisterMemoryExtraction(a *app.App, service *MemoryExtractionService, gove
 				}
 				ac := *auth.MustFromContext(ctx)
 				ac.PrincipalID = run.UserID
+				ac.Principal = auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: run.UserID}
 				enqueueCtx := auth.WithContext(ctx, &ac)
 				_, err := a.Jobs.Enqueuer.Enqueue(enqueueCtx, job.EnqueueInput{Type: MemoryExtractionJobType, IdempotencyKey: "memory-recovery:" + evaluation.ID + ":" + fmt.Sprint(evaluation.Attempts), Payload: memoryExtractionJobPayload{RunID: evaluation.RunID}})
 				if err != nil {

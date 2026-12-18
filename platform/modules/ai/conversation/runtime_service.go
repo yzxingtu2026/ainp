@@ -68,6 +68,7 @@ type AgentRuntimeService struct {
 	authorization      auth.AuthorizationProvider
 	runtimeContext     runtimecontext.Provider
 	pageContexts       *pagecontext.Registry
+	immediateMemory    func(context.Context, string) (bool, error)
 	memoryRetriever    MemoryRecallFunc
 	nativeMemory       aimemory.Backend
 	nativeMemoryStore  aimemory.NativeCoordinationStore
@@ -92,6 +93,9 @@ type AgentRuntimeService struct {
 	runCancels    map[string]context.CancelFunc
 }
 
+func (s *AgentRuntimeService) SetImmediateMemory(write func(context.Context, string) (bool, error)) {
+	s.immediateMemory = write
+}
 func (s *AgentRuntimeService) SetMemoryRetriever(retriever MemoryRecallFunc) {
 	s.memoryRetriever = retriever
 }
@@ -1087,7 +1091,13 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if agentRow.Status == "disabled" {
 		return s.fail(ctx, run, "agent_unavailable")
 	}
-	trustedContext, err := s.resolveRuntimeContext(ctx, run, &conversation, &agentRow)
+	var policy aimemory.Policy
+	memoryDisabled := conversation.Temporary || conversation.Purpose != ConversationPurposeWorkspace || conversation.OwnerUserID != run.UserID || json.Unmarshal(version.MemoryPolicy, &policy) != nil || !policy.Enabled || policy.Validate() != nil
+	if !memoryDisabled && s.nativeMemoryAuth != nil {
+		_, grantErr := s.nativeMemoryAuth.Resolve(ctx, &agentRow.ID, conversation.MemoryProjectID)
+		memoryDisabled = grantErr != nil
+	}
+	trustedContext, err := s.resolveRuntimeContext(ctx, run, &conversation, &agentRow, memoryDisabled)
 	if err != nil {
 		return s.finalizeSafeFailure(ctx, run, "runtime_context_failed", version.ModelAlias, startedAt)
 	}
@@ -1096,7 +1106,17 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		localizedActor.Language = trustedContext.Locale
 		ctx = auth.WithContext(ctx, &localizedActor)
 	}
+	trustedContext.AutoMemoryEnabled = trustedContext.AutoMemoryEnabled && !memoryDisabled
+	trustedContext.MemoryProjectID = conversation.MemoryProjectID
 	ctx = runtimecontext.WithTrusted(ctx, trustedContext)
+	saved := false
+	if trustedContext.AutoMemoryEnabled && s.immediateMemory != nil {
+		var writeErr error
+		saved, writeErr = s.immediateMemory(ctx, run.ID)
+		if writeErr != nil {
+			logging.Warn(ctx, "immediate memory unavailable", "run_id", run.ID)
+		}
+	}
 	scopeID, err := s.ensureToolScope(ctx, run, &agentRow)
 	if err != nil {
 		return s.fail(ctx, run, "tool_scope_failed")
@@ -1165,6 +1185,11 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			metadata["contract_key"], metadata["contract_version"] = effective.ContractKey, effective.ContractVersion
 		}
 		instructions := effective.Text
+		if saved {
+			instructions += "\n\n" + prompt.MustGet("ai/memory-saved")
+		} else {
+			instructions += "\n\n" + prompt.MustGet("ai/memory-unconfirmed")
+		}
 		for _, section := range [][]aimodelruntime.Message{
 			injectTrustedRuntimeContext(nil, trustedContext),
 			injectPageContext(nil, pageSnapshot),
@@ -1743,7 +1768,7 @@ func injectPageContext(messages []aimodelruntime.Message, snapshot *pagecontext.
 	return out
 }
 
-func (s *AgentRuntimeService) resolveRuntimeContext(ctx context.Context, run *AgentRun, conversation *Conversation, agentRow *agentpkg.Agent) (*runtimecontext.TrustedRuntimeContext, error) {
+func (s *AgentRuntimeService) resolveRuntimeContext(ctx context.Context, run *AgentRun, conversation *Conversation, agentRow *agentpkg.Agent, memoryDisabled bool) (*runtimecontext.TrustedRuntimeContext, error) {
 	if s.runtimeContext == nil {
 		return nil, fmt.Errorf("runtime context provider unavailable")
 	}
@@ -1755,7 +1780,7 @@ func (s *AgentRuntimeService) resolveRuntimeContext(ctx context.Context, run *Ag
 		}
 		existing = &snap
 	}
-	trusted, err := s.runtimeContext.Build(ctx, runtimecontext.BuildRequest{TenantID: run.TenantID, PrincipalID: run.UserID, PrincipalKind: run.PrincipalKind, ClientSurface: run.ClientSurface, Audience: run.Audience, ConversationID: conversation.ID, ConversationCreatedAt: conversation.CreatedAt, AgentID: agentRow.ID, AgentVersionID: run.AgentVersionID, RunID: run.ID, TimeSnapshot: existing})
+	trusted, err := s.runtimeContext.Build(ctx, runtimecontext.BuildRequest{MemoryDisabled: memoryDisabled, TenantID: run.TenantID, PrincipalID: run.UserID, PrincipalKind: run.PrincipalKind, ClientSurface: run.ClientSurface, Audience: run.Audience, ConversationID: conversation.ID, ConversationCreatedAt: conversation.CreatedAt, AgentID: agentRow.ID, AgentVersionID: run.AgentVersionID, RunID: run.ID, TimeSnapshot: existing})
 	if err != nil {
 		return nil, err
 	}
@@ -1774,7 +1799,7 @@ func (s *AgentRuntimeService) resolveRuntimeContext(ctx context.Context, run *Ag
 			if json.Unmarshal(current.TimeSnapshotJSON, &snap) != nil {
 				return nil, fmt.Errorf("invalid concurrent time snapshot")
 			}
-			return s.runtimeContext.Build(ctx, runtimecontext.BuildRequest{TenantID: run.TenantID, PrincipalID: run.UserID, PrincipalKind: run.PrincipalKind, ClientSurface: run.ClientSurface, Audience: run.Audience, ConversationID: conversation.ID, ConversationCreatedAt: conversation.CreatedAt, AgentID: agentRow.ID, AgentVersionID: run.AgentVersionID, RunID: run.ID, TimeSnapshot: &snap})
+			return s.runtimeContext.Build(ctx, runtimecontext.BuildRequest{MemoryDisabled: memoryDisabled, TenantID: run.TenantID, PrincipalID: run.UserID, PrincipalKind: run.PrincipalKind, ClientSurface: run.ClientSurface, Audience: run.Audience, ConversationID: conversation.ID, ConversationCreatedAt: conversation.CreatedAt, AgentID: agentRow.ID, AgentVersionID: run.AgentVersionID, RunID: run.ID, TimeSnapshot: &snap})
 		}
 		run.EvaluatedAtUTC = &trusted.Time.EvaluatedAtUTC
 		run.Timezone = trusted.Time.Timezone
@@ -1846,7 +1871,7 @@ func (s *AgentRuntimeService) injectMemoryRecall(ctx context.Context, run *Agent
 	if query == "" {
 		return messages, nil
 	}
-	response, err := s.memoryRetriever(ctx, MemoryRecallRequest{Query: query, AgentID: trusted.AgentID, Types: []aimemory.ItemType{aimemory.TypeFact, aimemory.TypeContext, aimemory.TypeEvent}, Limit: policy.MaxRecallItems, MaxTokens: policy.MaxRecallTokens, NormalOnly: true})
+	response, err := s.memoryRetriever(ctx, MemoryRecallRequest{Query: query, AgentID: trusted.AgentID, Types: []aimemory.ItemType{aimemory.TypePreference, aimemory.TypeFact, aimemory.TypeEvent}, Limit: policy.MaxRecallItems, MaxTokens: policy.MaxRecallTokens, NormalOnly: true})
 	if err != nil || len(response.Items) == 0 {
 		return messages, nil
 	}
@@ -1854,7 +1879,7 @@ func (s *AgentRuntimeService) injectMemoryRecall(ctx context.Context, run *Agent
 	safe := make([]map[string]any, len(response.Items))
 	for i, item := range response.Items {
 		refs[i] = item.Provenance
-		safe[i] = map[string]any{"type": item.Type, "summary": item.Summary, "content": item.Content, "occurred_at": item.OccurredAt, "occurred_end_at": item.OccurredEndAt, "occurred_timezone": item.OccurredTimezone, "local_date": item.LocalDate, "date_precision": item.DatePrecision, "score": item.Score, "provenance": item.Provenance}
+		safe[i] = map[string]any{"type": item.Type, "inferred": item.Inferred, "memory_class": item.MemoryClass, "summary": item.Summary, "content": item.Content, "occurred_at": item.OccurredAt, "occurred_end_at": item.OccurredEndAt, "occurred_timezone": item.OccurredTimezone, "local_date": item.LocalDate, "date_precision": item.DatePrecision, "score": item.Score, "provenance": item.Provenance}
 	}
 	body, _ := json.Marshal(safe)
 	section := aimodelruntime.Message{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: prompt.Render("ai/untrusted-user-memory", map[string]any{"Payload": string(body)})}}}

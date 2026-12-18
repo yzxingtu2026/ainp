@@ -52,8 +52,12 @@ type consolidationOperation struct {
 
 func (s *MemoryConsolidationService) Consolidate(ctx context.Context, userID string) error {
 	db := s.db.WithContext(ctx)
+	ctrl, err := control(ctx, db, userID)
+	if err != nil || !ctrl.Enabled {
+		return err
+	}
 	var items []MemoryItem
-	if err := db.Where("user_id=? AND status IN ('active','pending_review')", userID).Order("importance desc,recall_count desc,recorded_at").Limit(1000).Find(&items).Error; err != nil {
+	if err := currentItems(db, userID).Where("policy_json IS NOT NULL").Order("importance desc,recall_count desc,recorded_at").Limit(1000).Find(&items).Error; err != nil {
 		return err
 	}
 	if len(items) < 2 {
@@ -125,9 +129,15 @@ func (s *MemoryConsolidationService) Consolidate(ctx context.Context, userID str
 		_ = s.fail(ctx, batch.ID, owner, "invalid_plan")
 		return jobPermanent(err)
 	}
+	for i := range plan.Operations {
+		plan.Operations[i].Summary = ""
+	}
 	planJSON, _ := json.Marshal(plan)
 	finished := time.Now().UTC()
 	return db.Transaction(func(tx *gorm.DB) error {
+		if err := recheckItems(ctx, tx, userID, ctrl.Epoch, items); err != nil {
+			return err
+		}
 		for _, operation := range plan.Operations {
 			if operation.Operation != "duplicate" && operation.Operation != "conflict" {
 				continue

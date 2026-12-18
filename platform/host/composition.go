@@ -303,12 +303,14 @@ func (c *Composition) autoMigrate(db *gorm.DB) error {
 	// 0106 constrains tenant-scoped memory against the account and agent
 	// tables owned by other modules, so it runs after every module migration
 	// instead of inside the AI module's own AutoMigrate.
-	nativeMemory, err := migrations.Find(106)
-	if err != nil {
-		return err
-	}
-	if err := db.Exec(nativeMemory.SQL).Error; err != nil {
-		return fmt.Errorf("install native memory schema 0106: %w", err)
+	for _, version := range []int{106, 107} {
+		nativeMemory, err := migrations.Find(version)
+		if err != nil {
+			return err
+		}
+		if err := db.Exec(nativeMemory.SQL).Error; err != nil {
+			return fmt.Errorf("install memory schema %04d: %w", version, err)
+		}
 	}
 	return nil
 }

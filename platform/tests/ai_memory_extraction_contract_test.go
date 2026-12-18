@@ -114,6 +114,8 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 		applyTestMigration(t, db, name)
 	}
 	applyTestMigration(t, db, "0054_tenant_accounts.sql")
+	applyTestMigration(t, db, "0106_native_memory.sql")
+	applyTestMigration(t, db, "0107_autonomous_memory.sql")
 	var count int64
 	if err = db.Raw(`SELECT COUNT(*) FROM pg_constraint WHERE conname IN ('fk_ai_memory_items_evaluation_tenant','fk_ai_memory_items_version_tenant')`).Scan(&count).Error; err != nil {
 		t.Fatal(err)
@@ -123,7 +125,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	}
 	policy := aimemory.SystemDefaultPolicy()
 	policy.Enabled = true
-	policy.AutoSaveLowSensitive = true
+	policy.AgentSpecificScope = false
 	policy.ExtractionModelAlias = "memory"
 	policyJSON, _ := json.Marshal(policy)
 	statements := []struct {
@@ -136,7 +138,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 		}
 	}
 	fake := &fakeMemoryExtractor{outputs: []string{
-		`{"candidates":[{"kind":"preference","summary":"称呼偏好","content":"用户希望被称呼为老板","occurred_at":"2026-07-18T16:30:00Z","occurred_end_at":null,"occurred_timezone":"","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.98,"sensitivity":"normal","importance":90,"explicit_user_intent":true,"source_message_ids":["m1","m2"],"reason":"preference","attribute_key":"preferred_address","attribute_value":"老板"}]}`,
+		`{"candidates":[{"kind":"preference","summary":"称呼偏好","content":"以后请称呼我为老板","occurred_at":"2026-07-18T16:30:00Z","occurred_end_at":null,"occurred_timezone":"","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.98,"sensitivity":"normal","importance":90,"explicit_user_intent":true,"source_message_ids":["m1"],"reason":"preference","attribute_key":"preferred_address","attribute_value":"老板"}]}`,
 	}}
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a"})
 	service := ai.NewMemoryExtractionService(db, fake)
@@ -146,11 +148,11 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	if err = service.EvaluateRun(ctx, "run-a"); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Raw(`SELECT COUNT(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND status='candidate'`).Scan(&count).Error; err != nil {
+	if err = db.Raw(`SELECT COUNT(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND status='active'`).Scan(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 1 {
-		t.Fatalf("idempotent candidates = %d, want 1", count)
+		t.Fatalf("idempotent active facts = %d, want 1", count)
 	}
 	if fake.calls != 1 {
 		t.Fatalf("model calls = %d, want 1", fake.calls)
@@ -178,7 +180,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 		if err = db.Exec(`INSERT INTO ai_messages(id,tenant_id,conversation_id,role,status,sequence,run_id,content,idempotency_key,committed_at) VALUES(?,'tenant-a','conversation-a','assistant','committed',?,?, '[{"type":"output_text","text":"已记录"}]',?,now())`, assistantMessageID, sequence+1, runID, assistantMessageID).Error; err != nil {
 			t.Fatal(err)
 		}
-		fake.outputs = append(fake.outputs, fmt.Sprintf(`{"candidates":[{"kind":"event","summary":"敏感候选正文不得泄露","content":"不可记录的候选内容","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":%q,"date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":[%q,%q],"reason":"event","attribute_key":"","attribute_value":""}]}`, timezone, userMessageID, assistantMessageID))
+		fake.outputs = append(fake.outputs, fmt.Sprintf(`{"candidates":[{"kind":"event","summary":"敏感候选正文不得泄露","content":"不可记录的候选内容","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":%q,"date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"event","attribute_key":"","attribute_value":""}]}`, timezone, userMessageID))
 		if err = service.EvaluateRun(ctx, runID); err == nil {
 			t.Fatalf("expected invalid candidate timezone failure for %q", timezone)
 		} else {
@@ -204,7 +206,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 			t.Fatalf("invalid timezone %q created %d memory items, want 0", timezone, count)
 		}
 	}
-	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"恢复后的合法候选","content":"恢复后的合法候选","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":"Asia/Shanghai","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":["m3","m4"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
+	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"恢复后的合法候选","content":"记录一个事件","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":"Asia/Shanghai","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":["m3"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
 	if err = service.EvaluateRun(ctx, "run-b"); err != nil {
 		t.Fatalf("recover failed evaluation: %v", err)
 	}
@@ -226,7 +228,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	if err = db.Exec(`INSERT INTO ai_messages(id,tenant_id,conversation_id,role,status,sequence,run_id,content,idempotency_key,committed_at) VALUES('m12','tenant-a','conversation-a','assistant','committed',12,'run-f','[{"type":"output_text","text":"已记录"}]','m12',now())`).Error; err != nil {
 		t.Fatal(err)
 	}
-	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"未知时间事件","content":"未知时间事件","occurred_at":null,"occurred_end_at":null,"occurred_timezone":"UTC+8","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":["m11","m12"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
+	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"未知时间事件","content":"未知时间事件","occurred_at":null,"occurred_end_at":null,"occurred_timezone":"UTC+8","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":["m11"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
 	if err = service.EvaluateRun(ctx, "run-f"); err != nil {
 		t.Fatalf("unknown occurred time should not validate candidate timezone: %v", err)
 	}
@@ -237,9 +239,8 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	if unknownLocalDate != nil || occurredTimezone != "" {
 		t.Fatalf("unknown occurred time persisted local_date/timezone = %v/%q", unknownLocalDate, occurredTimezone)
 	}
-	governance := ai.NewMemoryGovernanceService(db, nil)
-	if err = governance.GovernRun(ctx, "run-a"); err != nil {
-		t.Fatal(err)
+	if err = service.FlushBeforeCompaction(ctx, "conversation-a", 1, 2); err != nil || fake.calls != 7 {
+		t.Fatalf("compaction duplicated evaluation: %v calls=%d", err, fake.calls)
 	}
 	projection := ai.NewMemoryProjectionService(db)
 	if err = projection.Rebuild(ctx, "user-a"); err != nil {
@@ -261,10 +262,11 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 		t.Fatalf("unexpected profile: %s", profileJSON)
 	}
 	var localDate string
-	if err = db.Raw(`SELECT local_date::text FROM ai_memory_day_summaries WHERE tenant_id='tenant-a' AND user_id='user-a'`).Scan(&localDate).Error; err != nil {
+	if err = db.Raw(`SELECT local_date::text FROM ai_memory_day_summaries WHERE tenant_id='tenant-a' AND user_id='user-a' AND date_group='exact' `).Scan(&localDate).Error; err != nil {
 		t.Fatal(err)
 	}
 	if localDate != "2026-07-19" {
 		t.Fatalf("day archive date = %s", localDate)
 	}
+	exerciseAutonomousMemory(t, db, ctx)
 }

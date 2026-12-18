@@ -76,5 +76,5 @@ func (r *MemoryRepository) Current(ctx context.Context, db tenantdata.GuardedDat
 	if err != nil {
 		return nil, err
 	}
-	return repo.Where("user_id = ? AND status = 'active' AND (expires_at IS NULL OR expires_at > ?) AND (valid_from IS NULL OR valid_from <= ?) AND (valid_to IS NULL OR valid_to > ?)", userID, now, now, now).Order("importance DESC, recorded_at DESC").Find(nil)
+	return repo.Where("user_id = ? AND agent_id IS NULL AND project_id IS NULL AND sensitivity='normal' AND status = 'active' AND (expires_at IS NULL OR expires_at > ?) AND (valid_from IS NULL OR valid_from <= ?) AND (valid_to IS NULL OR valid_to > ?)", userID, now, now, now).Order("importance DESC, recorded_at DESC").Find(nil)
 }

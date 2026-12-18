@@ -21,8 +21,13 @@ func TestMemoryManagementActionsAreSelfServiceContracts(t *testing.T) {
 	if err := ai.RegisterMemoryManagement(application, nil); err != nil {
 		t.Fatal(err)
 	}
+	for _, removed := range []string{"ai.memory_confirm", "ai.memory_reject"} {
+		if _, ok := application.Actions.Get(removed); ok {
+			t.Fatalf("obsolete approval action registered: %s", removed)
+		}
+	}
 	readActions := []string{ai.ActionMemoryList, ai.ActionMemoryGet, ai.ActionMemoryProfile}
-	mutationActions := []string{ai.ActionMemoryConfirm, ai.ActionMemoryReject, ai.ActionMemoryCorrect, ai.ActionMemoryDelete, ai.ActionMemoryClear}
+	mutationActions := []string{ai.ActionMemoryCorrect, ai.ActionMemoryDelete, ai.ActionMemoryClear}
 	for _, id := range append(readActions, mutationActions...) {
 		registered, ok := application.Actions.Get(id)
 		if !ok {
@@ -70,7 +75,7 @@ func TestMemoryManagementActionsAreSelfServiceContracts(t *testing.T) {
 		if !registered.Meta.AI.RequiresConfirmation {
 			t.Fatalf("mutation %s must require tool confirmation", id)
 		}
-		if id == ai.ActionMemoryConfirm || id == ai.ActionMemoryReject || id == ai.ActionMemoryDelete {
+		if id == ai.ActionMemoryDelete {
 			var schema struct {
 				Required []string `json:"required"`
 			}

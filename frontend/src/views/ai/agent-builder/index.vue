@@ -115,8 +115,6 @@ const draft = reactive({
   memory_enabled: false,
   memory_extraction_alias: '',
   memory_consolidation_alias: '',
-  memory_auto_save: false,
-  memory_approval_mode: 'always' as Api.AI.MemoryPolicy['write_approval_mode'],
   memory_agent_scope: false,
   revision: 0
 });
@@ -148,7 +146,10 @@ const memoryAliasOptions = computed(() =>
   modelOptions.value.filter(option => {
     const alias = aliases.value.find(item => item.code === option.value);
     const deployment = deployments.value.find(item => item.id === alias?.deployment_id);
-    return deployment?.status === 'enabled' && deployment.capabilities_json.features?.includes('structured_output');
+    const features = deployment?.capabilities_json.features;
+    return (
+      deployment?.status === 'enabled' && features?.includes('structured_output') && features.includes('tool_calling')
+    );
   })
 );
 
@@ -360,8 +361,6 @@ async function loadAgent(id: string) {
       memory_enabled: Boolean(memory?.enabled),
       memory_extraction_alias: memory?.extraction_model_alias || '',
       memory_consolidation_alias: memory?.consolidation_model_alias || '',
-      memory_auto_save: Boolean(memory?.auto_save_low_sensitive),
-      memory_approval_mode: memory?.write_approval_mode || 'always',
       memory_agent_scope: Boolean(memory?.agent_specific_scope),
       revision: agent.value.revision
     });
@@ -451,8 +450,6 @@ function memoryPolicy(): Api.AI.MemoryPolicy | undefined {
     enabled: draft.memory_enabled,
     extraction_model_alias: draft.memory_extraction_alias,
     consolidation_model_alias: draft.memory_consolidation_alias,
-    auto_save_low_sensitive: draft.memory_auto_save,
-    write_approval_mode: draft.memory_approval_mode,
     agent_specific_scope: draft.memory_agent_scope,
     max_candidates_per_turn: 8,
     max_consolidation_items: 50,
@@ -729,8 +726,6 @@ watch(
         memory_enabled: false,
         memory_extraction_alias: '',
         memory_consolidation_alias: '',
-        memory_auto_save: false,
-        memory_approval_mode: 'always',
         memory_agent_scope: false,
         revision: 0
       });
@@ -1001,23 +996,10 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                       />
                     </NFormItem>
                     <div class="grid grid-cols-2 gap-12px">
-                      <NFormItem :label="$t('page.agentBuilder.memoryAutoSave')">
-                        <NSwitch v-model:value="draft.memory_auto_save" />
-                      </NFormItem>
                       <NFormItem :label="$t('page.agentBuilder.memoryAgentScope')">
                         <NSwitch v-model:value="draft.memory_agent_scope" />
                       </NFormItem>
                     </div>
-                    <NFormItem :label="$t('page.agentBuilder.memoryApproval')">
-                      <AppSelect
-                        v-model:value="draft.memory_approval_mode"
-                        :options="[
-                          { label: $t('page.agentBuilder.memoryApprovalAlways'), value: 'always' },
-                          { label: $t('page.agentBuilder.memoryApprovalSensitive'), value: 'sensitive_only' },
-                          { label: $t('page.agentBuilder.memoryApprovalNever'), value: 'never' }
-                        ]"
-                      />
-                    </NFormItem>
                   </template>
                 </NCollapseItem>
 
@@ -1360,16 +1342,6 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                         filterable
                         :disabled="!draft.memory_enabled"
                         :options="memoryAliasOptions"
-                      />
-                    </NFormItem>
-                    <NFormItem :label="$t('page.agentBuilder.memoryApproval')">
-                      <AppSelect
-                        v-model:value="draft.memory_approval_mode"
-                        :options="[
-                          { label: $t('page.agentBuilder.memoryApprovalAlways'), value: 'always' },
-                          { label: $t('page.agentBuilder.memoryApprovalSensitive'), value: 'sensitive_only' },
-                          { label: $t('page.agentBuilder.memoryApprovalNever'), value: 'never' }
-                        ]"
                       />
                     </NFormItem>
                   </template>

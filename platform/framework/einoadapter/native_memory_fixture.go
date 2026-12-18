@@ -2,6 +2,7 @@ package einoadapter
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -25,13 +26,30 @@ func RunScheduledNativeDreamFixture(ctx context.Context, c NativeMemoryConfig) (
 	return RunScheduledNativeDream(ctx, c, time.Hour)
 }
 
-type nativeMemoryScriptModel struct{ file string }
+// NativeProposalFixture exercises the real AutoMemory file-tool loop with
+// deterministic output and without importing the SDK from business tests.
+func NativeProposalFixture(batch string) RuntimeModel {
+	return &nativeProposalFixture{script: &nativeMemoryScriptModel{file: "delta.md", body: batch}}
+}
+
+type nativeProposalFixture struct {
+	RuntimeModel
+	script *nativeMemoryScriptModel
+}
+
+func (m *nativeProposalFixture) EinoModel() model.BaseChatModel { return m.script }
+
+type nativeMemoryScriptModel struct{ file, body string }
 
 func (m *nativeMemoryScriptModel) Generate(_ context.Context, input []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 	for _, msg := range input {
 		if msg != nil && msg.Role == schema.Tool {
 			return schema.AssistantMessage("done", nil), nil
 		}
+	}
+	if m.body != "" {
+		args, _ := json.Marshal(map[string]string{"file_path": m.file, "content": m.body})
+		return schema.AssistantMessage("", []schema.ToolCall{{ID: "proposal", Type: "function", Function: schema.FunctionCall{Name: "write_file", Arguments: string(args)}}}), nil
 	}
 	return schema.AssistantMessage("", []schema.ToolCall{{ID: "native-write", Type: "function", Function: schema.FunctionCall{Name: "write_file", Arguments: fmt.Sprintf(`{"file_path":%q,"content":"native fact"}`, m.file)}}, {ID: "native-index", Type: "function", Function: schema.FunctionCall{Name: "write_file", Arguments: `{"file_path":"MEMORY.md","content":"- native"}`}}}), nil
 }

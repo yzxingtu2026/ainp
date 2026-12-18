@@ -220,16 +220,20 @@ type ConversationListRequest struct {
 	Purpose    string `json:"purpose" validate:"omitempty"`
 }
 type ConversationCreateRequest struct {
-	AgentID        string `json:"agent_id" validate:"required"`
-	AgentVersionID string `json:"agent_version_id" validate:"required"`
-	Title          string `json:"title" validate:"omitempty"`
-	Visibility     string `json:"visibility" validate:"omitempty"`
-	Purpose        string `json:"purpose" validate:"omitempty"`
+	Temporary       bool    `json:"temporary" validate:"omitempty"`
+	MemoryProjectID *string `json:"memory_project_id,omitempty" validate:"omitempty,max=128"`
+	AgentID         string  `json:"agent_id" validate:"required"`
+	AgentVersionID  string  `json:"agent_version_id" validate:"required"`
+	Title           string  `json:"title" validate:"omitempty"`
+	Visibility      string  `json:"visibility" validate:"omitempty"`
+	Purpose         string  `json:"purpose" validate:"omitempty"`
 }
 type ConversationCreateForSlotRequest struct {
-	SlotKey    string `json:"slot_key" validate:"required"`
-	Title      string `json:"title" validate:"omitempty"`
-	Visibility string `json:"visibility" validate:"omitempty"`
+	Temporary       bool    `json:"temporary" validate:"omitempty"`
+	MemoryProjectID *string `json:"memory_project_id,omitempty" validate:"omitempty,max=128"`
+	SlotKey         string  `json:"slot_key" validate:"required"`
+	Title           string  `json:"title" validate:"omitempty"`
+	Visibility      string  `json:"visibility" validate:"omitempty"`
 }
 type ConversationGetRequest struct {
 	ID string `json:"id" validate:"required"`
@@ -410,7 +414,21 @@ func (s *ConversationService) Create(ctx context.Context, r ConversationCreateRe
 	if utf8.RuneCountInString(title) > 256 {
 		return nil, errs.New(errs.CodeValidation, "title too long")
 	}
+	if r.MemoryProjectID != nil {
+		tdb, e := s.db.Tenant(ctx)
+		if e != nil {
+			return nil, e
+		}
+		grants, e := tenantdata.TenantRaw[struct{ ProjectID string }](tdb, `SELECT project_id FROM ai_memory_project_grants WHERE tenant_id=? AND user_id=? AND project_id=? AND revoked_at IS NULL`, ac.PrincipalID, *r.MemoryProjectID)
+		if e != nil {
+			return nil, e
+		}
+		if len(grants) != 1 {
+			return nil, errs.New(errs.CodeNotFound, "memory project unavailable")
+		}
+	}
 	row := Conversation{
+		Temporary: r.Temporary, MemoryProjectID: r.MemoryProjectID,
 		ID: uuid.NewString(), TenantID: ac.TenantID, OwnerUserID: ac.PrincipalID, Title: title,
 		AgentID: r.AgentID, AgentVersionID: r.AgentVersionID, Purpose: purpose,
 		Visibility: r.Visibility, Status: "active", Revision: 1,
@@ -431,7 +449,7 @@ func (s *ConversationService) CreateForSlot(slots *agent.AgentSlotService) func(
 		if !resolved.Healthy || resolved.Agent == nil || resolved.AgentVersion == nil {
 			return nil, errs.New(errs.CodeConflict, "agent slot is unavailable")
 		}
-		return s.Create(ctx, ConversationCreateRequest{AgentID: resolved.Agent.ID, AgentVersionID: resolved.AgentVersion.ID, Title: r.Title, Visibility: r.Visibility, Purpose: ConversationPurposeWorkspace})
+		return s.Create(ctx, ConversationCreateRequest{Temporary: r.Temporary, MemoryProjectID: r.MemoryProjectID, AgentID: resolved.Agent.ID, AgentVersionID: resolved.AgentVersion.ID, Title: r.Title, Visibility: r.Visibility, Purpose: ConversationPurposeWorkspace})
 	}
 }
 

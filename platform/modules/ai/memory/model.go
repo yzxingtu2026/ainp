@@ -6,6 +6,10 @@ import (
 )
 
 type MemoryItem struct {
+	ProjectID          *string                `gorm:"size:128" json:"project_id,omitempty" title:"项目标识"`
+	MemoryClass        string                 `gorm:"size:24;not null;default:semantic" json:"memory_class" title:"记忆类别"`
+	Inferred           bool                   `gorm:"not null;default:false" json:"inferred" title:"推断记忆"`
+	ForgottenAt        *time.Time             `json:"-"`
 	ID                 string                 `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID           string                 `gorm:"size:64;not null;index:idx_ai_memory_scope,priority:1;index:idx_ai_memory_current,priority:1" json:"-"`
 	UserID             string                 `gorm:"size:64;not null;index:idx_ai_memory_scope,priority:2;index:idx_ai_memory_current,priority:2" json:"user_id" title:"用户标识"`

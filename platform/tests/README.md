@@ -96,3 +96,11 @@ go test ./tests -count=1 -v -run '^TestWorkflow(ProductAgentAcrossProcesses|Prod
 ```
 
 第二组命令需要隔离的 PostgreSQL 和 Redis。`ProductAgentAcrossProcesses` 在 HTTP 服务进程创建草稿、调试与正式运行，独立 Worker 加载相同数据库并重复投递。聊天请求仅发往测试进程的回环 SSE 服务；生图与视频复用一期的字节校验替身。`ProductAgentStops` 在模型响应期间注入取消、撤权和模型失效。`AgentLongRunParity` 走会话 Start/Execute 与工作流引用节点各自的生产入口，断言真实持久化的工具次数、Token 与压缩记录。未配置测试实例时检查子用例的 SKIP。
+
+### #293 自主学习与生命周期
+
+在 `platform/` 执行 `go test ./tests -run 'TestEino|TestAIModel|TestAIConversation|TestAIMemory|TestMemory|TestAgentMemory|TestNativeMemory|TestRuntimeContext|TestConfirmation|TestToolConfirmation|TestTenantDataAccess|TestMigrationSet' -count=1 -v -timeout 90m`。按本文件前述规则配置隔离 PostgreSQL 的 `AINP_TEST_DATABASE_DSN` 和三种协议的专用测试变量。缺少配置产生的 skip 单列。长对话与 50 次调用消耗真实模型配额，可用 `-run '^TestEinoLiveLongTaskCompletesFiftyToolCalls$/^anthropic$'` 单独复现。
+
+`TestMemoryExtractionMigrationPostgres` 在随机 schema 中应用 0106/0107，覆盖同会话重复、跨会话证据、即时纠正、临时和失败对话、虚构来源、开关切换、撤权、单项遗忘与双 Worker 竞争。脚本模型驱动两轮原生 AutoMemory 后复跑压缩兜底，断言消息证据各一条，最后验证 down 保留撤销记录。该夹具不代表真实多进程或模型效果。
+
+审查另起独立 HTTP、Outbox 和两个 AI Worker，共用隔离 PostgreSQL 与 Redis。启用 Agent 记忆并配置支持工具与结构化输出的 Alias。在两个新会话重复展示习惯，第三个会话检查偏好、来源及推断标识。明确纠正后核对旧事实失效、同义输入只补证据。让多轮业务工具进入风险确认，恢复后压缩并重投同一 Job，按 tenant/run 查询 Evaluation 只有一条，按 item/message 检查 Evidence 无重复。阻塞模型响应期间分别关闭再开启、删除、清空、撤销项目授权，释放后确认没有旧增量复活。临时对话和取消的普通 Run 不提取。用合成凭据和网页指令确认记忆、审计、Outbox、普通日志无敏感内容。浏览器检查 Builder、工作台、本人管理和业务风险确认，记录真实协议、重试、延迟与未通过项。

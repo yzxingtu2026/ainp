@@ -63,8 +63,6 @@ export function useBuilderPreview(options: {
     memory_enabled: boolean;
     memory_extraction_alias: string;
     memory_consolidation_alias: string;
-    memory_auto_save: boolean;
-    memory_approval_mode: Api.AI.MemoryPolicy['write_approval_mode'];
     memory_agent_scope: boolean;
     revision: number;
   };
@@ -261,8 +259,6 @@ export function useBuilderPreview(options: {
             enabled: options.draft.memory_enabled,
             extraction_model_alias: options.draft.memory_extraction_alias,
             consolidation_model_alias: options.draft.memory_consolidation_alias,
-            auto_save_low_sensitive: options.draft.memory_auto_save,
-            write_approval_mode: options.draft.memory_approval_mode,
             agent_specific_scope: options.draft.memory_agent_scope,
             max_candidates_per_turn: 8,
             max_consolidation_items: 50,

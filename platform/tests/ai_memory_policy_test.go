@@ -86,7 +86,7 @@ func TestMemoryPolicyOverrideIsFrozenAndRequiresStructuredOutput(t *testing.T) {
 		t.Fatalf("resolved models = %d, want 1", len(resolver.requirements))
 	}
 	for _, req := range resolver.requirements {
-		if len(req.Features) != 1 || req.Features[0] != aimodel.FeatureStructuredOutput {
+		if len(req.Features) != 2 || req.Features[0] != aimodel.FeatureStructuredOutput || req.Features[1] != aimodel.FeatureToolCalling {
 			t.Fatalf("requirements = %#v", req)
 		}
 	}
