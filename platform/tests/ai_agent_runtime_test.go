@@ -538,13 +538,13 @@ func TestKnowledgeToolIsRegisteredAndKeepsChunkTextOutOfFacts(t *testing.T) {
 	}
 }
 
-func TestMemorySearchIsSingleDirectSlotWithoutRuntimeIDBranch(t *testing.T) {
+func TestMemoryDirectSlotsWithoutRuntimeIDBranch(t *testing.T) {
 	slot, err := os.ReadFile("../modules/ai/memory/slot.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(slot)
-	for _, expected := range []string{`"builtin:memory.search"`, `DiscoveryDirect`, `MaxCallsPerRun: 3`, `memory_retrieval`} {
+	for _, expected := range []string{`"builtin:memory.search"`, `"builtin:memory.read"`, `"builtin:memory.list"`, `"builtin:memory.history"`, `"builtin:memory.save"`, `"builtin:memory.update"`, `"builtin:memory.forget"`, `DiscoveryDirect`, `MaxCallsPerRun: 3`, `memory_retrieval`} {
 		if !strings.Contains(src, expected) {
 			t.Fatalf("memory slot missing %q", expected)
 		}
@@ -553,14 +553,14 @@ func TestMemorySearchIsSingleDirectSlotWithoutRuntimeIDBranch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(register), "memorypkg.New(") != 1 {
+	if strings.Count(string(register), "memorypkg.New(") != 1 || strings.Count(string(register), "memorypkg.AdditionalSlots(") != 1 {
 		t.Fatal("memory search slot must be registered exactly once")
 	}
 	toolService, err := os.ReadFile("../modules/ai/tooling/tool_service.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(toolService), `"builtin:memory.search"`) {
+	if strings.Contains(string(toolService), `"builtin:memory.`) {
 		t.Fatal("ToolService must not branch on memory tool ID")
 	}
 }

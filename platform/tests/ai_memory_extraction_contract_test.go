@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
+	"testing"
+
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
@@ -15,9 +19,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/system"
-	"os"
-	"strings"
-	"testing"
+	"gorm.io/gorm"
 )
 
 type fakeMemoryExtractor struct {
@@ -95,11 +97,12 @@ func TestMemoryReadMigrationAndHostOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(host), "[]int{106, 107, 108, 109, 110}") {
+	if !strings.Contains(string(host), "[]int{106, 107, 108, 109, 110, 111}") {
 		t.Fatal("memory read migration is absent from baseline host installation")
 	}
 }
-func TestMemoryExtractionMigrationPostgres(t *testing.T) {
+func memoryFixture0110(t *testing.T) (*gorm.DB, context.Context) {
+	t.Helper()
 	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
 	if dsn == "" {
 		t.Skip("AINP_TEST_DATABASE_DSN is not set")
@@ -132,7 +135,10 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	if err = ai.AutoMigrate(db); err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Migrator().DropTable(&ai.MemoryConsolidationBatch{}, &ai.MemoryRelation{}, &ai.MemoryGovernanceDecision{}, &ai.MemoryEvaluation{}); err != nil {
+	if db.Migrator().HasTable("ai_memory_consolidation_batches") {
+		t.Fatal("AutoMigrate re-created retired batches")
+	}
+	if err = db.Migrator().DropTable(&ai.MemoryRelation{}, &ai.MemoryGovernanceDecision{}, &ai.MemoryEvaluation{}); err != nil {
 		t.Fatal(err)
 	}
 	restorePre0054AccountSchema(t, db)
@@ -146,7 +152,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	applyTestMigration(t, db, "0109_memory_dream.sql")
 	applyTestMigration(t, db, "0110_memory_controls.sql")
 	var count int64
-	if err = db.Raw(`SELECT COUNT(*) FROM pg_constraint WHERE conname IN ('fk_ai_memory_items_evaluation_tenant','fk_ai_memory_items_version_tenant')`).Scan(&count).Error; err != nil {
+	if err = db.Raw(`SELECT COUNT(*) FROM pg_constraint WHERE connamespace=current_schema()::regnamespace AND conname IN ('fk_ai_memory_items_evaluation_tenant','fk_ai_memory_items_version_tenant')`).Scan(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != 2 {
@@ -166,10 +172,18 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a"})
+	return db, ctx
+}
+
+func TestMemoryExtractionMigrationPostgres(t *testing.T) {
+	db, ctx := memoryFixture0110(t)
+	applyTestMigration(t, db, "0111_memory_retirement.sql")
+	var err error
+	var count int64
 	fake := &fakeMemoryExtractor{outputs: []string{
 		`{"candidates":[{"kind":"preference","summary":"称呼偏好","content":"以后请称呼我为老板","occurred_at":"2026-07-18T16:30:00Z","occurred_end_at":null,"occurred_timezone":"","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.98,"sensitivity":"normal","importance":90,"explicit_user_intent":true,"source_message_ids":["m1"],"reason":"preference","attribute_key":"preferred_address","attribute_value":"老板"}]}`,
 	}}
-	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, Realm: auth.RealmTenant, TenantID: "tenant-a", PrincipalID: "user-a"})
 	service := ai.NewMemoryExtractionService(db, fake)
 	if err = service.EvaluateRun(ctx, "run-a"); err != nil {
 		t.Fatal(err)

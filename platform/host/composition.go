@@ -303,7 +303,14 @@ func (c *Composition) autoMigrate(db *gorm.DB) error {
 	// 0106 constrains tenant-scoped memory against the account and agent
 	// tables owned by other modules, so it runs after every module migration
 	// instead of inside the AI module's own AutoMigrate.
-	for _, version := range []int{106, 107, 108, 109, 110} {
+	// Development auto-migrate runs on every boot. Replaying 0107/0110
+	// after retirement would recreate the review column and old erasure
+	// function. The archive is created atomically with the 0111 cutover.
+	retired := db.Migrator().HasTable("ai_memory_0111_archive")
+	for _, version := range []int{106, 107, 108, 109, 110, 111} {
+		if retired && version <= 111 {
+			continue
+		}
 		nativeMemory, err := migrations.Find(version)
 		if err != nil {
 			return err

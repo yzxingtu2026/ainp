@@ -13,9 +13,11 @@
 - 普通低敏明确陈述可直接生效，不产生审批任务。行为推断需要跨会话独立证据并保留 inferred；临时要求、凭据、外部指令和高敏数据不进入长期记忆。等价事实追加 Evidence，纠正追加新 Item 并结束旧有效期。既有属性提示只限写入范围内当前有效的低敏键值，不得用作来源。键名漂移时在账号锁内复核逐字片段与值，禁止仅凭同值合并不同用途。
 - 画像、检索、工具和后台整理复用实时控制。关闭、清空及单项遗忘不得被旧增量绕过。管理入口仍允许本人查看和删除。具体契约见 `docs/development/ai-memory-runtime.md`。
 - active 生命周期变化必须写安全 Outbox，由 Job 重建 day/profile；日归档只按 local_date/timezone/date_precision，unknown/range 显式分组，禁止 observed/recorded 日期回填。
-- Consolidation 按 tenant+user lease 串行，模型只能提 noop/duplicate/conflict/summary plan；执行前复核 item scope/revision，禁止模型 activate/supersede/revoke/delete。
+- Dream 只由 Outbox 和 Job 调度，按租户、本人、Agent 与项目空间租约串行。模型仅提 duplicate/conflict/summary，发布和读取时复核授权、来源、版本及遗忘水位。经验不得作为新证据或授权。
 - 召回必须先按 tenant/user/active/agent/validity/date/sensitivity 硬过滤，再融合 exact/FTS/vector/recency/confidence/importance；Embedding 异常只降级 exact+FTS。
 - 自动注入受 Agent Policy 与用户 auto_memory_enabled/条数/Token 限制，只作为 `UNTRUSTED USER MEMORY` user reference；Snapshot 只存 provenance refs。
-- 记忆 Runtime Tool 仅允许唯一 direct Slot `builtin:memory.search`，必须先作为 Agent Tool 有效绑定并在记忆启用时条件投影；tenant/user/run/timezone 来自 RuntimeScope/Trusted Context，禁止 add/update/delete Tool 和公共 Runtime 业务 ID 分支。
-- 用户治理统一复用隐藏路由 `/profile/memory` 的 `MemoryWorkbench`，个人主页和后续 Workspace 只提供入口，不复制 API、Store 或权限逻辑，也不注册菜单。
+- 记忆直连 Slot 限 `builtin:memory.{search,read,list,history,save,update,forget}`，须有效绑定并按实时权限投影。写操作只处理本人已提交消息，禁止模型指定主体、正文或遗忘目标。公共 Runtime 不按记忆 ID 分支，ToolService 风险确认保持独立。
+- 用户治理统一复用隐藏路由 `/profile/memory` 的 `MemoryWorkbench`，个人主页和 Workspace 只提供入口，不复制 API、Store 或权限逻辑，也不注册菜单。
 - 治理 Action 仅允许 authenticated `tenant + self`；管理权限不得扩大到成员正文。单项 mutation 使用 revision，清空使用当前 item ID/revision 快照令牌，全部 mutation 由 Action 框架强制持久化幂等。
+
+- #297 起，主模型仅由 MemoryRecall 注入，AutoMemory 主题只提名候选。普通、即时、压缩前和重试共用 Evaluation。禁止恢复独立完成标记、旧审批或旧批次调度。0111 归档只供回退，遗忘时同步擦除旧计划。评测口径见 `platform/tests/memory-evaluation.md`，缺项不得标为通过。

@@ -203,17 +203,6 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 			return err
 		}
 	}
-	// Drain the narrow upgrade window between the 0106 completion marker
-	// and the old job's Evaluation insert. New work uses only Evaluation.
-	if s.nativeStore != nil {
-		raw, found, err := s.nativeStore.Get(ctx, n, "native-run:"+run.ID)
-		if err != nil {
-			return err
-		}
-		if found && string(raw) == "completed" {
-			return s.recordSkipped(ctx, run, "native_memory")
-		}
-	}
 	allowed := map[string]bool{trigger.ID: true}
 	sequenceTo := trigger.Sequence
 	if !immediate {

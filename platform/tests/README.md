@@ -32,7 +32,7 @@ Issue #79 的设置传播回归可运行 `go test ./tests -run 'TestSetting(Chan
 | `AINP_TEST_LLM_RESPONSES_MODEL` | Anthropic 协议测试模型名称 | Gitea Actions Variables |
 | `AINP_TEST_LLM_RESPONSES_API_KEY` | Anthropic 协议供应商密钥 | Gitea Actions Secrets |
 
-`AINP_TEST_LLM_RESPONSES_*` 不代表 OpenAI Responses API。当前没有专用的真实 Responses 供应商；该协议由 `eino_model_test.go` 和 `eino_runtime_loop_test.go` 的 fake/SSE 用例覆盖。
+`AINP_TEST_LLM_RESPONSES_*` 不代表 OpenAI Responses API。真实 OpenAI Responses 记忆流式测试使用独立的 `AINP_TEST_LLM_OPENAI_RESPONSES_*`。未注入时该子项跳过，fake/SSE 结果单独报告。
 
 `eino_live_regression_test.go` 在两种真实供应商上验证多次 Summarization 后保留关键事实，以及连续完成 50 次工具调用。运行 `go test ./tests -run 'TestEinoLive|TestLiveLLMIncompleteConfig' -v -timeout 30m`；变量缺失时真实模型子用例显示 `SKIP`。离线的 51 次工具调用基线见 `TestEinoTurnLoopContinuesAfterFiftyToolCalls`。
 
@@ -135,3 +135,7 @@ go test ./tests -run '^TestMemoryDreamLive$' -count=1 -v
 - 在 `frontend/` 运行 `pnpm typecheck`、`pnpm build`、`pnpm exec vitest run tests/ai/memory-workbench.test.ts` 和 `pnpm test:composer`。工作台测试使用模拟 API 检查打开确认时的 revision、保存失败后的开关状态以及迟到的详情响应。
 - 审查使用两个租户、两个项目、两个设备及独立 API/Redis/Worker。从个人主页和 Workspace 分别用中英文操作工作台，覆盖窄屏确认框、过期 revision、已关闭的账号、项目范围清空及其他所有者。准备共用来源的成功或失败经验，先在新任务中召回，再纠正、删除来源，验证旧结果及真实投影消失、同项目余项重建、其他项目和原对话保留。
 - 将 Worker 停在评估或 Dream 调用中途，分别做单删、项目清空、全清及关闭再开启，重启并重放原 Job。临时会话创建、恢复和 Worker 续跑均不得读取历史或写入。使用真实模型验证明确请求、歧义澄清、网页内删除指令以及本轮不记，保留业务风险确认。记录脱敏截图、请求/任务 ID、revision、条数及回放前后差异。跳过或模拟不计作真实验收。
+
+### #297 长期记忆评测
+
+见 [Memory Evaluation Suite](memory-evaluation.md)。在 `platform/` 执行 `python3 tests/memory_evaluation.py` 自检。审查配置独立 PostgreSQL、Redis、三协议、Embedding 及隔离站点后执行 `AINP_TEST_MEMORY_QUALITY=1 python3 tests/memory_evaluation.py --live`、分进程、浏览器和完整回归。12 组报告返回 2 表示未完成。独立验收数据、迁移回退、指标下限及杨明锋的十项手验均见该文。

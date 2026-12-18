@@ -2,6 +2,7 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,7 +16,7 @@ import (
 )
 
 func TestEinoMemoryRecallBeforeModel(t *testing.T) {
-	requests := make(chan string, 1)
+	requests := make(chan string, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -63,5 +64,23 @@ func TestEinoMemoryRecallBeforeModel(t *testing.T) {
 	latest := strings.Index(body, "latest question")
 	if previous < 0 || reference <= previous || latest <= reference || strings.Count(body, "UNTRUSTED USER MEMORY reference") != 1 {
 		t.Fatalf("memory reference was not inserted once before the latest user message: %s", body)
+	}
+
+	// A retrieval outage must leave the model turn and the original message intact.
+	finished := false
+	_, err = einoadapter.RunAgentTurn(context.Background(), model, aimodelruntime.GenerateRequest{
+		ModelAlias: "memory-test", Messages: []aimodelruntime.Message{liveText(aimodelruntime.RoleUser, "fallback question")},
+	}, nil, einoadapter.MiddlewareConfig{ContextWindowTokens: 100000, MemoryRecall: func(context.Context, string) (string, error) {
+		return "private-sentinel", errors.New("unavailable")
+	}}, einoadapter.TurnCallbacks{AfterModel: func(_ context.Context, r aimodelruntime.GenerateResponse) error {
+		finished = r.FinishReason == aimodelruntime.FinishCompleted
+		return nil
+	}, ExecuteTool: func(context.Context, aimodelruntime.OutputItem) error { return errors.New("unexpected tool") }})
+	if err != nil || !finished {
+		t.Fatalf("memory failure blocked the main turn: %v", err)
+	}
+	fallback := <-requests
+	if strings.Contains(fallback, "private-sentinel") || !strings.Contains(fallback, "fallback question") {
+		t.Fatal("failed recall changed model input")
 	}
 }

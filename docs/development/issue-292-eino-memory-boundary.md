@@ -15,7 +15,7 @@ alpha.35 的 ADK 默认 `GenModelInput` 会去掉输入开头的一个 system me
 `framework/aimemory/autonomy.go` 定义与 Eino 解耦的接口和数据形状：
 
 - `Namespace` 以租户和用户为必填维度，Agent、项目和组织为附加维度。组织仅预留；任何维度都不暗示共享。`NamespaceAuthorizer` 负责从服务端身份解析并在每次操作实时检查 Agent/项目授权。调用者传入的 ID 只能用作选择条件，不能作为授权凭证。
-- `ValidatePath` 只接受命名空间内的相对 POSIX Markdown 路径，拒绝绝对路径、`..`、反斜杠和非规范路径。`MEMORY.md` 是索引投影；主题正文是独立文件。未来 Backend 必须在所有读写入口调用此校验，并限制大小、文件数和结果页数。
+- `ValidatePath` 只接受命名空间内的相对 POSIX Markdown 路径，拒绝绝对路径、`..`、反斜杠和非规范路径。`MEMORY.md` 是索引投影；主题正文是独立文件。Backend 必须在所有读写入口调用此校验，并限制大小、文件数和结果页数。
 - `TopicWriteRequest` 和 `EditRequest` 携带预期 revision 与幂等键；`File`、`Topic` 和 `Change` 携带 revision/hash。未来 PostgreSQL 实现应在同一事务内用 revision 条件更新主题、追加不可变变更记录、更新可重建索引。重复幂等键必须返回原结果，过期 revision 必须报冲突；索引不能成为另一套事实源。
 - `Coordinator` 固定跨 Worker 的租约、游标接口；释放租约须比对 owner token，游标只能单调前进。后续完整 Run 提取、遗忘水位和 Dream 调度共用该边界，不复用进程内锁。
 
@@ -29,7 +29,7 @@ alpha.35 的原生 AutoMemory 接口位于 `adk/middlewares/automemory`，接受
 
 `TrustedNamespaceAuthorizer` 从已认证服务端上下文解析租户/用户，每次文件与协调操作复核 Agent enabled/可见性和项目实时授权；项目授权由 `ai_memory_project_grants` 提供，撤权后的读取即时拒绝，组织维度保持 fail-closed。项目 grant 的管理入口仍需所属项目服务接入，不允许由模型自行授予。`NativeCoordination` 在 PostgreSQL 保存跨 Worker 锁、KV、游标和 Dream 触达，释放锁比对 owner，游标只允许单调递增且校验 revision。
 
-`framework/einoadapter` 只在适配器内导入 Eino，桥接原生 AutoMemory 的 Read/Write/Coordination 与 Dream Run/Store。正常对话启用用户自主记忆时接入原生读取；Run 完成后由已有持久化提取 Job 读取 committed 用户与助手消息，调用原生提取并持久化 `native-run:<RunID>` 水位，同一 Run 不再走旧候选提取链路。该 Job 记录会话触达并经数据库 Dream Store 做至少五个会话、24 小时间隔及跨 Worker 锁门禁，再调用原生 Dream。`NativeDreamMiddleware` 也提供给后续更细粒度调度入口。
+#292 首次接入的独立完成标记和 SDK 定时整理已由 #293 至 #297 收口。当前只通过 `MemoryRecall` 投影主题选中的授权事实。AutoMemory 写入提案经 Evaluation 核验，Dream 从 Outbox 进入 Job，按命名空间租约和证据游标发布。协议、旧完成标记转换与回退以 [记忆运行时](ai-memory-runtime.md) 为准。
 
 隔离 PostgreSQL 用例 `TestNativeMemoryPostgresFactsIsolationAndCoordination` 覆盖原生 AutoMemory 提取、Dream 实际调用、重建、revision 冲突、跨 Worker 锁和游标、跨用户/Agent/项目撤权以及迁移回退。此用例在临时本机 PostgreSQL 16 上实测通过；CI 中只有配置 `AINP_TEST_DATABASE_DSN` 才运行。原 Issue 所要求的三协议真端点长对话、确认恢复、SSE 与多 Worker 压力回归仍须审查流水线复测，不可从本用例推断通过。
 
@@ -43,4 +43,4 @@ alpha.35 的原生 AutoMemory 接口位于 `adk/middlewares/automemory`，接受
 | 数据库结构 | `platform/migrations/` 与 `platform/migrations/down/` | 租户复合约束、唯一键、索引、可验证回退 |
 | 验收 | `platform/tests/` | 隔离 PostgreSQL、多 Worker、授权撤销、原生调用与流式回归 |
 
-不得在 `framework/aimemory`、对话模块或其他业务包中直接导入 Eino。现有 `ai_memory_items` 仍是线上记忆事实；引入主题存储前必须明确迁移/投影关系，避免新旧链路双写出两套事实。
+不得在 `framework/aimemory`、对话模块或其他业务包中直接导入 Eino。现有 `ai_memory_items` 仍是线上记忆事实；主题只持有指针和变更记录，禁止双写两套事实。

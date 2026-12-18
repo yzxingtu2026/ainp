@@ -28,8 +28,10 @@ Eino Runner 的 assistant `MessageStream` 按 chunk 读取，文本增量经 `On
 
 ## Session、摘要与记忆
 
-`SessionService.Load` 每次从 `ai_conversations` 重建租户、owner、固定 Agent Version、purpose、可见性、状态和 revision，并按 `ai_messages.sequence` 读取已提交消息。写入复用 `ConversationService` 的授权、revision 和幂等事务；`Project` 只生成本轮模型视图。跨进程恢复依赖数据库事实，不依赖 ADK 内存 Session。Eino v0.9.23 有 `CheckPointStore`，没有供本项目直接使用的公开持久化 Session Store；加密的 `PostgresCheckpointStore` 用于独立中断能力，生产 Run 的确认恢复仍以平台事实为准。
+`SessionService.Load` 每次从 `ai_conversations` 重建租户、owner、固定 Agent Version、purpose、可见性、状态和 revision，并按 `ai_messages.sequence` 读取已提交消息。写入复用 `ConversationService` 的授权、revision 和幂等事务；`Project` 只生成本轮模型视图。跨进程恢复依赖数据库事实，不依赖 ADK 内存 Session。Eino v0.10.0-alpha.35 的 Session 事件不替代平台消息存储。加密的 `PostgresCheckpointStore` 用于独立中断能力，生产 Run 的确认恢复仍以平台事实为准。
 
 每轮投影先做媒体、附件 Manifest 和输入预算处理；Reduction 限制大工具结果，Summarization 默认在可用输入窗口的 85% 触发。上一轮真实 Usage 与当前投影估算取较大值；摘要失败且原输入仍可容纳时回退，审计写入失败则传播错误。摘要完成 Callback 先触发压缩前记忆提取，再写审计 Snapshot；Snapshot 不是下一轮历史来源。MemoryRecall 中间件在摘要后从最后一条用户消息检索，只把 `UNTRUSTED USER MEMORY` 参考段插入本轮模型视图。长期记忆事实、来源、治理和异步投影仍由 `modules/ai/memory` 管理；不得把召回正文或动态 Prompt 写回 canonical Message。
+
+原生 AutoMemory 在独立上下文选择主题，结果回到数据库重新鉴权和排序。主模型只接受 MemoryRecall 注入。已完成 Run 通过终态 Outbox 触发学习，明确指令和摘要前补提取共用 Evaluation。学习失败不影响摘要审计和主对话。Dream 接收有变更的已授权来源，独立 Job 持有租约，结果仅作个人参考。七个记忆工具仍须绑定，业务工具仍须通过原有确认。详见[事实与投影协议](../development/ai-memory-runtime.md)。
 
 扩展点与完整接线示例见 [中间件扩展指南](../guides/eino-middleware.md)，版本变更见 [Eino 升级指引](../guides/eino-upgrade.md)。

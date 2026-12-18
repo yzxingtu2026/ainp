@@ -3,12 +3,14 @@ package conversation
 import (
 	"context"
 	"slices"
+	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
 )
@@ -41,7 +43,14 @@ func (s *ContextCompactionService) FlushBeforeSummarization(ctx context.Context,
 	if len(session.Messages) == 0 {
 		return nil
 	}
-	return s.memory.FlushBeforeCompaction(ctx, conversationID, session.Messages[0].Sequence, session.Messages[len(session.Messages)-1].Sequence)
+	// Only the optional learning hook degrades. Session authorization and
+	// audit writes must still fail closed. Terminal jobs own durable retries.
+	bounded, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	if err := s.memory.FlushBeforeCompaction(bounded, conversationID, session.Messages[0].Sequence, session.Messages[len(session.Messages)-1].Sequence); err != nil {
+		logging.Warn(ctx, "memory flush unavailable", "conversation_id", conversationID)
+	}
+	return ctx.Err()
 }
 
 type ModelContextBudget = aimodel.ContextBudget

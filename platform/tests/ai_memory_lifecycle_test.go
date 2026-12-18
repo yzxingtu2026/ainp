@@ -329,6 +329,7 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 		t.Fatalf("revoked grant: %v", err)
 	}
 	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-16'`)
+	applyTestMigration(t, db, "down/0111_memory_retirement.sql")
 	applyTestMigration(t, db, "down/0110_memory_controls.sql")
 	applyTestMigration(t, db, "down/0109_memory_dream.sql")
 	applyTestMigration(t, db, "down/0107_autonomous_memory.sql")

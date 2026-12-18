@@ -190,19 +190,19 @@ type MemoryRelation struct {
 
 func (MemoryRelation) TableName() string { return "ai_memory_relations" }
 
+// Deprecated: retained for downstream source compatibility only. Since 0111
+// there is no live batch table. Dream uses source revision cursors.
 type MemoryConsolidationBatch struct {
-	ID                   string `gorm:"primaryKey;size:64"`
-	TenantID             string `gorm:"size:64;not null;uniqueIndex:ux_ai_memory_consolidation_user"`
-	UserID               string `gorm:"size:64;not null;uniqueIndex:ux_ai_memory_consolidation_user"`
-	Status               string `gorm:"size:24;not null;index"`
+	ID                   string
+	TenantID             string
+	UserID               string
+	Status               string
 	WatermarkAt          *time.Time
-	LeaseOwner           string `gorm:"size:128"`
+	LeaseOwner           string
 	LeaseExpiresAt       *time.Time
-	InvocationID         *string `gorm:"size:64"`
-	PlanJSON             []byte  `gorm:"type:jsonb;not null;default:'{}'"`
-	Attempts             int     `gorm:"not null;default:0"`
-	ErrorCategory        string  `gorm:"size:64;not null;default:''"`
+	InvocationID         *string
+	PlanJSON             []byte
+	Attempts             int
+	ErrorCategory        string
 	CreatedAt, UpdatedAt time.Time
 }
-
-func (MemoryConsolidationBatch) TableName() string { return "ai_memory_consolidation_batches" }

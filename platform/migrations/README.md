@@ -63,3 +63,5 @@
 - `0104_media_failure.sql` 为模型调用和工作流节点增加可空的媒体错误诊断，回退步骤见 `docs/development/workflow.md`。
 
 `0105_workflow_draft_revision.sql` 为整图试跑增加可空的草稿修订号，历史行保留 NULL。发布确认和回退步骤见 [工作流发布与启停](../../docs/development/workflow.md#copilot-发布与启停状态矩阵)。
+
+- `0111_memory_retirement.sql` 合并旧记忆完成标记，归档旧状态和批次并更新遗忘函数。维护窗口、回退边界与升级验证见 [AI 长期记忆](../../docs/development/ai-memory-runtime.md)。

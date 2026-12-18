@@ -15,6 +15,7 @@ import (
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 )
 
 // MiddlewareConfig is resolved once for each agent turn. A new turn receives a
@@ -29,7 +30,6 @@ type MiddlewareConfig struct {
 	ReductionLength     int
 	ReductionTokens     int
 	Extensions          []MiddlewareExtension
-	NativeMemory        *NativeMemoryConfig
 	// MemoryRecall returns an untrusted reference section for the latest user text.
 	// The business callback owns retrieval and provenance persistence.
 	MemoryRecall        func(context.Context, string) (string, error)
@@ -159,15 +159,6 @@ func (c MiddlewareConfig) handlers(ctx context.Context, summaryModel model.BaseC
 	if c.MemoryRecall != nil {
 		handlers = append(handlers, &memoryRecallMiddleware{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, recall: c.MemoryRecall})
 	}
-	if c.NativeMemory != nil {
-		native := *c.NativeMemory
-		native.Model = summaryModel
-		handler, err := NativeAutoMemory(ctx, native, false)
-		if err != nil {
-			return nil, err
-		}
-		handlers = append(handlers, handler)
-	}
 	for _, extension := range c.Extensions {
 		if extension == nil {
 			return nil, fmt.Errorf("nil middleware extension")
@@ -239,8 +230,12 @@ func (m *memoryRecallMiddleware) BeforeModelRewriteState(ctx context.Context, st
 			continue
 		}
 		section, err := m.recall(ctx, query)
-		if err != nil || section == "" {
-			return ctx, state, err
+		if err != nil {
+			logging.Warn(ctx, "memory reference unavailable")
+			return ctx, state, ctx.Err()
+		}
+		if section == "" {
+			return ctx, state, nil
 		}
 		next := *state
 		next.Messages = make([]*schema.Message, 0, len(state.Messages)+1)
