@@ -93,6 +93,16 @@ func TestMigrationRunnerAppliesCurrentSchemaOnce(t *testing.T) {
 		VALUES ('retired-budget', 'test-tenant', 'ai.agent_runtime_budget', 1, '{}'::jsonb, 1, 'test')`).Error; err != nil {
 		t.Fatal(err)
 	}
+	// 0111 retired and dropped the batch table. The historical 0074 reset
+	// expects the schema of its own cutover, so restore that legacy table
+	// before replaying the shared reset a second time.
+	if err := db.Exec(`CREATE TABLE ai_memory_consolidation_batches (
+		id varchar(64) PRIMARY KEY,
+		tenant_id varchar(64) NOT NULL,
+		user_id varchar(64) NOT NULL,
+		plan_json jsonb NOT NULL DEFAULT '{}'::jsonb)`).Error; err != nil {
+		t.Fatal(err)
+	}
 	reset, err := migrations.Find(74)
 	if err != nil {
 		t.Fatal(err)
