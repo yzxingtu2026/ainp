@@ -58,6 +58,14 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	middleware := s.middleware
 	middleware.ContextWindowTokens = contextWindow
 	middleware.UsageBaselineTokens = baseline
+	if trusted, ok := runtimecontext.FromContext(ctx); ok && trusted.AutoMemoryEnabled && s.nativeMemory != nil && s.nativeMemoryStore != nil && s.nativeMemoryAuth != nil {
+		agentID := trusted.AgentID
+		namespace, err := s.nativeMemoryAuth.Resolve(ctx, &agentID, nil)
+		if err != nil {
+			return response, "", toolWaitNone, err
+		}
+		middleware.NativeMemory = &einoadapter.NativeMemoryConfig{Backend: s.nativeMemory, Store: s.nativeMemoryStore, Namespace: namespace, SessionID: run.ConversationID}
+	}
 	middleware.MemoryRecall = func(ctx context.Context, query string) (string, error) {
 		trusted, ok := runtimecontext.FromContext(ctx)
 		if !ok {

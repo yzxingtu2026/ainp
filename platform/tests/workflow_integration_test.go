@@ -59,7 +59,9 @@ func TestWorkflowMigrationAndActionLifecycle(t *testing.T) {
 	if err := db.Exec("DROP TABLE workflow_node_runs, workflow_runs, workflow_versions, workflows").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("CREATE TABLE tenant_accounts (id text PRIMARY KEY)").Error; err != nil {
+	if err := db.Exec(`CREATE TABLE tenant_accounts (id text PRIMARY KEY, tenant_id text NOT NULL DEFAULT '');
+CREATE TABLE ai_agents (tenant_id text NOT NULL, id text NOT NULL, PRIMARY KEY(tenant_id,id));
+CREATE TABLE ai_memory_items (tenant_id text NOT NULL, user_id text NOT NULL, id text NOT NULL, PRIMARY KEY(tenant_id,user_id,id))`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec("CREATE TABLE sandbox_jobs (tenant_id text, run_id text NOT NULL, invocation_id text NOT NULL, conversation_id text NOT NULL)").Error; err != nil {

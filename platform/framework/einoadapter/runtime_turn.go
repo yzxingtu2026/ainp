@@ -143,6 +143,11 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 	if request.Temperature != nil {
 		native.options = append(native.options, model.WithTemperature(float32(*request.Temperature)))
 	}
+	if middleware.NativeMemory != nil {
+		configured := *middleware.NativeMemory
+		configured.Model = native
+		middleware.NativeMemory = &configured
+	}
 	handlers, err := middleware.handlers(ctx, native)
 	if err != nil {
 		return result, err
@@ -171,6 +176,16 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 	}
 	agent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Name: "ainp_runtime", Instruction: request.Instructions, Model: native,
+		// alpha.35's default input builder removes the first system message as
+		// stale session history. Our canonical input is rebuilt for every turn;
+		// that message may be a current trusted attachment manifest.
+		GenModelInput: func(_ context.Context, instruction string, input *adk.AgentInput) ([]*schema.Message, error) {
+			messages := make([]*schema.Message, 0, len(input.Messages)+1)
+			if instruction != "" {
+				messages = append(messages, schema.SystemMessage(instruction))
+			}
+			return append(messages, input.Messages...), nil
+		},
 		ToolsConfig: adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: projected, ExecuteSequentially: true,
 			// Unknown names must reach the governed fallback (tool_unavailable /
 			// auto-activation) instead of killing the turn inside ToolsNode.

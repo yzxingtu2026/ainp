@@ -69,6 +69,9 @@ type AgentRuntimeService struct {
 	runtimeContext     runtimecontext.Provider
 	pageContexts       *pagecontext.Registry
 	memoryRetriever    MemoryRecallFunc
+	nativeMemory       aimemory.Backend
+	nativeMemoryStore  aimemory.NativeCoordinationStore
+	nativeMemoryAuth   aimemory.NamespaceAuthorizer
 	contracts          *aiagent.Registry
 	settings           *setting.Provider
 	videoLookup        aimodelruntime.VideoAttachmentLookup
@@ -91,6 +94,10 @@ type AgentRuntimeService struct {
 
 func (s *AgentRuntimeService) SetMemoryRetriever(retriever MemoryRecallFunc) {
 	s.memoryRetriever = retriever
+}
+
+func (s *AgentRuntimeService) SetNativeMemory(backend aimemory.Backend, store aimemory.NativeCoordinationStore, authorizer aimemory.NamespaceAuthorizer) {
+	s.nativeMemory, s.nativeMemoryStore, s.nativeMemoryAuth = backend, store, authorizer
 }
 
 func (s *AgentRuntimeService) SetSettingProvider(provider *setting.Provider) {
