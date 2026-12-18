@@ -56,6 +56,11 @@ func TestFrameworkAndSystemAccessUserIdentityFieldsAreClassified(t *testing.T) {
 			reason:     "AI memory 是独立业务用户数据域，不是后台账号公开契约",
 			deleteWhen: "AI memory 域另行完成 Account owner 契约迁移",
 		},
+		"framework/aimemory/autonomy.go": {
+			allowed:    map[string]int{"UserID": 3},
+			reason:     "AI memory 命名空间按业务用户维度隔离，沿用 tenant 业务 user 语义而非后台账号契约",
+			deleteWhen: "AI memory 域统一迁移到 PrincipalID 命名",
+		},
 	}
 	for path, item := range exceptions {
 		if item.reason == "" || item.deleteWhen == "" {

@@ -1,6 +1,6 @@
 -- Topic heads are rebuildable pointers into ai_memory_items; item content is
 -- the only durable memory fact. Namespace rows serialize writes across workers.
-CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_memory_native_user ON users(tenant_id,id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_memory_native_user ON tenant_accounts(tenant_id,id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_memory_native_agent ON ai_agents(tenant_id,id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_memory_native_item ON ai_memory_items(tenant_id,user_id,id);
 CREATE TABLE IF NOT EXISTS ai_memory_namespaces (
@@ -8,14 +8,14 @@ CREATE TABLE IF NOT EXISTS ai_memory_namespaces (
  agent_id varchar(64), project_id varchar(128), organization_id varchar(128),
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (tenant_id,user_id,scope_key),
- FOREIGN KEY (tenant_id,user_id) REFERENCES users(tenant_id,id) ON DELETE RESTRICT,
+ FOREIGN KEY (tenant_id,user_id) REFERENCES tenant_accounts(tenant_id,id) ON DELETE RESTRICT,
  FOREIGN KEY (tenant_id,agent_id) REFERENCES ai_agents(tenant_id,id) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS ai_memory_project_grants (
  tenant_id varchar(64) NOT NULL, project_id varchar(128) NOT NULL, user_id varchar(64) NOT NULL,
  revoked_at timestamptz, created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (tenant_id,project_id,user_id),
- FOREIGN KEY (tenant_id,user_id) REFERENCES users(tenant_id,id) ON DELETE RESTRICT
+ FOREIGN KEY (tenant_id,user_id) REFERENCES tenant_accounts(tenant_id,id) ON DELETE RESTRICT
 );
 CREATE TABLE IF NOT EXISTS ai_memory_topic_heads (
  tenant_id varchar(64) NOT NULL, user_id varchar(64) NOT NULL, scope_key varchar(64) NOT NULL,

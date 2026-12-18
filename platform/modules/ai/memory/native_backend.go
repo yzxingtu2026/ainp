@@ -159,7 +159,9 @@ func (b *NativeBackend) importLegacy(ctx context.Context, db tenantdata.TenantDa
  WHERE i.tenant_id=? AND i.user_id=? AND i.status='active' AND i.sensitivity='normal'
  AND (i.agent_id IS NULL OR i.agent_id=?) AND NOT EXISTS
  (SELECT 1 FROM ai_memory_topic_heads h WHERE h.tenant_id=i.tenant_id AND h.user_id=i.user_id AND h.scope_key=? AND h.item_id=i.id)
- ORDER BY i.recorded_at DESC LIMIT 201`, n.UserID, n.AgentID, key)
+ AND NOT EXISTS
+ (SELECT 1 FROM ai_memory_topic_changes c WHERE c.tenant_id=i.tenant_id AND c.user_id=i.user_id AND c.item_id=i.id AND c.scope_key<>?)
+ ORDER BY i.recorded_at DESC LIMIT 201`, n.UserID, n.AgentID, key, key)
 	if err != nil {
 		return err
 	}

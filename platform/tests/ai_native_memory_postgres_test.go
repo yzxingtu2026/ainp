@@ -36,7 +36,7 @@ func TestNativeMemoryPostgresFactsIsolationAndCoordination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := `CREATE TABLE users(tenant_id varchar(64) NOT NULL,id varchar(64) NOT NULL,PRIMARY KEY(tenant_id,id));
+	base := `CREATE TABLE tenant_accounts(tenant_id varchar(64) NOT NULL,id varchar(64) NOT NULL,PRIMARY KEY(tenant_id,id));
 CREATE TABLE ai_agents(tenant_id varchar(64) NOT NULL,id varchar(64) NOT NULL,owner_user_id varchar(64),visibility varchar(16) NOT NULL,status varchar(16) NOT NULL,PRIMARY KEY(tenant_id,id));
 CREATE TABLE ai_memory_items(id varchar(64) PRIMARY KEY,tenant_id varchar(64) NOT NULL,user_id varchar(64) NOT NULL,agent_id varchar(64),type varchar(24) NOT NULL,status varchar(24) NOT NULL,summary varchar(512) NOT NULL,content text NOT NULL,confidence double precision NOT NULL,sensitivity varchar(16) NOT NULL,importance int NOT NULL,revision bigint NOT NULL,date_precision varchar(16) NOT NULL,observed_at timestamptz NOT NULL,recorded_at timestamptz NOT NULL,valid_from timestamptz,valid_to timestamptz,occurred_timezone varchar(64) NOT NULL DEFAULT '',explicit_user_intent boolean NOT NULL DEFAULT false,attribute_key varchar(64) NOT NULL DEFAULT '',attribute_value varchar(512) NOT NULL DEFAULT '',created_at timestamptz NOT NULL,updated_at timestamptz NOT NULL,supersedes_item_id varchar(64),UNIQUE(tenant_id,user_id,id));
 CREATE TABLE ai_memory_item_versions(id varchar(64) PRIMARY KEY,tenant_id varchar(64) NOT NULL,user_id varchar(64) NOT NULL,item_id varchar(64) NOT NULL,revision bigint NOT NULL,summary varchar(512) NOT NULL,content text NOT NULL,content_hash varchar(64) NOT NULL,created_at timestamptz NOT NULL);
@@ -51,7 +51,7 @@ CREATE TABLE ai_memory_evidence(id varchar(64) PRIMARY KEY,tenant_id varchar(64)
 	if err := db.Exec(string(up)).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO users(tenant_id,id) VALUES ('t1','u1'),('t1','u2'),('t2','u1'); INSERT INTO ai_agents(tenant_id,id,owner_user_id,visibility,status) VALUES ('t1','a1','u1','private','enabled'),('t1','a2',NULL,'tenant','enabled')`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO tenant_accounts(tenant_id,id) VALUES ('t1','u1'),('t1','u2'),('t2','u1'); INSERT INTO ai_agents(tenant_id,id,owner_user_id,visibility,status) VALUES ('t1','a1','u1','private','enabled'),('t1','a2',NULL,'tenant','enabled')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	authz := memory.TrustedNamespaceAuthorizer{DB: tenantdata.GuardedDB(db)}
@@ -120,6 +120,13 @@ CREATE TABLE ai_memory_evidence(id varchar(64) PRIMARY KEY,tenant_id varchar(64)
 	if got, err := b.Read(ctx, n, write.Path); err != nil || got.Content != "Second" {
 		t.Fatalf("rebuild %#v %v", got, err)
 	}
+	reopened, err := memory.NewNativeBackend(db, authz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reopened.Read(ctx, n, write.Path); err != nil || got.Content != "Second" || got.Revision != edited.Revision {
+		t.Fatalf("restart recovery %#v %v", got, err)
+	}
 	project := "project-1"
 	if _, err := authz.Resolve(ctx, &agent, &project); !errors.Is(err, aimemory.ErrUnauthorized) {
 		t.Fatalf("ungranted project: %v", err)
@@ -139,6 +146,19 @@ CREATE TABLE ai_memory_evidence(id varchar(64) PRIMARY KEY,tenant_id varchar(64)
 	}
 	if _, err := b.Read(ctx, projectNS, "project/plan.md"); !errors.Is(err, aimemory.ErrUnauthorized) {
 		t.Fatalf("revoked project read: %v", err)
+	}
+	agentScope, err := authz.Resolve(ctx, &agent, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentFiles, err := b.List(ctx, agentScope, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range agentFiles {
+		if f.Content == "Only project" {
+			t.Fatalf("revoked project memory leaked into agent scope: %s", f.Path)
+		}
 	}
 	coord := memory.NewNativeCoordination(b)
 	unlock, ok, err := coord.AcquireLock(ctx, n, "extract", time.Minute)
