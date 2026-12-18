@@ -97,13 +97,16 @@ type memoryCandidate struct {
 }
 
 func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string) error {
-	return s.evaluate(ctx, runID, false)
+	return s.evaluate(ctx, runID, false, false)
 }
 
 // Immediate is called once before the main model. A positive receipt requires
 // a committed active item (including a merged evidence row), never model text.
 func (s *MemoryExtractionService) Immediate(ctx context.Context, runID string) (bool, error) {
-	if err := s.evaluate(ctx, runID, true); err != nil {
+	return s.immediate(ctx, runID, false)
+}
+func (s *MemoryExtractionService) immediate(ctx context.Context, runID string, fromTool bool) (bool, error) {
+	if err := s.evaluate(ctx, runID, true, fromTool); err != nil {
 		return false, err
 	}
 	ac := auth.MustFromContext(ctx)
@@ -115,7 +118,7 @@ func (s *MemoryExtractionService) Immediate(ctx context.Context, runID string) (
  WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.status='active' AND i.explicit_user_intent LIMIT 1`, ac.PrincipalID, runID)
 	return len(rows) == 1, err
 }
-func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, immediate bool) error {
+func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, immediate, fromTool bool) error {
 	started := time.Now()
 	if strings.TrimSpace(runID) == "" {
 		return jobPermanent(errs.New(errs.CodeValidation, "run id required"))
@@ -131,7 +134,10 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	if ac, ok := auth.FromContext(ctx); !ok || ac == nil || ac.PrincipalID != run.UserID {
 		return aimemory.ErrUnauthorized
 	}
-	if (!immediate && run.Status != "completed") || (immediate && run.Status != "running") {
+	// Only the executor reached through ToolService's confirmation claim may
+	// continue an explicit request on a paused Run.
+	approved := fromTool && run.Status == "waiting_confirmation" && auth.MustFromContext(ctx).ToolInvocationID != ""
+	if (!immediate && run.Status != "completed") || (immediate && run.Status != "running" && !approved) {
 		return jobPermanent(fmt.Errorf("run is not completed"))
 	}
 	var existing MemoryEvaluation

@@ -321,6 +321,7 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	evaluate(seed(22, "e", "请把看板改为图形", "completed"))
 	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE tenant_id='tenant-a' AND run_id='life-22'`)
 	count(2, `SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND attribute_value='看板' AND status='active'`)
+	exerciseMemoryTools(t, db, ctx, seed)
 	fake.key, fake.value = "", "列表"
 	id = seed(16, "c", "我偏好列表", "completed")
 	fake.during = func() { exec("UPDATE ai_agents SET status='disabled' WHERE id='agent-a'") }

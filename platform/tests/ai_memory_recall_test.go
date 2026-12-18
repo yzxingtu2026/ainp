@@ -220,4 +220,68 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if len(afterClear.Items) != 0 {
 		t.Fatalf("cleared memory remained recallable: %#v", afterClear)
 	}
+	applyTestMigration(t, db, "0108_memory_read.sql")
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if err := db.Exec(sql, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO ai_memory_items(id,tenant_id,user_id,type,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,policy_json,created_at,updated_at)
+ SELECT 'popular-'||g,'tenant-a','user-a','event','active','热门记录','库存流水'||g,1,'normal',100,1,'unknown',now(),now(),'{}',now(),now() FROM generate_series(1,610) g`)
+	insert("old", "user-a", "active", "青鸟计划开会确定使用蓝色方案", &day)
+	exec(`UPDATE ai_memory_items SET importance=1,confidence=0.1,recorded_at=recorded_at-interval '3 years' WHERE id='old'`)
+	last := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	insert("month", "user-a", "active", "展台布置", &last)
+	insert("hidden", "user-a", "active", "青鸟计划开会", &day)
+	exec(`UPDATE ai_memory_items SET forgotten_at=now() WHERE id='hidden'`)
+	insert("expired", "user-a", "active", "青鸟计划开会", &day)
+	exec(`UPDATE ai_memory_items SET expires_at=? WHERE id='expired'`, now)
+	insert("sensitive", "user-a", "active", "青鸟计划开会", &day)
+	exec(`UPDATE ai_memory_items SET sensitivity='sensitive' WHERE id='sensitive'`)
+	insert("other-agent", "user-a", "active", "青鸟计划开会", &day)
+	exec(`UPDATE ai_memory_items SET agent_id='other-agent' WHERE id='other-agent'`)
+	check := func(e aimodelruntime.EmbeddingRuntime, q, want string) ai.MemoryRecallResponse {
+		t.Helper()
+		got, err := ai.NewMemoryRetrievalService(db, e).Retrieve(ctx, ai.MemoryRecallRequest{Query: q, AgentID: "agent-a", Limit: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want == "" && len(got.Items) != 0 || want != "" && (len(got.Items) != 1 || got.Items[0].ID != want) {
+			t.Fatalf("query %s wanted %q, returned %d", q, want, len(got.Items))
+		}
+		return got
+	}
+	check(nil, "青鸟计划", "old")
+	check(nil, "会议", "old")
+	check(nil, "昨天", "old")
+	check(nil, "上月", "month")
+	check(nil, "天文望远镜", "")
+	exec(`INSERT INTO ai_memory_projections(id,tenant_id,user_id,item_id,kind,status,item_revision,content_hash,model_alias,deployment_id,dimensions,vector_json,created_at,updated_at)
+ SELECT 'semantic',tenant_id,user_id,id,'vector','ready',revision,encode(sha256(convert_to(summary||chr(10)||content,'UTF8')),'hex'),'default','semantic-dep',2,'[1,0]',now(),now() FROM ai_memory_items WHERE id='old'`)
+	embed := semanticEmbedding{"default", "semantic-dep"}
+	if got := check(embed, "向量独有命中", "old"); got.Degraded {
+		t.Fatalf("valid vector degraded: %s", got.DegradeReason)
+	}
+	for _, bad := range []semanticEmbedding{{"stale", "semantic-dep"}, {"default", "wrong"}} {
+		if got := check(bad, "向量独有命中", ""); !got.Degraded || got.DegradeReason != "embedding_provenance" {
+			t.Fatal("provenance mismatch not diagnosed")
+		}
+	}
+	exec(`UPDATE ai_memory_projections SET item_revision=99 WHERE id='semantic'`)
+	check(embed, "向量独有命中", "")
+	exec(`UPDATE ai_memory_projections SET item_revision=1,dimensions=3 WHERE id='semantic'`)
+	check(embed, "向量独有命中", "")
+	applyTestMigration(t, db, "down/0108_memory_read.sql")
+	check(nil, "青鸟计划", "old")
+
+}
+
+type semanticEmbedding struct{ alias, deployment string }
+
+func (e semanticEmbedding) Embed(_ context.Context, r aimodelruntime.EmbeddingRequest) (*aimodelruntime.EmbeddingResponse, error) {
+	if r.ModelAlias != "default" || r.Dimensions == nil || *r.Dimensions != 2 || r.Purpose != aimodelruntime.EmbeddingPurposeMemory || r.Preprocessing != aimodelruntime.EmbeddingPreprocessingCosineNorm {
+		return nil, fmt.Errorf("wrong memory embedding request")
+	}
+	return &aimodelruntime.EmbeddingResponse{Model: aimodelruntime.ModelSummary{Alias: e.alias, DeploymentID: e.deployment}, Dimensions: 2, Vectors: []aimodelruntime.EmbeddingVector{{ID: "query", Vector: []float32{1, 0}}}}, nil
 }

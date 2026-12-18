@@ -205,7 +205,10 @@ func ResolveRelativeDate(snapshot TimeSnapshot, value string) (DateRange, error)
 	end := day.AddDate(0, 0, 1)
 	switch value {
 	case "today":
-	case "yesterday":
+	case "last_month", "上个月", "上月":
+		end = time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, loc)
+		day = end.AddDate(0, -1, 0)
+	case "yesterday", "昨天":
 		day = day.AddDate(0, 0, -1)
 		end = day.AddDate(0, 0, 1)
 	case "this_week", "last_week":

@@ -72,6 +72,33 @@ func TestMemoryExtractionMigrationAndReliableChainContract(t *testing.T) {
 	}
 }
 
+func TestMemoryReadMigrationAndHostOrder(t *testing.T) {
+	up, err := os.ReadFile("../migrations/0108_memory_read.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"memory_recall_refs", "idx_memory_read_active", "idx_memory_read_vector", "idx_memory_read_fts"} {
+		if !strings.Contains(string(up), part) {
+			t.Fatalf("memory read migration missing %q", part)
+		}
+	}
+	down, err := os.ReadFile("../migrations/down/0108_memory_read.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"idx_memory_read_active", "idx_memory_read_vector", "idx_memory_read_fts", "memory_recall_refs"} {
+		if !strings.Contains(string(down), part) {
+			t.Fatalf("memory read rollback missing %q", part)
+		}
+	}
+	host, err := os.ReadFile("../host/composition.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(host), "[]int{106, 107, 108}") {
+		t.Fatal("memory read migration is absent from baseline host installation")
+	}
+}
 func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
 	if dsn == "" {

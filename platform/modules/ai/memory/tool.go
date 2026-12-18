@@ -9,60 +9,11 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
+	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
+	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 )
 
-type MemoryTool struct{ retriever *MemoryRetrievalService }
-
-func NewMemoryTool(r *MemoryRetrievalService) *MemoryTool { return &MemoryTool{retriever: r} }
-func (t *MemoryTool) Project(ctx context.Context, scope aitool.RuntimeScope, d aitool.Definition) (aitool.Definition, bool, error) {
-	trusted, ok := runtimecontext.FromContext(ctx)
-	if !ok || scope.AgentRunID == "" || trusted.RunID != scope.AgentRunID || trusted.PrincipalID != scope.PrincipalID {
-		return d, false, nil
-	}
-	if !trusted.AutoMemoryEnabled || t.retriever == nil {
-		return d, false, nil
-	}
-	if _, err := checkRuntime(ctx, t.retriever.db.WithContext(ctx)); err != nil {
-		return d, false, nil
-	}
-	return d, true, nil
-}
-func (t *MemoryTool) Execute(ctx context.Context, _ aitool.LoadedTool, args json.RawMessage) (*aitool.Result, error) {
-	trusted, ok := runtimecontext.FromContext(ctx)
-	if !ok || !trusted.AutoMemoryEnabled {
-		return &aitool.Result{Status: "failed", Summary: "trusted runtime context unavailable", ErrorCategory: "runtime_context_missing"}, nil
-	}
-	var input aitool.MemorySearchInput
-	if json.Unmarshal(args, &input) != nil || strings.TrimSpace(input.Query) == "" {
-		return &aitool.Result{Status: "failed", Summary: "memory search input is invalid", ErrorCategory: "invalid_request"}, nil
-	}
-	types := []aimemory.ItemType{}
-	for _, value := range input.Types {
-		typ := aimemory.ItemType(value)
-		if !aimemory.ValidItemType(typ) {
-			return &aitool.Result{Status: "failed", Summary: "memory type is invalid", ErrorCategory: "invalid_request"}, nil
-		}
-		types = append(types, typ)
-	}
-	from, err := parseMemoryDate(input.DateFrom, trusted.Time, false)
-	if err != nil {
-		return memoryInvalidDate(), nil
-	}
-	to, err := parseMemoryDate(input.DateTo, trusted.Time, true)
-	if err != nil {
-		return memoryInvalidDate(), nil
-	}
-	response, err := t.retriever.Retrieve(ctx, MemoryRecallRequest{Query: input.Query, AgentID: trusted.AgentID, Types: types, DateFrom: from, DateTo: to, Limit: input.Limit, MaxTokens: 4000, NormalOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	refs := make([]string, len(response.Items))
-	for i, item := range response.Items {
-		refs[i] = fmt.Sprintf("memory:%s@%d", item.ID, item.Provenance.ItemRevision)
-	}
-	return &aitool.Result{Status: "completed", Summary: fmt.Sprintf("returned %d memories", len(response.Items)), Data: response, ResourceRefs: refs}, nil
-}
 func parseMemoryDate(value string, snapshot runtimecontext.TimeSnapshot, end bool) (*time.Time, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -90,4 +41,231 @@ func parseMemoryDate(value string, snapshot runtimecontext.TimeSnapshot, end boo
 }
 func memoryInvalidDate() *aitool.Result {
 	return &aitool.Result{Status: "failed", Summary: "memory date must use YYYY-MM-DD or a supported relative date", ErrorCategory: "invalid_request"}
+}
+
+type MemoryTool struct {
+	retriever *MemoryRetrievalService
+	writer    *MemoryExtractionService
+}
+
+func NewMemoryTool(r *MemoryRetrievalService) *MemoryTool  { return &MemoryTool{retriever: r} }
+func (t *MemoryTool) SetWriter(w *MemoryExtractionService) { t.writer = w }
+
+// Approval arrives on a new authenticated request. Restore only the waiting
+// Run bound by ToolService, never a run, timezone or project from arguments.
+func (t *MemoryTool) toolContext(ctx context.Context, runID, toolID string) (context.Context, bool) {
+	write := toolID == SaveID || toolID == UpdateID
+	if t.retriever == nil || runID == "" {
+		return ctx, false
+	}
+	if trusted, ok := runtimecontext.FromContext(ctx); ok {
+		if trusted.RunID != runID || trusted.ConversationID == "" || !trusted.AutoMemoryEnabled || trusted.Time.Validate() != nil {
+			return ctx, false
+		}
+	} else {
+		ac, ok := auth.FromContext(ctx)
+		if !write || !ok || ac == nil || !ac.Authenticated {
+			return ctx, false
+		}
+		db, err := t.retriever.db.Tenant(ctx)
+		if err != nil {
+			return ctx, false
+		}
+		rows, err := tenantdata.TenantRaw[struct {
+			AgentID, AgentVersionID, ConversationID string
+			TimeSnapshotJSON                        []byte
+			MemoryProjectID                         *string
+		}](db, `SELECT c.agent_id,r.agent_version_id,r.conversation_id,r.time_snapshot_json,c.memory_project_id FROM ai_agent_runs r JOIN ai_conversations c ON c.tenant_id=r.tenant_id AND c.id=r.conversation_id AND c.owner_user_id=r.user_id WHERE r.tenant_id=? AND r.user_id=? AND r.id=? AND r.status='waiting_confirmation' AND r.auth_version=?`, ac.PrincipalID, runID, ac.AuthVersion)
+		if err != nil || len(rows) != 1 {
+			return ctx, false
+		}
+		row := rows[0]
+		var snapshot runtimecontext.TimeSnapshot
+		if json.Unmarshal(row.TimeSnapshotJSON, &snapshot) != nil || snapshot.Validate() != nil {
+			return ctx, false
+		}
+		ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{RunID: runID, TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, AgentID: row.AgentID, AgentVersionID: row.AgentVersionID, ConversationID: row.ConversationID, Time: snapshot, AutoMemoryEnabled: true, MemoryProjectID: row.MemoryProjectID})
+	}
+	trusted, _ := runtimecontext.FromContext(ctx)
+	db, err := t.retriever.db.Tenant(ctx)
+	if err != nil {
+		return ctx, false
+	}
+	rows, err := tenantdata.TenantRaw[struct{ ID string }](db, `SELECT b.id FROM ai_agent_tool_bindings b JOIN ai_agent_runs r ON r.tenant_id=b.tenant_id
+      WHERE b.tenant_id=? AND b.agent_id=? AND b.tool_id=? AND b.status='enabled' AND b.source='builtin'
+      AND r.id=? AND r.user_id=? AND (r.status='running' OR (? AND r.status='waiting_confirmation'))`, trusted.AgentID, toolID, runID, trusted.PrincipalID, write)
+	if err != nil || len(rows) != 1 {
+		return ctx, false
+	}
+	_, err = checkRuntime(ctx, t.retriever.db.WithContext(ctx))
+	return ctx, err == nil
+}
+
+func (t *MemoryTool) Project(ctx context.Context, scope aitool.RuntimeScope, d aitool.Definition) (aitool.Definition, bool, error) {
+	ac, ok := auth.FromContext(ctx)
+	write := d.ID == SaveID || d.ID == UpdateID
+	if !ok || ac == nil || scope.TenantID != ac.TenantID || scope.PrincipalID != ac.PrincipalID || write && t.writer == nil {
+		return d, false, nil
+	}
+	_, ok = t.toolContext(ctx, scope.AgentRunID, d.ID)
+	return d, ok, nil
+}
+func invalidTool(category string) *aitool.Result {
+	return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: "memory operation unavailable", ErrorCategory: category}
+}
+func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args json.RawMessage) (*aitool.Result, error) {
+	id := tool.Definition.ID
+	ac, ok := auth.FromContext(ctx)
+	if !ok || ac == nil || ac.AgentRunID == "" || aitool.ScopeIDFromContext(ctx) == "" {
+		return invalidTool("runtime_context_missing"), nil
+	}
+	write := id == SaveID || id == UpdateID
+	ctx, ok = t.toolContext(ctx, ac.AgentRunID, id)
+	if !ok {
+		return invalidTool("runtime_context_missing"), nil
+	}
+	trusted, _ := runtimecontext.FromContext(ctx)
+	if write {
+		if t.writer == nil || strictJSON(args, &struct{}{}) != nil || strings.TrimSpace(string(args)) == "null" {
+			return invalidTool("invalid_request"), nil
+		}
+		return t.write(ctx, trusted, id)
+	}
+	req := MemoryRecallRequest{AgentID: trusted.AgentID, MaxTokens: 4000, NormalOnly: true}
+	switch id {
+	case ToolID:
+		var input aitool.MemorySearchInput
+		if strictJSON(args, &input) != nil || strings.TrimSpace(input.Query) == "" || len(input.Types) > 4 {
+			return invalidTool("invalid_request"), nil
+		}
+		for _, v := range input.Types {
+			typ := aimemory.ItemType(v)
+			if !aimemory.ValidItemType(typ) {
+				return invalidTool("invalid_request"), nil
+			}
+			req.Types = append(req.Types, typ)
+		}
+		var err error
+		req.DateFrom, err = parseMemoryDate(input.DateFrom, trusted.Time, false)
+		if err != nil {
+			return memoryInvalidDate(), nil
+		}
+		req.DateTo, err = parseMemoryDate(input.DateTo, trusted.Time, true)
+		if err != nil || req.DateFrom != nil && req.DateTo != nil && !req.DateFrom.Before(*req.DateTo) {
+			return memoryInvalidDate(), nil
+		}
+		req.Query, req.Limit = input.Query, input.Limit
+	case ListID:
+		var input memoryListInput
+		if strictJSON(args, &input) != nil {
+			return invalidTool("invalid_request"), nil
+		}
+		req.Limit = input.Limit
+	case ReadID, HistoryID:
+		var input memoryItemInput
+		if strictJSON(args, &input) != nil || input.ID == "" || len(input.ID) > 64 {
+			return invalidTool("invalid_request"), nil
+		}
+		req.Revisions = map[string]uint64{input.ID: input.Revision}
+	default:
+		return invalidTool("invalid_request"), nil
+	}
+	if req.Limit < 0 || req.Limit > 20 {
+		return invalidTool("invalid_request"), nil
+	}
+	response, err := t.retriever.Retrieve(ctx, req)
+	if err != nil {
+		return invalidTool("retriever_failed"), nil
+	}
+	data := map[string]any{"candidate_count": response.CandidateCount, "returned_count": response.ReturnedCount, "token_estimate": response.TokenEstimate, "elapsed_ms": response.ElapsedMS, "degraded": response.Degraded}
+	var refs []string
+	items := make([]map[string]any, 0, len(response.Items))
+	for _, item := range response.Items {
+		refs = append(refs, fmt.Sprintf("memory:%s@%d", item.ID, item.Provenance.ItemRevision))
+		items = append(items, map[string]any{"id": item.ID, "revision": item.Provenance.ItemRevision, "type": item.Type, "inferred": item.Inferred})
+	}
+	data["items"] = items
+	if id == HistoryID && len(response.Items) > 0 {
+		history, err := t.history(ctx, trusted, response.Items[0])
+		if err != nil {
+			return invalidTool("retriever_failed"), nil
+		}
+		data["history"] = history
+	}
+	// Only opaque references persist. The next model view reauthorizes them.
+	return &aitool.Result{Status: aitool.ResultStatusCompleted, Summary: fmt.Sprintf("returned %d memories", len(items)), Data: data, ResourceRefs: refs}, nil
+}
+
+type historyEntry struct {
+	SourceRevision uint64    `json:"source_revision"`
+	CreatedAt      time.Time `json:"created_at"`
+	SourceKind     string    `json:"source_kind"`
+}
+
+func (t *MemoryTool) history(ctx context.Context, trusted *runtimecontext.TrustedRuntimeContext, item MemoryRecallItem) ([]historyEntry, error) {
+	n, err := checkRuntime(ctx, t.retriever.db.WithContext(ctx))
+	if err != nil {
+		return nil, err
+	}
+	db, err := t.retriever.db.Tenant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p := planRecall(MemoryRecallRequest{}, n, trusted.Time)
+	return tenantdata.TenantRaw[historyEntry](db, p.sql+` SELECT e.source_revision,e.created_at,e.source_kind FROM visible v JOIN ai_memory_evidence e
+ ON e.tenant_id=v.tenant_id AND e.user_id=v.user_id AND e.item_id=v.id
+ WHERE v.id=? AND v.revision=? AND e.revoked_at IS NULL ORDER BY e.created_at DESC,e.id LIMIT 20`, p.args(item.ID, item.Provenance.ItemRevision)...)
+}
+
+func (t *MemoryTool) write(ctx context.Context, trusted *runtimecontext.TrustedRuntimeContext, id string) (*aitool.Result, error) {
+	saved, err := t.writer.immediate(ctx, trusted.RunID, true)
+	if err != nil {
+		return invalidTool("write_unavailable"), nil
+	}
+	n, err := checkRuntime(ctx, t.retriever.db.WithContext(ctx))
+	if err != nil {
+		return invalidTool("runtime_context_missing"), nil
+	}
+	db, err := t.retriever.db.Tenant(ctx)
+	if err != nil {
+		return invalidTool("write_unavailable"), nil
+	}
+	// The new fact may be recorded after the Run clock. Verify the receipt at
+	// commit time without using it to change the Run's relative-date window.
+	rows, err := tenantdata.TenantRaw[struct{ Updated bool }](db, `SELECT i.supersedes_item_id IS NOT NULL AS updated
+ FROM ai_memory_items i JOIN ai_memory_evidence e ON e.tenant_id=i.tenant_id AND e.user_id=i.user_id AND e.item_id=i.id
+ WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.explicit_user_intent
+ AND i.status='active' AND i.sensitivity='normal' AND i.forgotten_at IS NULL AND i.project_id IS NOT DISTINCT FROM ? AND (i.agent_id IS NULL OR i.agent_id=?)
+ AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now())
+ ORDER BY updated DESC LIMIT 1`, n.UserID, trusted.RunID, n.ProjectID, n.AgentID)
+	if err != nil {
+		return invalidTool("write_unavailable"), nil
+	}
+	committed := saved && len(rows) > 0
+	updated := committed && rows[0].Updated
+	result := map[string]bool{"saved": committed}
+	if id == UpdateID {
+		result = map[string]bool{"updated": updated}
+	}
+	return &aitool.Result{Status: aitool.ResultStatusCompleted, Summary: "memory evaluation checked", Data: result}, nil
+}
+
+// Do not trust tool message payloads, or references from a previous Run.
+func toolReferences(db tenantdata.TenantDatabase, t *runtimecontext.TrustedRuntimeContext, calls []string) (map[string]uint64, error) {
+	rows, err := tenantdata.TenantRaw[struct {
+		ID       string
+		Revision uint64
+	}](db, `WITH trusted AS (SELECT ?::text tenant_id) SELECT DISTINCT item->>'id' AS id,(item->>'revision')::bigint AS revision
+ FROM ai_tool_invocations i JOIN ai_agent_tool_bindings b ON b.tenant_id=i.tenant_id AND b.agent_id=? AND b.tool_id=i.tool_id AND b.status='enabled'
+ CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(i.result_json->'data'->'items')='array' THEN i.result_json->'data'->'items' ELSE '[]'::jsonb END) item
+ WHERE i.tenant_id=(SELECT tenant_id FROM trusted) AND i.principal_id=? AND i.agent_run_id=? AND i.tool_call_id IN ? AND i.status='completed'
+ AND i.tool_id IN ? AND item->>'revision' IS NOT NULL AND item->>'id' IS NOT NULL ORDER BY id,revision DESC LIMIT 20`,
+		t.AgentID, t.PrincipalID, t.RunID, calls, []string{ToolID, ReadID, ListID, HistoryID})
+	refs := map[string]uint64{}
+	for _, row := range rows {
+		if row.Revision > refs[row.ID] {
+			refs[row.ID] = row.Revision
+		}
+	}
+	return refs, err
 }

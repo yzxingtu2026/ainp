@@ -21,7 +21,7 @@ var errEinoToolWait = errors.New("agent tool is waiting for user input")
 // runEinoTurn keeps the database as the source of truth for every Tool Call and
 // Result. ADK drives model and tool execution, then returns directly so the
 // next turn can use a freshly projected Scope.
-func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, version agentpkg.AgentVersion, request aimodelruntime.GenerateRequest, contextWindow int, repetition *aiagentruntime.ToolCallRepetition) (response aimodelruntime.GenerateResponse, reasoningText string, waitMode toolWaitMode, err error) {
+func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, step *AgentStep, version agentpkg.AgentVersion, request aimodelruntime.GenerateRequest, contextWindow, estimatedInput int, repetition *aiagentruntime.ToolCallRepetition) (response aimodelruntime.GenerateResponse, reasoningText string, waitMode toolWaitMode, err error) {
 	if s.modelRuntime == nil || s.tools == nil {
 		return response, "", toolWaitNone, fmt.Errorf("Eino runtime is unavailable")
 	}
@@ -58,30 +58,8 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	middleware := s.middleware
 	middleware.ContextWindowTokens = contextWindow
 	middleware.UsageBaselineTokens = baseline
-	if trusted, ok := runtimecontext.FromContext(ctx); ok && trusted.AutoMemoryEnabled && s.nativeMemory != nil && s.nativeMemoryStore != nil && s.nativeMemoryAuth != nil {
-		agentID := trusted.AgentID
-		namespace, err := s.nativeMemoryAuth.Resolve(ctx, &agentID, trusted.MemoryProjectID)
-		if err != nil {
-			return response, "", toolWaitNone, err
-		}
-		middleware.NativeMemory = &einoadapter.NativeMemoryConfig{Backend: s.nativeMemory, Store: s.nativeMemoryStore, Namespace: namespace, SessionID: run.ConversationID}
-	}
-	middleware.MemoryRecall = func(ctx context.Context, query string) (string, error) {
-		trusted, ok := runtimecontext.FromContext(ctx)
-		if !ok {
-			return "", nil
-		}
-		messages, refs := s.injectMemoryRecall(ctx, run, version, []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: query}}}}, trusted)
-		if len(refs) == 0 {
-			return "", nil
-		}
-		if run.ContextSnapshotID != nil {
-			if err := s.attachMemoryRecallRefs(ctx, *run.ContextSnapshotID, refs); err != nil {
-				return "", err
-			}
-		}
-		return messages[0].Content[0].Text, nil
-	}
+	middleware.NativeMemory = nil
+	middleware.MemoryRecall = s.memoryView(ctx, run, version, native, request.Messages, contextWindow-estimatedInput)
 	middleware.OnSummaryFallback = func(ctx context.Context) {
 		logging.Warn(ctx, "agent summary degraded to compacted context", "run_id", run.ID)
 	}
@@ -119,6 +97,11 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 		if page, ok := pagecontext.FromContext(ctx); ok {
 			if err := s.attachPageContextRefs(ctx, snapshot.ID, page); err != nil {
 				return err
+			}
+		}
+		if len(run.MemoryRecallRefs) > 2 {
+			if err := s.attachMemoryRecallRefs(ctx, snapshot.ID, run.MemoryRecallRefs); err != nil {
+				logging.Warn(ctx, "memory snapshot references unavailable", "run_id", run.ID)
 			}
 		}
 		run.Compactions++

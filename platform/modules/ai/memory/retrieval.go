@@ -4,13 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math"
+	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
@@ -28,6 +30,10 @@ func clampScore(value float64) float64 {
 
 type MemoryRecallRequest struct {
 	Query            string
+	Automatic        bool
+	Revisions        map[string]uint64
+	ToolCallIDs      []string
+	SelectTopics     func(context.Context) ([]aimemory.File, error)
 	AgentID          string
 	Types            []aimemory.ItemType
 	DateFrom, DateTo *time.Time
@@ -60,6 +66,7 @@ type MemoryRecallItem struct {
 }
 type MemoryRecallResponse struct {
 	Items          []MemoryRecallItem `json:"items"`
+	ElapsedMS      int64              `json:"elapsed_ms"`
 	CandidateCount int                `json:"candidate_count"`
 	ReturnedCount  int                `json:"returned_count"`
 	TokenEstimate  int                `json:"token_estimate"`
@@ -67,12 +74,6 @@ type MemoryRecallResponse struct {
 	DegradeReason  string             `json:"degrade_reason,omitempty"`
 }
 
-type memoryRecallCandidate struct {
-	MemoryItem
-	ExactText   string
-	FTSScore    float64
-	VectorScore float64
-}
 type MemoryRetrievalService struct {
 	db         tenantdata.GuardedDatabase
 	embeddings aimodelruntime.EmbeddingRuntime
@@ -82,208 +83,191 @@ func NewMemoryRetrievalService(db *gorm.DB, e aimodelruntime.EmbeddingRuntime) *
 	return &MemoryRetrievalService{db: tenantdata.GuardedDB(db), embeddings: e}
 }
 
-func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallRequest) (MemoryRecallResponse, error) {
-	var out MemoryRecallResponse
+// Each route ranks the entire authorized set before limiting its output.
+// Only IDs and revisions cross the candidate boundary. Final hydration is a
+// fresh, scoped read, including after slow external calls.
+type recallHit struct {
+	ID       string
+	Revision uint64
+	Score    float64
+}
+
+type recallRoute struct {
+	name   string
+	search func() ([]recallHit, error)
+}
+
+func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallRequest) (out MemoryRecallResponse, err error) {
+	start := time.Now()
+	defer func() {
+		out.ElapsedMS = time.Since(start).Milliseconds()
+		logging.Info(ctx, "memory recall", "elapsed_ms", out.ElapsedMS, "candidates", out.CandidateCount, "returned", out.ReturnedCount, "estimated_tokens", out.TokenEstimate, "degraded", out.Degraded, "reason", out.DegradeReason, "failed", err != nil)
+	}()
 	trusted, ok := runtimecontext.FromContext(ctx)
-	if !ok || trusted.TenantID == "" || trusted.PrincipalID == "" {
-		return out, errors.New("memory recall requires trusted runtime context")
-	}
-	if req.AgentID != trusted.AgentID {
+	if !ok || trusted.AgentID != req.AgentID || trusted.Time.Validate() != nil {
 		return out, aimemory.ErrUnauthorized
 	}
 	n, err := checkRuntime(ctx, s.db.WithContext(ctx))
 	if err != nil {
 		return out, err
 	}
-	now := trusted.Time.EvaluatedAtUTC
-	if err := trusted.Time.Validate(); err != nil {
-		return out, err
+	if req.Limit <= 0 {
+		req.Limit = 5
 	}
-	limit := req.Limit
-	if limit <= 0 {
-		limit = 5
-	}
-	if limit > 20 {
-		limit = 20
-	}
+	req.Limit = min(req.Limit, 20)
 	if req.MaxTokens <= 0 {
 		req.MaxTokens = 2000
 	}
-	if req.MaxTokens > 10000 {
-		req.MaxTokens = 10000
+	req.MaxTokens = min(req.MaxTokens, 10000)
+	req.Query = strings.TrimSpace(req.Query)
+	if len(req.Query) > 4096 || len(req.Revisions) > 20 || strings.ContainsRune(req.Query, 0) {
+		return out, aimemory.ErrInvalidMemory
 	}
-	query := strings.TrimSpace(req.Query)
-	if len(query) > 4096 {
-		return out, errors.New("memory query too long")
-	}
-	tdb, err := s.db.Tenant(ctx)
+	db, err := s.db.Tenant(ctx)
 	if err != nil {
 		return out, err
 	}
-	var localFrom, localTo any
-	loc, _ := time.LoadLocation(trusted.Time.Timezone)
-	if req.DateFrom != nil {
-		localFrom = req.DateFrom.In(loc).Format("2006-01-02")
-	}
-	if req.DateTo != nil {
-		localTo = req.DateTo.In(loc).Format("2006-01-02")
-	}
-	sql := `WITH trusted_tenant AS (SELECT ?::text tenant_id) SELECT i.*,COALESCE(ep.search_text,i.summary||' '||i.content) exact_text,CASE WHEN ?='' THEN 0 ELSE ts_rank_cd(to_tsvector('simple',COALESCE(fp.search_text,i.summary||' '||i.content)),plainto_tsquery('simple',?)) END fts_score,0::float8 vector_score FROM ai_memory_items i CROSS JOIN trusted_tenant tt LEFT JOIN ai_memory_projections ep ON ep.tenant_id=i.tenant_id AND ep.item_id=i.id AND ep.kind='exact' AND ep.status='ready' AND ep.item_revision=i.revision LEFT JOIN ai_memory_projections fp ON fp.tenant_id=i.tenant_id AND fp.item_id=i.id AND fp.kind='fts' AND fp.status='ready' AND fp.item_revision=i.revision WHERE i.tenant_id=tt.tenant_id AND i.user_id=? AND i.status='active' AND i.sensitivity='normal' AND i.project_id IS NOT DISTINCT FROM ? AND (i.agent_id IS NULL OR i.agent_id=?) AND (i.expires_at IS NULL OR i.expires_at>?) AND (i.valid_from IS NULL OR i.valid_from<=?) AND (i.valid_to IS NULL OR i.valid_to>?) AND (?::date IS NULL OR (i.local_date IS NOT NULL AND i.local_date>=?::date) OR (i.local_date IS NULL AND COALESCE(i.occurred_end_at,i.occurred_at,i.observed_at)>=?)) AND (?::date IS NULL OR (i.local_date IS NOT NULL AND i.local_date<?::date) OR (i.local_date IS NULL AND COALESCE(i.occurred_at,i.observed_at)<?)) ORDER BY i.importance DESC,i.confidence DESC,i.recorded_at DESC LIMIT 500`
-	rows, err := tenantdata.TenantRaw[memoryRecallCandidate](tdb, sql, query, query, trusted.PrincipalID, n.ProjectID, req.AgentID, now, now, now, localFrom, localFrom, req.DateFrom, localTo, localTo, req.DateTo)
-	if err != nil {
-		return out, err
-	}
-	allowed := map[aimemory.ItemType]bool{}
-	for _, typ := range req.Types {
-		allowed[typ] = true
-	}
-	filtered := rows[:0]
-	for _, row := range rows {
-		if len(allowed) > 0 && !allowed[row.Type] {
-			continue
+	if len(req.ToolCallIDs) > 0 {
+		req.Revisions, err = toolReferences(db, trusted, req.ToolCallIDs)
+		if err != nil || len(req.Revisions) == 0 {
+			return out, err
 		}
-		if req.NormalOnly && row.Sensitivity != aimemory.SensitivityNormal {
-			continue
+		req.Query = ""
+		if len(req.Revisions) > 0 {
+			req.Limit = min(req.Limit, len(req.Revisions))
 		}
-		filtered = append(filtered, row)
 	}
-	rows = filtered
-	out.CandidateCount = len(rows)
-	if query != "" && len(rows) > 0 {
-		s.applyVector(ctx, tdb, query, rows, &out)
+	plan := planRecall(req, n, trusted.Time)
+	routes := plan.routes(ctx, s, db, req)
+	results := make([][]recallHit, len(routes))
+	failures := make([]error, len(routes))
+	var wg sync.WaitGroup
+	for i, r := range routes {
+		wg.Go(func() { results[i], failures[i] = r.search() })
 	}
-	lower := strings.ToLower(query)
-	for i := range rows {
-		exact := 0.0
-		text := strings.ToLower(rows[i].ExactText)
-		if lower != "" {
-			if text == lower {
-				exact = 1
-			} else if strings.Contains(text, lower) {
-				exact = .9
+	wg.Wait()
+	type key struct {
+		id       string
+		revision uint64
+	}
+	scores := map[key]float64{}
+	for i, hits := range results {
+		if failures[i] != nil {
+			out.Degraded = true
+			reason := routes[i].name
+			if errors.Is(failures[i], errEmbeddingProvenance) {
+				reason = "embedding_provenance"
 			}
+			if out.DegradeReason == "" {
+				out.DegradeReason = reason
+			}
+			continue
 		}
-		recency := 1 / (1 + now.Sub(rows[i].ObservedAt).Hours()/24/365)
-		if recency < 0 {
-			recency = 0
+		for rank, h := range hits {
+			k := key{h.ID, h.Revision}
+			scores[k] += h.Score + 0.1/float64(rank+1)
 		}
-		rows[i].VectorScore = clampScore(rows[i].VectorScore)
-		rows[i].FTSScore = clampScore(rows[i].FTSScore)
-		rows[i].Confidence = clampScore(rows[i].Confidence)
-		rows[i].FTSScore = .3*exact + .25*rows[i].FTSScore + .25*rows[i].VectorScore + .08*recency + .07*rows[i].Confidence + .05*float64(rows[i].Importance)/100
 	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].FTSScore == rows[j].FTSScore {
+	if len(routes) > 0 && len(scores) == 0 {
+		for i, err := range failures {
+			if err == nil || routes[i].name == "vector_index_unavailable" || routes[i].name == "topic_selection" {
+				continue
+			}
+			return out, fmt.Errorf("memory recall route %s: %w", routes[i].name, err)
+		}
+		return out, nil
+	}
+	ids := make([]string, 0, len(scores))
+	for k := range scores {
+		ids = append(ids, k.id)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	out.CandidateCount = len(ids)
+	rows, err := tenantdata.TenantRaw[MemoryItem](db, plan.sql+" SELECT * FROM visible WHERE id IN ?", plan.args(ids)...)
+	if err != nil {
+		return out, err
+	}
+	now := trusted.Time.EvaluatedAtUTC
+	score := func(i MemoryItem) float64 {
+		age := max(0, now.Sub(i.ObservedAt).Hours()/24)
+		return scores[key{i.ID, i.Revision}] + 0.04/(1+age/365) + .03*clampScore(i.Confidence) + .02*clampScore(float64(i.Importance)/100)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := score(rows[i]), score(rows[j])
+		if a == b {
 			return rows[i].ID < rows[j].ID
 		}
-		return rows[i].FTSScore > rows[j].FTSScore
+		return a > b
 	})
-	tokens := 0
+	seen := map[string]bool{}
 	for _, row := range rows {
-		if len(out.Items) >= limit {
+		if len(out.Items) >= req.Limit {
 			break
 		}
+		if scores[key{row.ID, row.Revision}] == 0 {
+			continue
+		}
+		text := strings.Join(strings.Fields(row.Content), " ")
+		if text == "" {
+			text = row.Summary
+		}
+		if seen[text] {
+			continue
+		}
 		estimate := (len(row.Summary) + len(row.Content) + 3) / 4
-		if tokens+estimate > req.MaxTokens {
+		if estimate+out.TokenEstimate > req.MaxTokens {
 			continue
 		}
-		if query != "" && row.FTSScore < .08 {
-			continue
-		}
-		tokens += estimate
-		out.Items = append(out.Items, MemoryRecallItem{ID: row.ID, Inferred: row.Inferred, MemoryClass: row.MemoryClass, Type: row.Type, Summary: row.Summary, Content: row.Content, Score: row.FTSScore, OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: true, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}})
+		seen[text] = true
+		out.TokenEstimate += estimate
+		out.Items = append(out.Items, MemoryRecallItem{ID: row.ID, Inferred: row.Inferred, MemoryClass: row.MemoryClass, Type: row.Type, Summary: row.Summary, Content: row.Content, Score: score(row), OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: true, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}})
 	}
-	out.TokenEstimate = tokens
 	out.ReturnedCount = len(out.Items)
-	if len(out.Items) > 0 {
-		if fresh, err := checkRuntime(ctx, s.db.WithContext(ctx)); err != nil || fresh.Key() != n.Key() {
-			return MemoryRecallResponse{}, aimemory.ErrUnauthorized
-		}
-		ids := make([]string, len(out.Items))
-		for i, item := range out.Items {
-			ids[i] = item.ID
-		}
-		var count int64
-		if err := s.db.WithContext(ctx).Model(&MemoryItem{}).Where("user_id=? AND id IN ? AND status='active'", trusted.PrincipalID, ids).Count(&count).Error; err != nil {
-			return MemoryRecallResponse{}, err
-		}
-		if count != int64(len(ids)) {
-			return MemoryRecallResponse{}, aimemory.ErrRevisionConflict
-		}
-		s.loadEvidence(ctx, tdb, out.Items)
+	if len(out.Items) == 0 {
+		return out, nil
+	}
+	if err := plan.loadEvidence(db, out.Items); err != nil {
+		return MemoryRecallResponse{}, err
+	}
+	if fresh, err := checkRuntime(ctx, s.db.WithContext(ctx)); err != nil || fresh.Key() != n.Key() {
+		return MemoryRecallResponse{}, aimemory.ErrUnauthorized
 	}
 	return out, nil
 }
 
-func (s *MemoryRetrievalService) applyVector(ctx context.Context, tdb tenantdata.TenantDatabase, query string, rows []memoryRecallCandidate, out *MemoryRecallResponse) {
-	ids := make([]string, len(rows))
-	for i := range rows {
-		ids[i] = rows[i].ID
-	}
-	projections, err := tenantdata.TenantRaw[MemoryProjection](tdb, `SELECT * FROM ai_memory_projections WHERE tenant_id=? AND item_id IN ? AND kind='vector' AND status='ready'`, ids)
-	if err != nil || len(projections) == 0 {
-		out.Degraded = true
-		out.DegradeReason = "vector_index_unavailable"
-		return
-	}
-	p := projections[0]
-	if s.embeddings == nil {
-		out.Degraded = true
-		out.DegradeReason = "embedding_runtime"
-		return
-	}
-	response, err := s.embeddings.Embed(ctx, aimodelruntime.EmbeddingRequest{ModelAlias: p.ModelAlias, Inputs: []aimodelruntime.EmbeddingItem{{ID: "query", Text: query}}, Dimensions: &p.Dimensions, Purpose: aimodelruntime.EmbeddingPurposeMemory, Preprocessing: aimodelruntime.EmbeddingPreprocessingCosineNorm})
-	if err != nil || response == nil || response.Dimensions != p.Dimensions || response.Model.DeploymentID != p.DeploymentID || len(response.Vectors) != 1 {
-		out.Degraded = true
-		out.DegradeReason = "embedding_provenance"
-		return
-	}
-	byID := map[string]MemoryProjection{}
-	for _, projection := range projections {
-		byID[projection.ItemID] = projection
-	}
-	for i := range rows {
-		projection, ok := byID[rows[i].ID]
-		if !ok || projection.ItemRevision != rows[i].Revision {
-			continue
-		}
-		var vector []float32
-		if json.Unmarshal(projection.VectorJSON, &vector) != nil || len(vector) != p.Dimensions {
-			continue
-		}
-		rows[i].VectorScore = cosine(response.Vectors[0].Vector, vector)
-	}
-}
-func (s *MemoryRetrievalService) loadEvidence(ctx context.Context, tdb tenantdata.TenantDatabase, items []MemoryRecallItem) {
+func (p recallPlan) loadEvidence(db tenantdata.TenantDatabase, items []MemoryRecallItem) error {
 	ids := make([]string, len(items))
-	for i := range items {
-		ids[i] = items[i].ID
+	for i, item := range items {
+		ids[i] = item.ID
 	}
-	rows, err := tenantdata.TenantRaw[MemoryEvidence](tdb, `SELECT * FROM ai_memory_evidence WHERE tenant_id=? AND item_id IN ? AND revoked_at IS NULL ORDER BY created_at,id`, ids)
+	rows, err := tenantdata.TenantRaw[struct {
+		ID       string
+		Revision uint64
+		Evidence []byte
+	}](db, p.sql+`
+ SELECT v.id,v.revision,coalesce((SELECT jsonb_agg(e.id ORDER BY e.created_at,e.id) FROM
+ (SELECT id,created_at FROM ai_memory_evidence WHERE tenant_id=v.tenant_id AND user_id=v.user_id AND item_id=v.id AND revoked_at IS NULL ORDER BY created_at DESC,id LIMIT 8) e),'[]'::jsonb) evidence
+ FROM visible v WHERE v.id IN ?`, p.args(ids)...)
 	if err != nil {
-		return
+		return err
 	}
-	by := map[string][]string{}
-	for _, row := range rows {
-		by[row.ItemID] = append(by[row.ItemID], row.ID)
+	if len(rows) != len(items) {
+		return aimemory.ErrRevisionConflict
 	}
 	for i := range items {
-		items[i].Provenance.EvidenceIDs = by[items[i].ID]
+		ref := &items[i].Provenance
+		for _, r := range rows {
+			if r.ID == ref.ItemID {
+				if r.Revision != ref.ItemRevision {
+					return aimemory.ErrRevisionConflict
+				}
+				if err := json.Unmarshal(r.Evidence, &ref.EvidenceIDs); err != nil {
+					return err
+				}
+			}
+		}
 	}
-}
-func cosine(a, b []float32) float64 {
-	if len(a) != len(b) || len(a) == 0 {
-		return 0
-	}
-	var dot, aa, bb float64
-	for i := range a {
-		x, y := float64(a[i]), float64(b[i])
-		dot += x * y
-		aa += x * x
-		bb += y * y
-	}
-	if aa == 0 || bb == 0 {
-		return 0
-	}
-	return dot / (math.Sqrt(aa) * math.Sqrt(bb))
+	return nil
 }

@@ -198,6 +198,7 @@ type nativeFileBackend struct {
 	root      string
 	namespace aimemory.Namespace
 	backend   aimemory.Backend
+	selection *topicSelection
 }
 
 var _ automemory.Backend = (*nativeFileBackend)(nil)
@@ -226,12 +227,28 @@ func (b *nativeFileBackend) Read(ctx context.Context, req *automemory.ReadReques
 	if err != nil {
 		return nil, err
 	}
+	if b.selection != nil && req.Limit > 0 && name != "MEMORY.md" {
+		preview, ok := b.selection.previews[name]
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return &automemory.FileContent{Content: preview.Content}, nil
+	}
 	f, err := b.backend.Read(ctx, b.namespace, name)
 	if errors.Is(err, aimemory.ErrPathNotFound) {
 		return nil, os.ErrNotExist
 	}
 	if err != nil {
 		return nil, err
+	}
+	if b.selection != nil && name != "MEMORY.md" && req.Limit <= 0 {
+		prev, ok := b.selection.previews[name]
+		if !ok || prev.Revision != f.Revision || prev.ContentHash != f.ContentHash || prev.ItemID != f.ItemID || prev.ItemRevision != f.ItemRevision {
+			return nil, aimemory.ErrRevisionConflict
+		}
+		ref := f
+		ref.Content = ""
+		b.selection.files = append(b.selection.files, ref)
 	}
 	if req.Offset <= 1 && req.Limit <= 0 {
 		return &automemory.FileContent{Content: f.Content}, nil
@@ -264,6 +281,11 @@ func (b *nativeFileBackend) GlobInfo(ctx context.Context, req *automemory.GlobIn
 	files, err := b.backend.List(ctx, b.namespace, "")
 	if err != nil {
 		return nil, err
+	}
+	if b.selection != nil {
+		for _, f := range files {
+			b.selection.previews[f.Path] = f
+		}
 	}
 	index, err := b.backend.Read(ctx, b.namespace, "MEMORY.md")
 	if err == nil {
@@ -378,4 +400,39 @@ func (s nativeDreamStore) SetScheduleState(ctx context.Context, dir string, stat
 }
 func (s nativeDreamStore) AcquireRunLock(ctx context.Context, dir string, ttl time.Duration) (func(context.Context) error, bool, error) {
 	return s.config.Store.AcquireLock(ctx, s.config.Namespace, "dream:run", ttl)
+}
+
+type topicSelection struct {
+	previews map[string]aimemory.File
+	files    []aimemory.File
+}
+
+// SelectMemoryTopics runs AutoMemory BeforeAgent outside the conversation ADK
+// session. Discard its instruction, index and reminder messages. Only the
+// validated full-file reads can nominate an item for scoped SQL hydration.
+func SelectMemoryTopics(ctx context.Context, c NativeMemoryConfig, query string, limit int) ([]aimemory.File, error) {
+	if err := c.validate(); err != nil {
+		return nil, err
+	}
+	backend := c.backend()
+	selection := &topicSelection{previews: map[string]aimemory.File{}}
+	backend.selection = selection
+	var selectionErr error
+	handler, err := automemory.New[*schema.Message](ctx, &automemory.Config[*schema.Message]{
+		MemoryDirectory: c.directory(), MemoryBackend: backend, Model: c.Model,
+		Read:         &automemory.ReadConfig[*schema.Message]{Mode: automemory.ReadModeSync, Index: &automemory.IndexConfig{FileName: "MEMORY.md"}, TopicSelection: &automemory.TopicSelectionConfig{TopK: min(limit, 5), CandidateGlob: "**/*.md"}},
+		Write:        &automemory.WriteConfig[*schema.Message]{Mode: automemory.WriteModeDisabled},
+		Coordination: &automemory.CoordinationConfig[*schema.Message]{SessionID: c.SessionID, Coordinator: nativeCoordinator{config: c}, LockTTL: time.Minute},
+		OnError: func(_ context.Context, stage automemory.ErrorStage, err error) {
+			// No Session is intentionally attached to this disposable input.
+			if stage != automemory.OnErrorStageSendSessionEvent {
+				selectionErr = err
+			}
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	_, _, err = handler.BeforeAgent(ctx, &adk.ChatModelAgentContext[*schema.Message]{AgentInput: &adk.AgentInput{Messages: []*schema.Message{schema.UserMessage(query)}}})
+	return selection.files, errors.Join(err, selectionErr)
 }

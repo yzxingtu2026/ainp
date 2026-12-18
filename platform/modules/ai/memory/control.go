@@ -50,7 +50,7 @@ func checkRun(ctx context.Context, db *gorm.DB, run AgentRun, agent string, sour
 		return aimemory.Namespace{}, c, aimemory.ErrUnauthorized
 	}
 	var conv conversation.Conversation
-	res := db.Where("id=? AND owner_user_id=? AND agent_id=? AND agent_version_id=? AND purpose='workspace' AND temporary=false", run.ConversationID, run.UserID, agent, run.AgentVersionID).Limit(1).Find(&conv)
+	res := db.Where("id=? AND owner_user_id=? AND agent_id=? AND agent_version_id=? AND purpose='workspace' AND status='active' AND temporary=false", run.ConversationID, run.UserID, agent, run.AgentVersionID).Limit(1).Find(&conv)
 	if res.Error != nil {
 		return aimemory.Namespace{}, c, res.Error
 	}
@@ -130,7 +130,7 @@ func recheckItems(ctx context.Context, tx *gorm.DB, user string, epoch uint64, i
 // All profile and consolidation inputs are personal and unscoped. Scoped
 // facts are retrieved directly, under the current Agent and project grant.
 func currentItems(db *gorm.DB, user string) *gorm.DB {
-	return db.Where("user_id=? AND status='active' AND sensitivity='normal' AND project_id IS NULL AND agent_id IS NULL AND (expires_at IS NULL OR expires_at>now()) AND (valid_from IS NULL OR valid_from<=now()) AND (valid_to IS NULL OR valid_to>now())", user)
+	return db.Where("user_id=? AND status='active' AND forgotten_at IS NULL AND sensitivity='normal' AND project_id IS NULL AND agent_id IS NULL AND (expires_at IS NULL OR expires_at>now()) AND (valid_from IS NULL OR valid_from<=now()) AND (valid_to IS NULL OR valid_to>now())", user)
 }
 
 func memoryAllowed(ctx context.Context, db *gorm.DB, user string) (bool, error) {

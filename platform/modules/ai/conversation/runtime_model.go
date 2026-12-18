@@ -8,6 +8,7 @@ import (
 )
 
 type AgentRun struct {
+	MemoryRecallRefs               json.RawMessage `gorm:"type:jsonb;not null;default:'[]'" json:"-"`
 	ID                             string          `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_agent_runs_tenant_id,priority:2" json:"id"`
 	TenantID                       string          `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_runs_tenant_id,priority:1;uniqueIndex:ux_ai_run_idem,priority:1;index:idx_ai_run_list,priority:1" json:"-"`
 	UserID                         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_run_idem,priority:2;index:idx_ai_run_list,priority:2" json:"user_id"`

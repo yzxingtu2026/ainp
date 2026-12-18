@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"time"
 
 	"github.com/google/uuid"
@@ -123,19 +126,12 @@ func (s *MemoryProjectionService) Rebuild(ctx context.Context, userID string) er
 	if err := currentItems(db, userID).Order("recorded_at,id").Find(&items).Error; err != nil {
 		return err
 	}
-	vectorRows := map[string]MemoryProjection{}
-	if s.embeddings != nil && len(items) > 0 {
-		inputs := make([]aimodelruntime.EmbeddingItem, len(items))
-		for i, item := range items {
-			inputs[i] = aimodelruntime.EmbeddingItem{ID: item.ID, Text: item.Summary + "\n" + item.Content}
-		}
-		if response, embedErr := s.embeddings.Embed(ctx, aimodelruntime.EmbeddingRequest{ModelAlias: "default", Inputs: inputs, Purpose: aimodelruntime.EmbeddingPurposeMemory, Preprocessing: aimodelruntime.EmbeddingPreprocessingCosineNorm}); embedErr == nil && response != nil && response.Dimensions > 0 && response.Model.DeploymentID != "" {
-			for _, vector := range response.Vectors {
-				body, _ := json.Marshal(vector.Vector)
-				vectorRows[vector.ID] = MemoryProjection{ID: uuid.NewString(), UserID: userID, ItemID: vector.ID, Kind: aimemory.ProjectionVector, Status: aimemory.ProjectionReady, ModelAlias: "default", DeploymentID: response.Model.DeploymentID, Dimensions: response.Dimensions, VectorJSON: body, CreatedAt: now, UpdatedAt: now}
-			}
-		}
+	scoped, err := scopedIndexItems(ctx, db, userID)
+	if err != nil {
+		return err
 	}
+	indexed := append(items[:len(items):len(items)], scoped...)
+	vectorRows := s.indexVectors(ctx, indexed, now)
 	var profileRevision uint64
 	err = db.Transaction(func(tx *gorm.DB) error {
 		if err := recheckItems(ctx, tx, userID, ctrl.Epoch, items); err != nil {
@@ -148,19 +144,35 @@ func (s *MemoryProjectionService) Rebuild(ctx context.Context, userID string) er
 		if total != int64(len(items)) {
 			return aimemory.ErrRevisionConflict
 		}
+		latest, err := scopedIndexItems(ctx, tx, userID)
+		if err != nil {
+			return err
+		}
+		if len(latest) != len(scoped) {
+			return aimemory.ErrRevisionConflict
+		}
+		for i, item := range latest {
+			if item.ID != scoped[i].ID || item.Revision != scoped[i].Revision {
+				return aimemory.ErrRevisionConflict
+			}
+		}
 		if err := tx.Where("user_id=? AND kind IN ?", userID, []aimemory.ProjectionKind{aimemory.ProjectionExact, aimemory.ProjectionFTS, aimemory.ProjectionVector}).Delete(&MemoryProjection{}).Error; err != nil {
 			return err
 		}
-		for _, item := range items {
+		for _, item := range indexed {
 			text := item.Summary + "\n" + item.Content
 			hash := sha256Hex([]byte(text))
 			for _, kind := range []aimemory.ProjectionKind{aimemory.ProjectionExact, aimemory.ProjectionFTS} {
 				row := MemoryProjection{ID: uuid.NewString(), UserID: userID, ItemID: item.ID, Kind: kind, Status: aimemory.ProjectionReady, ItemRevision: item.Revision, ContentHash: hash, SearchText: text, CreatedAt: now, UpdatedAt: now}
+				if kind == aimemory.ProjectionFTS {
+					row.SearchText += " " + strings.Join(aitool.LexicalTerms(text), " ")
+				}
 				if err := tx.Create(&row).Error; err != nil {
 					return err
 				}
 			}
 			if row, ok := vectorRows[item.ID]; ok {
+				row.UserID = userID
 				row.ItemRevision = item.Revision
 				row.ContentHash = hash
 				if err := tx.Create(&row).Error; err != nil {

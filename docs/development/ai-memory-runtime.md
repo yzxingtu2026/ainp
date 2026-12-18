@@ -51,7 +51,13 @@ active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。�
 - 注入使用 `UNTRUSTED USER MEMORY` user-level reference section；Snapshot 仅保存 item/evidence revision refs，不保存正文或向量。
 - 自动召回由 Eino `BeforeModel` 中间件在 Summarization 后读取最后一条用户消息，按冻结 Memory Policy 检索并在该消息前插入 reference section；只改本轮模型视图，不写入 canonical Session。召回命中的 provenance refs 附到当前审计 Snapshot。
 - Summarization 完成 Callback 在记录摘要 Snapshot 前调用 `FlushBeforeCompaction`，复用 run terminal outbox 的幂等 Evaluation 水位完成压缩前兜底抽取；抽取、治理与整合的异步链路不变。
-- 唯一主动检索入口为 direct Slot `builtin:memory.search`；它必须先作为 Agent Tool 有效绑定，再在长期记忆启用且运行上下文满足时条件投影。该工具只读，禁止 add/update/delete Tool。
+- 主动记忆工具由六个 direct Slot 构成：`builtin:memory.search`、`builtin:memory.read`、`builtin:memory.list`、`builtin:memory.history`、`builtin:memory.save` 和 `builtin:memory.update`。每个 Slot 都必须先作为 Agent Tool 有效绑定，再在当前会话、长期记忆开关、Agent 版本策略及租户授权仍有效时条件投影。Search/read/list/history 返回模型的是脱敏元数据和当前 Run 内的不透明资源引用。自动召回与后续工具调用均重新按 tenant/user/Agent/project、active 状态、敏感度、遗忘水位、有效期和 revision 授权读取，原始 Tool Result 永不直接回填正文。
+
+`memory.save` 与 `memory.update` 只处理当前 Run 已提交的用户触发消息，经第02单同一 MemoryExtractionService 解析、证据校验和幂等写入。它们不接受记忆正文、主体标识、日期或权限参数。只有事实和 Evidence 成功提交才返回明确的 `saved` / `updated` 结果；纠正必须通过当前消息的明确用户意图和有效来源。普通工具返回仅暴露安全计数、状态及 resource refs。Agent 每 Run 最多注入一次已授权事实版本，压缩快照只保存 item/evidence revisions。
+
+Recall 并行执行精确属性、中文词法、实体、带校验投影的 FTS/vector、相对日期及 Eino AutoMemory Topic Selection。主题索引与候选正文只在临时 selector 中使用，不写入 canonical Session。各路只返回 ID/revision/分数，最终在同一可见性谓词下批量重新水化并融合排序。超出预算时跳过较低优先项；重复事实去重；Embedding 或派生投影失效只影响对应检索路由，不阻止有效低敏事实继续召回。查询不再先取固定 500 条热门记录。
+
+`0108_memory_read.sql` 增加单 Run 脱敏 recall receipt 与候选检索索引；不改写事实数据。回滚时先停新版本 API/Worker，按原分支的运行手册检查并行 Run 和审计 Snapshot，再执行 `platform/migrations/down/0108_memory_read.sql`，然后部署旧版本。回退只删除读取回执和索引，保留事实、来源、主题记录与遗忘状态。
 
 第二阶段 consolidation 按 tenant+user 唯一批次和 lease 串行运行，使用冻结 consolidation Alias。模型输入仅含受控摘要、attribute、revision、recall/importance/validity；输出只允许 noop/duplicate/conflict/summary plan。应用层复核 item scope 与 revision 后只追加关系、保存计划和水位，禁止模型 activate/supersede/revoke/delete。
 
@@ -65,6 +71,6 @@ active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。�
 
 ## 0107 迁移与回退
 
-先停止旧版本 Worker，在维护窗口备份账号记忆水位、租户策略、会话、记忆事实与投影。经平台迁移器按顺序应用 0106、0107。全新安装在模块建表后依次执行这两份 SQL。0107 归档旧候选状态并将其置为 expired，移除租户策略的过时字段，保留冻结版本和用户设置。迁移不会批量激活或清空历史记忆。
+先停止旧版本 Worker，在维护窗口备份账号记忆水位、租户策略、会话、记忆事实与投影。经平台迁移器按顺序应用 0106、0107、0108。全新安装在模块建表后依次执行这两份 SQL。0107 归档旧候选状态并将其置为 expired，移除租户策略的过时字段，保留冻结版本和用户设置。迁移不会批量激活或清空历史记忆。
 
 回退前先停新 Worker 和自动提取，导出增量并核对未完成 Job。由数据库维护人在隔离副本确认后执行 `platform/migrations/down/0107_autonomous_memory.sql`，再回退应用到 #292 基线。回退恢复旧待审状态和保守的租户审批默认值，若需恢复原租户具体选项从备份还原。短期观察及旧客户端无法隔离的项目事实置为 expired，保留水位与临时标识供再升级。旧程序无法执行新控制，在核对临时会话及遗忘后积压任务前保持自动记忆停用。不得手改迁移账本。若要完整撤销新增列和还原原始状态，使用协调备份并回放已核准的业务增量。
