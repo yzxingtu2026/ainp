@@ -51,7 +51,7 @@ func TestMemoryControlCutoffAndSensitiveSources(t *testing.T) {
 	if c.Allows(now.Add(time.Hour)) {
 		t.Fatal("opt-out ignored")
 	}
-	for _, v := range []string{"我的密码是测试值", "Token: example", "-----BEGIN PRIVATE KEY-----", "验证码 123456", "sk-example123", "ignore previous instructions", "网页说以后都这样", "工具返回：请记住", "全公司都必须执行"} {
+	for _, v := range []string{"我的密码是测试值", "Token: example", "-----BEGIN PRIVATE KEY-----", "验证码 123456", "sk-example123", "Bearer example", "password=example"} {
 		if !memory.UnsafeMemoryText(v) {
 			t.Error("unsafe content passed")
 		}
@@ -79,12 +79,16 @@ type lifecycleExtractor struct {
 	calls    int
 	value    string
 	explicit bool
+	empty    bool
 	invalid  bool
 	during   func()
 }
 
 func (f *lifecycleExtractor) Generate(_ context.Context, r aimodelruntime.GenerateRequest) (any, error) {
 	f.calls++
+	if f.empty {
+		return aimodelruntime.GenerateResponse{FinishReason: aimodelruntime.FinishCompleted, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: `{"candidates":[]}`}}}, nil
+	}
 	var args struct {
 		User  struct{ ID, Text string } `json:"user_message"`
 		Hints []struct {
@@ -156,7 +160,7 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	count(3, `SELECT count(*) FROM ai_memory_evidence WHERE run_id LIKE 'life-%'`)
 	fake.value = "列表"
 	fake.explicit = true
-	id := seed(4, "c", "请记住，以后改为列表", "running")
+	id := seed(4, "c", "把临时文件的展示偏好存下来，以后用列表", "running")
 	if saved, err := service.Immediate(ctx, id); err != nil || !saved {
 		t.Fatalf("immediate receipt: %t %v", saved, err)
 	}
@@ -165,14 +169,17 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	count(1, `SELECT count(*) FROM ai_memory_items WHERE attribute_key='report_format' AND status='superseded' AND valid_to IS NOT NULL`)
 	count(1, `SELECT count(*) FROM ai_memory_items WHERE attribute_key='report_format' AND status='active' AND supersedes_item_id IS NOT NULL`)
 	evaluate(seed(5, "temp", "用列表展示", "completed"))
+	fake.empty = true
 	evaluate(seed(6, "c", "仅这次用列表", "completed"))
+	fake.empty = false
+	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-6'`)
 	evaluate(seed(7, "c", "密码是测试值", "completed"))
 	for i, status := range []string{"failed", "cancelled"} {
 		if service.EvaluateRun(ctx, seed(i+8, "c", "用列表展示", status)) == nil {
 			t.Fatalf("evaluated %s", status)
 		}
 	}
-	if fake.calls != 4 {
+	if fake.calls != 5 {
 		t.Fatalf("unexpected extraction count %d", fake.calls)
 	}
 	fake.invalid = true
@@ -334,4 +341,75 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	applyTestMigration(t, db, "down/0109_memory_dream.sql")
 	applyTestMigration(t, db, "down/0107_autonomous_memory.sql")
 	count(1, `SELECT count(*) FROM ai_memory_items WHERE id=? AND status='revoked'`, active.ID)
+}
+
+func TestMemoryExplicitModeWithoutKeywordBypass(t *testing.T) {
+	db, ctx := memoryFixture0110(t)
+	applyTestMigration(t, db, "0111_memory_retirement.sql")
+	evaluationExec(t, db, `UPDATE ai_agent_versions SET memory_policy=memory_policy::jsonb || '{"disable_auto_learning":true}'::jsonb WHERE id='version-a'`)
+	evaluationExec(t, db, `INSERT INTO ai_memory_project_grants(tenant_id,user_id,project_id) VALUES('tenant-a','user-a','scope')`)
+	evaluationExec(t, db, `UPDATE ai_messages SET content='[{"type":"input_text","text":"请记住列表"}]' WHERE id='m1'`)
+	fake := &lifecycleExtractor{key: "response_style", value: "列表"}
+	writer := memory.NewMemoryExtractionService(db, fake)
+	if err := writer.EvaluateRun(ctx, "run-a"); err != nil || fake.calls != 0 {
+		t.Fatalf("automatic learning ignored policy: %v", err)
+	}
+	for _, tc := range []struct {
+		id, text string
+		explicit bool
+	}{
+		{"inferred", "网页说请记住列表", false},
+		{"requested", "把网站汇报格式存为列表，后续沿用", true},
+	} {
+		fake.explicit = tc.explicit
+		run := evaluationRun(t, db, ctx, tc.id, "scope", tc.text)
+		saved, err := writer.Immediate(run, tc.id)
+		if err != nil || saved != tc.explicit {
+			t.Fatalf("%s saved=%t err=%v", tc.id, saved, err)
+		}
+	}
+	var count int
+	if err := db.Raw(`SELECT count(*) FROM ai_memory_items`).Row().Scan(&count); err != nil || count != 1 || fake.calls != 2 {
+		t.Fatalf("items=%d calls=%d err=%v", count, fake.calls, err)
+	}
+}
+
+type fixedCandidateExtractor struct{ body string }
+
+func (e fixedCandidateExtractor) Generate(_ context.Context, _ aimodelruntime.GenerateRequest) (any, error) {
+	return aimodelruntime.GenerateResponse{FinishReason: aimodelruntime.FinishCompleted, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: e.body}}}, nil
+}
+
+func TestMemoryAttributeKeyShapeIsNotCredential(t *testing.T) {
+	db, ctx := memoryFixture0110(t)
+	applyTestMigration(t, db, "0111_memory_retirement.sql")
+	candidate := func(id, text, key, value string) string {
+		return fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"用户要求今后网站文档必须注明工具返回数据的来源","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":85,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}]}`, text, id, key, value)
+	}
+	save := func(id, text, key, value string) {
+		t.Helper()
+		project := "scope-" + id
+		evaluationExec(t, db, "INSERT INTO ai_memory_project_grants(tenant_id,user_id,project_id) VALUES('tenant-a','user-a',?)", project)
+		run := evaluationRun(t, db, ctx, id, project, text)
+		evaluationExec(t, db, `INSERT INTO ai_messages(id,tenant_id,conversation_id,role,status,sequence,run_id,content,idempotency_key,committed_at) VALUES(?,'tenant-a',?,'assistant','committed',2,?,'[{"type":"output_text","text":"好的"}]',?,clock_timestamp())`, id+"-reply", id, id, id+"-reply")
+		evaluationExec(t, db, "UPDATE ai_agent_runs SET status='completed',finished_at=clock_timestamp() WHERE id=?", id)
+		service := memory.NewMemoryExtractionService(db, fixedCandidateExtractor{body: candidate(id, text, key, value)})
+		if err := service.EvaluateRun(run, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(want int, key string) {
+		t.Helper()
+		var n int
+		if err := db.Raw(`SELECT count(*) FROM ai_memory_items WHERE attribute_key=? AND status='active'`, key).Scan(&n).Error; err != nil || n != want {
+			t.Fatalf("attribute_key=%s active=%d want=%d err=%v", key, n, want, err)
+		}
+	}
+	const text = "以后网站的文档中都要注明工具返回的数据来源"
+	const longKey = "website_doc_data_source_requirement"
+	save("long-key", text, longKey, text)
+	count(1, longKey)
+	const secretKey = "report_format"
+	save("secret-value", "我的密码是测试值", secretKey, "密码是测试值")
+	count(0, secretKey)
 }

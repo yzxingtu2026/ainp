@@ -3,17 +3,15 @@ package memory
 import (
 	"context"
 	"encoding/json"
-	"regexp"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
 )
-
-var historyQuestion = regexp.MustCompile(`(?i)(之前|上次|以前|历史会话|上回|earlier|last time|previous (chat|conversation)|last (chat|conversation))`)
 
 // Additional references are resolved on the initial model view only. They
 // never enter a tool result, canonical message or subsequent extraction.
@@ -55,27 +53,47 @@ func (s *MemoryRetrievalService) contextReferences(ctx context.Context, request 
 			}
 		}
 		var extra []MemoryRecallItem
-		if ctrl.HistoryEnabled && !policy.DisableHistoryReference && historyQuestion.MatchString(request.Query) {
+		if ctrl.HistoryEnabled && !policy.DisableHistoryReference {
 			messages, err := tenantdata.TenantRaw[ConversationMessage](db, `SELECT m.* FROM ai_messages m JOIN ai_conversations c ON (c.tenant_id,c.id)=(m.tenant_id,m.conversation_id)
    JOIN ai_agent_versions v ON (v.tenant_id,v.id,v.agent_id)=(c.tenant_id,c.agent_version_id,c.agent_id)
    WHERE m.tenant_id=? AND c.owner_user_id=? AND c.id<>? AND c.agent_id=? AND c.memory_project_id IS NOT DISTINCT FROM ?
    AND NOT c.temporary AND c.purpose='workspace' AND c.status='active' AND v.memory_policy->>'enabled'='true'
    AND NOT coalesce((v.memory_policy->>'disable_history_reference')::boolean,false)
    AND m.role='user' AND m.status='committed' AND (m.author_user_id IS NULL OR m.author_user_id=c.owner_user_id)
+   AND NOT EXISTS (SELECT 1 FROM ai_agent_runs r JOIN ai_memory_forget_receipts f
+     ON (f.tenant_id,f.user_id,f.run_id)=(r.tenant_id,r.user_id,r.id)
+     WHERE (r.tenant_id,r.user_id,r.trigger_message_id)=(m.tenant_id,c.owner_user_id,m.id))
    AND m.committed_at>coalesce(?::timestamptz,'-infinity') ORDER BY m.committed_at DESC,m.id LIMIT 6`, n.UserID, t.ConversationID, t.AgentID, n.ProjectID, ctrl.HistoryCutoff)
 			if err != nil {
 				return err
 			}
+			// Rank authorized history by the current query, without a trigger vocabulary.
+			terms := aitool.LexicalTerms(request.Query)
+			best := 0
+			var match MemoryRecallItem
 			for _, m := range messages {
 				quote, ok := eligibleText(m, aimodelruntime.PartInputText)
-				if !ok || !aimemory.HistoryTextAllowed(quote) || forgetCommand.MatchString(strings.TrimSpace(quote)) {
+				if !ok || !aimemory.HistoryTextAllowed(quote) {
 					continue
 				}
 				if len([]rune(quote)) > 400 {
 					quote = string([]rune(quote)[:400])
 				}
-				extra = append(extra, MemoryRecallItem{MemoryClass: "conversation_history", Type: aimemory.TypeContext, Content: quote, Provenance: MemoryProvenanceRef{ItemID: "message:" + m.ID, ItemRevision: 1}})
-				break
+				score := 0
+				text := strings.ToLower(quote)
+				for _, term := range terms {
+					if strings.Contains(text, term) {
+						score++
+					}
+				}
+				if score <= best {
+					continue
+				}
+				best = score
+				match = MemoryRecallItem{MemoryClass: "conversation_history", Type: aimemory.TypeContext, Content: quote, Provenance: MemoryProvenanceRef{ItemID: "message:" + m.ID, ItemRevision: 1}}
+			}
+			if best > 0 {
+				extra = append(extra, match)
 			}
 		}
 		if !policy.DisableExperience && ctrl.ExperienceEnabled {

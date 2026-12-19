@@ -67,7 +67,7 @@ func TestMemoryExtractionMigrationAndReliableChainContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"version: 1.2.0", "active_attributes", "IANA timezone", "输出空字符串", "UTC+8", "occurred_at 为空"} {
+	for _, expected := range []string{"version: 1.4.0", "active_attributes", "IANA timezone", "输出空字符串", "UTC+8", "occurred_at 为空"} {
 		if !strings.Contains(string(promptBody), expected) {
 			t.Fatalf("memory extraction prompt missing %q", expected)
 		}
@@ -196,6 +196,13 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("idempotent active facts = %d, want 1", count)
+	}
+	var saved struct{ Summary, Content string }
+	if err = db.Raw(`SELECT summary,content FROM ai_memory_items WHERE tenant_id='tenant-a' AND evaluation_id=(SELECT id FROM ai_memory_evaluations WHERE run_id='run-a')`).Scan(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Summary != "称呼偏好" || saved.Content != "以后请称呼我为老板" {
+		t.Fatalf("paraphrased summary or verbatim source lost: %#v", saved)
 	}
 	if fake.calls != 1 {
 		t.Fatalf("model calls = %d, want 1", fake.calls)

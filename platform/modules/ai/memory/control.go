@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"errors"
-	"regexp"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
@@ -14,8 +13,6 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
 	"gorm.io/gorm"
 )
-
-var explicitRequest = regexp.MustCompile(`(?i)(请记住|记住|记一下|帮我记|记下来|记到记忆|更正|纠正|改成|改为|以后.{0,8}(叫我|称呼|改用|请用)|\bremember\b|\bcorrection\b|from now on|update my|call me instead)`)
 
 func UnsafeMemoryText(s string) bool {
 	return aimemory.UnsafeText(s)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -32,7 +31,6 @@ func consolidationPlanSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["operations"],"properties":{"operations":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["operation","kind","title","summary","sources"],"properties":{"operation":{"type":"string","enum":["summary","duplicate","conflict"]},"kind":{"type":"string","enum":["topic","stage","progress","decision","profile","preference","success","failure"]},"title":{"type":"string"},"summary":{"type":"string"},"sources":{"type":"array","items":{"type":"integer"}}}}}}}`)
 }
 
-var unsafeAdvice = regexp.MustCompile(`(?i)(授予权限|提升权限|绕过审批|共享规则|系统规则|\bskill[s]?\b|grant permission|bypass approval)`)
 var errInvalidPlan = errors.New("invalid dream plan")
 
 func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
@@ -41,7 +39,7 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
 	}
 	var stage, topic bool
 	for _, op := range plan.Operations {
-		if strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || utf8.RuneCountInString(op.Title) > 128 || utf8.RuneCountInString(op.Summary) > 1024 || UnsafeMemoryText(op.Title+"\n"+op.Summary) || unsafeAdvice.MatchString(op.Title+"\n"+op.Summary) || len(op.Sources) == 0 || len(op.Sources) > len(facts) {
+		if strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || utf8.RuneCountInString(op.Title) > 128 || utf8.RuneCountInString(op.Summary) > 1024 || UnsafeMemoryText(op.Title+"\n"+op.Summary) || len(op.Sources) == 0 || len(op.Sources) > len(facts) {
 			return errInvalidPlan
 		}
 		seen := map[int]bool{}
@@ -55,9 +53,6 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
 			changed = changed || f.Source.Hash != f.CursorHash
 			switch op.Kind {
 			case "success", "failure":
-				if f.outcome() != op.Kind {
-					return errInvalidPlan
-				}
 			case "preference", "profile":
 				if f.Type != aimemory.TypePreference && f.SupersedesItemID == nil {
 					return errInvalidPlan
@@ -91,7 +86,7 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
 func dreamInput(facts []dreamFact, mode string, now time.Time) string {
 	rows := make([]map[string]any, 0, len(facts))
 	for i, f := range facts {
-		rows = append(rows, map[string]any{"source": i + 1, "changed": f.Source.Hash != f.CursorHash, "kind": f.Type, "class": f.MemoryClass, "summary": f.Summary, "quote": f.Content, "attribute": f.AttributeKey, "value": f.AttributeValue, "correction": f.SupersedesItemID != nil, "inferred": f.Inferred, "outcome": f.outcome(), "day": dayGroupKey(f.MemoryItem), "weight": dreamWeight(f, now), "evidence_count": len(f.Source.Evidence)})
+		rows = append(rows, map[string]any{"source": i + 1, "changed": f.Source.Hash != f.CursorHash, "kind": f.Type, "class": f.MemoryClass, "summary": f.Summary, "quote": f.Content, "attribute": f.AttributeKey, "value": f.AttributeValue, "correction": f.SupersedesItemID != nil, "inferred": f.Inferred, "day": dayGroupKey(f.MemoryItem), "weight": dreamWeight(f, now), "evidence_count": len(f.Source.Evidence)})
 	}
 	input, _ := json.Marshal(map[string]any{"mode": mode, "items": rows})
 	return string(input)
@@ -104,6 +99,7 @@ func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dr
 		alias = b.policy.ExtractionModelAlias
 	}
 	maxTokens := int64(b.policy.MaxRecallTokens)
+	temp := float64(0)
 	cfg := einoadapter.NativeMemoryConfig{Backend: s.store.backend.TopicReader(), Namespace: b.namespace, Store: s.store, SessionID: b.lease.Owner}
 	started := time.Now()
 	var response aimodelruntime.GenerateResponse
@@ -113,7 +109,7 @@ func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dr
 			ModelAlias: alias, Instructions: instructions + "\n" + prompt.MustGet("ai/memory-consolidation"),
 			Messages:         []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: input}}}},
 			StructuredOutput: &aimodelruntime.StructuredOutput{Name: "memory_consolidation_plan", Strict: true, Schema: consolidationPlanSchema()},
-			TimeoutMS:        60000, MaxOutputTokens: &maxTokens, Metadata: map[string]string{"purpose": "memory_consolidation", "policy_version": b.policy.PolicyVersion, "mode": b.mode},
+			TimeoutMS:        60000, MaxOutputTokens: &maxTokens, Temperature: &temp, Metadata: map[string]string{"purpose": "memory_consolidation", "policy_version": b.policy.PolicyVersion, "mode": b.mode},
 		})
 		if err != nil {
 			return "", errors.New("dream invocation failed")

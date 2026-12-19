@@ -337,7 +337,6 @@ func Register(a *app.App) error {
 	agentRuntime.SetWorkflowKnowledge(knowledgeTool)
 	agentRuntime.SetAgentContracts(contracts)
 	agentRuntime.SetSettingProvider(a.SettingValues)
-	agentRuntime.SetImmediateMemory(memoryExtraction.Immediate)
 	agentRuntime.SetMemoryRetriever(memoryRecallAdapter(memoryRetriever))
 	nativeAuthorizer := memorypkg.TrustedNamespaceAuthorizer{DB: tenantdata.GuardedDB(a.DB)}
 	nativeBackend, err := memorypkg.NewNativeBackend(a.DB, nativeAuthorizer, writer)
