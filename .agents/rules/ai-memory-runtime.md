@@ -14,6 +14,7 @@
 - 画像、检索、工具和后台整理复用实时控制。关闭、清空及单项遗忘不得被旧增量绕过。管理入口仍允许本人查看和删除。具体契约见 `docs/development/ai-memory-runtime.md`。
 - active 生命周期变化必须写安全 Outbox，由 Job 重建 day/profile；日归档只按 local_date/timezone/date_precision，unknown/range 显式分组，禁止 observed/recorded 日期回填。
 - Dream 只由 Outbox 和 Job 调度，按租户、本人、Agent 与项目空间租约串行。模型仅提 duplicate/conflict/summary，发布和读取时复核授权、来源、版本及遗忘水位。经验不得作为新证据或授权。
+- #306 起 Dream 整理输入可含完整任务轨迹（全部工具调用、参数、返回、失败、重试、修正与最终状态），不按类型/关键词/成败预筛选；轨迹正文留在 canonical 消息与调用记录，记忆只存 run/调用/结果引用与哈希。凭据形状或超 256KiB 的轨迹整条 fail-closed 排除。来源与事实同栅栏（本人、非临时、授权、遗忘水位、无遗忘回执），游标按 trace hash 确认；完成 Run 有工具调用即唤醒整理。topic 须引用事实，纯轨迹批次用 stage；success/failure 仍须用户本人反馈（#305）。召回按任务语义择优注入经验并附 trace_refs。契约见 `docs/development/ai-memory-runtime.md`。
 - 召回必须先按 tenant/user/active/agent/validity/date/sensitivity 硬过滤，再融合 exact/FTS/vector/recency/confidence/importance；Embedding 异常只降级 exact+FTS。
 - 自动注入受 Agent Policy 与用户 auto_memory_enabled/条数/Token 限制，只作为 `UNTRUSTED USER MEMORY` user reference；Snapshot 只存 provenance refs。
 - 记忆直连 Slot 限 `builtin:memory.{search,read,list,history,save,update,forget}`，须有效绑定并按实时权限投影。写操作只处理本人已提交消息，禁止模型指定主体、正文或遗忘目标。公共 Runtime 不按记忆 ID 分支，ToolService 风险确认保持独立。

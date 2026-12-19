@@ -50,13 +50,18 @@ func readDreamResults(ctx context.Context, db *gorm.DB, user string, n *aimemory
 	}
 	var results []DreamResult
 	ids := []string{}
+	traceIDs := []string{}
 	for _, note := range notes {
 		var refs []DreamSource
 		if json.Unmarshal(note.Sources, &refs) != nil || len(refs) == 0 || aimemory.ContentHash(note.Title+"\x00"+note.Summary) != note.ContentHash {
 			continue
 		}
 		for _, ref := range refs {
-			ids = append(ids, ref.ID)
+			if ref.Trace {
+				traceIDs = append(traceIDs, ref.ID)
+			} else {
+				ids = append(ids, ref.ID)
+			}
 		}
 		results = append(results, DreamResult{Kind: note.Kind, Title: note.Title, Summary: note.Summary, Confidence: note.Confidence, Sources: refs, ExpiresAt: note.ExpiresAt})
 	}
@@ -70,10 +75,31 @@ func readDreamResults(ctx context.Context, db *gorm.DB, user string, n *aimemory
 			allowed[f.ID] = f.Source
 		}
 	}
+	allowedTraces, err := liveTraceRefs(ctx, db, user, traceIDs)
+	if err != nil {
+		return nil, err
+	}
 	visible := results[:0]
 	for _, result := range results {
 		valid := true
 		for i, ref := range result.Sources {
+			if ref.Trace {
+				live := DreamSource{}
+				ok := false
+				for _, candidate := range allowedTraces[ref.ID] {
+					if candidate.Hash == ref.Hash && candidate.Revision == ref.Revision {
+						live, ok = candidate, true
+						break
+					}
+				}
+				if !ok {
+					valid = false
+					break
+				}
+				live.Calls = ref.Calls
+				result.Sources[i] = live
+				continue
+			}
 			live, ok := allowed[ref.ID]
 			if !ok || live.Hash != ref.Hash || live.Revision != ref.Revision {
 				valid = false
@@ -86,6 +112,37 @@ func readDreamResults(ctx context.Context, db *gorm.DB, user string, n *aimemory
 		}
 	}
 	return visible, nil
+}
+
+// Read paths fence a trajectory ref by its acknowledged snapshot under the
+// live run-source view, the same contract as the native topic index. The
+// publishing transaction rebuilds the full trace before acknowledging it.
+func liveTraceRefs(ctx context.Context, db *gorm.DB, user string, ids []string) (map[string][]DreamSource, error) {
+	allowed := map[string][]DreamSource{}
+	if len(ids) == 0 {
+		return allowed, nil
+	}
+	tdb, err := tenantdata.TenantDB(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tenantdata.TenantRaw[struct {
+		RunID    string
+		Revision uint64
+		Hash     string
+	}](tdb, `WITH trusted AS (SELECT ?::text tenant_id)
+ SELECT src.run_id,r.conversation_revision AS revision,cur.trace_hash AS hash
+ FROM ai_memory_dream_run_sources src
+ JOIN ai_agent_runs r ON r.tenant_id=src.tenant_id AND r.id=src.run_id AND r.user_id=src.user_id AND r.status='completed'
+ JOIN ai_memory_dream_run_cursors cur ON cur.tenant_id=src.tenant_id AND cur.user_id=src.user_id AND cur.run_id=src.run_id
+ WHERE src.tenant_id=(SELECT tenant_id FROM trusted) AND src.user_id=? AND src.run_id IN ?`, user, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		allowed[row.RunID] = append(allowed[row.RunID], DreamSource{ID: row.RunID, Revision: row.Revision, Hash: row.Hash, Trace: true})
+	}
+	return allowed, nil
 }
 
 func (b dreamBatch) apply(ctx context.Context, tx *gorm.DB, plan dreamPlan, invocation string) error {
@@ -102,6 +159,19 @@ func (b dreamBatch) apply(ctx context.Context, tx *gorm.DB, plan dreamPlan, invo
 		if err := tenantdata.TenantExec(db, `INSERT INTO ai_memory_dream_cursors(tenant_id,user_id,scope_key,mode,item_id,item_revision,source_hash)
    VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,user_id,item_id,mode)
    DO UPDATE SET scope_key=EXCLUDED.scope_key,item_revision=EXCLUDED.item_revision,source_hash=EXCLUDED.source_hash,processed_at=now()`, f.UserID, key, b.mode, f.ID, f.Revision, f.Source.Hash); err != nil {
+			return err
+		}
+	}
+	for _, t := range b.traces {
+		if t.Source.Hash == t.CursorHash {
+			continue
+		}
+		if err := ensureNativeNamespace(db, b.namespace, key); err != nil {
+			return err
+		}
+		if err := tenantdata.TenantExec(db, `INSERT INTO ai_memory_dream_run_cursors(tenant_id,user_id,scope_key,mode,run_id,run_revision,trace_hash)
+   VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant_id,user_id,run_id,mode)
+   DO UPDATE SET scope_key=EXCLUDED.scope_key,run_revision=EXCLUDED.run_revision,trace_hash=EXCLUDED.trace_hash,processed_at=now()`, t.UserID, key, b.mode, t.RunID, t.Revision, t.Source.Hash); err != nil {
 			return err
 		}
 	}

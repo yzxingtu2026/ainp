@@ -95,6 +95,15 @@ type MemoryDreamCursor struct {
 
 func (MemoryDreamCursor) TableName() string { return "ai_memory_dream_cursors" }
 
+type MemoryDreamRunCursor struct {
+	RunRevision                              uint64
+	TenantID                                 string `gorm:"size:64;not null"`
+	UserID, ScopeKey, RunID, Mode, TraceHash string
+	ProcessedAt                              time.Time
+}
+
+func (MemoryDreamRunCursor) TableName() string { return "ai_memory_dream_run_cursors" }
+
 type MemoryDreamNote struct {
 	TenantID                                   string `gorm:"size:64;not null"`
 	UserID, ScopeKey, ID, Kind, Title, Summary string

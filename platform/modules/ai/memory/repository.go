@@ -14,7 +14,7 @@ var memoryModelRegistration struct {
 
 func registerMemoryTenantModels() error {
 	memoryModelRegistration.Do(func() {
-		for _, m := range []any{MemoryItem{}, MemoryItemVersion{}, MemoryEvidence{}, MemoryProjection{}, MemoryDaySummary{}, MemoryCurrentProfile{}, MemoryEvaluation{}, MemoryGovernanceDecision{}, MemoryRelation{}, MemoryNamespace{}, MemoryProjectGrant{}, MemoryTopicHead{}, MemoryTopicChange{}, MemoryCoordinationRecord{}, MemoryDreamTouch{}, MemoryDreamCursor{}, MemoryDreamNote{}, MemoryForgetReceipt{}} {
+		for _, m := range []any{MemoryItem{}, MemoryItemVersion{}, MemoryEvidence{}, MemoryProjection{}, MemoryDaySummary{}, MemoryCurrentProfile{}, MemoryEvaluation{}, MemoryGovernanceDecision{}, MemoryRelation{}, MemoryNamespace{}, MemoryProjectGrant{}, MemoryTopicHead{}, MemoryTopicChange{}, MemoryCoordinationRecord{}, MemoryDreamTouch{}, MemoryDreamCursor{}, MemoryDreamRunCursor{}, MemoryDreamNote{}, MemoryForgetReceipt{}} {
 			if err := tenantdata.DefaultRegistry.Register(m, tenantdata.ModelOptions{Kind: tenantdata.TenantOwned, InjectOnCreate: true, SystemAccess: true}); err != nil {
 				memoryModelRegistration.err = err
 				return

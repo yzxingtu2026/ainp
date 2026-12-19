@@ -239,9 +239,14 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
               :key="note.title + note.sources.map(source => source.id).join()"
             >
               <NThing :title="note.title" :description="note.summary" />
-              <NButton v-for="source in note.sources" :key="source.id" text @click="show(source)">
-                {{ tr('source') }} · {{ source.id }}
-              </NButton>
+              <template v-for="source in note.sources" :key="source.id">
+                <NText v-if="source.trace" depth="3" class="mr-8px text-12px">
+                  {{ tr('traceSource') }} · {{ source.id }}
+                </NText>
+                <NButton v-else text @click="show(source)">
+                  {{ tr('source') }} · {{ source.id }}
+                </NButton>
+              </template>
             </NListItem>
           </NList>
           <NEmpty v-else :description="tr('noExperience')" />

@@ -1059,6 +1059,7 @@ const local: App.I18n.Schema = {
       confidence: "置信度",
       source: "来源",
       sourceRevoked: "来源已撤权，正文不可访问",
+      traceSource: "任务轨迹",
       edit: "纠正",
       remove: "删除",
       confirmDelete: "删除后将立即停止召回，是否继续？",

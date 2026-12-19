@@ -1148,6 +1148,7 @@ declare namespace App {
           confidence: string;
           source: string;
           sourceRevoked: string;
+          traceSource: string;
           edit: string;
           remove: string;
           confirmDelete: string;
