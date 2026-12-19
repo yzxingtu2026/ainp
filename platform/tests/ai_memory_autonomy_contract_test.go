@@ -68,3 +68,16 @@ func TestAIMemoryContentHashStable(t *testing.T) {
 		t.Fatalf("content hash = %s, want %s", hash, expected)
 	}
 }
+
+func TestAIMemoryOutcomeLanguageIsNotTransient(t *testing.T) {
+	for _, statement := range []string{"这次分批导入顺利完成", "本次批量导入卡在超时", "这一次先检查表头后进展顺利"} {
+		if aimemory.TransientText(statement) {
+			t.Errorf("outcome statement was treated as a temporary instruction: %q", statement)
+		}
+	}
+	for _, instruction := range []string{"仅这次用表格", "本轮不记", "暂时别保存"} {
+		if !aimemory.TransientText(instruction) {
+			t.Errorf("temporary instruction was not recognized: %q", instruction)
+		}
+	}
+}

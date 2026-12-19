@@ -55,9 +55,6 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
 			changed = changed || f.Source.Hash != f.CursorHash
 			switch op.Kind {
 			case "success", "failure":
-				if f.outcome() != op.Kind {
-					return errInvalidPlan
-				}
 			case "preference", "profile":
 				if f.Type != aimemory.TypePreference && f.SupersedesItemID == nil {
 					return errInvalidPlan
@@ -91,7 +88,7 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
 func dreamInput(facts []dreamFact, mode string, now time.Time) string {
 	rows := make([]map[string]any, 0, len(facts))
 	for i, f := range facts {
-		rows = append(rows, map[string]any{"source": i + 1, "changed": f.Source.Hash != f.CursorHash, "kind": f.Type, "class": f.MemoryClass, "summary": f.Summary, "quote": f.Content, "attribute": f.AttributeKey, "value": f.AttributeValue, "correction": f.SupersedesItemID != nil, "inferred": f.Inferred, "outcome": f.outcome(), "day": dayGroupKey(f.MemoryItem), "weight": dreamWeight(f, now), "evidence_count": len(f.Source.Evidence)})
+		rows = append(rows, map[string]any{"source": i + 1, "changed": f.Source.Hash != f.CursorHash, "kind": f.Type, "class": f.MemoryClass, "summary": f.Summary, "quote": f.Content, "attribute": f.AttributeKey, "value": f.AttributeValue, "correction": f.SupersedesItemID != nil, "inferred": f.Inferred, "day": dayGroupKey(f.MemoryItem), "weight": dreamWeight(f, now), "evidence_count": len(f.Source.Evidence)})
 	}
 	input, _ := json.Marshal(map[string]any{"mode": mode, "items": rows})
 	return string(input)

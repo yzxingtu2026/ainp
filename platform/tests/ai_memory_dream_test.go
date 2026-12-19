@@ -106,7 +106,7 @@ func dreamDB(t *testing.T) (*gorm.DB, context.Context, aimemory.Namespace) {
 	p.Enabled = true
 	p.ConsolidationModelAlias = "dream-test"
 	policy, _ := json.Marshal(p)
-	for i, text := range []string{"库存整批导入测试失败，原因是超时。", "改为先检查表头、再按仓库分批导入，测试通过。", "汇报导入进度时用看板", "private-sentinel"} {
+	for i, text := range []string{"库存整批导入跑到一半就停了，卡在超时。", "先检查表头再按仓库分批导入，十个仓库都正常入库。", "汇报导入进度时用看板", "private-sentinel"} {
 		id := fmt.Sprintf("item-%d", i+1)
 		exec(`INSERT INTO ai_memory_items(tenant_id,user_id,id,type,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,explicit_user_intent,policy_json) VALUES('t','u',?,?,'active',?,?,0.99,'normal',90,1,'unknown',now(),now(),true,?)`, id, []string{"event", "event", "preference", "fact"}[i], text, text, policy)
 		for j := 0; j < []int{1, 2, 2, 1}[i]; j++ {
@@ -274,8 +274,8 @@ func TestMemoryDreamLive(t *testing.T) {
 			kinds[r.Kind] = true
 		}
 	}
-	if !kinds["topic"] || !kinds["stage"] {
-		t.Fatal("missing grounded topic or stage")
+	if !kinds["topic"] || !kinds["stage"] || !kinds["success"] || !kinds["failure"] {
+		t.Fatalf("ordinary outcome language did not produce grounded topic, stage and experience kinds: %v", kinds)
 	}
 	usage, _ := json.Marshal(g.usage)
 	t.Logf("dream calls=%d elapsed=%s notes=%d usage=%s", g.calls, time.Since(start), len(rows), usage)

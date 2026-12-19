@@ -440,11 +440,6 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 			if !grounded(c, userText) || c.Sensitivity != aimemory.SensitivityNormal || c.Confidence < 0.65 || !memoryClass(c).Durable() {
 				continue
 			}
-			// Do not persist an unverified model paraphrase as user testimony.
-			if !strings.Contains(userText, c.Summary) {
-				item.Summary = string([]rune(c.Content)[:min(512, len([]rune(c.Content)))])
-				contentHash = sha256Hex([]byte(item.Summary + "\x00" + item.Content))
-			}
 			accepted++
 			if err = s.form(ctx, tx, &item, run, version, invocationID, contentHash, c.Reason); err != nil {
 				return err

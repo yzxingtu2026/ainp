@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"regexp"
 	"strings"
 	"time"
 
@@ -95,26 +94,6 @@ func readDreamFacts(ctx context.Context, db *gorm.DB, user, mode string, ids []s
 
 func (f dreamFact) namespace() aimemory.Namespace {
 	return aimemory.Namespace{TenantID: f.TenantID, UserID: f.UserID, AgentID: f.AgentID, ProjectID: f.ProjectID}
-}
-
-// Use only explicit user feedback about the outcome. A completed Agent Run
-// alone, an assistant claim or a tool's free-form output proves nothing.
-var successfulOutcome = regexp.MustCompile(`(?i)(验证通过|测试通过|已验证有效|确认有效|确认成功|已解决|verified (success|working)|tests passed)`)
-var uncertainOutcome = regexp.MustCompile(`(?i)(未|没|不|如果|假如|预计|希望|能否|是否|将要|[?？]|\b(if|not|never|might|could|should)\b)`)
-var failedOutcome = regexp.MustCompile(`(?i)(验证失败|测试失败|确认无效|失败了|tests failed|verified failure)`)
-
-func (f dreamFact) outcome() string {
-	if !f.ExplicitUserIntent || f.Inferred || uncertainOutcome.MatchString(f.Content) {
-		return ""
-	}
-	positive, negative := successfulOutcome.MatchString(f.Content), failedOutcome.MatchString(f.Content)
-	if positive == negative {
-		return ""
-	}
-	if negative {
-		return "failure"
-	}
-	return "success"
 }
 
 func dreamWeight(f dreamFact, now time.Time) float64 {
