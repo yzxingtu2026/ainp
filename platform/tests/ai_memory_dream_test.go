@@ -276,6 +276,7 @@ func TestMemoryDreamLive(t *testing.T) {
 	const maxAttempts = 3
 	misses := 0
 	var lastKinds map[string]bool
+	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		db, ctx, n := dreamDB(t)
 		m, err := (einomodel.Factory{}).New(ctx, einoadapter.ChatModelConfig{ModelAlias: "dream-test", Model: &aimodel.ResolvedModel{ModelType: aimodel.ModelTypeChat, Protocol: cfg.protocol, BaseURL: cfg.baseURL, Credential: cfg.apiKey, RemoteModelID: cfg.model, Capabilities: aimodel.Capabilities{Features: []aimodel.Feature{aimodel.FeatureStructuredOutput}, StructuredOutputStrategies: []aimodel.StructuredOutputStrategy{aimodel.StructuredOutputResponseOnlyFunction}}}})
@@ -286,7 +287,9 @@ func TestMemoryDreamLive(t *testing.T) {
 		svc := memory.NewMemoryConsolidationService(db, g)
 		start := time.Now()
 		if err := svc.Consolidate(ctx, n.UserID); err != nil {
-			t.Fatal(err)
+			misses++
+			lastErr = err
+			continue
 		}
 		if err := svc.Consolidate(ctx, n.UserID); err != nil || g.calls != 1 {
 			t.Fatal("unchanged replay")
@@ -309,6 +312,9 @@ func TestMemoryDreamLive(t *testing.T) {
 		}
 		misses++
 		lastKinds = kinds
+	}
+	if lastErr != nil {
+		t.Fatalf("dream consolidation did not produce a valid plan after %d attempts (miss-rate=%d/%d): %v", maxAttempts, misses, maxAttempts, lastErr)
 	}
 	t.Fatalf("ordinary outcome language did not produce grounded topic, stage and experience kinds after %d attempts (miss-rate=%d/%d): %v", maxAttempts, misses, maxAttempts, lastKinds)
 }

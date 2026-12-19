@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	"github.com/yzxingtu2026/ainp/platform/framework/status"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -343,6 +344,8 @@ func TestMemoryTaskTraceOnlyPostgres(t *testing.T) {
 		`{"operations":[{"operation":"summary","kind":"topic","title":"主题","summary":"仅轨迹的主题","sources":[1]}]}`,
 		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"preference","title":"偏好","summary":"偏好","sources":[1]}]}`,
 		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"duplicate","kind":"topic","title":"重复","summary":"重复","sources":[1,1]}]}`,
+		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"success","title":"成功","summary":"仅凭轨迹声称成功","sources":[1]}]}`,
+		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"failure","title":"失败","summary":"仅凭轨迹声称失败","sources":[1]}]}`,
 	} {
 		fresh, freshCtx, _ := dreamSchema(t)
 		insertImportTrajectory(t, fresh, "run-task", "conv-task", false)
@@ -384,6 +387,9 @@ func TestMemoryTaskTraceRecallPostgres(t *testing.T) {
 	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
 	if dsn == "" {
 		t.Skip("AINP_TEST_DATABASE_DSN is not set")
+	}
+	if err := prompt.LoadDir("../prompts"); err != nil {
+		t.Fatal(err)
 	}
 	admin, err := database.Open(dsn)
 	if err != nil {

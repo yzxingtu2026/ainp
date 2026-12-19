@@ -77,6 +77,11 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact, traces []dreamTrace) e
 				return errInvalidPlan
 			}
 		}
+		if (op.Kind == "success" || op.Kind == "failure") && factRefs == 0 {
+			// Success and failure experiences must stay grounded in the
+			// user's own feedback; a trajectory alone is process evidence.
+			return errInvalidPlan
+		}
 		if !changed {
 			return errInvalidPlan
 		}
@@ -115,7 +120,7 @@ func dreamInput(facts []dreamFact, traces []dreamTrace, mode string, now time.Ti
 		}
 		rows = append(rows, row)
 	}
-	input, _ := json.Marshal(map[string]any{"mode": mode, "items": rows})
+	input, _ := json.Marshal(map[string]any{"mode": mode, "trace_only": len(facts) == 0, "items": rows})
 	return string(input)
 }
 
