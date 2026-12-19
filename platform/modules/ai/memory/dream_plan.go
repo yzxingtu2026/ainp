@@ -101,6 +101,7 @@ func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dr
 		alias = b.policy.ExtractionModelAlias
 	}
 	maxTokens := int64(b.policy.MaxRecallTokens)
+	temp := float64(0)
 	cfg := einoadapter.NativeMemoryConfig{Backend: s.store.backend.TopicReader(), Namespace: b.namespace, Store: s.store, SessionID: b.lease.Owner}
 	started := time.Now()
 	var response aimodelruntime.GenerateResponse
@@ -110,7 +111,7 @@ func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dr
 			ModelAlias: alias, Instructions: instructions + "\n" + prompt.MustGet("ai/memory-consolidation"),
 			Messages:         []aimodelruntime.Message{{Role: aimodelruntime.RoleUser, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: input}}}},
 			StructuredOutput: &aimodelruntime.StructuredOutput{Name: "memory_consolidation_plan", Strict: true, Schema: consolidationPlanSchema()},
-			TimeoutMS:        60000, MaxOutputTokens: &maxTokens, Metadata: map[string]string{"purpose": "memory_consolidation", "policy_version": b.policy.PolicyVersion, "mode": b.mode},
+			TimeoutMS:        60000, MaxOutputTokens: &maxTokens, Temperature: &temp, Metadata: map[string]string{"purpose": "memory_consolidation", "policy_version": b.policy.PolicyVersion, "mode": b.mode},
 		})
 		if err != nil {
 			return "", errors.New("dream invocation failed")
