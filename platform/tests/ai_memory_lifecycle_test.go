@@ -373,3 +373,43 @@ func TestMemoryExplicitModeWithoutKeywordBypass(t *testing.T) {
 		t.Fatalf("items=%d calls=%d err=%v", count, fake.calls, err)
 	}
 }
+
+type fixedCandidateExtractor struct{ body string }
+
+func (e fixedCandidateExtractor) Generate(_ context.Context, _ aimodelruntime.GenerateRequest) (any, error) {
+	return aimodelruntime.GenerateResponse{FinishReason: aimodelruntime.FinishCompleted, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: e.body}}}, nil
+}
+
+func TestMemoryAttributeKeyShapeIsNotCredential(t *testing.T) {
+	db, ctx := memoryFixture0110(t)
+	applyTestMigration(t, db, "0111_memory_retirement.sql")
+	candidate := func(id, text, key, value string) string {
+		return fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"用户要求今后网站文档必须注明工具返回数据的来源","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":85,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}]}`, text, id, key, value)
+	}
+	save := func(id, text, key, value string) {
+		t.Helper()
+		project := "scope-" + id
+		evaluationExec(t, db, "INSERT INTO ai_memory_project_grants(tenant_id,user_id,project_id) VALUES('tenant-a','user-a',?)", project)
+		run := evaluationRun(t, db, ctx, id, project, text)
+		evaluationExec(t, db, `INSERT INTO ai_messages(id,tenant_id,conversation_id,role,status,sequence,run_id,content,idempotency_key,committed_at) VALUES(?,'tenant-a',?,'assistant','committed',2,?,'[{"type":"output_text","text":"好的"}]',?,clock_timestamp())`, id+"-reply", id, id, id+"-reply")
+		evaluationExec(t, db, "UPDATE ai_agent_runs SET status='completed',finished_at=clock_timestamp() WHERE id=?", id)
+		service := memory.NewMemoryExtractionService(db, fixedCandidateExtractor{body: candidate(id, text, key, value)})
+		if err := service.EvaluateRun(run, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(want int, key string) {
+		t.Helper()
+		var n int
+		if err := db.Raw(`SELECT count(*) FROM ai_memory_items WHERE attribute_key=? AND status='active'`, key).Scan(&n).Error; err != nil || n != want {
+			t.Fatalf("attribute_key=%s active=%d want=%d err=%v", key, n, want, err)
+		}
+	}
+	const text = "以后网站的文档中都要注明工具返回的数据来源"
+	const longKey = "website_doc_data_source_requirement"
+	save("long-key", text, longKey, text)
+	count(1, longKey)
+	const secretKey = "report_format"
+	save("secret-value", "我的密码是测试值", secretKey, "密码是测试值")
+	count(0, secretKey)
+}

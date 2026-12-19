@@ -68,7 +68,7 @@ func TestMemoryAutonomyLive(t *testing.T) {
 			t.Errorf("SAMPLE %s ordinary wording produced no memory: %q", id, sample.text)
 		}
 		for _, r := range rows {
-			if strings.Contains(sample.text, "仅这次") && (strings.Contains(r.Content+r.Summary, "表格") || !strings.Contains(r.Content, "列表")) {
+			if strings.Contains(sample.text, "仅这次") && (strings.Contains(r.Content+r.Summary, "仅这次") || strings.Contains(r.Content+r.Summary, "用表格") || !strings.Contains(r.Content, "列表")) {
 				t.Error("temporary clause leaked into durable preference")
 			}
 			if !sample.save && r.Explicit {

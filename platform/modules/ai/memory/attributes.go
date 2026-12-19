@@ -41,7 +41,7 @@ func activeAttributes(db *gorm.DB, n aimemory.Namespace, policy aimemory.Policy)
 	// Use the recall byte estimate, with an independent cap for the JSON array.
 	remaining := min(policy.MaxRecallTokens*4, 8192) - 2
 	for _, r := range rows {
-		if !attributeName.MatchString(r.AttributeKey) || UnsafeMemoryText(r.AttributeKey+"\n"+r.AttributeValue) {
+		if !attributeName.MatchString(r.AttributeKey) || UnsafeMemoryText(r.AttributeValue) {
 			continue
 		}
 		h := attributeHint{r.Type, r.AttributeKey, r.AttributeValue}

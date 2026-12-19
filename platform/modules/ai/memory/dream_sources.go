@@ -78,7 +78,7 @@ func readDreamFacts(ctx context.Context, db *gorm.DB, user, mode string, ids []s
 	facts := rows[:0]
 	for _, f := range rows {
 		var p aimemory.Policy
-		if strictJSON(f.PolicyJSON, &p) != nil || !p.Enabled || p.DisableExperience || p.Validate() != nil || UnsafeMemoryText(f.Summary+"\n"+f.Content+"\n"+f.AttributeKey+"\n"+f.AttributeValue) {
+		if strictJSON(f.PolicyJSON, &p) != nil || !p.Enabled || p.DisableExperience || p.Validate() != nil || UnsafeMemoryText(f.Summary+"\n"+f.Content+"\n"+f.AttributeValue) {
 			continue
 		}
 		if json.Unmarshal(f.EvidenceJSON, &f.Source.Evidence) != nil || len(f.Source.Evidence) == 0 {
