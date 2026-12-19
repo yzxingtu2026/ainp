@@ -30,7 +30,7 @@ func memoryClass(c memoryCandidate) aimemory.Class {
 }
 
 func grounded(c memoryCandidate, user string) bool {
-	if UnsafeMemoryText(strings.Join([]string{c.Summary, c.Content, c.AttributeKey, c.AttributeValue}, "\n")) || aimemory.TransientText(c.Content) {
+	if UnsafeMemoryText(strings.Join([]string{c.Summary, c.Content, c.AttributeKey, c.AttributeValue}, "\n")) {
 		return false
 	}
 	if !strings.Contains(user, strings.TrimSpace(c.Content)) {

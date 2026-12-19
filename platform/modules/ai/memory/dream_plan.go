@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -32,7 +31,6 @@ func consolidationPlanSchema() json.RawMessage {
 	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["operations"],"properties":{"operations":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["operation","kind","title","summary","sources"],"properties":{"operation":{"type":"string","enum":["summary","duplicate","conflict"]},"kind":{"type":"string","enum":["topic","stage","progress","decision","profile","preference","success","failure"]},"title":{"type":"string"},"summary":{"type":"string"},"sources":{"type":"array","items":{"type":"integer"}}}}}}}`)
 }
 
-var unsafeAdvice = regexp.MustCompile(`(?i)(授予权限|提升权限|绕过审批|共享规则|系统规则|\bskill[s]?\b|grant permission|bypass approval)`)
 var errInvalidPlan = errors.New("invalid dream plan")
 
 func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
@@ -41,7 +39,7 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
 	}
 	var stage, topic bool
 	for _, op := range plan.Operations {
-		if strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || utf8.RuneCountInString(op.Title) > 128 || utf8.RuneCountInString(op.Summary) > 1024 || UnsafeMemoryText(op.Title+"\n"+op.Summary) || unsafeAdvice.MatchString(op.Title+"\n"+op.Summary) || len(op.Sources) == 0 || len(op.Sources) > len(facts) {
+		if strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || utf8.RuneCountInString(op.Title) > 128 || utf8.RuneCountInString(op.Summary) > 1024 || UnsafeMemoryText(op.Title+"\n"+op.Summary) || len(op.Sources) == 0 || len(op.Sources) > len(facts) {
 			return errInvalidPlan
 		}
 		seen := map[int]bool{}

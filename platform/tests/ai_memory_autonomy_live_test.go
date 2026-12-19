@@ -32,6 +32,9 @@ func TestMemoryAutonomyLive(t *testing.T) {
 		text string
 		save bool
 	}{
+		{"临时文件以后统一放在项目目录", true},
+		{"以后网站的文档中都要注明工具返回的数据来源", true},
+		{"仅这次用表格，以后默认用列表", true},
 		{"这次分批导入顺利完成", true},
 		{"本次批量导入卡在超时", true},
 		{"先检查表头再按仓库分批导入，十个仓库都正常入库", true},
@@ -65,6 +68,9 @@ func TestMemoryAutonomyLive(t *testing.T) {
 			t.Errorf("SAMPLE %s ordinary wording produced no memory: %q", id, sample.text)
 		}
 		for _, r := range rows {
+			if strings.Contains(sample.text, "仅这次") && (strings.Contains(r.Content+r.Summary, "表格") || !strings.Contains(r.Content, "列表")) {
+				t.Error("temporary clause leaked into durable preference")
+			}
 			if !sample.save && r.Explicit {
 				t.Errorf("SAMPLE %s speculation became a verified result: %q", id, r.Summary)
 			}

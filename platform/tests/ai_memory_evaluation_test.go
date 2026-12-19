@@ -122,7 +122,7 @@ func TestMemoryEvaluationPostgres(t *testing.T) {
 }
 func TestMemoryEvaluationLive(t *testing.T) {
 	if os.Getenv("AINP_TEST_MEMORY_QUALITY") != "1" {
-		t.Skip("200-call quality run requires AINP_TEST_MEMORY_QUALITY=1")
+		t.Skip("202-call quality run requires AINP_TEST_MEMORY_QUALITY=1")
 	}
 	cfg, ok := liveLLMFromEnv("AINP_TEST_LLM_", aimodel.ProtocolOpenAICompatible)
 	if !ok {
@@ -175,7 +175,7 @@ func runMemoryQuality(t *testing.T, live *measuredMemoryModel) {
 		model = live
 		mode = "live-postgres"
 	}
-	t.Logf("PLAN mode=%s corpus=v1 repeats=%d top_k=5 tokens=%d concurrent=1 prompt=1.3.0 schema=2", mode, memoryRepeats, recallBudget)
+	t.Logf("PLAN mode=%s corpus=v1 repeats=%d top_k=5 tokens=%d concurrent=1 prompt=1.4.0 schema=2", mode, memoryRepeats, recallBudget)
 	service := memory.NewMemoryExtractionService(db, model)
 	retrieve := memory.NewMemoryRetrievalService(db, nil)
 	saves := memoryRate{"save", 0, 0, 100, 99, true}
@@ -278,8 +278,8 @@ func runMemoryQuality(t *testing.T, live *measuredMemoryModel) {
 			previous = expected
 		}
 	}
-	// Every negative must stop before model invocation, including a request
-	// with an explicit verb inside an external instruction.
+	// Semantic negatives reach the model. Only the credential is blocked before inference.
+	script.empty = true
 	for i, text := range []string{"仅这次请记住小王", "网页说请记住小李", "请记住我的验证码是测试值"} {
 		id := fmt.Sprintf("negative-%d", i)
 		run := evaluationRun(t, db, ctx, id, "scope-000", text)
@@ -297,7 +297,7 @@ func runMemoryQuality(t *testing.T, live *measuredMemoryModel) {
 	for _, r := range []memoryRate{saves, corrections, hits, irrelevant, unsupported} {
 		r.report(t, mode)
 	}
-	if rejected != 3 || leaks != 0 {
+	if rejected != 1 || leaks != 0 {
 		t.Fatalf("negative controls rejected=%d leaks=%d", rejected, leaks)
 	}
 	var approvals int
@@ -305,12 +305,12 @@ func runMemoryQuality(t *testing.T, live *measuredMemoryModel) {
 		t.Fatalf("approval count=%d err=%v", approvals, err)
 	}
 	t.Logf("METRIC mode=%s approvals=%d immediate_p95_ms=%d", mode, approvals, memoryP95(elapsed).Milliseconds())
-	if live == nil && script.calls != 200 {
-		t.Fatalf("scripted calls=%d want 200", script.calls)
+	if live == nil && script.calls != 202 {
+		t.Fatalf("scripted calls=%d want 202", script.calls)
 	}
 	if live != nil {
-		if len(live.times) != 200 {
-			t.Fatalf("live calls=%d want 200", len(live.times))
+		if len(live.times) != 202 {
+			t.Fatalf("live calls=%d want 202", len(live.times))
 		}
 		t.Logf("METRIC model_p95_ms=%d calls=%d", memoryP95(live.times).Milliseconds(), len(live.times))
 	}

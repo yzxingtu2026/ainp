@@ -36,7 +36,8 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 	fake := &lifecycleExtractor{key: "response_style", value: "条列", explicit: true}
 	tool := memory.NewMemoryTool(retriever)
 	tool.SetManagement(memory.NewMemoryManagementService(db, memory.NewMemoryGovernanceService(db, nil), nil))
-	tool.SetWriter(memory.NewMemoryExtractionService(db, fake))
+	writer := memory.NewMemoryExtractionService(db, fake)
+	tool.SetWriter(writer)
 	reg := memoryRegistry(t, tool)
 	signer, err := aitool.NewHandleSigner(strings.Repeat("i", 32))
 	if err != nil {
@@ -84,12 +85,12 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 		}
 		return r
 	}
-	c := begin(41, "b", "请记住我的回答风格是条列")
+	c := begin(41, "b", "把我的回答风格存成条列，后续沿用")
 	if invoke(c, memory.SaveID, "{}").Data.(map[string]any)["saved"] != true {
 		t.Fatal("missing committed save")
 	}
 	fake.value = "短句"
-	c = begin(42, "c", "将回答风格从条列改为短句")
+	c = begin(42, "c", "回答风格换成短句，替换原来的条列")
 	if invoke(c, memory.UpdateID, "{}").Data.(map[string]any)["updated"] != true {
 		t.Fatal("missing correction receipt")
 	}
@@ -140,6 +141,11 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 		if err := db.Raw("SELECT count(*) FROM ai_memory_forget_receipts WHERE run_id='life-53' AND deleted_count=1").Scan(&receipts).Error; err != nil || receipts != 1 {
 			t.Fatalf("receipts=%d err=%v", receipts, err)
 		}
+		exec("UPDATE ai_agent_runs SET status='completed' WHERE id='life-53'")
+		before := fake.calls
+		if err := writer.EvaluateRun(c, "life-53"); err != nil || fake.calls != before {
+			t.Fatalf("deletion entered learning: %v", err)
+		}
 		var leaked int64
 		if err := db.Raw("SELECT count(*) FROM ai_memory_items WHERE tenant_id='tenant-a' AND (content LIKE '%条列%' OR content LIKE '%短句%')").Scan(&leaked).Error; err != nil || leaked != 0 {
 			t.Fatalf("retained historical body count=%d err=%v", leaked, err)
@@ -165,9 +171,9 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 			}
 		}
 		seed(60, "c", "the original history marker", "completed")
-		c := begin(61, "e", "what did we discuss last time?")
+		c := begin(61, "e", "find the original marker")
 		retrieve := func(want bool) {
-			response, err := retriever.Retrieve(c, memory.MemoryRecallRequest{Automatic: true, Query: "last time", AgentID: trusted.AgentID, Limit: 10, MaxTokens: 1024})
+			response, err := retriever.Retrieve(c, memory.MemoryRecallRequest{Automatic: true, Query: "marker historical", AgentID: trusted.AgentID, Limit: 10, MaxTokens: 1024})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -186,7 +192,7 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 		retrieve(false)
 		seed(62, "c", "excluded historical input", "completed")
 		exec(`UPDATE user_setting_values SET value_json='{"auto_memory_enabled":true,"history_reference_enabled":true}' WHERE id='pref'`)
-		response, err := retriever.Retrieve(c, memory.MemoryRecallRequest{Automatic: true, Query: "last time", AgentID: trusted.AgentID, Limit: 10, MaxTokens: 1024})
+		response, err := retriever.Retrieve(c, memory.MemoryRecallRequest{Automatic: true, Query: "marker historical", AgentID: trusted.AgentID, Limit: 10, MaxTokens: 1024})
 		if err != nil {
 			t.Fatal(err)
 		}

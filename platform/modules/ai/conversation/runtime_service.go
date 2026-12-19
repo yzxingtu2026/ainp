@@ -68,7 +68,6 @@ type AgentRuntimeService struct {
 	authorization      auth.AuthorizationProvider
 	runtimeContext     runtimecontext.Provider
 	pageContexts       *pagecontext.Registry
-	immediateMemory    func(context.Context, string) (bool, error)
 	memoryRetriever    MemoryRecallFunc
 	nativeMemory       aimemory.Backend
 	nativeMemoryStore  aimemory.NativeCoordinationStore
@@ -93,9 +92,6 @@ type AgentRuntimeService struct {
 	runCancels    map[string]context.CancelFunc
 }
 
-func (s *AgentRuntimeService) SetImmediateMemory(write func(context.Context, string) (bool, error)) {
-	s.immediateMemory = write
-}
 func (s *AgentRuntimeService) SetMemoryRetriever(retriever MemoryRecallFunc) {
 	s.memoryRetriever = retriever
 }
@@ -1109,14 +1105,6 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	trustedContext.AutoMemoryEnabled = trustedContext.AutoMemoryEnabled && !memoryDisabled
 	trustedContext.MemoryProjectID = conversation.MemoryProjectID
 	ctx = runtimecontext.WithTrusted(ctx, trustedContext)
-	saved := false
-	if trustedContext.AutoMemoryEnabled && s.immediateMemory != nil {
-		var writeErr error
-		saved, writeErr = s.immediateMemory(ctx, run.ID)
-		if writeErr != nil {
-			logging.Warn(ctx, "immediate memory unavailable", "run_id", run.ID)
-		}
-	}
 	scopeID, err := s.ensureToolScope(ctx, run, &agentRow)
 	if err != nil {
 		return s.fail(ctx, run, "tool_scope_failed")
@@ -1184,12 +1172,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		if effective.ContractKey != "" {
 			metadata["contract_key"], metadata["contract_version"] = effective.ContractKey, effective.ContractVersion
 		}
-		instructions := effective.Text
-		if saved {
-			instructions += "\n\n" + prompt.MustGet("ai/memory-saved")
-		} else {
-			instructions += "\n\n" + prompt.MustGet("ai/memory-unconfirmed")
-		}
+		instructions := effective.Text + "\n\n" + prompt.MustGet("ai/memory-unconfirmed")
 		for _, section := range [][]aimodelruntime.Message{
 			injectTrustedRuntimeContext(nil, trustedContext),
 			injectPageContext(nil, pageSnapshot),

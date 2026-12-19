@@ -100,7 +100,7 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 	return s.evaluate(ctx, runID, false, false)
 }
 
-// Immediate is called once before the main model. A positive receipt requires
+// Immediate evaluates an explicit save or correction. A positive receipt requires
 // a committed active item (including a merged evidence row), never model text.
 func (s *MemoryExtractionService) Immediate(ctx context.Context, runID string) (bool, error) {
 	return s.immediate(ctx, runID, false)
@@ -178,10 +178,7 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 		return jobPermanent(fmt.Errorf("eligible trigger message missing"))
 	}
 	userText, ok := eligibleText(trigger, aimodelruntime.PartInputText)
-	if immediate && (!ok || !explicitRequest.MatchString(userText)) {
-		return nil
-	}
-	if !ok || trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID || UnsafeMemoryText(userText) || aimemory.TransientText(userText) || forgetCommand.MatchString(strings.TrimSpace(userText)) {
+	if !ok || trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID || UnsafeMemoryText(userText) {
 		return s.recordSkipped(ctx, run, "ineligible_delta")
 	}
 	source := trigger.CreatedAt
@@ -195,8 +192,17 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	if err != nil {
 		return err
 	}
-	if (!ctrl.AutoLearning || policy.DisableAutoLearning) && !explicitRequest.MatchString(userText) {
+	if !immediate && (!ctrl.AutoLearning || policy.DisableAutoLearning) {
 		return s.recordSkipped(ctx, run, "learning_disabled")
+	}
+	// A committed deletion cannot be relearned from its own trigger.
+	var receipt MemoryForgetReceipt
+	result := db.Where("user_id=? AND run_id=?", run.UserID, run.ID).Limit(1).Find(&receipt)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return s.recordSkipped(ctx, run, "forget_receipt")
 	}
 	if s.nativeAuth != nil {
 		if err := s.nativeAuth.Authorize(ctx, n); err != nil {
@@ -226,7 +232,7 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	if err != nil {
 		return err
 	}
-	arguments := map[string]any{"active_attributes": hints, "run_id": run.ID, "conversation_id": run.ConversationID, "observed_at": source, "user_message": map[string]any{"id": trigger.ID, "sequence": trigger.Sequence, "text": userText}, "allowed_source_message_ids": mapKeys(allowed), "max_candidates": policy.MaxCandidatesPerTurn, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion}
+	arguments := map[string]any{"explicit_only": immediate, "active_attributes": hints, "run_id": run.ID, "conversation_id": run.ConversationID, "observed_at": source, "user_message": map[string]any{"id": trigger.ID, "sequence": trigger.Sequence, "text": userText}, "allowed_source_message_ids": mapKeys(allowed), "max_candidates": policy.MaxCandidatesPerTurn, "policy_version": policy.PolicyVersion, "prompt_version": policy.PromptVersion, "schema_version": policy.SchemaVersion}
 	body, _ := json.Marshal(arguments)
 	hash := sha256Hex(body)
 	evaluation := existing
@@ -286,6 +292,15 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 		logging.Warn(ctx, "memory extraction schema mismatch", "run_id", run.ID, "text_len", len(text), "candidate_count", len(output.Candidates), "max_allowed", policy.MaxCandidatesPerTurn)
 		_ = s.markFailed(ctx, evaluation, "invalid_schema")
 		return jobPermanent(fmt.Errorf("invalid candidate schema"))
+	}
+	if immediate {
+		explicit := output.Candidates[:0]
+		for _, c := range output.Candidates {
+			if c.ExplicitUserIntent {
+				explicit = append(explicit, c)
+			}
+		}
+		output.Candidates = explicit
 	}
 	if err = s.persistCandidates(ctx, run, version, policy, evaluation, response.InvocationID, hash, allowed, output.Candidates, n, ctrl, source, userText); err != nil {
 		category := "persistence_error"

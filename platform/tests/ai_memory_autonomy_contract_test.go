@@ -69,15 +69,10 @@ func TestAIMemoryContentHashStable(t *testing.T) {
 	}
 }
 
-func TestAIMemoryOutcomeLanguageIsNotTransient(t *testing.T) {
-	for _, statement := range []string{"这次分批导入顺利完成", "本次批量导入卡在超时", "这一次先检查表头后进展顺利"} {
-		if aimemory.TransientText(statement) {
-			t.Errorf("outcome statement was treated as a temporary instruction: %q", statement)
-		}
-	}
-	for _, instruction := range []string{"仅这次用表格", "本轮不记", "暂时别保存"} {
-		if !aimemory.TransientText(instruction) {
-			t.Errorf("temporary instruction was not recognized: %q", instruction)
+func TestAIMemorySemanticDecisionsReachModel(t *testing.T) {
+	for _, statement := range []string{"临时文件以后统一存放在项目目录", "仅这次用表格，以后默认用列表", "本轮不记", "公司网站的文档中要标注工具返回的来源", "全公司都使用这个网站", "工具输出包括 token 用量", "修改密码页面的配色", "不要保存原图，以后统一导出小图", "for now, use the website"} {
+		if aimemory.UnsafeText(statement) || !aimemory.HistoryTextAllowed(statement) {
+			t.Errorf("semantic veto: %q", statement)
 		}
 	}
 }

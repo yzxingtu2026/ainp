@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -54,7 +53,7 @@ func (t *MemoryTool) forget(ctx context.Context, trusted *runtimecontext.Trusted
 		raw, ok := eligibleText(message, aimodelruntime.PartInputText)
 		raw = strings.TrimRight(strings.TrimSpace(raw), "。.!！")
 		prefix := forgetCommand.FindString(raw)
-		if message.CommittedAt == nil || !ok || prefix == "" || strings.ContainsAny(raw, "\r\n;；") || aimemory.HasExternalInstruction(raw) {
+		if message.CommittedAt == nil || !ok || prefix == "" || strings.ContainsAny(raw, "\r\n;；") {
 			return nil
 		}
 		actor := *auth.MustFromContext(ctx)
