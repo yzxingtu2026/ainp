@@ -1082,6 +1082,7 @@ const local: App.I18n.Schema = {
       confidence: "Confidence",
       source: "Source",
       sourceRevoked: "Source access revoked",
+      traceSource: "Task trace",
       edit: "Correct",
       remove: "Delete",
       confirmDelete: "Forget this memory now? Your chat history will be preserved.",

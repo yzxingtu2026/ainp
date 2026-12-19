@@ -41,9 +41,18 @@ type MemoryRecallRequest struct {
 	NormalOnly       bool
 }
 type MemoryProvenanceRef struct {
-	ItemID       string   `json:"item_id"`
-	ItemRevision uint64   `json:"item_revision"`
-	EvidenceIDs  []string `json:"evidence_ids"`
+	ItemID       string           `json:"item_id"`
+	ItemRevision uint64           `json:"item_revision"`
+	EvidenceIDs  []string         `json:"evidence_ids"`
+	TraceRefs    []MemoryTraceRef `json:"trace_refs,omitempty"`
+}
+
+// MemoryTraceRef points at the acknowledged trajectory snapshot of one Run.
+// It carries identifiers and hashes only, never tool arguments or results.
+type MemoryTraceRef struct {
+	RunID    string `json:"run_id"`
+	Revision uint64 `json:"revision"`
+	Hash     string `json:"hash"`
 }
 type MemoryRecallItem struct {
 	Inferred         bool                   `json:"inferred"`

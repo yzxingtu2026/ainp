@@ -83,6 +83,7 @@ var tenantModelClassifications = map[string]tenantModelClassification{
 	"modules/operations/runners/model.go:Token":                                        {Registered: true},
 	"modules/ai/memory/model.go:MemoryRelation":                                        {Registered: true},
 	"modules/ai/memory/native_model.go:MemoryDreamCursor":                              {Registered: true},
+	"modules/ai/memory/native_model.go:MemoryDreamRunCursor":                           {Registered: true},
 	"modules/ai/memory/native_model.go:MemoryDreamNote":                                {Registered: true},
 	"modules/ai/memory/native_model.go:MemoryForgetReceipt":                            {Registered: true},
 	"modules/demo/showcase/note_service.go:RevisionDoc":                                {Registered: true},

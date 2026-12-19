@@ -38,12 +38,14 @@ func NewMemoryConsolidationService(db *gorm.DB, invocations MemoryCandidateExtra
 func (s *MemoryConsolidationService) SetWriter(w outbox.Writer) { s.writer = w }
 
 type dreamBatch struct {
-	namespace aimemory.Namespace
-	lease     aimemory.Lease
-	policy    aimemory.Policy
-	mode      string
-	facts     []dreamFact
-	epoch     uint64
+	namespace  aimemory.Namespace
+	lease      aimemory.Lease
+	policy     aimemory.Policy
+	policyJSON []byte
+	mode       string
+	facts      []dreamFact
+	traces     []dreamTrace
+	epoch      uint64
 }
 
 func (s *MemoryConsolidationService) Consolidate(ctx context.Context, user string) error {
@@ -63,46 +65,98 @@ func (s *MemoryConsolidationService) consolidate(ctx context.Context, user, trig
 	if err != nil || !ctrl.Enabled {
 		return err
 	}
+	traces, err := loadDreamTraces(ctx, db, user, mode, nil)
+	if err != nil {
+		return err
+	}
 	// Preserve deterministic, oldest-change-first order. A full batch never
 	// acknowledges the tail. Different frozen policies may not share a model.
-	groups := map[string][]dreamFact{}
+	type dreamGroup struct {
+		facts  []dreamFact
+		traces []dreamTrace
+	}
+	groups := map[string]*dreamGroup{}
 	var keys []string
-	for _, f := range facts {
-		key := f.namespace().Key() + "\x00" + string(f.PolicyJSON)
-		if _, ok := groups[key]; !ok {
+	group := func(key string) *dreamGroup {
+		g, ok := groups[key]
+		if !ok {
+			g = &dreamGroup{}
+			groups[key] = g
 			keys = append(keys, key)
 		}
-		groups[key] = append(groups[key], f)
+		return g
+	}
+	for _, f := range facts {
+		key := f.namespace().Key() + "\x00" + string(f.PolicyJSON)
+		g := group(key)
+		g.facts = append(g.facts, f)
+	}
+	for _, t := range traces {
+		key := t.namespace().Key() + "\x00" + string(t.PolicyJSON)
+		g := group(key)
+		g.traces = append(g.traces, t)
 	}
 	for _, key := range keys {
-		group := groups[key]
+		g := groups[key]
 		var pending []dreamFact
-		for _, f := range group {
+		for _, f := range g.facts {
 			if f.Source.Hash != f.CursorHash {
 				pending = append(pending, f)
 			}
 		}
-		if len(pending) == 0 || trigger == "threshold" && len(pending) < dreamThreshold || trigger == "idle" && time.Since(group[len(group)-1].Latest) < dreamIdle {
+		var pendingTraces []dreamTrace
+		for _, t := range g.traces {
+			if t.Source.Hash != t.CursorHash {
+				pendingTraces = append(pendingTraces, t)
+			}
+		}
+		lastChange := time.Time{}
+		if len(g.facts) > 0 {
+			lastChange = g.facts[len(g.facts)-1].Latest
+		}
+		if len(g.traces) > 0 && g.traces[len(g.traces)-1].Latest.After(lastChange) {
+			lastChange = g.traces[len(g.traces)-1].Latest
+		}
+		if len(pending)+len(pendingTraces) == 0 || trigger == "threshold" && len(pending)+len(pendingTraces) < dreamThreshold || trigger == "idle" && time.Since(lastChange) < dreamIdle {
 			continue
 		}
 		var policy aimemory.Policy
-		if err := strictJSON(group[0].PolicyJSON, &policy); err != nil {
+		var policyJSON []byte
+		if len(g.facts) > 0 {
+			policyJSON = g.facts[0].PolicyJSON
+		} else {
+			policyJSON = g.traces[0].PolicyJSON
+		}
+		if err := strictJSON(policyJSON, &policy); err != nil {
 			return err
 		}
 		limit := min(24, policy.MaxConsolidationItems)
 		if mode == dreamDeep {
 			limit = min(48, policy.MaxConsolidationItems)
 		}
-		for len(pending) > 0 {
+		traceLimit := min(dreamTraceBatchLimit, policy.MaxConsolidationItems)
+		for len(pending) > 0 || len(pendingTraces) > 0 {
 			count := min(len(pending), limit)
-			batch := dreamBatch{namespace: pending[0].namespace(), policy: policy, mode: mode, epoch: ctrl.Epoch, facts: append([]dreamFact(nil), pending[:count]...)}
+			traceCount := min(len(pendingTraces), traceLimit)
+			namespace := aimemory.Namespace{}
+			if count > 0 {
+				namespace = pending[0].namespace()
+			} else {
+				namespace = pendingTraces[0].namespace()
+			}
+			batch := dreamBatch{namespace: namespace, policy: policy, policyJSON: policyJSON, mode: mode, epoch: ctrl.Epoch,
+				facts: append([]dreamFact(nil), pending[:count]...), traces: append([]dreamTrace(nil), pendingTraces[:traceCount]...)}
 			if err := batch.addContext(ctx, db, limit); err != nil {
+				return err
+			}
+			if err := batch.addTraceContext(ctx, db, traceLimit); err != nil {
 				return err
 			}
 			if err := s.runBatch(ctx, batch); err != nil {
 				return err
 			}
 			pending = pending[count:]
+			pendingTraces = pendingTraces[traceCount:]
 		}
 	}
 	return nil
@@ -168,6 +222,27 @@ func (b dreamBatch) recheck(ctx context.Context, db *gorm.DB) error {
 	for _, f := range b.facts {
 		latest := current[f.ID]
 		if latest.Source.Hash != f.Source.Hash || latest.CursorHash != f.CursorHash {
+			return aimemory.ErrRevisionConflict
+		}
+	}
+	traceIDs := make([]string, 0, len(b.traces))
+	for _, t := range b.traces {
+		traceIDs = append(traceIDs, t.RunID)
+	}
+	traces, err := loadDreamTraces(ctx, db, b.namespace.UserID, b.mode, traceIDs)
+	if err != nil {
+		return err
+	}
+	if len(traces) != len(traceIDs) {
+		return aimemory.ErrRevisionConflict
+	}
+	currentTraces := make(map[string]dreamTrace, len(traces))
+	for _, t := range traces {
+		currentTraces[t.RunID] = t
+	}
+	for _, t := range b.traces {
+		latest := currentTraces[t.RunID]
+		if latest.Source.Hash != t.Source.Hash || latest.CursorHash != t.CursorHash {
 			return aimemory.ErrRevisionConflict
 		}
 	}

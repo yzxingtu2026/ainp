@@ -55,7 +55,12 @@ declare namespace Api.Memory {
       kind: string;
       title: string;
       summary: string;
-      sources: Array<{ id: string; revision: number }>;
+      sources: Array<{
+        id: string;
+        revision: number;
+        trace?: boolean;
+        calls?: Array<{ invocation_id: string; tool_call_id: string; tool_id: string; status: string; result_hash: string }>;
+      }>;
     }>;
     source_items: Array<{ id: string; revision: number }>;
     source_revision?: number;

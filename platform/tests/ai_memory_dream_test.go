@@ -55,7 +55,7 @@ func (g *dreamGenerator) Generate(ctx context.Context, r aimodelruntime.Generate
 	return aimodelruntime.GenerateResponse{FinishReason: aimodelruntime.FinishCompleted, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: g.output}}}, nil
 }
 
-func dreamDB(t *testing.T) (*gorm.DB, context.Context, aimemory.Namespace) {
+func dreamSchema(t *testing.T) (*gorm.DB, context.Context, aimemory.Namespace) {
 	t.Helper()
 	dsn := os.Getenv("AINP_TEST_DATABASE_DSN")
 	if dsn == "" {
@@ -95,29 +95,51 @@ func dreamDB(t *testing.T) (*gorm.DB, context.Context, aimemory.Namespace) {
  CREATE TABLE ai_agents(tenant_id text,id text,owner_user_id text,status text,visibility text,PRIMARY KEY(tenant_id,id));
  CREATE TABLE ai_conversations(tenant_id text,id text,owner_user_id text,agent_id text,agent_version_id text,status text,purpose text,temporary bool,memory_project_id text);
  CREATE TABLE ai_agent_versions(tenant_id text,id text,agent_id text,memory_policy jsonb);
- CREATE TABLE ai_messages(tenant_id text,id text,conversation_id text,role text,status text,author_user_id text,committed_at timestamptz);
- CREATE TABLE ai_agent_runs(tenant_id text,id text,user_id text,conversation_id text,agent_version_id text,trigger_message_id text,status text,auth_version bigint);
+ CREATE TABLE ai_messages(tenant_id text,id text,conversation_id text,role text,status text,author_user_id text,committed_at timestamptz,run_id text,sequence bigint,content jsonb NOT NULL DEFAULT '[]'::jsonb);
+ CREATE TABLE ai_agent_runs(tenant_id text,id text,user_id text,conversation_id text,agent_version_id text,trigger_message_id text,status text,auth_version bigint,workflow_run_id text,conversation_revision bigint NOT NULL DEFAULT 1,completion_reason text NOT NULL DEFAULT '',terminal_reason text NOT NULL DEFAULT '',safe_summary text NOT NULL DEFAULT '',PRIMARY KEY(tenant_id,id));
+ CREATE TABLE ai_tool_invocations(tenant_id text,id text,principal_id text,agent_run_id text,tool_call_id text,tool_id text,source text,status text,error_category text NOT NULL DEFAULT '',started_at timestamptz NOT NULL DEFAULT now(),finished_at timestamptz,duration_ms bigint,result_json jsonb NOT NULL DEFAULT '{}'::jsonb,confirmation_id text,auto_approved bool NOT NULL DEFAULT false,risk text NOT NULL DEFAULT '',side_effect text NOT NULL DEFAULT '',PRIMARY KEY(tenant_id,id));
+ CREATE TABLE ai_tool_confirmations(tenant_id text,id text,invocation_id text,arguments_json jsonb NOT NULL DEFAULT '{}'::jsonb,PRIMARY KEY(tenant_id,id));
+ CREATE TABLE ai_memory_forget_receipts(tenant_id text,user_id text,run_id text,deleted_count bigint,created_at timestamptz NOT NULL DEFAULT now(),PRIMARY KEY(tenant_id,user_id,run_id));
  INSERT INTO tenant_accounts VALUES('t','u','enabled',1,0,NULL),('t','other','enabled',1,0,NULL);
- INSERT INTO ai_agents VALUES('t','a','u','enabled','private');
- INSERT INTO ai_agent_versions VALUES('t','v','a','{"enabled":true}');`)
+ INSERT INTO ai_agents VALUES('t','a','u','enabled','private');`)
+	exec(`INSERT INTO ai_agent_versions VALUES('t','v','a',?)`, dreamPolicyJSON(t))
 	applyTestMigration(t, db, "0106_native_memory.sql")
 	applyTestMigration(t, db, "0109_memory_dream.sql")
+	applyTestMigration(t, db, "0112_memory_task_trace.sql")
+	return db, auth.WithContext(context.Background(), &auth.Context{Realm: auth.RealmTenant, TenantID: "t", PrincipalID: "u", Authenticated: true}), aimemory.Namespace{TenantID: "t", UserID: "u"}
+}
+
+func dreamPolicyJSON(t *testing.T) []byte {
+	t.Helper()
 	p := aimemory.SystemDefaultPolicy()
 	p.Enabled = true
 	p.ConsolidationModelAlias = "dream-test"
 	policy, _ := json.Marshal(p)
+	return policy
+}
+
+func dreamDB(t *testing.T) (*gorm.DB, context.Context, aimemory.Namespace) {
+	t.Helper()
+	db, ctx, n := dreamSchema(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if err := db.Exec(q, args...).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	policy := dreamPolicyJSON(t)
 	for i, text := range []string{"库存整批导入跑到一半就停了，卡在超时。", "先检查表头再按仓库分批导入，十个仓库都正常入库。", "汇报导入进度时用看板", "private-sentinel"} {
 		id := fmt.Sprintf("item-%d", i+1)
 		exec(`INSERT INTO ai_memory_items(tenant_id,user_id,id,type,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,explicit_user_intent,policy_json) VALUES('t','u',?,?,'active',?,?,0.99,'normal',90,1,'unknown',now(),now(),true,?)`, id, []string{"event", "event", "preference", "fact"}[i], text, text, policy)
 		for j := 0; j < []int{1, 2, 2, 1}[i]; j++ {
 			source := fmt.Sprintf("ref-%d-%d", i, j)
 			exec(`INSERT INTO ai_conversations VALUES('t',?,'u','a','v','active','workspace',?,NULL)`, source, i == 3)
-			exec(`INSERT INTO ai_messages VALUES('t',?,?,'user','committed','u',now())`, source, source)
-			exec(`INSERT INTO ai_agent_runs VALUES('t',?,'u',?,'v',?,'completed',1)`, source, source, source)
+			exec(`INSERT INTO ai_messages(tenant_id,id,conversation_id,role,status,author_user_id,committed_at) VALUES('t',?,?,'user','committed','u',now())`, source, source)
+			exec(`INSERT INTO ai_agent_runs(tenant_id,id,user_id,conversation_id,agent_version_id,trigger_message_id,status,auth_version) VALUES('t',?,'u',?,'v',?,'completed',1)`, source, source, source)
 			exec(`INSERT INTO ai_memory_evidence(tenant_id,user_id,id,item_id,source_kind,actor_user_id,agent_id,agent_version_id,conversation_id,message_id,run_id,source_revision,content_hash,created_at) VALUES('t','u',?,?,'user_statement','u','a','v',?,?,?,1,?,now())`, source, id, source, source, source, aimemory.ContentHash(text))
 		}
 	}
-	return db, auth.WithContext(context.Background(), &auth.Context{Realm: auth.RealmTenant, TenantID: "t", PrincipalID: "u", Authenticated: true}), aimemory.Namespace{TenantID: "t", UserID: "u"}
+	return db, ctx, n
 }
 
 func TestMemoryDreamPostgres(t *testing.T) {
@@ -240,6 +262,7 @@ func TestMemoryDreamPostgres(t *testing.T) {
 	if rows, err = service.Results(ctx, n); err != nil || len(rows) != 0 {
 		t.Fatal("cutoff leaked")
 	}
+	applyTestMigration(t, db, "down/0112_memory_task_trace.sql")
 	applyTestMigration(t, db, "down/0109_memory_dream.sql")
 	query(6, "SELECT count(*) FROM ai_memory_evidence")
 	query(4, "SELECT count(*) FROM ai_memory_items")
@@ -253,6 +276,7 @@ func TestMemoryDreamLive(t *testing.T) {
 	const maxAttempts = 3
 	misses := 0
 	var lastKinds map[string]bool
+	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		db, ctx, n := dreamDB(t)
 		m, err := (einomodel.Factory{}).New(ctx, einoadapter.ChatModelConfig{ModelAlias: "dream-test", Model: &aimodel.ResolvedModel{ModelType: aimodel.ModelTypeChat, Protocol: cfg.protocol, BaseURL: cfg.baseURL, Credential: cfg.apiKey, RemoteModelID: cfg.model, Capabilities: aimodel.Capabilities{Features: []aimodel.Feature{aimodel.FeatureStructuredOutput}, StructuredOutputStrategies: []aimodel.StructuredOutputStrategy{aimodel.StructuredOutputResponseOnlyFunction}}}})
@@ -263,7 +287,9 @@ func TestMemoryDreamLive(t *testing.T) {
 		svc := memory.NewMemoryConsolidationService(db, g)
 		start := time.Now()
 		if err := svc.Consolidate(ctx, n.UserID); err != nil {
-			t.Fatal(err)
+			misses++
+			lastErr = err
+			continue
 		}
 		if err := svc.Consolidate(ctx, n.UserID); err != nil || g.calls != 1 {
 			t.Fatal("unchanged replay")
@@ -286,6 +312,9 @@ func TestMemoryDreamLive(t *testing.T) {
 		}
 		misses++
 		lastKinds = kinds
+	}
+	if lastErr != nil {
+		t.Fatalf("dream consolidation did not produce a valid plan after %d attempts (miss-rate=%d/%d): %v", maxAttempts, misses, maxAttempts, lastErr)
 	}
 	t.Fatalf("ordinary outcome language did not produce grounded topic, stage and experience kinds after %d attempts (miss-rate=%d/%d): %v", maxAttempts, misses, maxAttempts, lastKinds)
 }

@@ -103,24 +103,46 @@ func (s *MemoryRetrievalService) contextReferences(ctx context.Context, request 
 				global.AgentID = nil
 				scopes = append(scopes, global)
 			}
+			// Rank experiences by the current task semantics, without a
+			// trigger vocabulary. The most relevant note wins; with no
+			// lexical overlap the newest applicable note keeps the legacy
+			// behavior instead of silently dropping all experience.
+			terms := aitool.LexicalTerms(request.Query)
+			var chosen *DreamResult
+			chosenScore := 0
 			for _, scope := range scopes {
 				notes, err := readDreamResults(ctx, tx, n.UserID, &scope)
 				if err != nil {
 					return err
 				}
-				for _, note := range notes {
+				for i, note := range notes {
 					if note.Kind != "success" && note.Kind != "failure" {
 						continue
 					}
-					ref := MemoryProvenanceRef{ItemID: "dream:" + aimemory.ContentHash(note.Title+"\x00"+note.Summary), ItemRevision: 1}
-					for _, source := range note.Sources {
-						for _, e := range source.Evidence {
-							ref.EvidenceIDs = append(ref.EvidenceIDs, e.ID)
+					score := 0
+					text := strings.ToLower(note.Title + "\n" + note.Summary)
+					for _, term := range terms {
+						if strings.Contains(text, term) {
+							score++
 						}
 					}
-					extra = append(extra, MemoryRecallItem{Type: aimemory.TypeFact, MemoryClass: "experience", Inferred: true, Summary: note.Title, Content: note.Summary, Provenance: ref})
-					break
+					if chosen == nil || score > chosenScore {
+						chosen, chosenScore = &notes[i], score
+					}
 				}
+			}
+			if chosen != nil {
+				ref := MemoryProvenanceRef{ItemID: "dream:" + aimemory.ContentHash(chosen.Title+"\x00"+chosen.Summary), ItemRevision: 1}
+				for _, source := range chosen.Sources {
+					if source.Trace {
+						ref.TraceRefs = append(ref.TraceRefs, MemoryTraceRef{RunID: source.ID, Revision: source.Revision, Hash: source.Hash})
+						continue
+					}
+					for _, e := range source.Evidence {
+						ref.EvidenceIDs = append(ref.EvidenceIDs, e.ID)
+					}
+				}
+				extra = append(extra, MemoryRecallItem{Type: aimemory.TypeFact, MemoryClass: "experience", Inferred: true, Summary: chosen.Title, Content: chosen.Summary, Provenance: ref})
 			}
 		}
 		items := append(extra, facts.Items...)

@@ -97,7 +97,7 @@ func TestMemoryReadMigrationAndHostOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(host), "[]int{106, 107, 108, 109, 110, 111}") {
+	if !strings.Contains(string(host), "[]int{106, 107, 108, 109, 110, 111, 112}") {
 		t.Fatal("memory read migration is absent from baseline host installation")
 	}
 }

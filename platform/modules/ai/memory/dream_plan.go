@@ -33,22 +33,37 @@ func consolidationPlanSchema() json.RawMessage {
 
 var errInvalidPlan = errors.New("invalid dream plan")
 
-func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
+func validateDreamPlan(plan dreamPlan, facts []dreamFact, traces []dreamTrace) error {
 	if len(plan.Operations) > 100 {
 		return errInvalidPlan
 	}
+	total := len(facts) + len(traces)
 	var stage, topic bool
 	for _, op := range plan.Operations {
-		if strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || utf8.RuneCountInString(op.Title) > 128 || utf8.RuneCountInString(op.Summary) > 1024 || UnsafeMemoryText(op.Title+"\n"+op.Summary) || len(op.Sources) == 0 || len(op.Sources) > len(facts) {
+		if strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || utf8.RuneCountInString(op.Title) > 128 || utf8.RuneCountInString(op.Summary) > 1024 || UnsafeMemoryText(op.Title+"\n"+op.Summary) || len(op.Sources) == 0 || len(op.Sources) > total {
 			return errInvalidPlan
 		}
 		seen := map[int]bool{}
 		changed := false
+		factRefs := 0
 		for _, idx := range op.Sources {
-			if idx < 1 || idx > len(facts) || seen[idx] {
+			if idx < 1 || idx > total || seen[idx] {
 				return errInvalidPlan
 			}
 			seen[idx] = true
+			if idx > len(facts) {
+				t := traces[idx-len(facts)-1]
+				changed = changed || t.Source.Hash != t.CursorHash
+				switch op.Kind {
+				case "success", "failure", "stage", "topic", "progress", "decision":
+				default:
+					// Personal preferences and profile traits require the
+					// user's own statements, never a trajectory alone.
+					return errInvalidPlan
+				}
+				continue
+			}
+			factRefs++
 			f := facts[idx-1]
 			changed = changed || f.Source.Hash != f.CursorHash
 			switch op.Kind {
@@ -62,38 +77,55 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact) error {
 				return errInvalidPlan
 			}
 		}
+		if (op.Kind == "success" || op.Kind == "failure") && factRefs == 0 {
+			// Success and failure experiences must stay grounded in the
+			// user's own feedback; a trajectory alone is process evidence.
+			return errInvalidPlan
+		}
 		if !changed {
 			return errInvalidPlan
 		}
 		switch op.Operation {
 		case "summary":
+			// A topic summarizes cross-session facts and stays anchored to
+			// at least one of them; a lone trajectory is a stage, not a topic.
+			if op.Kind == "topic" && factRefs == 0 {
+				return errInvalidPlan
+			}
 			topic = topic || op.Kind == "topic"
 			stage = stage || op.Kind == "stage"
 		case "duplicate", "conflict":
-			if len(op.Sources) != 2 || op.Kind != "topic" {
+			if len(op.Sources) != 2 || op.Kind != "topic" || factRefs != 2 {
 				return errInvalidPlan
 			}
 		default:
 			return errInvalidPlan
 		}
 	}
-	if !stage || !topic {
+	if !stage || len(facts) > 0 && !topic {
 		return errInvalidPlan
 	}
 	return nil
 }
 
-func dreamInput(facts []dreamFact, mode string, now time.Time) string {
-	rows := make([]map[string]any, 0, len(facts))
+func dreamInput(facts []dreamFact, traces []dreamTrace, mode string, now time.Time) string {
+	rows := make([]map[string]any, 0, len(facts)+len(traces))
 	for i, f := range facts {
 		rows = append(rows, map[string]any{"source": i + 1, "changed": f.Source.Hash != f.CursorHash, "kind": f.Type, "class": f.MemoryClass, "summary": f.Summary, "quote": f.Content, "attribute": f.AttributeKey, "value": f.AttributeValue, "correction": f.SupersedesItemID != nil, "inferred": f.Inferred, "day": dayGroupKey(f.MemoryItem), "weight": dreamWeight(f, now), "evidence_count": len(f.Source.Evidence)})
 	}
-	input, _ := json.Marshal(map[string]any{"mode": mode, "items": rows})
+	for i, t := range traces {
+		row := map[string]any{"source": len(facts) + i + 1, "type": "task_trace", "changed": t.Source.Hash != t.CursorHash}
+		for key, value := range t.Payload {
+			row[key] = value
+		}
+		rows = append(rows, row)
+	}
+	input, _ := json.Marshal(map[string]any{"mode": mode, "trace_only": len(facts) == 0, "items": rows})
 	return string(input)
 }
 
 func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dreamPlan, string, error) {
-	input := dreamInput(b.facts, b.mode, time.Now().UTC())
+	input := dreamInput(b.facts, b.traces, b.mode, time.Now().UTC())
 	alias := b.policy.ConsolidationModelAlias
 	if alias == "" {
 		alias = b.policy.ExtractionModelAlias
@@ -129,20 +161,36 @@ func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dr
 	})
 	if err != nil {
 		err = errors.New("dream invocation failed")
-	} else if len(body) > maxNativeTopicBytes || strictJSON([]byte(body), &plan) != nil || validateDreamPlan(plan, b.facts) != nil {
+	} else if len(body) > maxNativeTopicBytes || strictJSON([]byte(body), &plan) != nil || validateDreamPlan(plan, b.facts, b.traces) != nil {
 		err = errInvalidPlan
 	}
 	usage, _ := json.Marshal(response.Usage)
-	logging.Info(ctx, "memory dream invocation", "mode", b.mode, "items", len(b.facts), "elapsed_ms", time.Since(started).Milliseconds(), "failed", err != nil, "invocation_id", response.InvocationID, "usage", string(usage))
+	logging.Info(ctx, "memory dream invocation", "mode", b.mode, "items", len(b.facts), "traces", len(b.traces), "elapsed_ms", time.Since(started).Milliseconds(), "failed", err != nil, "invocation_id", response.InvocationID, "usage", string(usage))
 	return plan, response.InvocationID, err
 }
 
 func (b dreamBatch) note(op dreamOperation, invocation string, now time.Time) MemoryDreamNote {
 	refs := make([]DreamSource, 0, len(op.Sources))
 	corroborated := true
+	hasFact := false
+	last := time.Time{}
 	for _, idx := range op.Sources {
+		if idx > len(b.facts) {
+			t := b.traces[idx-len(b.facts)-1]
+			refs = append(refs, t.Source)
+			if t.Latest.After(last) {
+				last = t.Latest
+			}
+			// A trajectory is process evidence, not an independent user
+			// session; it neither adds nor removes corroboration.
+			continue
+		}
 		f := b.facts[idx-1]
 		refs = append(refs, f.Source)
+		hasFact = true
+		if f.Latest.After(last) {
+			last = f.Latest
+		}
 		sessions := map[string]bool{}
 		for _, e := range f.Source.Evidence {
 			if e.Conversation != "" {
@@ -154,6 +202,9 @@ func (b dreamBatch) note(op dreamOperation, invocation string, now time.Time) Me
 		if len(sessions) < 2 && !(op.Kind == "preference" && f.SupersedesItemID != nil) {
 			corroborated = false
 		}
+	}
+	if !hasFact {
+		corroborated = false
 	}
 	sort.Slice(refs, func(i, j int) bool { return refs[i].ID < refs[j].ID })
 	raw, _ := json.Marshal(refs)
@@ -170,12 +221,6 @@ func (b dreamBatch) note(op dreamOperation, invocation string, now time.Time) Me
 		if corroborated {
 			n.Confidence = "confirmed"
 		} else {
-			last := b.facts[op.Sources[0]-1].Latest
-			for _, idx := range op.Sources[1:] {
-				if latest := b.facts[idx-1].Latest; latest.After(last) {
-					last = latest
-				}
-			}
 			expires := last.Add(14 * 24 * time.Hour)
 			n.ExpiresAt = &expires
 		}

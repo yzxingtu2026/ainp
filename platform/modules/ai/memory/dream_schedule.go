@@ -11,6 +11,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 )
 
 type dreamPayload struct {
@@ -33,13 +34,25 @@ func (s *MemoryConsolidationService) enqueue(ctx context.Context, q job.Enqueuer
 	}
 	if env.EventType == aiagentruntime.EventRunTerminal {
 		// Immediate writes may have been evaluated while the Run was still
-		// running. Wake their space again once the result is committed.
+		// running. Wake their space again once the result is committed. A
+		// completed task with tool activity also wakes consolidation so its
+		// full trajectory can be judged even without an extracted fact.
 		if p.Status != "completed" {
 			return nil
 		}
 		var count int64
 		if err := s.db.WithContext(ctx).Model(&MemoryEvidence{}).Where("user_id=? AND run_id=? AND revoked_at IS NULL", env.ActorID, env.AggregateID).Count(&count).Error; err != nil || count == 0 {
-			return err
+			if err != nil {
+				return err
+			}
+			tdb, err := s.db.Tenant(ctx)
+			if err != nil {
+				return err
+			}
+			rows, err := tenantdata.TenantRaw[struct{ Count int64 }](tdb, `SELECT count(*) AS count FROM ai_tool_invocations WHERE tenant_id=? AND agent_run_id=? AND principal_id=?`, env.AggregateID, env.ActorID)
+			if err != nil || len(rows) != 1 || rows[0].Count == 0 {
+				return err
+			}
 		}
 	} else if p.UserID != env.ActorID {
 		return nil

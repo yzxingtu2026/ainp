@@ -307,7 +307,7 @@ func (c *Composition) autoMigrate(db *gorm.DB) error {
 	// after retirement would recreate the review column and old erasure
 	// function. The archive is created atomically with the 0111 cutover.
 	retired := db.Migrator().HasTable("ai_memory_0111_archive")
-	for _, version := range []int{106, 107, 108, 109, 110, 111} {
+	for _, version := range []int{106, 107, 108, 109, 110, 111, 112} {
 		if retired && version <= 111 {
 			continue
 		}

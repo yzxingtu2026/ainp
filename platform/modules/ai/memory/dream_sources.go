@@ -20,7 +20,11 @@ type DreamSource struct {
 	ID       string          `json:"id"`
 	Revision uint64          `json:"revision"`
 	Hash     string          `json:"hash"`
-	Evidence []DreamEvidence `json:"evidence"`
+	Evidence []DreamEvidence `json:"evidence,omitempty"`
+	// Trace marks a complete task trajectory source. ID is then the Run ID
+	// and Calls keep the durable invocation/result links for that trajectory.
+	Trace bool           `json:"trace,omitempty"`
+	Calls []DreamCallRef `json:"calls,omitempty"`
 }
 type DreamEvidence struct {
 	ID           string `json:"id"`
@@ -128,8 +132,38 @@ func (b *dreamBatch) addContext(ctx context.Context, db *gorm.DB, limit int) err
 		return err
 	}
 	for _, f := range facts {
-		if f.Source.Hash == f.CursorHash && f.namespace().Key() == b.namespace.Key() && string(f.PolicyJSON) == string(b.facts[0].PolicyJSON) {
+		if f.Source.Hash == f.CursorHash && f.namespace().Key() == b.namespace.Key() && string(f.PolicyJSON) == string(b.policyJSON) {
 			b.facts = append(b.facts, f)
+		}
+	}
+	return nil
+}
+
+// Recent acknowledged trajectories join a fact batch as unchanged comparison
+// context, so later user feedback can still cite the original task process.
+func (b *dreamBatch) addTraceContext(ctx context.Context, db *gorm.DB, limit int) error {
+	limit = min(dreamTraceContext, limit-len(b.traces))
+	if limit <= 0 {
+		return nil
+	}
+	var cursors []MemoryDreamRunCursor
+	if err := db.Where("user_id=? AND scope_key=? AND mode=?", b.namespace.UserID, scopeKey(b.namespace), b.mode).Order("processed_at DESC,run_id").Limit(limit).Find(&cursors).Error; err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(cursors))
+	for _, c := range cursors {
+		ids = append(ids, c.RunID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	traces, err := loadDreamTraces(ctx, db, b.namespace.UserID, b.mode, ids)
+	if err != nil {
+		return err
+	}
+	for _, t := range traces {
+		if t.Source.Hash == t.CursorHash && t.namespace().Key() == b.namespace.Key() && string(t.PolicyJSON) == string(b.policyJSON) {
+			b.traces = append(b.traces, t)
 		}
 	}
 	return nil
