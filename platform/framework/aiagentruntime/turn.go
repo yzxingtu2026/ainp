@@ -89,10 +89,6 @@ func (r *ToolCallRepetition) Check(output []aimodelruntime.OutputItem) bool {
 	return crossed
 }
 
-// RepetitionWrapUpReminder steers a loop that crossed the repetition threshold
-// toward a natural conclusion instead of a hard stop.
-const RepetitionWrapUpReminder = "系统提醒：你已连续多次以相同参数调用同一工具且未取得新进展。请停止重试该工具，也不要再发起新的工具调用；基于当前已掌握的结果向用户自然收尾：简要说明已完成的内容、尚未完成的限制与下一步建议，直接给出最终回复。"
-
 // RepetitionThreshold reads the tenant override or returns the package default.
 func RepetitionThreshold(ctx context.Context, provider *setting.Provider, tenantID string) int {
 	if provider == nil || tenantID == "" {

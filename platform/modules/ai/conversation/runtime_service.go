@@ -1190,7 +1190,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		if wrapUp {
 			// Steer the model to a natural conclusion; tools are withdrawn so the
 			// turn can only end with a user-facing reply, never a hard stop.
-			instructions += "\n\n" + aiagentruntime.RepetitionWrapUpReminder
+			instructions += "\n\n" + prompt.MustGet("ai/repetition-wrap-up")
 		} else if catalog, catalogErr := s.tools.CapabilityCatalog(ctx, scopeID); catalogErr == nil && len(catalog) > 0 {
 			domains := make([]string, 0, len(catalog))
 			for _, entry := range catalog {

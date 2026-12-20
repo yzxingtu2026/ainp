@@ -18,6 +18,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
+	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	agentpkg "github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
@@ -465,7 +466,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 			// Withdraw tools and remind the model to conclude naturally next turn.
 			wrapUp, withTools, definitions = true, false, nil
 			req.EnableTools, req.Tools = false, nil
-			req.Messages = append(req.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleSystem, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: aiagentruntime.RepetitionWrapUpReminder}}})
+			req.Messages = append(req.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleSystem, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: prompt.MustGet("ai/repetition-wrap-up")}}})
 		}
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
