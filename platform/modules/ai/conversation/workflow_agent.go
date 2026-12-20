@@ -316,7 +316,6 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		AgentRunID: &run.ID, AllowedToolsJSON: jsonBytes(spec.tools), AllowedSourcesJSON: jsonBytes(spec.sources), AllowedCapabilitiesJSON: jsonBytes(spec.capabilities),
 		LoadedToolsJSON: json.RawMessage("[]"), ReferenceEvidenceJSON: json.RawMessage("[]"), ExpiresAt: deadline,
 	}
-	var definitions []aimodelruntime.ToolDefinition
 	withTools := spec.withTools()
 	if withTools {
 		if request.Config.Mode == workflow.AgentCustom {
@@ -363,9 +362,11 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	var repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
 	wrapUp := false
 	emptyReminded := false
+	var textCalls textToolCallRecovery
+	baseInstructions := req.Instructions
 	enterWrapUp := func() {
 		// Withdraw tools and remind the model to conclude naturally next turn.
-		wrapUp, withTools, definitions = true, false, nil
+		wrapUp = true
 		req.EnableTools, req.Tools = false, nil
 		req.Messages = append(req.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleSystem, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: prompt.MustGet("ai/repetition-wrap-up")}}})
 	}
@@ -383,7 +384,10 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		if err != nil || aimodelruntime.CheckChatTarget(ctx, resolved) != nil {
 			return false, errWorkflowModel
 		}
-		if withTools {
+		req.Instructions = baseInstructions
+		textCalls.prepare(&req)
+		var definitions []aimodelruntime.ToolDefinition
+		if req.EnableTools {
 			_, definitions, err = s.tools.ProjectModelTools(ctx, scope.ID)
 			if errors.Is(err, workflow.ErrKnowledgeDenied) || errors.Is(err, workflow.ErrKnowledgeUnavailable) {
 				return false, err
@@ -439,7 +443,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 					return errors.New("工具调用标识为空或重复")
 				}
 				seenCalls[call.ToolCallID] = true
-				if !withTools {
+				if !req.EnableTools {
 					return errWorkflowTool
 				}
 				ctx, err := s.refreshWorkflowScope(ctx, nodeCtx, request, run, scope.ID)
@@ -479,6 +483,13 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		}
 		if err := s.syncModelUsage(finish, run); err != nil {
 			return false, err
+		}
+		if callErr == nil {
+			var retry bool
+			retry, callErr = textCalls.observe(turn.Response)
+			if retry {
+				return true, s.finishStep(finish, run, step, "completed", map[string]bool{"text_tool_call": true}, "")
+			}
 		}
 		if callErr != nil {
 			category := logTurnFailure(finish, run, step, callErr)

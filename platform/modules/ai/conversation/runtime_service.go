@@ -1148,6 +1148,10 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	var repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
 	wrapUp := false
 	emptyReminded := false
+	textCalls, err := restoreTextToolCalls(tdb, run)
+	if err != nil {
+		return err
+	}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
 			return false, err
@@ -1189,18 +1193,21 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				}
 			}
 		}
+		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ReasoningEffort: run.ReasoningEffort, ToolScopeID: scopeID, EnableTools: !wrapUp, Instructions: instructions, Messages: messages, Metadata: metadata}
+		textCalls.prepare(&request)
 		if wrapUp {
 			// Steer the model to a natural conclusion; tools are withdrawn so the
 			// turn can only end with a user-facing reply, never a hard stop.
-			instructions += "\n\n" + prompt.MustGet("ai/repetition-wrap-up")
-		} else if catalog, catalogErr := s.tools.CapabilityCatalog(ctx, scopeID); catalogErr == nil && len(catalog) > 0 {
-			domains := make([]string, 0, len(catalog))
-			for _, entry := range catalog {
-				domains = append(domains, fmt.Sprintf("%s（%d 个工具）", entry.Capability, entry.Tools))
+			request.Instructions += "\n\n" + prompt.MustGet("ai/repetition-wrap-up")
+		} else if request.EnableTools {
+			if catalog, catalogErr := s.tools.CapabilityCatalog(ctx, scopeID); catalogErr == nil && len(catalog) > 0 {
+				domains := make([]string, 0, len(catalog))
+				for _, entry := range catalog {
+					domains = append(domains, fmt.Sprintf("%s（%d 个工具）", entry.Capability, entry.Tools))
+				}
+				request.Instructions += "\n\n" + prompt.Render("ai/tool-catalog", map[string]any{"Payload": strings.Join(domains, "、")})
 			}
-			instructions += "\n\n" + prompt.Render("ai/tool-catalog", map[string]any{"Payload": strings.Join(domains, "、")})
 		}
-		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ReasoningEffort: run.ReasoningEffort, ToolScopeID: scopeID, EnableTools: !wrapUp, Instructions: instructions, Messages: messages, Metadata: metadata}
 		estimatedInput, estimateErr := s.estimateRuntimeRequest(ctx, request)
 		if estimateErr != nil {
 			return false, s.fail(ctx, run, "model_context_budget_unavailable")
@@ -1252,6 +1259,14 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				return false, s.fail(ctx, run, "confirmation_wait_persist_failed")
 			}
 			return false, nil
+		}
+		if callErr == nil {
+			var retry bool
+			retry, callErr = textCalls.observe(response)
+			if retry {
+				defer cancelTerminal()
+				return true, s.finishStep(terminalCtx, run, step, "completed", map[string]bool{"text_tool_call": true}, "")
+			}
 		}
 		if callErr != nil {
 			category := logTurnFailure(terminalCtx, run, step, callErr)

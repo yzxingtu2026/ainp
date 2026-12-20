@@ -33,9 +33,12 @@ func (s *AgentRuntimeService) runEinoTurn(ctx context.Context, run *AgentRun, st
 	if !ok {
 		return response, "", toolWaitNone, fmt.Errorf("resolved model does not support Eino ADK")
 	}
-	_, definitions, err := s.tools.ProjectModelTools(ctx, request.ToolScopeID)
-	if err != nil {
-		return response, "", toolWaitNone, err
+	var definitions []aimodelruntime.ToolDefinition
+	if request.EnableTools {
+		_, definitions, err = s.tools.ProjectModelTools(ctx, request.ToolScopeID)
+		if err != nil {
+			return response, "", toolWaitNone, err
+		}
 	}
 	var previous modelruntime.ModelInvocation
 	baseline := 0

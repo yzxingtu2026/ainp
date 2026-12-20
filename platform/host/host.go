@@ -148,6 +148,8 @@ func requiredPromptKeys() []string {
 		"ai/page-context",
 		"ai/untrusted-user-memory",
 		"ai/repetition-wrap-up",
+		"ai/text-tool-call-correct",
+		"ai/text-tool-call-stop",
 		"ai/attachment-reference-manifest",
 		"ai/attachment-content-inspect",
 		"ai/assistant-personalization",

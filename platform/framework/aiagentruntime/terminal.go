@@ -74,6 +74,7 @@ var providerFailureCategories = map[string]bool{
 	"timeout":                  true,
 	"stream_protocol_error":    true,
 	"response_mismatch":        true,
+	"model_text_tool_call":     true,
 	"model_failed":             true,
 }
 
