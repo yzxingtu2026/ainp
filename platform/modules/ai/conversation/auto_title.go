@@ -13,6 +13,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/revision"
@@ -20,10 +21,11 @@ import (
 )
 
 const (
-	autoTitleJob      = "ai.conversation.generate_title"
-	titlePending      = "pending"
-	titleGenerating   = "generating"
-	autoTitleClaimTTL = 2 * time.Minute
+	autoTitleJob         = "ai.conversation.generate_title"
+	autoTitleMaxAttempts = 3
+	titlePending         = "pending"
+	titleGenerating      = "generating"
+	autoTitleClaimTTL    = 2 * time.Minute
 )
 
 type autoTitlePayload struct {
@@ -61,17 +63,24 @@ func registerAutoTitle(a *app.App, runtime *AgentRuntimeService) error {
 	if a.Jobs == nil {
 		return nil
 	}
-	return a.Jobs.Register(job.Definition{Type: autoTitleJob, SchemaVersion: 1, Queue: job.QueueAI, Timeout: time.Minute, MaxAttempts: 3, Description: "Summarize the first conversation turn"}, job.HandlerFunc{JobType: autoTitleJob, Fn: func(ctx context.Context, env job.Envelope, raw json.RawMessage, _ job.Reporter) error {
+	return a.Jobs.Register(job.Definition{Type: autoTitleJob, SchemaVersion: 1, Queue: job.QueueAI, Timeout: time.Minute, MaxAttempts: autoTitleMaxAttempts, Description: "Summarize the first conversation turn"}, job.HandlerFunc{JobType: autoTitleJob, Fn: func(ctx context.Context, env job.Envelope, raw json.RawMessage, _ job.Reporter) error {
 		var payload autoTitlePayload
 		if json.Unmarshal(raw, &payload) != nil || payload.RunID == "" {
 			return job.Permanent(errors.New("invalid conversation title job"))
 		}
 		if env.Attempt > 1 {
-			if err := runtime.recoverAutoTitleClaim(ctx, payload.RunID); err != nil {
+			proceed, err := runtime.prepareAutoTitleRetry(ctx, payload.RunID)
+			if err != nil || !proceed {
 				return err
 			}
 		}
-		return runtime.generateAutoTitle(ctx, payload.RunID)
+		err := runtime.generateAutoTitle(ctx, payload.RunID)
+		if err != nil && (job.IsPermanent(err) || env.Attempt >= autoTitleMaxAttempts) {
+			if clearErr := runtime.clearAutoTitleState(ctx, payload.RunID); clearErr != nil {
+				logging.Warn(ctx, "conversation auto-title state cleanup failed")
+			}
+		}
+		return err
 	}})
 }
 
@@ -103,15 +112,56 @@ func (s *AgentRuntimeService) skipAutoTitle(ctx context.Context, run *AgentRun) 
 		Updates(map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil}).Error
 }
 
-func (s *AgentRuntimeService) recoverAutoTitleClaim(ctx context.Context, id string) error {
-	ac, err := conversationActor(ctx)
-	if err != nil {
-		return err
+// prepareAutoTitleRetry returns whether the retried job should run again. An
+// expired claim goes back to pending. A fresh claim means the previous attempt
+// died mid-call, so its outcome is indeterminate: keep the fallback title and
+// clear the claim instead of replaying the paid call.
+func (s *AgentRuntimeService) prepareAutoTitleRetry(ctx context.Context, runID string) (bool, error) {
+	principalID, conversationID, err := s.autoTitleConversation(ctx, runID)
+	if err != nil || conversationID == "" {
+		return conversationID != "", err
 	}
 	cutoff := time.Now().UTC().Add(-autoTitleClaimTTL)
+	db := s.db.WithContext(ctx)
+	recovered := db.Model(&Conversation{}).
+		Where("id=? AND owner_user_id=? AND auto_title_state=? AND (auto_title_claimed_at IS NULL OR auto_title_claimed_at < ?)", conversationID, principalID, titleGenerating, cutoff).
+		Updates(map[string]any{"auto_title_state": titlePending, "auto_title_claimed_at": nil})
+	if recovered.Error != nil {
+		return false, recovered.Error
+	}
+	if recovered.RowsAffected == 1 {
+		return true, nil
+	}
+	abandoned := db.Model(&Conversation{}).
+		Where("id=? AND owner_user_id=? AND auto_title_state=? AND auto_title_claimed_at IS NOT NULL AND auto_title_claimed_at >= ?", conversationID, principalID, titleGenerating, cutoff).
+		Updates(map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil})
+	if abandoned.Error != nil {
+		return false, abandoned.Error
+	}
+	return abandoned.RowsAffected == 0, nil
+}
+
+func (s *AgentRuntimeService) autoTitleConversation(ctx context.Context, runID string) (string, string, error) {
+	ac, err := conversationActor(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var run AgentRun
+	result := s.db.WithContext(ctx).Select("conversation_id").Where("id=? AND user_id=?", runID, ac.PrincipalID).Limit(1).Find(&run)
+	if result.Error != nil {
+		return "", "", result.Error
+	}
+	return ac.PrincipalID, run.ConversationID, nil
+}
+
+func (s *AgentRuntimeService) clearAutoTitleState(ctx context.Context, runID string) error {
+	principalID, conversationID, err := s.autoTitleConversation(ctx, runID)
+	if err != nil || conversationID == "" {
+		return err
+	}
 	return s.db.WithContext(ctx).Model(&Conversation{}).
-		Where("id=? AND owner_user_id=? AND auto_title_state=? AND (auto_title_claimed_at IS NULL OR auto_title_claimed_at < ?)", id, ac.PrincipalID, titleGenerating, cutoff).
-		Updates(map[string]any{"auto_title_state": titlePending, "auto_title_claimed_at": nil}).Error
+		Where("id=? AND owner_user_id=? AND auto_title_state IN (?,?)", conversationID, principalID, titlePending, titleGenerating).
+		Updates(map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil}).Error
 }
 
 func (s *AgentRuntimeService) generateAutoTitle(ctx context.Context, id string) error {
@@ -121,6 +171,7 @@ func (s *AgentRuntimeService) generateAutoTitle(ctx context.Context, id string) 
 	}
 	ctx, denied := s.authorizeRun(ctx, run)
 	if denied != "" {
+		_ = s.skipAutoTitle(ctx, run)
 		return job.Permanent(errors.New("conversation title authorization unavailable"))
 	}
 	alias, err := aiconversation.AutoTitleAlias(ctx, s.settings, run.TenantID)

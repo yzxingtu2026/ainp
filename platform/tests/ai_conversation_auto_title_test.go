@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
@@ -139,6 +140,12 @@ func (m *autoTitleModel) Calls() int {
 	return m.calls
 }
 
+type autoTitleAuthorization struct{}
+
+func (autoTitleAuthorization) LoadAuthorization(_ context.Context, req auth.AuthorizationRequest) (*auth.AuthorizationSnapshot, error) {
+	return &auth.AuthorizationSnapshot{TenantID: req.TenantID, Principal: req.Principal, PrincipalID: req.PrincipalID, SessionID: req.SessionID, Audience: req.Audience, ClientSurface: req.ClientSurface, AuthVersion: req.AuthVersion}, nil
+}
+
 type autoTitleModelFactory struct{ model *autoTitleModel }
 
 func (f autoTitleModelFactory) NewChatModel(context.Context, string, ...aimodel.Feature) (einoadapter.ChatModel, error) {
@@ -151,39 +158,49 @@ func autoTitleContext(tenant string) context.Context {
 
 func insertAutoTitleFixture(t *testing.T, db *gorm.DB, id, tenant, user, titleState string, temporary bool, trigger string, title string) {
 	t.Helper()
-	fixture, err := tenantdata.MigrationDB(db)
+	conversationDB, err := tenantdata.MigrationDB(db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.Create(&ai.Conversation{ID: id, TenantID: tenant, OwnerUserID: user, AutoTitleState: titleState, Temporary: temporary, Title: title, AgentID: "agent-a", AgentVersionID: "version-a", Purpose: ai.ConversationPurposeWorkspace, Visibility: "private", Status: "active", Revision: 1}).Error; err != nil {
+	if err := conversationDB.Create(&ai.Conversation{ID: id, TenantID: tenant, OwnerUserID: user, AutoTitleState: titleState, Temporary: temporary, Title: title, AgentID: "agent-a", AgentVersionID: "version-a", Purpose: ai.ConversationPurposeWorkspace, Visibility: "private", Status: "active", Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	question, _ := json.Marshal([]aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "采购流程怎么走"}})
 	answer, _ := json.Marshal([]aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: "请先提交采购申请"}})
-	if err := fixture.Create(&ai.ConversationMessage{ID: id + "-question", TenantID: tenant, ConversationID: id, Role: "user", Status: "committed", Sequence: 1, Content: question, IdempotencyKey: id + "-question"}).Error; err != nil {
+	messageDB, err := tenantdata.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := messageDB.Create(&ai.ConversationMessage{ID: id + "-question", TenantID: tenant, ConversationID: id, Role: "user", Status: "committed", Sequence: 1, Content: question, IdempotencyKey: id + "-question"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if trigger == "" {
 		trigger = id + "-question"
 	}
 	terminal := id + "-answer"
-	if err := fixture.Create(&ai.ConversationMessage{ID: terminal, TenantID: tenant, ConversationID: id, Role: "assistant", Status: "committed", Sequence: 2, RunID: func() *string { v := id + "-run"; return &v }(), Content: answer, IdempotencyKey: terminal}).Error; err != nil {
+	if err := messageDB.Create(&ai.ConversationMessage{ID: terminal, TenantID: tenant, ConversationID: id, Role: "assistant", Status: "committed", Sequence: 2, RunID: func() *string { v := id + "-run"; return &v }(), Content: answer, IdempotencyKey: terminal}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if trigger != "" && trigger != id+"-question" {
-		if err := fixture.Create(&ai.ConversationMessage{ID: trigger, TenantID: tenant, ConversationID: id, Role: "user", Status: "committed", Sequence: 3, Content: question, IdempotencyKey: trigger}).Error; err != nil {
+		if err := messageDB.Create(&ai.ConversationMessage{ID: trigger, TenantID: tenant, ConversationID: id, Role: "user", Status: "committed", Sequence: 3, Content: question, IdempotencyKey: trigger}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	terminalPtr := terminal
-	if err := fixture.Create(&ai.AgentRun{ID: id + "-run", TenantID: tenant, UserID: user, ConversationID: id, ConversationRevision: 1, TriggerMessageID: trigger, AgentVersionID: "version-a", Status: "completed", TerminalMessageID: &terminalPtr, BudgetJSON: json.RawMessage(`{}`), IdempotencyKey: id + "-run", Revision: 1}).Error; err != nil {
+	runDB, err := tenantdata.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runDB.Create(&ai.AgentRun{ID: id + "-run", TenantID: tenant, UserID: user, PrincipalKind: string(auth.PrincipalKindAccount), AuthVersion: 1, ConversationID: id, ConversationRevision: 1, TriggerMessageID: trigger, AgentVersionID: "version-a", Status: "completed", TerminalMessageID: &terminalPtr, BudgetJSON: json.RawMessage(`{}`), IdempotencyKey: id + "-run", Revision: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 }
-
 func autoTitleHandler(t *testing.T, db *gorm.DB, provider *setting.Provider, model *autoTitleModel) job.Handler {
 	t.Helper()
-	runtime := ai.NewAgentRuntimeService(db, nil, nil, nil, nil, nil, nil, nil)
+	if err := prompt.LoadDir("../prompts"); err != nil {
+		t.Fatal(err)
+	}
+	runtime := ai.NewAgentRuntimeService(db, nil, nil, nil, nil, nil, autoTitleAuthorization{}, nil)
 	runtime.SetSettingProvider(provider)
 	runtime.SetModelRuntime(autoTitleModelFactory{model: model})
 	application := app.New(&config.Config{}, db, nil, nil)
@@ -210,6 +227,18 @@ func TestConversationAutoTitleLifecyclePostgres(t *testing.T) {
 	if err := db.AutoMigrate(&ai.Conversation{}); err != nil {
 		t.Fatal(err)
 	}
+	readConversation := func(id string) ai.Conversation {
+		t.Helper()
+		q, err := tenantdata.MigrationDB(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var value ai.Conversation
+		if err := q.Where("id=?", id).First(&value).Error; err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
 	provider := newAutoTitleProvider(t, map[string]map[string]any{
 		"tenant-a": {"enabled": true, "model_alias": "chat-a"},
 		"tenant-b": {"enabled": false, "model_alias": "chat-b"},
@@ -226,9 +255,7 @@ func TestConversationAutoTitleLifecyclePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var row ai.Conversation
-	if err := db.Where("id=?", "auto-title").First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
+	row = readConversation("auto-title")
 	if row.Title != "采购流程" || row.AutoTitleState != "" || model.Calls() != 1 {
 		t.Fatalf("idempotent title result=%#v calls=%d", row, model.Calls())
 	}
@@ -241,9 +268,7 @@ func TestConversationAutoTitleLifecyclePostgres(t *testing.T) {
 	if err := handler.Handle(ctx, job.Envelope{Attempt: 1}, json.RawMessage(`{"run_id":"manual-title-run"}`), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Where("id=?", "manual-title").First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
+	row = readConversation("manual-title")
 	if row.Title != "手动标题" || model.Calls() != 1 {
 		t.Fatalf("manual rename overwritten: %#v calls=%d", row, model.Calls())
 	}
@@ -274,36 +299,52 @@ func TestConversationAutoTitleLifecyclePostgres(t *testing.T) {
 	model.mu.Lock()
 	model.output = ""
 	model.mu.Unlock()
-	if err := db.Where("id=?", "invalid-title").First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
+	row = readConversation("invalid-title")
 	if row.Title != "新会话" || row.AutoTitleState != "" {
 		t.Fatalf("invalid response changed title: %#v", row)
 	}
 
 	insertAutoTitleFixture(t, db, "recovery-title", "tenant-a", "user-tenant-a", "generating", false, "", "新会话")
 	oldClaim := time.Now().UTC().Add(-10 * time.Minute)
-	if err := db.Model(&ai.Conversation{}).Where("id=?", "recovery-title").Update("auto_title_claimed_at", oldClaim).Error; err != nil {
+	claimDB, err := tenantdata.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := claimDB.Model(&ai.Conversation{}).Where("id=?", "recovery-title").Update("auto_title_claimed_at", oldClaim).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := handler.Handle(ctx, job.Envelope{Attempt: 2}, json.RawMessage(`{"run_id":"recovery-title-run"}`), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Where("id=?", "recovery-title").First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
+	row = readConversation("recovery-title")
 	if row.Title != "采购流程" || row.AutoTitleState != "" {
 		t.Fatalf("expired claim was not recovered: %#v", row)
 	}
 
+	insertAutoTitleFixture(t, db, "retry-title", "tenant-a", "user-tenant-a", "generating", false, "", "新会话")
+	freshClaimDB, err := tenantdata.MigrationDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := freshClaimDB.Model(&ai.Conversation{}).Where("id=?", "retry-title").Update("auto_title_claimed_at", time.Now().UTC()).Error; err != nil {
+		t.Fatal(err)
+	}
+	calls := model.Calls()
+	if err := handler.Handle(ctx, job.Envelope{Attempt: 2}, json.RawMessage(`{"run_id":"retry-title-run"}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	row = readConversation("retry-title")
+	if row.Title != "新会话" || row.AutoTitleState != "" || model.Calls() != calls {
+		t.Fatalf("fresh claim replayed instead of preserving fallback: %#v calls=%d want=%d", row, model.Calls(), calls)
+	}
+
 	insertAutoTitleFixture(t, db, "disabled-title", "tenant-b", "user-tenant-b", "pending", false, "", "新会话")
+	calls = model.Calls()
 	if err := handler.Handle(autoTitleContext("tenant-b"), job.Envelope{Attempt: 1}, json.RawMessage(`{"run_id":"disabled-title-run"}`), nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Where("id=?", "disabled-title").First(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	if row.AutoTitleState != "" || model.Calls() != 1 {
-		t.Fatalf("disabled tenant title state=%q calls=%d", row.AutoTitleState, model.Calls())
+	row = readConversation("disabled-title")
+	if row.AutoTitleState != "" || model.Calls() != calls {
+		t.Fatalf("disabled tenant title state=%q calls=%d want=%d", row.AutoTitleState, model.Calls(), calls)
 	}
 }
