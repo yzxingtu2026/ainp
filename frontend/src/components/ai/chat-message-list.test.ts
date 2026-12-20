@@ -311,6 +311,55 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(wrapper.text()).toContain('先查工具');
     expect(wrapper.text()).toContain('最终回答');
   });
+
+  it('folds intermediate tool-turn narration out of the settled reply', async () => {
+    const messages = [
+      {
+        id: 'a',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 1,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [
+          { type: 'output_text', text: '智能体节点被拦截，我换一种方式：' },
+          { type: 'tool_call', tool_call_id: 't1', tool_name: 'demo', arguments: {} }
+        ]
+      },
+      {
+        id: 'b',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 2,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [{ type: 'output_text', text: '杨总，进展和一个卡点跟您汇报一下：' }]
+      }
+    ];
+    const wrapper = mount(ChatMessageList, {
+      props: { messages },
+      global: {
+        stubs: {
+          AiMascot: true,
+          MarkdownRenderer: { props: ['content'], template: '<div class="md-stub">{{ content }}</div>' },
+          NSpin: true,
+          SvgIcon: true,
+          ToolActivityGroup: true
+        }
+      }
+    });
+    mounted.push(wrapper);
+    expect(wrapper.get('.md-stub').text()).toBe('杨总，进展和一个卡点跟您汇报一下：');
+    expect(wrapper.text()).not.toContain('智能体节点被拦截');
+    const toggle = wrapper.find('section button');
+    expect(toggle.exists()).toBe(true);
+    await toggle.trigger('click');
+    expect(wrapper.text()).toContain('智能体节点被拦截');
+  });
 });
 
 describe('internal runtime events are not user-visible', () => {

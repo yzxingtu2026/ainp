@@ -106,6 +106,7 @@ interface RenderedUserItem {
 type RunSegment =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'reasoning'; key: string; text: string }
+  | { kind: 'process'; key: string; text: string }
   | { kind: 'media'; key: string; media: AttachmentRef; video: boolean }
   | { kind: 'operations'; key: string; operations: ToolOperation[] };
 interface RenderedRunItem {
@@ -347,7 +348,15 @@ const renderedItems = computed<RenderedItem[]>(() => {
       group.reasoning += reasoning;
       group.segments.push({ kind: 'reasoning', key: `${message.id}-reasoning`, text: reasoning });
     }
-    if (text) group.segments.push({ kind: 'text', key: `${message.id}-text`, text });
+    // 伴随工具调用的中间轮叙述属执行过程，折叠展示，不混入正式回复正文。
+    const hasToolCalls = (message.content || []).some(part => part.type === 'tool_call');
+    if (text) {
+      group.segments.push(
+        hasToolCalls
+          ? { kind: 'process', key: `${message.id}-process`, text }
+          : { kind: 'text', key: `${message.id}-text`, text }
+      );
+    }
     for (const [index, part] of (message.content || []).entries()) {
       const video = part.type === 'output_video';
       if (!video && part.type !== 'output_image') continue;
@@ -415,16 +424,19 @@ const renderedItems = computed<RenderedItem[]>(() => {
     const texts: string[] = [];
     const operations: ToolOperation[] = [];
     const media: RunSegment[] = [];
+    const process: RunSegment[] = [];
     for (const segment of group.segments) {
       if (segment.kind === 'text') texts.push(segment.text);
       else if (segment.kind === 'operations') operations.push(...segment.operations);
       else if (segment.kind === 'media') media.push(segment);
+      else if (segment.kind === 'process') process.push(segment);
     }
     if (group.reasoning) {
       finalizeRunGroupMeta(group);
       continue;
     }
     const merged: RunSegment[] = [];
+    merged.push(...process);
     if (texts.length > 0) merged.push({ kind: 'text', key: `${group.runId}-text`, text: texts.join('\n\n') });
     merged.push(...media);
     if (operations.length > 0) merged.push({ kind: 'operations', key: `${group.runId}-ops`, operations });
@@ -684,6 +696,11 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                 v-if="segment.kind === 'reasoning'"
                 :text="segment.text"
                 :live="item.live && reasoningLive && segment.key === 'streaming-reasoning'"
+              />
+              <ReasoningPanel
+                v-else-if="segment.kind === 'process'"
+                :text="segment.text"
+                :title="$t('chat.processNarration')"
               />
               <MarkdownRenderer
                 v-else-if="segment.kind === 'text'"
