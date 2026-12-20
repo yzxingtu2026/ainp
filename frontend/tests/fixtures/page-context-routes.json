@@ -1,0 +1,65 @@
+[
+  {
+    "menus": [
+      {
+        "id": "example.orders",
+        "type": "menu",
+        "path": "/example/orders",
+        "component": "view.example_orders",
+        "order": 0,
+        "title": "Orders"
+      }
+    ],
+    "menu_id": "example.orders",
+    "route": "example_orders"
+  },
+  {
+    "menus": [
+      { "id": "other.root", "type": "directory", "path": "/business", "order": 0, "title": "Business" },
+      {
+        "id": "other.screen",
+        "parent_id": "other.root",
+        "type": "menu",
+        "path": "/business/screen",
+        "component": "screen",
+        "order": 0,
+        "title": "Screen"
+      }
+    ],
+    "menu_id": "other.screen",
+    "route": "business_screen"
+  },
+  {
+    "menus": [
+      {
+        "id": "example.multi",
+        "type": "menu",
+        "path": "/business/multi",
+        "component": "/view.example.orders",
+        "order": 0,
+        "title": "Orders"
+      }
+    ],
+    "menu_id": "example.multi",
+    "route": "example_orders"
+  },
+  {
+    "menus": [
+      {
+        "id": "other.single",
+        "type": "menu",
+        "path": "/welcome",
+        "component": "welcome",
+        "order": 0,
+        "title": "Welcome"
+      }
+    ],
+    "menu_id": "other.single",
+    "route": "welcome_welcome"
+  },
+  {
+    "menus": [{ "id": "owner.fallback", "type": "menu", "path": "/owner/fallback", "order": 0, "title": "Fallback" }],
+    "menu_id": "owner.fallback",
+    "route": "owner_fallback"
+  }
+]

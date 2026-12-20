@@ -27,7 +27,6 @@ func (r auditPageContextResolver) Resolve(ctx context.Context, envelope pagecont
 	}
 	snapshot := pagecontext.Snapshot{
 		SafeSummary: "Audit log " + envelope.Mode + " page",
-		ToolHints:   pagecontext.ToolHints{Capabilities: []string{"operations"}, Tags: []string{"audit", "audit-log"}, Queries: []string{"查询审计日志", "审计详情"}},
 	}
 	if envelope.Mode == "list" {
 		if len(envelope.ResourceRefs) != 0 {

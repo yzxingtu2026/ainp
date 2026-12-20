@@ -31,11 +31,6 @@ func (r RolePageContextResolver) Resolve(ctx context.Context, envelope pageconte
 	}
 	snapshot := pagecontext.Snapshot{
 		SafeSummary: "System role and permission management " + envelope.Mode + " page",
-		ToolHints: pagecontext.ToolHints{
-			Capabilities: []string{"system"},
-			Tags:         []string{"role", "permission-management"},
-			Queries:      []string{"系统角色管理", "查询角色与权限"},
-		},
 	}
 	if envelope.Mode == "list" || envelope.Mode == "create" {
 		if len(envelope.ResourceRefs) != 0 {
@@ -75,6 +70,5 @@ func (r RolePageContextResolver) Resolve(ctx context.Context, envelope pageconte
 	}
 	snapshot.TrustedRefs = []pagecontext.ResourceRef{{ResourceType: "system.role", ResourceID: role.ID, Revision: revision}}
 	snapshot.SafeSummary = fmt.Sprintf("System role %q (%s), status %s; %s page", role.Name, role.Code, role.Status, envelope.Mode)
-	snapshot.ToolHints.Queries = []string{"查询系统角色详情", "管理角色权限"}
 	return snapshot, nil
 }

@@ -279,7 +279,7 @@ func TestPageContextFrontendUsesRegistryWithoutDOMOrPromptAssembly(t *testing.T)
 			t.Fatalf("frontend page context contains forbidden coupling %q", forbidden)
 		}
 	}
-	if !strings.Contains(string(workspace), "capturePageContext()") {
+	if !strings.Contains(string(workspace), "capturePageContext(router.currentRoute.value)") {
 		t.Fatal("Agent Run start does not capture the registered page context")
 	}
 	for _, expected := range []string{"useRoute()", "snapshot.route_name !== String(route.name || '')"} {

@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/menu"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 )
 
@@ -144,6 +145,12 @@ func Register(application *app.App, config Config) error {
 			HTTP:        &action.HTTPMeta{Method: "POST", Path: "/api/v1/orders/batch/create"},
 		},
 	}); err != nil {
+		return err
+	}
+	if err := application.RegisterMenu(menu.Menu{ID: "example.orders", Type: menu.TypeMenu, Title: "订单", Module: config.ModuleID, Path: "/example/orders", Component: "view.example_orders", Permission: "orders:read", BindAction: "orders.list"}); err != nil {
+		return err
+	}
+	if err := application.PageHelp.Load(orderHelp, "orders.zh-CN.md"); err != nil {
 		return err
 	}
 	return application.Jobs.Register(

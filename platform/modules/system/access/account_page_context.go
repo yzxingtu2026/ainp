@@ -31,7 +31,6 @@ func (r AccountPageContextResolver) Resolve(ctx context.Context, envelope pageco
 	}
 	snapshot := pagecontext.Snapshot{
 		SafeSummary: "System account management " + envelope.Mode + " page",
-		ToolHints:   pagecontext.ToolHints{Capabilities: []string{"system"}, Tags: []string{"account", "account-management"}, Queries: []string{"系统账号管理", "查询账号列表"}},
 	}
 	if envelope.Mode == "list" || envelope.Mode == "create" {
 		if len(envelope.ResourceRefs) != 0 {
@@ -71,6 +70,5 @@ func (r AccountPageContextResolver) Resolve(ctx context.Context, envelope pageco
 	}
 	snapshot.TrustedRefs = []pagecontext.ResourceRef{{ResourceType: "system.account", ResourceID: account.ID, Revision: revision}}
 	snapshot.SafeSummary = fmt.Sprintf("System account %q (%s), status %s; %s page", account.DisplayName, account.Username, account.Status, envelope.Mode)
-	snapshot.ToolHints.Queries = []string{"查询系统账号详情", "管理账号"}
 	return snapshot, nil
 }

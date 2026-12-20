@@ -33,6 +33,7 @@ import {
 import { createSmoothScrollFollower } from '@/service/ai-scroll';
 import { $t } from '@/locales';
 import { capturePageContext, preparePageContextRun } from '@/composables/page-context';
+import { router } from '@/router';
 import { getStandaloneErrorMessage, isRequestError } from '@/service/request';
 import { runFailurePresentation } from '@/components/ai/run-failure-message';
 import { runTerminalNotice } from '@/components/ai/run-terminal-notice';
@@ -762,7 +763,7 @@ function createAiConversationController() {
     busy.value = true;
     error.value = '';
     try {
-      const page = capturePageContext();
+      const page = capturePageContext(router.currentRoute.value);
       const receive = preparePageContextRun(page, Boolean(activeRunId.value));
       const current = await ensureConversation(text);
       if (generation !== identityGeneration) return;

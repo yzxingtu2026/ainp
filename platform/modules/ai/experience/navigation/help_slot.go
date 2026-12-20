@@ -14,7 +14,7 @@ import (
 const HelpToolID = "builtin:navigation.help"
 
 type HelpInput struct {
-	MenuID  string `json:"menu_id" validate:"required,max=128" description:"Stable menu_id returned by navigation.search."`
+	MenuID  string `json:"menu_id" validate:"required,max=128" description:"Stable menu_id from navigation.search or verified page context help_ref."`
 	UseCase string `json:"use_case,omitempty" validate:"omitempty,max=160" description:"Optional use case returned by the trusted help metadata."`
 	Locale  string `json:"locale,omitempty" validate:"omitempty,max=16" description:"Preferred help locale."`
 }
@@ -31,7 +31,7 @@ func NewHelp(menus *menu.Registry, help *menu.HelpRegistry) *HelpSlot {
 func (*HelpSlot) Definition() aitool.Definition {
 	return aitool.Definition{
 		ID: HelpToolID, Source: aitool.SourceBuiltin, Name: "navigation.help", TitleForHuman: "页面操作帮助",
-		DescriptionForLLM:   "Read reviewed, versioned operation help for an authorized menu_id returned by navigation.search. Use it for how-to questions. Never invent file paths, click controls, fill forms, submit changes, or execute actions.",
+		DescriptionForLLM:   "Read reviewed, versioned operation help for an authorized menu_id from navigation.search or verified page context help_ref. Read it before complex create/edit operations on that page. Never invent file paths, click controls, fill forms, submit changes, or execute actions.",
 		DescriptionForHuman: "读取当前用户有权访问页面的操作说明", Capability: "ai", InputSchema: action.SchemaFor[HelpInput](), Risk: aitool.RiskLow, SideEffect: aitool.SideEffectRead,
 		BindingMode: aitool.BindingForbidden, LoadingMode: aitool.LoadingDirect, RuntimeRef: "navigation.help", SchemaVersion: 1, Status: "enabled",
 	}
