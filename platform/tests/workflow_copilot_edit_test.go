@@ -154,10 +154,20 @@ func TestWorkflowCopilotWriteExposure(t *testing.T) {
 	}
 	for _, id := range []string{"workflow.create", "workflow.apply"} {
 		def, _ := provider.Get(context.Background(), "action:"+id)
-		for _, mode := range []aitool.PermissionMode{aitool.PermissionAsk, aitool.PermissionAuto, aitool.PermissionFull} {
-			ask, auto := mode.Confirmation(*def)
-			if !ask || auto {
-				t.Fatal("implicit approval", id)
+		// Draft edits follow the run's permission mode; only AlwaysConfirm actions
+		// (publish / set_enabled / run / test_run / debug) stay hard-gated.
+		for _, tc := range []struct {
+			mode aitool.PermissionMode
+			ask  bool
+			auto bool
+		}{
+			{aitool.PermissionAsk, true, false},
+			{aitool.PermissionAuto, false, true},
+			{aitool.PermissionFull, false, true},
+		} {
+			ask, auto := tc.mode.Confirmation(*def)
+			if ask != tc.ask || auto != tc.auto {
+				t.Fatalf("draft edit confirmation %s mode=%s ask=%v auto=%v", id, tc.mode, ask, auto)
 			}
 		}
 		ctx := auth.WithContext(context.Background(), actor)
