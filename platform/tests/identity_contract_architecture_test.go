@@ -51,14 +51,14 @@ func TestFrameworkAndSystemAccessUserIdentityFieldsAreClassified(t *testing.T) {
 			reason:     "兼容仍在有效期内的短期附件传输 uid Token",
 			deleteWhen: "v0.3.0 起始且最长传输 Token TTL 已过",
 		},
-		"modules/system/access/account_service.go": {
-			allowed:    map[string]int{"user_id": 1},
-			reason:     "AI memory 是独立业务用户数据域，不是后台账号公开契约",
-			deleteWhen: "AI memory 域另行完成 Account owner 契约迁移",
-		},
 		"framework/aimemory/autonomy.go": {
 			allowed:    map[string]int{"UserID": 3},
 			reason:     "AI memory 命名空间按业务用户维度隔离，沿用 tenant 业务 user 语义而非后台账号契约",
+			deleteWhen: "AI memory 域统一迁移到 PrincipalID 命名",
+		},
+		"framework/aimemory/control.go": {
+			allowed:    map[string]int{"user_id": 6},
+			reason:     "AI memory 控制与投影 SQL 按业务用户维度隔离，沿用 tenant 业务 user 语义而非后台账号契约",
 			deleteWhen: "AI memory 域统一迁移到 PrincipalID 命名",
 		},
 	}
