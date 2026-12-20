@@ -28,6 +28,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/httpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	"github.com/yzxingtu2026/ainp/platform/framework/pagecontext"
 	"github.com/yzxingtu2026/ainp/platform/framework/platformresource"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/host"
@@ -284,6 +285,7 @@ func TestExternalModuleContributesAtomicAICreateToDefaultContract(t *testing.T) 
 	if err := (orders.Module{}).Register(application); err != nil {
 		t.Fatal(err)
 	}
+	assertDownstreamPageContext(t, application)
 	if _, exposed := application.Actions.Get("orders.account_identity_bind"); exposed {
 		t.Fatal("downstream example must not expose unverified provider/subject as a direct bind Action")
 	}
@@ -323,6 +325,29 @@ func TestExternalModuleContributesAtomicAICreateToDefaultContract(t *testing.T) 
 	}
 	if err := application.AgentContracts.ValidateActionToolCapabilityReachability(application.Actions, map[string]struct{}{"system.operations@1.0.0": {}}, nil); err != nil {
 		t.Fatalf("downstream Action capabilities must be reachable from an Agent Contract: %v", err)
+	}
+}
+
+func assertDownstreamPageContext(t *testing.T, application *app.App) {
+	t.Helper()
+	if err := application.PageHelp.ValidateMenus(application.Menus); err != nil {
+		t.Fatal(err)
+	}
+	ac := &auth.Context{Authenticated: true, TenantID: "example-tenant", PrincipalID: "account-1", Realm: auth.RealmTenant, Permissions: []string{"orders:read", "orders:create"}}
+	envelope := pagecontext.Envelope{SchemaVersion: "1.0", PageType: "example.orders", RouteName: "example_orders", Mode: "list"}
+	snapshot, err := application.PageContexts.Resolve(auth.WithContext(context.Background(), ac), envelope)
+	if err != nil || snapshot.HelpRef == nil || snapshot.HelpRef.MenuID != "example.orders" || snapshot.HelpRef.Version != "1.0.0" || !slices.Contains(snapshot.ToolHints.Capabilities, orders.CapabilityID) || !slices.Contains(snapshot.ToolHints.Queries, "orders.batch_create") || len(snapshot.TrustedRefs) != 0 {
+		t.Fatalf("downstream page did not inherit generic context: %#v %v", snapshot, err)
+	}
+	ac.Permissions = []string{"orders:read"}
+	readOnly, err := application.PageContexts.Resolve(auth.WithContext(context.Background(), ac), envelope)
+	if err != nil || readOnly.HelpRef == nil || len(readOnly.ToolHints.Queries) != 0 {
+		t.Fatalf("write-only downstream tools leaked to reader: %#v %v", readOnly, err)
+	}
+	ac.Permissions = nil
+	denied, err := application.PageContexts.Resolve(auth.WithContext(context.Background(), ac), envelope)
+	if err != nil || denied.HelpRef != nil || len(denied.ToolHints.Queries) != 0 {
+		t.Fatalf("downstream metadata leaked after revocation: %#v %v", denied, err)
 	}
 }
 

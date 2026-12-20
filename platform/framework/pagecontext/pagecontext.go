@@ -124,7 +124,15 @@ type Snapshot struct {
 	TrustedRefs   []ResourceRef `json:"trusted_refs,omitempty"`
 	SafeSummary   string        `json:"safe_summary"`
 	ToolHints     ToolHints     `json:"tool_hints,omitempty"`
+	HelpRef       *HelpRef      `json:"help_ref,omitempty"`
 	Warnings      []string      `json:"warnings,omitempty"`
+}
+
+type HelpRef struct {
+	MenuID   string   `json:"menu_id"`
+	UseCases []string `json:"use_cases"`
+	Version  string   `json:"version"`
+	Locale   string   `json:"locale,omitempty"`
 }
 
 type Resolver interface {
@@ -137,6 +145,7 @@ type Registry struct {
 	mu        sync.RWMutex
 	resolvers map[string]Resolver
 	aliases   map[string]string
+	menus     *menuContext
 }
 
 func NewRegistry() *Registry {
@@ -192,7 +201,10 @@ func (r *Registry) Resolve(ctx context.Context, envelope Envelope) (Snapshot, er
 	resolver := r.resolvers[pageType]
 	r.mu.RUnlock()
 	if resolver == nil {
-		return Snapshot{}, ErrUnknownPageType
+		if r.menus == nil {
+			return Snapshot{}, ErrUnknownPageType
+		}
+		resolver = r.menus
 	}
 	snapshot, err := resolver.Resolve(ctx, envelope)
 	if err != nil {
@@ -202,6 +214,9 @@ func (r *Registry) Resolve(ctx context.Context, envelope Envelope) (Snapshot, er
 	snapshot.PageType = pageType
 	snapshot.RouteName = envelope.RouteName
 	snapshot.Mode = envelope.Mode
+	if r.menus != nil {
+		r.menus.enrich(ctx, &snapshot, resolver != r.menus)
+	}
 	if err := validateSnapshot(snapshot); err != nil {
 		return Snapshot{}, err
 	}
@@ -220,6 +235,9 @@ func validateSnapshot(snapshot Snapshot) error {
 	if err := validateHints(snapshot.ToolHints); err != nil {
 		return err
 	}
+	if err := validateHelpRef(snapshot.HelpRef); err != nil {
+		return err
+	}
 	for _, warning := range snapshot.Warnings {
 		if !stableCode.MatchString(warning) {
 			return fmt.Errorf("invalid page context warning")
@@ -228,6 +246,29 @@ func validateSnapshot(snapshot Snapshot) error {
 	body, err := json.Marshal(snapshot)
 	if err != nil || len(body) > MaxBytes {
 		return fmt.Errorf("resolved page context exceeds byte budget")
+	}
+	return nil
+}
+
+var (
+	helpVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+	helpMenuID  = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,127}$`)
+	helpLocale  = regexp.MustCompile(`^[a-zA-Z0-9-]{1,16}$`)
+)
+
+func validateHelpRef(ref *HelpRef) error {
+	if ref == nil {
+		return nil
+	}
+	if !helpMenuID.MatchString(ref.MenuID) || !helpVersion.MatchString(ref.Version) || len(ref.Version) > 32 || ref.Locale != "" && !helpLocale.MatchString(ref.Locale) || len(ref.UseCases) == 0 || len(ref.UseCases) > 20 {
+		return fmt.Errorf("invalid page context help reference")
+	}
+	seen := map[string]bool{}
+	for _, useCase := range ref.UseCases {
+		if strings.TrimSpace(useCase) == "" || len([]rune(useCase)) > 160 || seen[useCase] {
+			return fmt.Errorf("invalid page context help use case")
+		}
+		seen[useCase] = true
 	}
 	return nil
 }

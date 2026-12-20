@@ -159,6 +159,8 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 	if cfg != nil && cfg.EffectiveCredentialEncryptionKey() != "" {
 		credentialCipher, _ = credential.NewAESGCMCipher(cfg.EffectiveCredentialEncryptionKey())
 	}
+	menus := menu.NewRegistry()
+	pageHelp := menu.NewHelpRegistry()
 	return &App{
 		WorkflowNodes:        workflow.NewRuntimeRegistry(),
 		Config:               cfg,
@@ -171,8 +173,8 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 		Capabilities:         capability.NewRegistry(),
 		Actions:              actions,
 		Exporters:            exporters,
-		Menus:                menu.NewRegistry(),
-		PageHelp:             menu.NewHelpRegistry(),
+		Menus:                menus,
+		PageHelp:             pageHelp,
 		CodeSets:             codeSets,
 		Settings:             setting.NewRegistry(),
 		SettingChanges:       setting.NewChangeRegistry(),
@@ -182,7 +184,7 @@ func New(cfg *config.Config, db *gorm.DB, auditor audit.Recorder, tokens *auth.T
 		AttachmentPolicies:   attachment.NewPolicyRegistry(),
 		Notifications:        notification.NewDefinitionRegistry(),
 		LogProviders:         logcenter.NewRegistry(),
-		PageContexts:         pagecontext.NewRegistry(),
+		PageContexts:         pagecontext.NewMenuRegistry(menus, pageHelp, actions),
 		ToolRegistry:         aitool.NewRegistry(),
 		NotificationRenderer: notification.NewRenderer(),
 		Auditor:              auditor,

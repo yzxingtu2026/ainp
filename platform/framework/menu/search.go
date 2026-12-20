@@ -72,7 +72,15 @@ func (s *SearchService) SetSemanticSearcher(searcher SemanticSearcher) { s.seman
 // SearchableMenus is the realm-scoped registry source used to build indexes.
 // User permissions are intentionally applied later, before every query.
 func (s *SearchService) SearchableMenus(realm auth.Realm) []Menu {
-	visible := s.registry.TreeForUser(realm, func(string) bool { return true })
+	return s.AuthorizedMenus(realm, func(string) bool { return true })
+}
+
+// AuthorizedMenus is the current lexical catalog shared by navigation and page context.
+func (s *SearchService) AuthorizedMenus(realm auth.Realm, hasPermission func(string) bool) []Menu {
+	if hasPermission == nil {
+		hasPermission = func(string) bool { return false }
+	}
+	visible := s.registry.TreeForUser(realm, hasPermission)
 	byID := make(map[string]Menu, len(visible))
 	for _, item := range visible {
 		byID[item.ID] = item
@@ -130,10 +138,7 @@ func (s *SearchService) SearchContext(ctx context.Context, opts SearchOptions) (
 	}
 	matches := make([]scoredResult, 0)
 	searchableByID := make(map[string]Menu)
-	for _, item := range visible {
-		if !isSearchableMenu(item) || !hasCompleteParentChain(item, byID) {
-			continue
-		}
+	for _, item := range s.AuthorizedMenus(opts.Realm, hasPermission) {
 		searchableByID[item.ID] = item
 		title := localize(opts.Language, item.Title, item.TitleKey)
 		breadcrumb := buildBreadcrumb(item, byID, opts.Language)

@@ -61,6 +61,7 @@
 - `ai-agent-runtime`：Run/Step 状态机、lease、Outbox→Job、确认暂停与可靠恢复 → `docs/development/ai-agent-runtime.md`
 - `runtime-context`：服务端身份、Run 时间快照、Prompt 临时注入与消费边界 → `docs/development/runtime-context.md`
 - `page-context`：页面 Provider、服务端 Resolver、Run 不可变快照与工具推荐不扩权 → `docs/development/page-context.md`
+- #315 的通用页面兜底按菜单路由契约重验可见性，专属 Resolver 优先，帮助指针由 Host 统一附加。下游继承与回退见 `docs/development/page-context.md`，验收见 `platform/tests/page-context-315.md`。
 - `global-ai-assistant`：应用壳入口、单例 controller、共享 Surface 与身份清理 → `docs/development/global-ai-assistant.md`
 - `navigation-search`：Menu Registry 唯一事实源、实时授权投影、稳定路径与词法搜索 → `docs/development/navigation-search.md`
 - `ai-memory-runtime`：追加式时态事实、来源证据、投影与当前召回边界 → `docs/development/ai-memory-runtime.md`
