@@ -13,7 +13,7 @@ func TestGlobalAiAssistantUsesOneControllerAndConversationSurface(t *testing.T) 
 	panel := readFrontendContract(t, "layouts/modules/global-ai-assistant/index.vue")
 	surface := readFrontendContract(t, "components/ai/ai-conversation-surface.vue")
 
-	for _, expected := range []string{"sharedController ||= createAiConversationController()", "startAIAgentRun(", "const runWatcher = createAgentRunWatcher({", "await runWatcher.watch(", "capturePageContext()", "function dispose()", "function reset()"} {
+	for _, expected := range []string{"sharedController ||= createAiConversationController()", "startAIAgentRun(", "const runWatcher = createAgentRunWatcher({", "await runWatcher.watch(", "capturePageContext(router.currentRoute.value)", "function dispose()", "function reset()"} {
 		if !strings.Contains(controller, expected) {
 			t.Fatalf("shared AI controller missing %q", expected)
 		}

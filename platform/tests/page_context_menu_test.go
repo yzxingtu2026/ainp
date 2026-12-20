@@ -334,7 +334,7 @@ func TestPageContextWorkflowEditorAutomaticallyReceivesListHelpPostgres(t *testi
 	}
 	ctx := workflowActor("t1", "*")
 	auth.MustFromContext(ctx).IdempotencyKey = "page-context-workflow"
-	body := `{"code":"page-context","name":"Context","enabled":true,"graph_json":{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{}}],"edges":[]}}`
+	body := `{"code":"page-context","name":"Context","enabled":true,"graph_json":{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{},"position":{"x":0,"y":0}}],"edges":[]}}`
 	if _, err := application.Actions.Invoke(ctx, "workflow.create", json.RawMessage(body)); err != nil {
 		t.Fatal(err)
 	}
