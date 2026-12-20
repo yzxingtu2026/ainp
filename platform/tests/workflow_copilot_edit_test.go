@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -234,6 +235,14 @@ func TestWorkflowCopilotStorage(t *testing.T) {
 	if err != nil || len(resolved.TrustedRefs) != 1 || !strings.Contains(resolved.SafeSummary, `Selected node "start"`) ||
 		strings.Contains(resolved.SafeSummary, page.Summary) {
 		t.Fatalf("wrong canvas snapshot: %+v, %v", resolved, err)
+	}
+	const helpQuery = "navigation.help ai.workflows 创建与编辑工作流草稿"
+	if slices.Contains(resolved.ToolHints.Queries, helpQuery) {
+		t.Fatal("suggested page help without workflow.list")
+	}
+	withHelp, err := a.PageContexts.Resolve(workflowActor("t1", "workflow.get", "workflow.list"), page)
+	if err != nil || !slices.Contains(withHelp.ToolHints.Queries, helpQuery) {
+		t.Fatalf("missing workflow help hint: %+v, %v", withHelp, err)
 	}
 	for _, actor := range []context.Context{workflowActor("t1"), workflowActor("t2", "workflow.get")} {
 		if _, err := a.PageContexts.Resolve(actor, page); err == nil {

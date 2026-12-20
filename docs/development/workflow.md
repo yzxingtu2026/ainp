@@ -828,6 +828,8 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 
 ### Workflow Copilot 草稿写入
 
+列表和隐藏的编辑页共用 [ai.workflows 页面帮助](../../platform/modules/workflow/studio/ai.workflows.zh-CN.md)。编辑页仅向可访问列表的账号推荐 `navigation.help` 查询，读取时仍按菜单权限鉴权。完整的首帧视频示例、绑定写法和操作字段表维护在该帮助中。修改时递增版本，并按 [#313 回归步骤](../../platform/tests/README.md#313-工作流页面帮助) 核对默认工具结果预算和示例。帮助编译进二进制，回退到上一版本即可恢复旧帮助和提示，无数据库迁移。
+
 交互式租户账号可以确认两项写工具。用 `workflow.create` 提交 `{"code":"story","name":"分镜草稿","description":"视频制作"}`，创建停用的空草稿。返回的 `code`、`revision` 用于后续编辑，`edit_path` 可直接打开画布。原编辑器 HTTP create 继续接受 `enabled`、`graph_json`，并返回完整 Detail。助手的 create 只接受上述三个业务字段。
 
 用 `workflow.inspect` 读取编辑版本和修订号，从 `catalog_describe` 获取节点配置。以下请求演示一次编排。示例里的模型别名应替换为当前租户目录中用户选择的别名。
@@ -839,7 +841,7 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
   "operations": [
     {"op":"add_node","alias":"start","type":"trigger.manual"},
     {"op":"set_input","node":"start","value":{"type":"object","properties":{"topic":{"type":"string","title":"主题"}}}},
-    {"op":"add_node","alias":"writer","type":"agent","config":{"mode":"custom","arguments":{"message":"Write"}}},
+    {"op":"add_node","alias":"writer","type":"agent","config":{"mode":"custom","arguments":{"model_alias":"chat","message":"Write"}}},
     {"op":"set_binding","node":"writer","field":"message","source":{"root":"input","field":"topic"}},
     {"op":"add_node","alias":"movie","type":"video.generate","config":{"waive_confirmation":true,"arguments":{"model_alias":"video-default","duration":5}}},
     {"op":"set_binding","node":"movie","mode":"template","field":"prompt","source":{"node":"writer","field":"text"}},
