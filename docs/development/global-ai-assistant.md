@@ -65,7 +65,7 @@ AI 回复在流式增量阶段显示内联能量光标，收口后展示轻量�
 
 ## 二级视图
 
-History 复用 `ConversationPanel`，支持新建、选择、重命名、归档与恢复。Run 详情在面板内部展示安全状态和 Step 时间线，不嵌套 Drawer。展开 Workspace 复用当前 controller，保留 Conversation、草稿和可恢复 Run。
+History 复用 `ConversationPanel`，支持新建、选择、重命名、归档与恢复。会话列表 active / archived 页签各自独立分页（每页 20 条，`conversations/list` 后端 total），滚动触底自动加载下一页并按 id 去重聚合；已加载条目按「今天 / 昨天 / 更早」跨页聚合分组（浏览器时区，`utils/datetime.ts` 的 `relativeDayGroup` / `formatDayDate`），「更早」条目标题后显示日期；页签计数徽标显示后端 total，加载完显示「没有更多」，失败提供重试。分页与本地增删状态由 `workspace/modules/conversation-list.ts` 承载，新建 unshift、归档/恢复移动与 total 联动，搜索仍只过滤已加载会话。消息气泡时间在工作台与侧栏共用 `chat-message-list.vue` 展示（`committed_at || created_at`，遵循 datetime-display 约定）。Run 详情在面板内部展示安全状态和 Step 时间线，不嵌套 Drawer。展开 Workspace 复用当前 controller，保留 Conversation、草稿和可恢复 Run。
 
 ## 测试
 

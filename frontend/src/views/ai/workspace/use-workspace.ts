@@ -1,4 +1,4 @@
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import {
   archiveAIConversation,
   cancelAIAgentRun,
@@ -38,6 +38,7 @@ import { runFailurePresentation } from '@/components/ai/run-failure-message';
 import { runTerminalNotice } from '@/components/ai/run-terminal-notice';
 import { latestContextTokens } from '@/components/ai/context-usage';
 import { createLatestRequestGate, loadAllCursorPages } from './modules/message-sync';
+import { createConversationListStore } from './modules/conversation-list';
 import { isWorkspaceDocument } from './modules/document-attachment';
 import {
   PAGE_CAPTURE_EVENT_REQUESTED,
@@ -99,8 +100,34 @@ function createAiConversationController() {
   const status = ref<WorkspaceStatus>('loading');
   const error = ref('');
   const slot = ref<Api.AI.AgentSlotResolution | null>(null);
-  const activeConversations = ref<Api.AI.Conversation[]>([]);
-  const archivedConversations = ref<Api.AI.Conversation[]>([]);
+  const activeConversationList = reactive(
+    createConversationListStore({
+      fetchPage: async (page, pageSize) => {
+        const { data } = await fetchAIConversations({
+          page,
+          page_size: pageSize,
+          purpose: 'workspace',
+          status: 'active'
+        });
+        return data;
+      }
+    })
+  );
+  const archivedConversationList = reactive(
+    createConversationListStore({
+      fetchPage: async (page, pageSize) => {
+        const { data } = await fetchAIConversations({
+          page,
+          page_size: pageSize,
+          purpose: 'workspace',
+          status: 'archived'
+        });
+        return data;
+      }
+    })
+  );
+  const activeConversations = computed(() => activeConversationList.items);
+  const archivedConversations = computed(() => archivedConversationList.items);
   const temporaryDraft = ref(false);
   const temporary = computed(() => conversation.value?.temporary ?? temporaryDraft.value);
   const conversation = ref<Api.AI.Conversation | null>(null);
@@ -227,12 +254,14 @@ function createAiConversationController() {
   }
 
   async function loadConversations() {
-    const [active, archived] = await Promise.all([
-      fetchAIConversations({ page: 1, page_size: 100, purpose: 'workspace', status: 'active' }),
-      fetchAIConversations({ page: 1, page_size: 100, purpose: 'workspace', status: 'archived' })
-    ]);
-    activeConversations.value = active.data?.items || [];
-    archivedConversations.value = archived.data?.items || [];
+    activeConversationList.reset();
+    archivedConversationList.reset();
+    await Promise.all([activeConversationList.loadMore(), archivedConversationList.loadMore()]);
+  }
+
+  function loadMoreConversations(listStatus: 'active' | 'archived') {
+    const list = listStatus === 'archived' ? archivedConversationList : activeConversationList;
+    return list.loadMore();
   }
 
   async function refreshMessages() {
@@ -719,7 +748,7 @@ function createAiConversationController() {
     if (createError || !data) throw createError || new Error($t('page.aiWorkspace.createFailed'));
     conversation.value = data;
     storeConversationId(data.id);
-    activeConversations.value.unshift(data);
+    activeConversationList.prepend(data);
     return data;
   }
 
@@ -839,16 +868,16 @@ function createAiConversationController() {
   async function archiveConversation(item: Api.AI.Conversation) {
     const { data } = await archiveAIConversation(item.id, item.revision);
     if (!data) return;
-    activeConversations.value = activeConversations.value.filter(value => value.id !== item.id);
-    archivedConversations.value.unshift(data);
+    activeConversationList.remove(item.id);
+    archivedConversationList.prepend(data);
     if (conversation.value?.id === item.id) newConversation();
   }
 
   async function restoreConversation(item: Api.AI.Conversation) {
     const { data } = await restoreAIConversation(item.id, item.revision);
     if (!data) return;
-    archivedConversations.value = archivedConversations.value.filter(value => value.id !== item.id);
-    activeConversations.value.unshift(data);
+    archivedConversationList.remove(item.id);
+    activeConversationList.prepend(data);
   }
 
   async function onConfirmationResolved(_status?: 'approved' | 'rejected', _result?: Api.AI.ToolResult) {
@@ -1017,8 +1046,8 @@ function createAiConversationController() {
     status.value = 'loading';
     error.value = '';
     slot.value = null;
-    activeConversations.value = [];
-    archivedConversations.value = [];
+    activeConversationList.reset();
+    archivedConversationList.reset();
     conversation.value = null;
     messages.value = [];
     queuedMessages.value = [];
@@ -1044,6 +1073,9 @@ function createAiConversationController() {
     modelOptions: runOptions,
     activeConversations,
     archivedConversations,
+    activeConversationList,
+    archivedConversationList,
+    loadMoreConversations,
     conversation,
     messages,
     queuedMessages,

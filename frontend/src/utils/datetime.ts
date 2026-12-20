@@ -71,3 +71,41 @@ export function formatRelativeDayTime(
   }
   return parsed.format('YYYY-MM-DD HH:mm');
 }
+
+export type RelativeDayGroup = 'today' | 'yesterday' | 'earlier';
+
+/**
+ * Day bucket for grouped lists (browser timezone). Invalid/empty values fall back to
+ * "earlier" so they stay visible; their displayed date stays "-".
+ */
+export function relativeDayGroup(value: string | number | Date | null | undefined, now?: Date): RelativeDayGroup {
+  if (value === null || value === undefined || value === '') {
+    return 'earlier';
+  }
+  const parsed = dayjs(value);
+  if (!parsed.isValid()) {
+    return 'earlier';
+  }
+  const reference = dayjs(now);
+  if (parsed.isSame(reference, 'day')) return 'today';
+  if (parsed.isSame(reference.subtract(1, 'day'), 'day')) return 'yesterday';
+  return 'earlier';
+}
+
+/**
+ * Date-only suffix for "earlier" list entries: "MM-DD" within the current year,
+ * "YYYY-MM-DD" across years; empty/invalid values display "-".
+ */
+export function formatDayDate(value: string | number | Date | null | undefined, now?: Date): string {
+  if (value === null || value === undefined || value === '') {
+    return EMPTY_DISPLAY;
+  }
+  const parsed = dayjs(value);
+  if (!parsed.isValid()) {
+    return EMPTY_DISPLAY;
+  }
+  if (parsed.isSame(dayjs(now), 'year')) {
+    return parsed.format('MM-DD');
+  }
+  return parsed.format('YYYY-MM-DD');
+}

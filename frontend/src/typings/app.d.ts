@@ -1101,7 +1101,7 @@ declare namespace App {
           knowledgeSource: string;
           webSource: string;
           conversation: string;
-      learning: string;
+          learning: string;
           title: string;
           intro: string;
           auto: string;
@@ -1218,6 +1218,12 @@ declare namespace App {
           archived: string;
           emptyRecent: string;
           emptyArchived: string;
+          groupToday: string;
+          groupYesterday: string;
+          groupEarlier: string;
+          loadingMore: string;
+          noMore: string;
+          loadFailedRetry: string;
           restore: string;
           rename: string;
           archive: string;
@@ -1998,6 +2004,8 @@ declare namespace App {
         viewRunDetails: string;
         retryRun: string;
         streamingLive: string;
+        today: string;
+        yesterday: string;
         stepModel: string;
         stepToolSearch: string;
         stepToolLoad: string;

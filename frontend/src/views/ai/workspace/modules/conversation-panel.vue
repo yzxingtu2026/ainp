@@ -1,13 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import DateTimeText from '@/components/common/datetime-text.vue';
 import { $t } from '@/locales';
+import {
+  conversationEarlierDate,
+  conversationTime,
+  groupConversationsByDay,
+  shouldLoadMoreOnScroll,
+  type ConversationListStore
+} from './conversation-list';
 
 defineOptions({ name: 'WorkspaceConversationPanel' });
 
 const props = defineProps<{
-  active: Api.AI.Conversation[];
-  archived: Api.AI.Conversation[];
+  activeList: ConversationListStore;
+  archivedList: ConversationListStore;
   currentId?: string;
 }>();
 const emit = defineEmits<{
@@ -16,15 +23,50 @@ const emit = defineEmits<{
   rename: [conversation: Api.AI.Conversation];
   archive: [conversation: Api.AI.Conversation];
   restore: [conversation: Api.AI.Conversation];
+  loadMore: [listStatus: 'active' | 'archived'];
 }>();
 
 const search = ref('');
 const showArchived = ref(false);
+const listEl = ref<HTMLElement | null>(null);
+const currentStatus = computed<'active' | 'archived'>(() => (showArchived.value ? 'archived' : 'active'));
+const currentList = computed(() => (showArchived.value ? props.archivedList : props.activeList));
 const visible = computed(() => {
-  const source = showArchived.value ? props.archived : props.active;
+  const source = currentList.value.items;
   const keyword = search.value.trim().toLowerCase();
   return keyword ? source.filter(item => item.title.toLowerCase().includes(keyword)) : source;
 });
+const groups = computed(() => groupConversationsByDay(visible.value));
+
+function groupLabel(key: 'today' | 'yesterday' | 'earlier') {
+  if (key === 'today') return $t('page.aiWorkspace.groupToday');
+  if (key === 'yesterday') return $t('page.aiWorkspace.groupYesterday');
+  return $t('page.aiWorkspace.groupEarlier');
+}
+
+function requestMore() {
+  const list = currentList.value;
+  if (!list.loaded || list.loading || list.done || list.error) return;
+  emit('loadMore', currentStatus.value);
+}
+
+function onScroll() {
+  const el = listEl.value;
+  if (!el) return;
+  if (shouldLoadMoreOnScroll(el.scrollTop, el.clientHeight, el.scrollHeight)) requestMore();
+}
+
+// 首屏或翻页后内容不足以撑出滚动条时自动补下一页，避免「滚不动就翻不了页」
+watch(
+  () => [currentList.value.items.length, currentList.value.loading, showArchived.value] as const,
+  async () => {
+    await nextTick();
+    const el = listEl.value;
+    if (!el) return;
+    if (el.scrollHeight <= el.clientHeight) requestMore();
+  },
+  { immediate: true }
+);
 </script>
 
 <template>
@@ -40,58 +82,83 @@ const visible = computed(() => {
       <div class="conversation-panel__tabs">
         <button type="button" :class="{ active: !showArchived }" @click="showArchived = false">
           <span>{{ $t('page.aiWorkspace.recent') }}</span>
-          <span v-if="active.length > 0" class="conversation-panel__count">{{ active.length }}</span>
+          <span v-if="activeList.total > 0" class="conversation-panel__count">{{ activeList.total }}</span>
         </button>
         <button type="button" :class="{ active: showArchived }" @click="showArchived = true">
           <span>{{ $t('page.aiWorkspace.archived') }}</span>
-          <span v-if="archived.length > 0" class="conversation-panel__count">{{ archived.length }}</span>
+          <span v-if="archivedList.total > 0" class="conversation-panel__count">{{ archivedList.total }}</span>
         </button>
       </div>
     </div>
 
-    <div class="conversation-panel__list">
+    <div ref="listEl" class="conversation-panel__list" @scroll.passive="onScroll">
       <NEmpty
-        v-if="visible.length === 0"
+        v-if="visible.length === 0 && !currentList.loading"
         size="small"
         :description="showArchived ? $t('page.aiWorkspace.emptyArchived') : $t('page.aiWorkspace.emptyRecent')"
       />
-      <button
-        v-for="item in visible"
-        :key="item.id"
-        type="button"
-        class="conversation-item"
-        :class="{ 'conversation-item--active': currentId === item.id }"
-        @click="emit('select', item)"
-      >
-        <span class="conversation-item__icon"><SvgIcon icon="mdi:message-text-outline" /></span>
-        <span class="conversation-item__body">
-          <span class="conversation-item__title" :title="item.title">{{ item.title }}</span>
-          <DateTimeText :value="item.last_message_at || item.updated_at" class="conversation-item__time" />
-        </span>
-        <NDropdown
-          trigger="click"
-          :options="
-            showArchived
-              ? [{ label: $t('page.aiWorkspace.restore'), key: 'restore' }]
-              : [
-                { label: $t('page.aiWorkspace.rename'), key: 'rename' },
-                { label: $t('page.aiWorkspace.archive'), key: 'archive' }
-              ]
-          "
-          @select="
-            key =>
-              key === 'restore'
-                ? emit('restore', item)
-                : key === 'rename'
-                  ? emit('rename', item)
-                  : emit('archive', item)
-          "
+      <template v-for="group in groups" :key="group.key">
+        <div class="conversation-panel__group">{{ groupLabel(group.key) }}</div>
+        <button
+          v-for="item in group.items"
+          :key="item.id"
+          type="button"
+          class="conversation-item"
+          :class="{ 'conversation-item--active': currentId === item.id }"
+          @click="emit('select', item)"
         >
-          <span class="conversation-item__more" :title="$t('page.aiWorkspace.actions')" @click.stop>
-            <SvgIcon icon="mdi:dots-horizontal" />
+          <span class="conversation-item__icon"><SvgIcon icon="mdi:message-text-outline" /></span>
+          <span class="conversation-item__body">
+            <span class="conversation-item__title-row">
+              <span class="conversation-item__title" :title="item.title">{{ item.title }}</span>
+              <span v-if="group.key === 'earlier'" class="conversation-item__date">
+                {{ conversationEarlierDate(item) }}
+              </span>
+            </span>
+            <DateTimeText :value="conversationTime(item)" class="conversation-item__time" />
           </span>
-        </NDropdown>
+          <NDropdown
+            trigger="click"
+            :options="
+              showArchived
+                ? [{ label: $t('page.aiWorkspace.restore'), key: 'restore' }]
+                : [
+                  { label: $t('page.aiWorkspace.rename'), key: 'rename' },
+                  { label: $t('page.aiWorkspace.archive'), key: 'archive' }
+                ]
+            "
+            @select="
+              key =>
+                key === 'restore'
+                  ? emit('restore', item)
+                  : key === 'rename'
+                    ? emit('rename', item)
+                    : emit('archive', item)
+            "
+          >
+            <span class="conversation-item__more" :title="$t('page.aiWorkspace.actions')" @click.stop>
+              <SvgIcon icon="mdi:dots-horizontal" />
+            </span>
+          </NDropdown>
+        </button>
+      </template>
+
+      <div v-if="currentList.loading" class="conversation-panel__more" role="status">
+        <NSpin :size="14" />
+        <span>{{ $t('page.aiWorkspace.loadingMore') }}</span>
+      </div>
+      <button
+        v-else-if="currentList.error"
+        type="button"
+        class="conversation-panel__more conversation-panel__more--retry"
+        @click="emit('loadMore', currentStatus)"
+      >
+        <SvgIcon icon="mdi:refresh" />
+        <span>{{ $t('page.aiWorkspace.loadFailedRetry') }}</span>
       </button>
+      <div v-else-if="currentList.done && visible.length > 0" class="conversation-panel__more">
+        {{ $t('page.aiWorkspace.noMore') }}
+      </div>
     </div>
   </div>
 </template>
@@ -174,6 +241,33 @@ const visible = computed(() => {
   padding: 4px 8px 16px;
 }
 
+.conversation-panel__group {
+  flex: none;
+  padding: 10px 10px 4px;
+  color: rgba(127, 127, 127, 0.9);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.conversation-panel__more {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 0 4px;
+  border: 0;
+  background: transparent;
+  color: rgba(127, 127, 127, 0.85);
+  font-size: 11.5px;
+}
+
+.conversation-panel__more--retry {
+  cursor: pointer;
+  color: rgb(var(--primary-color));
+}
+
 .conversation-item {
   position: relative;
   width: 100%;
@@ -232,6 +326,20 @@ const visible = computed(() => {
   white-space: nowrap;
   font-size: 13px;
   font-weight: 560;
+}
+
+.conversation-item__title-row {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.conversation-item__date {
+  flex: none;
+  color: rgba(127, 127, 127, 0.78);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .conversation-item__time {

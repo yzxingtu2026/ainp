@@ -20,7 +20,9 @@ const testState = vi.hoisted(() => {
     snapshots: vi.fn(),
     runDetails: {} as Record<string, Api.AI.AgentRunDetail>,
     backgroundTasks: [] as Array<Pick<Api.AI.BackgroundTask, 'id' | 'status' | 'followup_run_id' | 'followup_status'>>,
-    latestRuns: {} as Record<string, Array<{ id: string; status: string }>>
+    latestRuns: {} as Record<string, Array<{ id: string; status: string }>>,
+    conversationPages: null as null | Record<'active' | 'archived', Api.AI.Conversation[]>,
+    conversationCalls: [] as Array<{ status: string; page: number; page_size: number }>
   };
 });
 
@@ -28,9 +30,36 @@ vi.mock('@/service/api/ai', () => ({ fetchAvailableChatModels: async () => ({ da
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@/service/api', () => ({
   fetchAIAgentSlot: async () => ({ data: { healthy: true } }),
-  fetchAIConversations: async ({ status }: { status: string }) => ({
-    data: { items: status === 'active' ? [{ id: 'conversation-1' }, { id: 'conversation-2' }] : [] }
-  }),
+  fetchAIConversations: async (params: { status: 'active' | 'archived'; page: number; page_size: number }) => {
+    testState.conversationCalls.push(params);
+    if (!testState.conversationPages) {
+      const items = params.status === 'active' ? [{ id: 'conversation-1' }, { id: 'conversation-2' }] : [];
+      return { data: { items, total: items.length } };
+    }
+    const source = testState.conversationPages[params.status];
+    return {
+      data: {
+        items: source.slice((params.page - 1) * params.page_size, params.page * params.page_size),
+        total: source.length
+      }
+    };
+  },
+  archiveAIConversation: async (id: string, revision: number) => {
+    const source = [
+      ...(testState.conversationPages?.active || []),
+      ...(testState.conversationPages?.archived || [])
+    ];
+    const found = source.find(item => item.id === id);
+    return { data: found ? { ...found, status: 'archived', revision: revision + 1 } : undefined };
+  },
+  restoreAIConversation: async (id: string, revision: number) => {
+    const source = [
+      ...(testState.conversationPages?.archived || []),
+      ...(testState.conversationPages?.active || [])
+    ];
+    const found = source.find(item => item.id === id);
+    return { data: found ? { ...found, status: 'active', revision: revision + 1 } : undefined };
+  },
   fetchAIMessages: async (_id: string, _after: number, _limit: number, status: string) => ({
     data: { items: status === 'queued' ? testState.queue : [], next_sequence: 0, has_more: false }
   }),
@@ -77,6 +106,8 @@ afterEach(() => {
   testState.queue = [];
   testState.backgroundTasks = [];
   testState.latestRuns = {};
+  testState.conversationPages = null;
+  testState.conversationCalls = [];
   vi.clearAllMocks();
   window.sessionStorage.clear();
 });
@@ -309,6 +340,92 @@ describe('conversation message queue', () => {
     await flushPromises();
     expect(testState.subscriptions.map(sub => sub.runId)).toEqual(['run-1', 'next']);
     expect(subscription.signal.aborted).toBe(true);
+    detach();
+  });
+});
+
+function pagedConversation(id: string): Api.AI.Conversation {
+  return {
+    id,
+    owner_user_id: 'user-1',
+    title: `会话 ${id}`,
+    agent_id: 'agent-1',
+    agent_version_id: 'version-1',
+    visibility: 'private',
+    status: 'active',
+    revision: 1,
+    created_at: '2026-12-20T10:00:00+08:00',
+    updated_at: '2026-12-20T10:00:00+08:00'
+  };
+}
+
+describe('conversation list pagination', () => {
+  it('loads 20 per tab on initialize and appends further pages independently until total', async () => {
+    testState.conversationPages = {
+      active: Array.from({ length: 45 }, (_, index) => pagedConversation(`c-${index + 1}`)),
+      archived: Array.from({ length: 25 }, (_, index) => ({
+        ...pagedConversation(`a-${index + 1}`),
+        status: 'archived' as const
+      }))
+    };
+    const controller = useAiConversationController();
+    const detach = controller.attachSurface();
+    await controller.initialize();
+    await flushPromises();
+
+    expect(testState.conversationCalls).toEqual([
+      { page: 1, page_size: 20, purpose: 'workspace', status: 'active' },
+      { page: 1, page_size: 20, purpose: 'workspace', status: 'archived' }
+    ]);
+    expect(controller.activeConversations.value).toHaveLength(20);
+    expect(controller.activeConversationList.total).toBe(45);
+    expect(controller.archivedConversations.value).toHaveLength(20);
+    expect(controller.archivedConversationList.total).toBe(25);
+
+    await controller.loadMoreConversations('active');
+    expect(controller.activeConversations.value).toHaveLength(40);
+    expect(controller.archivedConversations.value).toHaveLength(20);
+
+    await controller.loadMoreConversations('active');
+    expect(controller.activeConversations.value).toHaveLength(45);
+    expect(controller.activeConversationList.done).toBe(true);
+
+    await controller.loadMoreConversations('active');
+    await controller.loadMoreConversations('archived');
+    expect(controller.archivedConversations.value).toHaveLength(25);
+    expect(controller.archivedConversationList.done).toBe(true);
+    expect(testState.conversationCalls.filter(call => call.status === 'active')).toHaveLength(3);
+    expect(testState.conversationCalls.filter(call => call.status === 'archived')).toHaveLength(2);
+    expect(new Set(controller.activeConversations.value.map(item => item.id)).size).toBe(45);
+    detach();
+  });
+
+  it('keeps totals and items consistent across archive and restore', async () => {
+    testState.conversationPages = {
+      active: Array.from({ length: 25 }, (_, index) => pagedConversation(`c-${index + 1}`)),
+      archived: [{ ...pagedConversation('a-1'), status: 'archived' as const }]
+    };
+    const controller = useAiConversationController();
+    const detach = controller.attachSurface();
+    await controller.initialize();
+    await flushPromises();
+
+    const target = controller.activeConversations.value[0];
+    await controller.archiveConversation(target);
+    expect(controller.activeConversations.value.some(item => item.id === target.id)).toBe(false);
+    expect(controller.activeConversationList.total).toBe(24);
+    expect(controller.archivedConversations.value[0].id).toBe(target.id);
+    expect(controller.archivedConversationList.total).toBe(2);
+
+    const archivedItem = controller.archivedConversations.value[0];
+    await controller.restoreConversation(archivedItem);
+    expect(controller.archivedConversations.value.some(item => item.id === target.id)).toBe(false);
+    expect(controller.archivedConversationList.total).toBe(1);
+    expect(controller.activeConversations.value[0].id).toBe(target.id);
+    expect(controller.activeConversationList.total).toBe(25);
+    expect(new Set(controller.activeConversations.value.map(item => item.id)).size).toBe(
+      controller.activeConversations.value.length
+    );
     detach();
   });
 });

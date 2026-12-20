@@ -39,6 +39,7 @@
     "test:attachment-preview": "vitest run --config vitest.config.ts src/hooks/business/attachment-preview.test.ts && node --test scripts/check-attachment-preview.test.mjs && node scripts/check-attachment-preview.mjs",
     "test:composer": "vitest run --config vitest.config.ts src/views/ai/workspace/modules/workspace-composer.test.ts src/components/ai/markdown-renderer.test.ts src/components/ai/chat-message-list.test.ts && tsx --test src/views/ai/workspace/modules/clipboard-image.test.ts src/views/ai/workspace/modules/page-capture.test.ts src/components/ai/run-failure-message.test.ts src/components/ai/run-terminal-notice.test.ts src/components/ai/tool-activity.test.ts",
     "test:composition": "tsx --test src/composition/define-app.test.ts src/composition/platform-layouts.test.ts src/composition/profile-extension.test.ts && vitest run --config vitest.config.ts src/views/system/profile/profile-extension-host.test.ts src/layouts/modules/global-header/components/shell-extension-host.test.ts src/layouts/modules/global-header/components/shell-extension-region.test.ts tests/workflow/editor.test.ts tests/workflow/form.test.ts",
+    "test:conversation-list": "tsx --test src/views/ai/workspace/modules/conversation-list.test.ts src/utils/datetime.test.ts && vitest run --config vitest.config.ts src/views/ai/workspace/modules/conversation-panel.test.ts src/views/ai/workspace/use-workspace.test.ts",
     "test:downstream-build": "pnpm build:downstream-example && ! rg -l 'demo-task-1|demo\\.echo_transform|/api/v1/demo/hello|/api/v1/workflows/|--xy-node-border' dist",
     "test:list-page-overflow": "node --test scripts/check-list-page-overflow.test.mjs && node scripts/check-list-page-overflow.mjs",
     "test:markdown-editor": "vitest run --config vitest.config.ts src/components/common/markdown-editor.test.ts",
@@ -134,5 +135,6 @@
     "node": ">=20.19.0",
     "pnpm": ">=10.5.0"
   },
+  "packageManager": "pnpm@10.5.0+sha512.11106a5916c7406fe4b8cb8e3067974b8728f47308a4f5ac5e850304afa6f57e2847d7950dfe78877d8d36bfb401d381c4215db3a4c3547ffa63c14333a6fa51",
   "website": "https://github.com/yzxingtu2026/ainp"
 }
