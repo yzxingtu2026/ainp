@@ -308,8 +308,8 @@ func (p AdoptionPlan) Apply(db *gorm.DB, set Set, bridges BridgeRegistry, confir
 		known, _ := Load()
 		for _, migration := range known {
 			if _, ok := mapped[migration.Version]; !ok {
-				if err := tx.Exec(migration.SQL).Error; err != nil {
-					return fmt.Errorf("execute %s: %w", migration.Name, err)
+				if err := executeBuiltin(tx, migration); err != nil {
+					return err
 				}
 			}
 			if err := tx.Create(&Applied{Version: migration.Version, Name: migration.Name, Checksum: migration.Checksum, AppliedAt: time.Now().UTC()}).Error; err != nil {

@@ -145,8 +145,8 @@ type ToolBackgroundTaskPending struct {
 }
 
 type ToolConfirmation struct {
-	ID                   string                           `gorm:"primaryKey;size:64" json:"id"`
-	TenantID             string                           `gorm:"size:64;not null;index" json:"-"`
+	ID                   string                           `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_tool_confirmations_tenant_id,priority:2" json:"id"`
+	TenantID             string                           `gorm:"size:64;not null;index;uniqueIndex:ux_ai_tool_confirmations_tenant_id,priority:1" json:"-"`
 	PrincipalID          string                           `gorm:"size:64;not null;index" json:"-"`
 	ScopeID              string                           `gorm:"size:64;not null;index" json:"scope_id"`
 	InvocationID         string                           `gorm:"size:64;not null;index" json:"invocation_id"`

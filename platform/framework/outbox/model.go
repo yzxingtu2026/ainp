@@ -8,8 +8,8 @@ import (
 
 // Event is the PostgreSQL outbox row (transaction fact source).
 type Event struct {
-	ID               string              `gorm:"primaryKey;size:64" json:"id"`
-	TenantID         string              `gorm:"size:64;not null;index:idx_outbox_tenant" json:"-"`
+	ID               string              `gorm:"primaryKey;size:64;uniqueIndex:ux_outbox_events_tenant_id,priority:2" json:"id"`
+	TenantID         string              `gorm:"size:64;not null;index:idx_outbox_tenant;uniqueIndex:ux_outbox_events_tenant_id,priority:1" json:"-"`
 	Realm            string              `gorm:"size:32;not null" json:"-"`
 	EventType        string              `gorm:"size:128;not null;index:idx_outbox_event_type" json:"event_type"`
 	SchemaVersion    int                 `gorm:"not null" json:"schema_version"`

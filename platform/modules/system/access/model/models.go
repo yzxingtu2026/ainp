@@ -13,8 +13,8 @@ type TenantAccount struct {
 	MemoryWriteCutoff   *time.Time              `gorm:"->" json:"-"`
 	MemoryHistoryCutoff *time.Time              `gorm:"->" json:"-"`
 	MemoryCutoff        *time.Time              `gorm:"->" json:"-"`
-	ID                  string                  `gorm:"primaryKey;size:64"`
-	TenantID            string                  `gorm:"size:64;uniqueIndex:ux_tenant_accounts_tenant_username;not null"`
+	ID                  string                  `gorm:"primaryKey;size:64;uniqueIndex:ux_tenant_accounts_tenant_id,priority:2"`
+	TenantID            string                  `gorm:"size:64;uniqueIndex:ux_tenant_accounts_tenant_username;not null;uniqueIndex:ux_tenant_accounts_tenant_id,priority:1"`
 	Username            string                  `gorm:"size:64;uniqueIndex:ux_tenant_accounts_tenant_username;not null"`
 	PasswordHash        string                  `gorm:"size:255;not null"`
 	DisplayName         string                  `gorm:"size:128"`
@@ -116,8 +116,8 @@ type WebSocketHandshakeGrant struct {
 func (WebSocketHandshakeGrant) TableName() string { return "auth_websocket_handshake_grants" }
 
 type Role struct {
-	ID          string                  `gorm:"primaryKey;size:64"`
-	TenantID    string                  `gorm:"size:64;uniqueIndex:ux_roles_tenant_code;not null"`
+	ID          string                  `gorm:"primaryKey;size:64;uniqueIndex:ux_roles_tenant_id,priority:2"`
+	TenantID    string                  `gorm:"size:64;uniqueIndex:ux_roles_tenant_code;not null;uniqueIndex:ux_roles_tenant_id,priority:1"`
 	Code        string                  `gorm:"size:64;uniqueIndex:ux_roles_tenant_code;not null"`
 	Name        string                  `gorm:"size:128;not null"`
 	Description string                  `gorm:"size:512"`

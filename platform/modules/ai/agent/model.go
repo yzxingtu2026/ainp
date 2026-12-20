@@ -8,8 +8,8 @@ import (
 )
 
 type Agent struct {
-	ID                 string  `gorm:"primaryKey;size:64" json:"id" title:"智能体标识"`
-	TenantID           string  `gorm:"size:64;not null;uniqueIndex:ux_ai_agents_tenant_code" json:"-"`
+	ID                 string  `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_agents_tenant_id,priority:2" json:"id" title:"智能体标识"`
+	TenantID           string  `gorm:"size:64;not null;uniqueIndex:ux_ai_agents_tenant_code;uniqueIndex:ux_ai_agents_tenant_id,priority:1" json:"-"`
 	OwnerUserID        *string `gorm:"size:64;index" json:"owner_user_id,omitempty" title:"所有者标识"`
 	ContractKey        string  `gorm:"size:128;index" json:"contract_key,omitempty" title:"契约键"`
 	ContractVersion    string  `gorm:"size:32" json:"contract_version,omitempty" title:"契约版本"`
@@ -41,8 +41,8 @@ const (
 )
 
 type AgentVersion struct {
-	ID                 string          `gorm:"primaryKey;size:64" json:"id" title:"标识"`
-	TenantID           string          `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_version" json:"-"`
+	ID                 string          `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_agent_versions_tenant_id,priority:2" json:"id" title:"标识"`
+	TenantID           string          `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_version;uniqueIndex:ux_ai_agent_versions_tenant_id,priority:1" json:"-"`
 	AgentID            string          `gorm:"size:64;not null;uniqueIndex:ux_ai_agent_version;index" json:"agent_id" title:"智能体标识"`
 	Version            int             `gorm:"not null;uniqueIndex:ux_ai_agent_version" json:"version" title:"版本"`
 	Kind               string          `gorm:"size:16;not null;default:release;index" json:"kind" title:"类别"`

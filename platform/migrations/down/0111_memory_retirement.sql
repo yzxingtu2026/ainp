@@ -5,6 +5,7 @@ ALTER TABLE ai_memory_items ADD COLUMN prior_review_status varchar(24);
 UPDATE ai_memory_items i SET prior_review_status=a.payload #>> '{}'
  FROM ai_memory_0111_archive a WHERE a.kind='status' AND a.tenant_id=i.tenant_id
  AND a.user_id=i.user_id AND a.id=i.id AND i.status='expired';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tenant_accounts_tenant_id ON tenant_accounts(tenant_id,id);
 -- Fresh Host databases may not have installed the historical 0029 index.
 CREATE UNIQUE INDEX IF NOT EXISTS ux_ai_model_invocations_tenant_id ON ai_model_invocations(tenant_id,id);
 CREATE TABLE ai_memory_consolidation_batches(
