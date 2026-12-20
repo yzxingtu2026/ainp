@@ -173,7 +173,7 @@ func TestWorkflowExampleWorker(t *testing.T) {
 	policyRev := map[string]any{"code": "policies", "revision": 1}
 	ac := auth.MustFromContext(actor)
 	ac.Permissions = []string{"workflow.publish"}
-	if _, err := call("publish", policyRev); err == nil || !strings.Contains(err.Error(), "无权执行") {
+	if _, err := call("publish", policyRev); err == nil || !strings.Contains(err.Error(), "demo.step") {
 		t.Fatal("custom publish permission", err)
 	}
 	ac.Permissions = []string{"*"}

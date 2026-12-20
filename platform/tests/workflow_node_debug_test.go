@@ -88,7 +88,7 @@ func TestWorkflowNodeDebugSnapshotLatestAndIsolation(t *testing.T) {
 	// A non-owner must be checked with their own permissions, not the owner's.
 	other := workflowActor("tenant-a", "workflow.update")
 	auth.MustFromContext(other).PrincipalID = "other"
-	if _, err := a.Actions.Invoke(other, "workflow.node_debug", json.RawMessage(`{"code":"single","node_id":"write"}`)); err == nil || !strings.Contains(err.Error(), "无权执行") {
+	if _, err := a.Actions.Invoke(other, "workflow.node_debug", json.RawMessage(`{"code":"single","node_id":"write"}`)); err == nil || !strings.Contains(err.Error(), "demo.doc_create") {
 		t.Fatalf("non-owner target action permission bypassed: %v", err)
 	}
 	run := invoke("node_debug", map[string]any{"code": "single", "node_id": "write", "revision": 2, "input": map[string]any{"title": "run-input"}, "upstream": map[string]any{"start": map[string]any{"title": "mock-edited"}}}).(studio.WorkflowRun)
