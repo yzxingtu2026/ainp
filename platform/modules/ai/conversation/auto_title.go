@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	autoTitleJob    = "ai.conversation.generate_title"
-	titlePending    = "pending"
-	titleGenerating = "generating"
+	autoTitleJob      = "ai.conversation.generate_title"
+	titlePending      = "pending"
+	titleGenerating   = "generating"
+	autoTitleClaimTTL = 2 * time.Minute
 )
 
 type autoTitlePayload struct {
@@ -60,10 +61,15 @@ func registerAutoTitle(a *app.App, runtime *AgentRuntimeService) error {
 	if a.Jobs == nil {
 		return nil
 	}
-	return a.Jobs.Register(job.Definition{Type: autoTitleJob, SchemaVersion: 1, Queue: job.QueueAI, Timeout: time.Minute, MaxAttempts: 3, Description: "Summarize the first conversation turn"}, job.HandlerFunc{JobType: autoTitleJob, Fn: func(ctx context.Context, _ job.Envelope, raw json.RawMessage, _ job.Reporter) error {
+	return a.Jobs.Register(job.Definition{Type: autoTitleJob, SchemaVersion: 1, Queue: job.QueueAI, Timeout: time.Minute, MaxAttempts: 3, Description: "Summarize the first conversation turn"}, job.HandlerFunc{JobType: autoTitleJob, Fn: func(ctx context.Context, env job.Envelope, raw json.RawMessage, _ job.Reporter) error {
 		var payload autoTitlePayload
 		if json.Unmarshal(raw, &payload) != nil || payload.RunID == "" {
 			return job.Permanent(errors.New("invalid conversation title job"))
+		}
+		if env.Attempt > 1 {
+			if err := runtime.recoverAutoTitleClaim(ctx, payload.RunID); err != nil {
+				return err
+			}
 		}
 		return runtime.generateAutoTitle(ctx, payload.RunID)
 	}})
@@ -94,7 +100,18 @@ func (s *AgentRuntimeService) autoTitleRun(ctx context.Context, id string) (*Age
 func (s *AgentRuntimeService) skipAutoTitle(ctx context.Context, run *AgentRun) error {
 	return s.db.WithContext(ctx).Model(&Conversation{}).
 		Where("id=? AND owner_user_id=? AND auto_title_state=?", run.ConversationID, run.UserID, titlePending).
-		Update("auto_title_state", "").Error
+		Updates(map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil}).Error
+}
+
+func (s *AgentRuntimeService) recoverAutoTitleClaim(ctx context.Context, id string) error {
+	ac, err := conversationActor(ctx)
+	if err != nil {
+		return err
+	}
+	cutoff := time.Now().UTC().Add(-autoTitleClaimTTL)
+	return s.db.WithContext(ctx).Model(&Conversation{}).
+		Where("id=? AND owner_user_id=? AND auto_title_state=? AND (auto_title_claimed_at IS NULL OR auto_title_claimed_at < ?)", id, ac.PrincipalID, titleGenerating, cutoff).
+		Updates(map[string]any{"auto_title_state": titlePending, "auto_title_claimed_at": nil}).Error
 }
 
 func (s *AgentRuntimeService) generateAutoTitle(ctx context.Context, id string) error {
@@ -115,7 +132,7 @@ func (s *AgentRuntimeService) generateAutoTitle(ctx context.Context, id string) 
 		return db.Model(&Conversation{}).Where("id=? AND owner_user_id=? AND temporary=false AND auto_title_state=?", run.ConversationID, run.UserID, state)
 	}
 	if alias == "" {
-		return row(titlePending).Update("auto_title_state", "").Error
+		return row(titlePending).Updates(map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil}).Error
 	}
 	var question, answer ConversationMessage
 	if err = db.Where("id=? AND conversation_id=? AND role=? AND status=?", run.TriggerMessageID, run.ConversationID, "user", "committed").First(&question).Error; err != nil {
@@ -127,7 +144,7 @@ func (s *AgentRuntimeService) generateAutoTitle(ctx context.Context, id string) 
 
 	// Claim once before the paid call. A redelivery after a worker crash must
 	// preserve the fallback instead of replaying an indeterminate invocation.
-	claim := row(titlePending).Update("auto_title_state", titleGenerating)
+	claim := row(titlePending).Updates(map[string]any{"auto_title_state": titleGenerating, "auto_title_claimed_at": gorm.Expr("CURRENT_TIMESTAMP")})
 	if claim.Error != nil || claim.RowsAffected != 1 {
 		return claim.Error
 	}
@@ -146,7 +163,7 @@ func (s *AgentRuntimeService) generateAutoTitle(ctx context.Context, id string) 
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
-		updates := map[string]any{"auto_title_state": ""}
+		updates := map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil}
 		if title != "" {
 			updates["title"] = title
 			updates["revision"] = gorm.Expr("revision+1")

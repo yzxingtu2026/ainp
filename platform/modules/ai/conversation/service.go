@@ -481,7 +481,7 @@ func (s *ConversationService) Update(ctx context.Context, r ConversationUpdateRe
 	if title == "" || utf8.RuneCountInString(title) > 256 {
 		return nil, errs.New(errs.CodeValidation, "invalid title")
 	}
-	res := s.db.WithContext(ctx).Model(&Conversation{}).Where("id=? AND revision=?", row.ID, r.Revision).Updates(map[string]any{"auto_title_state": "", "title": title, "revision": gorm.Expr("revision + 1")})
+	res := s.db.WithContext(ctx).Model(&Conversation{}).Where("id=? AND revision=?", row.ID, r.Revision).Updates(map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil, "title": title, "revision": gorm.Expr("revision + 1")})
 	if res.Error != nil {
 		return nil, res.Error
 	}
