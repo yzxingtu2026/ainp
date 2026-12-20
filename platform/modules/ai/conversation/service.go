@@ -436,14 +436,14 @@ func (s *ConversationService) Create(ctx context.Context, r ConversationCreateRe
 	}
 	var titleState string
 	if (r.FallbackTitle || strings.TrimSpace(r.Title) == "") && !r.Temporary && purpose == ConversationPurposeWorkspace {
-		if r.FallbackTitle && strings.TrimSpace(r.Title) != "" {
-			title = "新会话"
-		}
 		alias, settingErr := aiconversation.AutoTitleAlias(ctx, s.settings, ac.TenantID)
 		if settingErr != nil {
 			logging.Warn(ctx, "conversation auto-title setting unavailable")
 		} else if alias != "" {
 			titleState = titlePending
+			if r.FallbackTitle && strings.TrimSpace(r.Title) != "" {
+				title = "新会话"
+			}
 		}
 	}
 	row := Conversation{
