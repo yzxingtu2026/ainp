@@ -750,6 +750,7 @@ func memoryPolicyFromValues(v map[string]any) aimemory.Policy {
 	d.MaxConsolidationItems = intValue(v["max_consolidation_items"], d.MaxConsolidationItems)
 	d.MaxRecallItems = intValue(v["max_recall_items"], d.MaxRecallItems)
 	d.MaxRecallTokens = intValue(v["max_recall_tokens"], d.MaxRecallTokens)
+	d.ExperienceTTLDays = intValue(v["experience_ttl_days"], d.ExperienceTTLDays)
 	if x, ok := v["policy_version"].(string); ok {
 		d.PolicyVersion = x
 	}

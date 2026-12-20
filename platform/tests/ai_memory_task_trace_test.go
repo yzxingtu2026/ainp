@@ -344,8 +344,7 @@ func TestMemoryTaskTraceOnlyPostgres(t *testing.T) {
 		`{"operations":[{"operation":"summary","kind":"topic","title":"主题","summary":"仅轨迹的主题","sources":[1]}]}`,
 		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"preference","title":"偏好","summary":"偏好","sources":[1]}]}`,
 		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"duplicate","kind":"topic","title":"重复","summary":"重复","sources":[1,1]}]}`,
-		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"success","title":"成功","summary":"仅凭轨迹声称成功","sources":[1]}]}`,
-		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"failure","title":"失败","summary":"仅凭轨迹声称失败","sources":[1]}]}`,
+		`{"operations":[]}`,
 	} {
 		fresh, freshCtx, _ := dreamSchema(t)
 		insertImportTrajectory(t, fresh, "run-task", "conv-task", false)
@@ -354,6 +353,38 @@ func TestMemoryTaskTraceOnlyPostgres(t *testing.T) {
 			t.Fatalf("invalid trace plan accepted: %s", bad)
 		}
 	}
+	// Observable trajectory evidence grounds self-reflection lessons without
+	// user feedback: derived confidence with a bounded lifetime.
+	for _, kind := range []string{"failure", "success"} {
+		fresh, freshCtx, _ := dreamSchema(t)
+		insertImportTrajectory(t, fresh, "run-task", "conv-task", false)
+		plan := fmt.Sprintf(`{"operations":[{"operation":"summary","kind":%q,"title":"分批导入","summary":"整批导入超时后按仓库分批完成，同类导入应直接分批","sources":[1]}]}`, kind)
+		svc := memory.NewMemoryConsolidationService(fresh, &traceGenerator{output: plan})
+		if err := svc.Consolidate(freshCtx, "u"); err != nil {
+			t.Fatalf("trace-only %s rejected: %v", kind, err)
+		}
+		rows, err := svc.Results(freshCtx, n)
+		if err != nil || len(rows) != 1 || rows[0].Kind != kind || rows[0].Confidence != "derived" || rows[0].ExpiresAt == nil {
+			t.Fatalf("trace-only %s note: %d %v %+v", kind, len(rows), err, rows)
+		}
+		if ttl := time.Until(*rows[0].ExpiresAt); ttl < 13*24*time.Hour || ttl > 15*24*time.Hour {
+			t.Fatalf("default experience ttl: %v", ttl)
+		}
+	}
+	fresh, freshCtx, _ := dreamSchema(t)
+	insertImportTrajectory(t, fresh, "run-task", "conv-task", false)
+	traceExec(t, fresh)(`UPDATE ai_agent_versions SET memory_policy=jsonb_set(memory_policy,'{experience_ttl_days}','3')`)
+	svc := memory.NewMemoryConsolidationService(fresh, &traceGenerator{output: `{"operations":[{"operation":"summary","kind":"failure","title":"整批导入超时","summary":"整批导入超时，改分批后完成","sources":[1]}]}`})
+	if err := svc.Consolidate(freshCtx, "u"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = svc.Results(freshCtx, n)
+	if err != nil || len(rows) != 1 || rows[0].ExpiresAt == nil {
+		t.Fatalf("custom ttl note: %d %v", len(rows), err)
+	}
+	if ttl := time.Until(*rows[0].ExpiresAt); ttl < 2*24*time.Hour || ttl > 4*24*time.Hour {
+		t.Fatalf("policy experience ttl not applied: %v", ttl)
+	}
 }
 
 func TestMemoryTaskTraceExclusionsPostgres(t *testing.T) {
@@ -361,7 +392,6 @@ func TestMemoryTaskTraceExclusionsPostgres(t *testing.T) {
 		name   string
 		result string
 	}{
-		{"oversize", `{"data":[` + strings.Repeat(`{"k":"v"},`, 30000) + `{"k":"v"}]}`},
 		{"credential", `{"api_key":"sk-test-abc123"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -380,6 +410,53 @@ func TestMemoryTaskTraceExclusionsPostgres(t *testing.T) {
 				t.Fatalf("excluded trace reached model: calls=%d err=%v", g.calls, err)
 			}
 		})
+	}
+}
+
+func TestMemoryTaskTraceTrimmingPostgres(t *testing.T) {
+	db, ctx, _ := dreamSchema(t)
+	exec := traceExec(t, db)
+	insertImportTrajectory(t, db, "run-task", "conv-task", false)
+	huge := `{"data":[` + strings.Repeat(`{"k":"v"},`, 30000) + `{"k":"v"}]}`
+	exec(`UPDATE ai_messages SET content=? WHERE id='m-run-task-6'`,
+		traceParts(t, aimodelruntime.ContentPart{Type: aimodelruntime.PartToolResult, ToolCallID: "call-3", Result: json.RawMessage(huge)}))
+	exec(`UPDATE ai_tool_invocations SET result_json=? WHERE id='inv-run-task-3'`, huge)
+	g := &traceGenerator{output: `{"operations":[{"operation":"summary","kind":"failure","title":"整批导入超时","summary":"整批导入超时，改分批后完成","sources":[1]}]}`}
+	n := aimemory.Namespace{TenantID: "t", UserID: "u", AgentID: tracePtr("a")}
+	svc := memory.NewMemoryConsolidationService(db, g)
+	if err := svc.Consolidate(ctx, "u"); err != nil || g.calls != 1 {
+		t.Fatalf("trimmed trace should reach model: calls=%d err=%v", g.calls, err)
+	}
+	input := g.inputs[0]
+	if !strings.Contains(input, `"trimmed":true`) || strings.Contains(input, `{"k":"v"}`) {
+		t.Fatal("skeleton markers missing or bulk result leaked")
+	}
+	if !strings.Contains(input, "retry_of_tool_call_id") || !strings.Contains(input, "timeout") {
+		t.Fatal("failure/retry skeleton lost in trimming")
+	}
+	// jsonb normalizes stored JSON whitespace, so the durable provenance hash
+	// is computed from the stored bytes, not the pre-insert literal.
+	var storedResult string
+	if err := db.Raw(`SELECT result_json FROM ai_tool_invocations WHERE id='inv-run-task-3'`).Scan(&storedResult).Error; err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(storedResult))
+	wantHash := hex.EncodeToString(sum[:])
+	rows, err := svc.Results(ctx, n)
+	if err != nil || len(rows) != 1 || rows[0].Confidence != "derived" {
+		t.Fatalf("trimmed trace note: %d %v", len(rows), err)
+	}
+	var preserved bool
+	for _, call := range rows[0].Sources[0].Calls {
+		if call.ToolCallID == "call-3" && call.ResultHash == wantHash {
+			preserved = true
+		}
+	}
+	if !preserved {
+		t.Fatal("durable result provenance lost in trimming")
+	}
+	if err := svc.Consolidate(ctx, "u"); err != nil || g.calls != 1 {
+		t.Fatalf("trimmed replay: calls=%d err=%v", g.calls, err)
 	}
 }
 
