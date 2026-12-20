@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -35,29 +37,29 @@ func (c AgentConfig) validateOutput() error {
 }
 
 func checkAgentField(field map[string]any, path string) error {
-	invalid := func() error {
-		return fmt.Errorf("output_schema %s：结构无效，请重新推导，所有字段必须必填且禁止额外字段和 null", path)
+	invalid := func(reason string) error {
+		return fmt.Errorf("output_schema %s：%s", path, reason)
 	}
 	if title, exists := field["title"]; exists {
 		s, ok := title.(string)
 		if !ok || strings.TrimSpace(s) == "" {
-			return invalid()
+			return invalid("title 必须是非空字符串")
 		}
 	}
 	kind, _ := field["type"].(string)
-	for k := range field {
+	for _, k := range slices.Sorted(maps.Keys(field)) {
 		switch k {
 		case "type", "title":
 		case "items":
 			if kind != "array" {
-				return invalid()
+				return invalid("items 仅允许用于 array 类型")
 			}
 		case "properties", "required", "additionalProperties":
 			if kind != "object" {
-				return invalid()
+				return invalid("properties、required、additionalProperties 仅允许用于 object 类型")
 			}
 		default:
-			return invalid()
+			return invalid(fmt.Sprintf("不支持关键字 %s；字段仅允许 type、title、items、properties、required、additionalProperties，请移除 description、maximum、minimum 等其他关键字", k))
 		}
 	}
 	switch kind {
@@ -70,14 +72,14 @@ func checkAgentField(field map[string]any, path string) error {
 		props, _ := field["properties"].(map[string]any)
 		required, _ := field["required"].([]any)
 		if len(props) == 0 || len(required) != len(props) || field["additionalProperties"] != false {
-			return invalid()
+			return invalid("object 必须有非空 properties，required 必须恰好列出所有字段，additionalProperties 必须为 false")
 		}
 		seen := map[string]bool{}
 		for _, raw := range required {
 			k, _ := raw.(string)
 			child, ok := props[k].(map[string]any)
 			if !ok || seen[k] || strings.TrimSpace(k) == "" || strings.ContainsAny(k, "{}") || strings.IndexFunc(k, unicode.IsControl) >= 0 || k == "__proto__" || k == "constructor" || k == "prototype" {
-				return invalid()
+				return invalid("required 中的字段必须存在、不重复，字段名不得为空或包含控制字符、花括号及保留名称")
 			}
 			seen[k] = true
 			if err := checkAgentField(child, path+"."+k); err != nil {
@@ -86,7 +88,7 @@ func checkAgentField(field map[string]any, path string) error {
 		}
 		return nil
 	}
-	return invalid()
+	return invalid("type 仅允许 string、integer、number、boolean、array、object，禁止 null 或联合类型")
 }
 
 // ParseOutput validates the original text before the successful AgentRun and

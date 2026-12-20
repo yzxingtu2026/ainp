@@ -29,12 +29,14 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node, freeze bo
 	literal, _ := args[key].(string)
 	path, _ := mapping[key].(string)
 	if strings.TrimSpace(literal) == "" && path == "" {
-		return fmt.Errorf("节点 %s：需要设置或映射 %s", n.ID, key)
+		failure := admissionCheck(ctx, "arguments", "required_argument", nil, key)
+		failure.field = "config.arguments." + key
+		return failure
 	}
 	switch n.Type {
 	case "agent":
 		if s.app.WorkflowAgent == nil {
-			return errors.New("智能体服务不可用")
+			return admissionCheck(ctx, "model_configuration", "agent_configuration", nil)
 		}
 		c, err := workflow.ReadAgent(n)
 		if err != nil {
@@ -47,7 +49,10 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node, freeze bo
 		}
 		tools, err := s.app.WorkflowAgent.ValidateWorkflowAgent(ctx, c)
 		if err != nil {
-			return fmt.Errorf("节点 %s：%w", n.ID, err)
+			if c.Mode == workflow.AgentCustom && !auth.MustFromContext(ctx).HasPermission(aimodelruntime.AliasPermission) {
+				return admissionCheck(ctx, "permission", "action_permission", err, aimodelruntime.AliasPermission)
+			}
+			return admissionCheck(ctx, "model_configuration", "agent_configuration", err)
 		}
 		if freeze && c.Mode != workflow.AgentCustom {
 			frozen := make([]any, len(tools))
@@ -58,13 +63,22 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node, freeze bo
 		}
 	case "image.generate", "video.generate":
 		if s.app.WorkflowMedia == nil {
-			return errors.New("媒体生成服务不可用")
+			return admissionCheck(ctx, "model_configuration", "media_configuration", nil)
 		}
 		if n.Config["waive_confirmation"] != true {
-			return errors.New("请显式授权工作流执行付费生成")
+			failure := admissionCheck(ctx, "policy", "paid_authorization", nil)
+			failure.field = "config.waive_confirmation"
+			return failure
 		}
 		if err := s.app.WorkflowMedia.Validate(ctx, n); err != nil {
-			return fmt.Errorf("节点 %s：%w", n.ID, err)
+			if (args["model_alias"] != nil || mapping["model_alias"] != nil) && !auth.MustFromContext(ctx).HasPermission(aimodelruntime.AliasPermission) {
+				return admissionCheck(ctx, "permission", "action_permission", err, aimodelruntime.AliasPermission)
+			}
+			var failure *aimodelruntime.MediaFailure
+			if errors.As(err, &failure) {
+				return err
+			}
+			return admissionCheck(ctx, "model_configuration", "media_configuration", err)
 		}
 	}
 	return nil

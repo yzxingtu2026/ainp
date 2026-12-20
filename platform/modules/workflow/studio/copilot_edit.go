@@ -2,8 +2,10 @@ package studio
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 
 	"slices"
 	"strings"
@@ -29,18 +31,18 @@ type DraftEdit struct {
 	Summary           EditSummary
 }
 type draftScope struct {
-	path       []string
-	container  *workflow.Node // refreshed on lookup because graph node slices may grow
-	graph      workflow.Graph
-	children   map[string]*draftScope
-	fresh      map[string]bool
-	layoutAll  bool
-	lastOp     map[string]int
-	lastConfig map[string]int
+	path      []string
+	container *workflow.Node // refreshed on lookup because graph node slices may grow
+	graph     workflow.Graph
+	children  map[string]*draftScope
+	fresh     map[string]bool
+	layoutAll bool
+	lastOp    map[string]int
+	lastField map[string]map[string]int
 }
 
 func newScope(g workflow.Graph) *draftScope {
-	return &draftScope{graph: g, children: map[string]*draftScope{}, fresh: map[string]bool{}, lastOp: map[string]int{}, lastConfig: map[string]int{}}
+	return &draftScope{graph: g, children: map[string]*draftScope{}, fresh: map[string]bool{}, lastOp: map[string]int{}, lastField: map[string]map[string]int{}}
 }
 func (s *draftScope) node(id string) (*workflow.Node, error) {
 	for i := range s.graph.Nodes {
@@ -141,15 +143,33 @@ func EditDraft(g workflow.Graph, req ApplyRequest, r *workflow.Registry, actions
 				}
 			}
 		}
+		var before map[string]any
 		if err == nil {
+			if node, found := local.node(op.Node); found == nil {
+				raw, _ := json.Marshal(node.Config)
+				_ = json.Unmarshal(raw, &before)
+			}
 			err = local.apply(op, &result)
 		}
 		if err != nil {
 			return DraftEdit{}, editError(i, op, "op", err)
 		}
-		for _, id := range []string{op.Node, op.Alias} {
-			if id != "" {
-				local.lastConfig[id] = i
+		target := op.Node
+		if op.Alias != "" {
+			target, before = op.Alias, nil
+		}
+		if node, found := local.node(target); found == nil {
+			raw, _ := json.Marshal(node.Config)
+			var after map[string]any
+			_ = json.Unmarshal(raw, &after)
+			if op.Alias != "" || !reflect.DeepEqual(before, after) || op.Op == "set_trigger" && op.Type != "" {
+				if local.lastField[target] == nil {
+					local.lastField[target] = map[string]int{}
+				}
+				if op.Alias != "" {
+					local.lastField[target]["config"] = i
+				}
+				recordConfigFields(local.lastField[target], "config", before, after, i)
 			}
 		}
 		for _, id := range append(slices.Clone(op.Path), op.Node, op.Alias, op.From, op.To) {
@@ -172,11 +192,12 @@ func EditDraft(g workflow.Graph, req ApplyRequest, r *workflow.Registry, actions
 				}
 				local = next
 			}
-			provenance := local.lastOp
-			if issue.field == "config" {
-				provenance = local.lastConfig
+			field := issue.field
+			var binding *workflow.BindingError
+			if errors.As(issue, &binding) {
+				field = "config." + binding.Field
 			}
-			if i, found := provenance[issue.node]; found {
+			if i, found := local.operationIndex(issue.node, field); found {
 				last = i
 			}
 			return DraftEdit{}, editError(last, req.Operations[last], issue.field, issue)
@@ -457,10 +478,55 @@ func (edit DraftEdit) locateOperations(report *ValidationResult) {
 				}
 			}
 			if scope != nil {
-				if index, ok := scope.lastOp[d.NodeID]; ok {
+				if index, ok := scope.operationIndex(d.NodeID, d.Field); ok {
 					d.OpIndex = &index
 				}
 			}
 		}
 	}
+}
+
+// Record changed leaves so later edits to unrelated fields and edges cannot
+// claim a binding or parameter diagnostic. Arrays are edited as whole fields.
+func recordConfigFields(fields map[string]int, path string, before, after any, index int) {
+	if reflect.DeepEqual(before, after) {
+		return
+	}
+	old, oldMap := before.(map[string]any)
+	next, nextMap := after.(map[string]any)
+	if oldMap && nextMap {
+		for key := range old {
+			recordConfigFields(fields, path+"."+key, old[key], next[key], index)
+		}
+		for key := range next {
+			if _, exists := old[key]; !exists {
+				fields[path+"."+key] = index
+			}
+		}
+		return
+	}
+	fields[path] = index
+}
+
+func (s *draftScope) operationIndex(node, field string) (int, bool) {
+	if field != "config" && !strings.HasPrefix(field, "config.") {
+		index, ok := s.lastOp[node]
+		return index, ok
+	}
+	index, found := 0, false
+	paths := []string{field}
+	// Mapping takes precedence over retained argument literals at execution.
+	if strings.HasPrefix(field, "config.arguments.") {
+		paths = append(paths, strings.Replace(field, "config.arguments.", "config.mapping.", 1))
+	}
+	for path, candidate := range s.lastField[node] {
+		for _, target := range paths {
+			if path == target || strings.HasPrefix(target, path+".") || strings.HasPrefix(path, target+".") {
+				if !found || candidate > index {
+					index, found = candidate, true
+				}
+			}
+		}
+	}
+	return index, found
 }

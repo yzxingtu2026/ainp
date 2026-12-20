@@ -139,3 +139,17 @@ go test ./tests -run '^TestMemoryDreamLive$' -count=1 -v
 ### #297 长期记忆评测
 
 见 [Memory Evaluation Suite](memory-evaluation.md)。在 `platform/` 执行 `python3 tests/memory_evaluation.py` 自检。审查配置独立 PostgreSQL、Redis、三协议、Embedding 及隔离站点后执行 `AINP_TEST_MEMORY_QUALITY=1 python3 tests/memory_evaluation.py --live`、分进程、浏览器和完整回归。12 组报告返回 2 表示未完成。独立验收数据、迁移回退、指标下限及杨明锋的十项手验均见该文。
+
+
+## #314 工作流 apply 准入与诊断
+
+在 `platform/` 执行以下轻量回归。第一组覆盖字段归属、Schema 钻取、模型安全错误与智能体文案。第二组按本文前述约定设置隔离 PostgreSQL 的 `AINP_TEST_DATABASE_DSN`，走真实 Action、草稿版本事务及幂等入口，模型解析使用确定性目录夹具。
+
+```sh
+go test ./tests -run '^TestWorkflow(ApplyFieldProvenance|CatalogSubschema|AgentRejectionGuidance|AgentModelParameterDiagnostics)$' -count=1 -v
+go test ./tests -run '^TestWorkflow(ApplyAdmissionParityStorage|CopilotStorage|PreflightStorage)$' -count=1 -v
+```
+
+`ApplyAdmissionParityStorage` 对同一 revision、同一 operations 依次预览与正式提交，覆盖默认/显式模型、能力不支持、参数越界、付费授权、成功保存、Deferred，以及目录能力变化后的再次校验。断言预览无持久化、失败错误一致、字段归属绕过后续 connect、成功只升一次 revision。另验证未知供应商错误脱敏、执行设置策略、脚本与模型目录权限提示。
+
+审查在隔离 PostgreSQL、Redis、独立 API/Worker、真实模型和浏览器中复测运营助手的原始改造批次，保存脱敏后的两次完整 arguments、revision、actor、默认 Alias 和目录版本。固定这些条件后比较 dry_run 和提交准入，改变任一条件时重新预检。通过 `workflow.catalog_describe` 的 schema_path 获取 image/video/agent 的 references.items，经模型实际收到的 Tool Result 核对 attachment_id、revision、path 与视频 role。按本文件商品工作流命令执行分进程回归，核对预览无写入和付费调用、正式版本与附件关系原子提交、撤权与跨租户拒绝。浏览器检查新报错及帮助内容。真实模型、多进程、浏览器和完整性能验收结果由审查单列，跳过保留为未验证。

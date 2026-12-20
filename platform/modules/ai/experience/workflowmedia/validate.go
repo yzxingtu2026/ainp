@@ -116,7 +116,21 @@ func (s *Service) resolve(ctx context.Context, kind string, values map[string]an
 	return alias, target, nil
 }
 
-func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, values map[string]any, dynamic map[string]bool) error {
+func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, values map[string]any, dynamic map[string]bool) (err error) {
+	defer func() {
+		var failure *aimodelruntime.MediaFailure
+		if err == nil || errors.As(err, &failure) {
+			return
+		}
+		parameter, _, hasField := strings.Cut(err.Error(), "：")
+		parameter, _, _ = strings.Cut(parameter, "[")
+		if hasField {
+			safe := aimodelruntime.NewMediaFailure(ctx, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Stage: "request", Parameter: parameter}, model.Alias, auth.MustFromContext(ctx).TraceID)
+			if safe.Parameter != "" {
+				err = safe
+			}
+		}
+	}()
 	if model.Kind == aimodel.ModelTypeVideo && (dynamic["references"] || values["references"] != nil) && (dynamic["ratio"] || values["ratio"] != nil) && !slices.ContainsFunc(model.Modes, func(m aimodelruntime.GenerationMode) bool { return m.MinImages > 0 && m.Ratio != "omit" }) {
 		return errors.New("ratio：当前模型使用参考图时由首帧决定画幅，请移除宽高比")
 	}
@@ -129,7 +143,7 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 			continue
 		}
 		if _, ok := model.Parameters[key]; !ok {
-			return unsupported(key)
+			return unsupported(ctx, model, key)
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
@@ -141,7 +155,7 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 			if model.Kind == aimodel.ModelTypeImage && (key == "size" || key == "aspect_ratio") {
 				return aimodelruntime.NewMediaFailure(ctx, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Stage: "request", Parameter: key}, model.Alias, auth.MustFromContext(ctx).TraceID)
 			}
-			return unsupported(key)
+			return unsupported(ctx, model, key)
 		}
 		v := values[key]
 		switch field.Type {
@@ -184,14 +198,18 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 				return err
 			}
 		default:
-			return unsupported(key)
+			return unsupported(ctx, model, key)
 		}
 	}
 	return nil
 }
 
-func unsupported(key string) error {
-	return fmt.Errorf("%s：当前模型不支持此参数，请移除或切换模型", key)
+func unsupported(ctx context.Context, model aimodelruntime.GenerationModel, key string) error {
+	failure := aimodelruntime.NewMediaFailure(ctx, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorCapabilityNotSupported, Stage: "request", Parameter: key}, model.Alias, auth.MustFromContext(ctx).TraceID)
+	if failure.Parameter == "" {
+		return fmt.Errorf("%s：当前模型不支持此参数，请移除或切换模型", key)
+	}
+	return failure
 }
 
 func checkReferences(model aimodelruntime.GenerationModel, value, ratio any, draft bool) error {
