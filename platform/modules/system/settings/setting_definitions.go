@@ -192,7 +192,7 @@ func registerMemoryPolicySetting(a *app.App) error {
 	}}); err != nil {
 		return err
 	}
-	minOne, maxCandidates, maxBatch, maxRecall, minTokens, maxTokens := 1.0, 100.0, 1000.0, 100.0, 128.0, 100000.0
+	minOne, maxCandidates, maxBatch, maxRecall, minTokens, maxTokens, maxExperienceTTL := 1.0, 100.0, 1000.0, 100.0, 128.0, 100000.0, 90.0
 	d := aimemory.SystemDefaultPolicy()
 	whenEnabled := func() *setting.VisibleWhen { return &setting.VisibleWhen{Field: "enabled", Eq: true} }
 	return a.RegisterSettingDefinition(setting.Definition{Key: aimemory.SettingKeyPolicyDefaults, CategoryKey: "ai", GroupKey: "assistant", Title: "长期记忆默认策略", Description: "Agent Version 未覆盖时使用的租户默认值", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 10, SchemaVersion: 1, Fields: []setting.Field{
@@ -207,6 +207,7 @@ func registerMemoryPolicySetting(a *app.App) error {
 		{Key: "max_consolidation_items", Type: setting.FieldNumber, Label: "批量整理上限", Default: float64(d.MaxConsolidationItems), Min: &minOne, Max: &maxBatch, VisibleWhen: whenEnabled()},
 		{Key: "max_recall_items", Type: setting.FieldNumber, Label: "召回条数上限", Default: float64(d.MaxRecallItems), Min: &minOne, Max: &maxRecall, VisibleWhen: whenEnabled()},
 		{Key: "max_recall_tokens", Type: setting.FieldNumber, Label: "召回 Token 上限", Default: float64(d.MaxRecallTokens), Min: &minTokens, Max: &maxTokens, VisibleWhen: whenEnabled()},
+		{Key: "experience_ttl_days", Type: setting.FieldNumber, Label: "未证实经验有效期（天）", LabelKey: "setting.field.ai.memory_policy.experience_ttl_days.label", Default: float64(d.ExperienceTTLDays), Min: &minOne, Max: &maxExperienceTTL, VisibleWhen: whenEnabled()},
 		{Key: "policy_version", Type: setting.FieldText, Label: "策略版本", Default: d.PolicyVersion, Required: true, VisibleWhen: whenEnabled()},
 		{Key: "prompt_version", Type: setting.FieldText, Label: "Prompt 版本", Default: d.PromptVersion, Required: true, VisibleWhen: whenEnabled()},
 		{Key: "schema_version", Type: setting.FieldText, Label: "Schema 版本", Default: d.SchemaVersion, Required: true, VisibleWhen: whenEnabled()},

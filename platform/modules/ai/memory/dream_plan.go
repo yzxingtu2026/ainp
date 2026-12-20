@@ -101,11 +101,6 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact, traces []dreamTrace) e
 				return invalidPlan("unsupported kind for a fact source")
 			}
 		}
-		if (op.Kind == "success" || op.Kind == "failure") && factRefs == 0 {
-			// Success and failure experiences must stay grounded in the
-			// user's own feedback; a trajectory alone is process evidence.
-			return invalidPlan("experience without user feedback")
-		}
 		if !changed {
 			return invalidPlan("operation references no changed source")
 		}
@@ -131,7 +126,14 @@ func validateDreamPlan(plan dreamPlan, facts []dreamFact, traces []dreamTrace) e
 		if !personal {
 			return invalidPlan("preference-correction batch requires a personal summary")
 		}
-	} else if !stage || len(facts) > 0 && !topic {
+	} else if len(facts) == 0 {
+		// Trace-only batches may conclude with reusable lessons (success or
+		// failure) grounded in observable trajectory evidence, not just a
+		// stage description. Personal kinds and topics still need facts.
+		if len(plan.Operations) == 0 {
+			return invalidPlan("empty plan")
+		}
+	} else if !stage || !topic {
 		return invalidPlan("missing required topic or stage summary")
 	}
 	return nil
@@ -256,12 +258,22 @@ func (b dreamBatch) note(op dreamOperation, invocation string, now time.Time) Me
 	}
 	switch n.Kind {
 	case "preference", "success", "failure":
-		n.Confidence = "observed"
-		if corroborated {
-			n.Confidence = "confirmed"
-		} else {
-			expires := last.Add(14 * 24 * time.Hour)
+		ttl := b.policy.ExperienceTTL()
+		if !hasFact {
+			// Self-reflection grounded only in a trajectory stays derived and
+			// expires; the user can review or delete it, and later user
+			// feedback re-grounds the lesson at higher confidence.
+			n.Confidence = "derived"
+			expires := last.Add(ttl)
 			n.ExpiresAt = &expires
+		} else {
+			n.Confidence = "observed"
+			if corroborated {
+				n.Confidence = "confirmed"
+			} else {
+				expires := last.Add(ttl)
+				n.ExpiresAt = &expires
+			}
 		}
 	}
 	return n

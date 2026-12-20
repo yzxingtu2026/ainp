@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
@@ -16,12 +17,16 @@ import (
 // A task trace is the complete execution trajectory of one completed Run:
 // every tool call, its arguments, durable result, failure, retry, correction
 // and the final observable state. The loader never selects by tool type,
-// keyword, outcome or importance. An oversized or credential-shaped trace is
-// excluded whole (fail-closed), never partially pruned or summarized.
+// keyword, outcome or importance. A credential-shaped trace is excluded whole
+// (fail-closed). An oversized trace keeps its failure/retry/correction
+// skeleton: result bodies become hash markers and long texts are capped; only
+// a trace still oversized after trimming is excluded whole.
 const (
-	maxTaskTraceBytes    = 256 * 1024
-	dreamTraceBatchLimit = 8
-	dreamTraceContext    = 3
+	maxTaskTraceBytes       = 256 * 1024
+	maxTrimmedTextRunes     = 2048
+	maxTrimmedArgumentBytes = 4096
+	dreamTraceBatchLimit    = 8
+	dreamTraceContext       = 3
 )
 
 // DreamCallRef keeps the durable link from one trajectory evidence back to
@@ -117,8 +122,18 @@ func loadDreamTraces(ctx context.Context, db *gorm.DB, user, mode string, ids []
 		}
 		body, _ := json.Marshal(trace.Payload)
 		if len(body) > maxTaskTraceBytes {
-			logging.Warn(ctx, "task trace excluded whole: over size budget", "run_id", row.RunID, "trace_bytes", len(body), "max_bytes", maxTaskTraceBytes)
-			continue
+			original := len(body)
+			skeletonTaskTrace(trace.Payload)
+			body, _ = json.Marshal(trace.Payload)
+			if len(body) > maxTaskTraceBytes {
+				capTaskTraceTexts(trace.Payload)
+				body, _ = json.Marshal(trace.Payload)
+			}
+			if len(body) > maxTaskTraceBytes {
+				logging.Warn(ctx, "task trace excluded whole: over size budget after trimming", "run_id", row.RunID, "trace_bytes", original, "trimmed_bytes", len(body), "max_bytes", maxTaskTraceBytes)
+				continue
+			}
+			logging.Info(ctx, "task trace trimmed to skeleton", "run_id", row.RunID, "trace_bytes", original, "trimmed_bytes", len(body))
 		}
 		if trace.unsafe {
 			logging.Warn(ctx, "task trace excluded whole: unsafe text", "run_id", row.RunID)
@@ -305,5 +320,49 @@ func mergeInvocation(step map[string]any, inv taskTraceInvocation) {
 	}
 	if len(inv.ResultJSON) > 0 {
 		step["invocation_result"] = json.RawMessage(inv.ResultJSON)
+	}
+}
+
+func skeletonTaskTrace(payload map[string]any) {
+	payload["trimmed"] = true
+	steps, _ := payload["steps"].([]map[string]any)
+	for _, step := range steps {
+		switch step["kind"] {
+		case "tool_result":
+			trimTraceField(step, "result", 0)
+		case "tool_call":
+			trimTraceField(step, "invocation_result", 0)
+			trimTraceField(step, "arguments", maxTrimmedArgumentBytes)
+		}
+	}
+}
+
+// trimTraceField replaces a raw JSON field with a durable hash marker;
+// keepBytes 0 always replaces. The original bytes stay in the tool invocation
+// record, so provenance survives the trim.
+func trimTraceField(step map[string]any, key string, keepBytes int) {
+	raw, ok := step[key]
+	if !ok {
+		return
+	}
+	body, err := json.Marshal(raw)
+	if err != nil {
+		return
+	}
+	if keepBytes > 0 && len(body) <= keepBytes {
+		return
+	}
+	step[key] = map[string]any{"trimmed": true, "bytes": len(body), "sha256": sha256Hex(body)}
+}
+
+func capTaskTraceTexts(payload map[string]any) {
+	steps, _ := payload["steps"].([]map[string]any)
+	for _, step := range steps {
+		text, ok := step["text"].(string)
+		if !ok || utf8.RuneCountInString(text) <= maxTrimmedTextRunes {
+			continue
+		}
+		step["text"] = string([]rune(text)[:maxTrimmedTextRunes])
+		step["truncated"] = true
 	}
 }
