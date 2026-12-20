@@ -1954,6 +1954,7 @@ declare namespace App {
         contextUsed: string;
         contextThreshold: string;
         reasoningComplete: string;
+        processNarration: string;
         thinkingContext: string;
         thinkingToolSearch: string;
         thinkingToolLoad: string;

@@ -1843,6 +1843,7 @@ const local: App.I18n.Schema = {
     contextUsed: '已用 {used} / {window} token',
     contextThreshold: '使用率接近 85% 时可能触发对话摘要。',
     reasoningComplete: '已深度思考',
+    processNarration: '执行过程叙述',
     thinkingContext: '正在整理对话上下文',
     thinkingToolSearch: '正在检索可用工具',
     thinkingToolLoad: '正在加载工具定义',

@@ -1885,6 +1885,7 @@ const local: App.I18n.Schema = {
     contextUsed: '{used} / {window} tokens used',
     contextThreshold: 'A conversation summary may start near 85% usage.',
     reasoningComplete: 'Thought through',
+    processNarration: 'Working notes',
     thinkingContext: 'Organizing conversation context',
     thinkingToolSearch: 'Searching available tools',
     thinkingToolLoad: 'Loading tool definitions',
