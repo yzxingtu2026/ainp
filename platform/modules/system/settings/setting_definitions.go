@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
@@ -57,6 +58,9 @@ func RegisterExampleSettings(a *app.App) error {
 		return err
 	}
 	if err := registerToolResultSetting(a); err != nil {
+		return err
+	}
+	if err := registerToolRepetitionSetting(a); err != nil {
 		return err
 	}
 	if err := registerNavigationSearchSetting(a); err != nil {
@@ -158,6 +162,11 @@ func registerVideoTaskTimeoutSetting(a *app.App) error {
 func registerToolResultSetting(a *app.App) error {
 	minBudget, maxBudget, step := float64(aitool.MinResultBudgetBytes), float64(aitool.MaxResultBudgetBytes), 1.0
 	return a.RegisterSettingDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", GroupKey: "tools", Title: "工具结果预算", TitleKey: "setting.definition.ai.tool_result.title", Description: "限制模型可见工具结果大小", DescriptionKey: "setting.definition.ai.tool_result.description", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 25, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "模型结果预算（字节）", LabelKey: "setting.field.ai.tool_result.model_result_budget_bytes.label", Default: float64(aitool.DefaultResultBudgetBytes), Min: &minBudget, Max: &maxBudget, Step: &step}}})
+}
+
+func registerToolRepetitionSetting(a *app.App) error {
+	minCount, maxCount, step := float64(aiagentruntime.MinRepetitionThreshold), float64(aiagentruntime.MaxRepetitionThreshold), 1.0
+	return a.RegisterSettingDefinition(setting.Definition{Key: aiagentruntime.SettingKeyRepetitionThreshold, CategoryKey: "ai", GroupKey: "tools", Title: "重复工具调用提醒阈值", Description: "同一工具以相同参数连续调用达到该次数后，下一轮注入系统提醒引导模型自然收尾回复，不再硬停止运行", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 26, SchemaVersion: 1, Fields: []setting.Field{{Key: aiagentruntime.SettingFieldRepetitionThreshold, Type: setting.FieldNumber, Label: "连续相同调用次数", Default: float64(aiagentruntime.DefaultRepetitionThreshold), Min: &minCount, Max: &maxCount, Step: &step}}})
 }
 
 func registerNavigationSearchSetting(a *app.App) error {

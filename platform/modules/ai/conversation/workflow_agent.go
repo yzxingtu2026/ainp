@@ -359,7 +359,8 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	middleware.CheckModelWindow = true
 	middleware.PreserveTaskInput = len(request.References) > 0
 	var final string
-	var repetition aiagentruntime.ToolCallRepetition
+	var repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
+	wrapUp := false
 	seenCalls := map[string]bool{}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if err := ctx.Err(); err != nil {
@@ -412,7 +413,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 			return s.emitCompactionEvent(ctx, run, step, "run.compaction_completed", map[string]int{"compactions": run.Compactions, "after_estimated_tokens": event.AfterTokens})
 		}
 		callbacks := einoadapter.TurnCallbacks{
-			ToolCallRepetition: &repetition,
+			ToolCallRepetition: repetition,
 			AfterModel: func(_ context.Context, resp aimodelruntime.GenerateResponse) error {
 				parts := []aimodelruntime.ContentPart{}
 				for _, item := range resp.Output {
@@ -460,6 +461,12 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		}
 		turn, callErr := einoadapter.RunAgentTurn(ctx, native, req, definitions, middleware, callbacks)
 		run.ModelCalls++
+		if callErr == nil && repetition.WrapUp() && !wrapUp {
+			// Withdraw tools and remind the model to conclude naturally next turn.
+			wrapUp, withTools, definitions = true, false, nil
+			req.EnableTools, req.Tools = false, nil
+			req.Messages = append(req.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleSystem, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: aiagentruntime.RepetitionWrapUpReminder}}})
+		}
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if err := s.attachModelInvocation(finish, run, step, turn.Response.InvocationID); err != nil {

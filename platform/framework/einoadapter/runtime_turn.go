@@ -201,9 +201,9 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 			response := responseFromEino(message, request)
 			result.Response = response
 			if callbacks.ToolCallRepetition != nil {
-				if err := callbacks.ToolCallRepetition.Check(response.Output); err != nil {
-					return err
-				}
+				// Crossing the threshold steers the next turn to wrap up; it never
+				// aborts the loop, so the model still concludes naturally.
+				callbacks.ToolCallRepetition.Check(response.Output)
 			}
 			if callbacks.AfterModelWithReasoning != nil {
 				return callbacks.AfterModelWithReasoning(ctx, response, reasoningFromEino(message))
