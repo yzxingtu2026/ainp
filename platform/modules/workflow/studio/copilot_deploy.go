@@ -45,6 +45,7 @@ func (s *Service) publishAction() action.Action {
 		return s.deploy(ctx, req, nil)
 	}), "用户明确要求发布时，取 workflow.inspect 的 code、revision 并预检草稿。核对线上替换和事件绑定后逐次确认；停用的流程发布后仍须另行启用。", "返回实际线上版本、修订号、开关、绑定和编辑入口")
 	a.Meta.AI.Risk = "high"
+	a.Meta.AI.AlwaysConfirm = true
 	return a
 }
 func (s *Service) setEnabledAction() action.Action {
@@ -56,6 +57,7 @@ func (s *Service) setEnabledAction() action.Action {
 	a.Meta.HTTP = nil
 	a.Meta.Idempotency.Mode = "required"
 	a.Meta.AI.Risk = "high"
+	a.Meta.AI.AlwaysConfirm = true
 	return a
 }
 

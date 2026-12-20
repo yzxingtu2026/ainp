@@ -120,6 +120,7 @@ func TestSettingListProjectsGroupsPostgres(t *testing.T) {
 		"ai.video_task_timeout_seconds":    "aigc",
 		"ai.tool_search":                   "tools",
 		"ai.tool_result":                   "tools",
+		"ai.tool_repetition_threshold":     "tools",
 		"ai.navigation_search":             "tools",
 		"ai.memory_policy":                 "assistant",
 		"ai.assistant_personalization":     "assistant",

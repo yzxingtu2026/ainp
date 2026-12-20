@@ -41,6 +41,33 @@ type TurnResult struct {
 	Interrupted bool
 }
 
+// turnResultHandler captures the agent's model output through the interface-based
+// middleware hook (the deprecated AgentMiddleware.AfterChatModel is removed upstream).
+type turnResultHandler struct {
+	*adk.BaseChatModelAgentMiddleware
+	request   aimodelruntime.GenerateRequest
+	callbacks TurnCallbacks
+	result    *TurnResult
+}
+
+func (h *turnResultHandler) AfterModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
+	if len(state.Messages) == 0 {
+		return ctx, state, fmt.Errorf("agent model returned no message")
+	}
+	message := state.Messages[len(state.Messages)-1]
+	response := responseFromEino(message, h.request)
+	h.result.Response = response
+	if h.callbacks.ToolCallRepetition != nil {
+		// Crossing the threshold steers the next turn to wrap up; it never
+		// aborts the loop, so the model still concludes naturally.
+		h.callbacks.ToolCallRepetition.Check(response.Output)
+	}
+	if h.callbacks.AfterModelWithReasoning != nil {
+		return ctx, state, h.callbacks.AfterModelWithReasoning(ctx, response, reasoningFromEino(message))
+	}
+	return ctx, state, h.callbacks.AfterModel(ctx, response)
+}
+
 type turnModel struct {
 	model   model.BaseChatModel
 	output  *int64
@@ -147,6 +174,7 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 	if err != nil {
 		return result, err
 	}
+	handlers = append(handlers, &turnResultHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, request: request, callbacks: callbacks, result: &result})
 	// Apply the final-answer contract only to the agent, never to the summarizer.
 	if request.StructuredOutput != nil {
 		if adapter, ok := runtimeModel.(interface {
@@ -193,23 +221,6 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 				return `{"status":"completed"}`, nil
 			}}, ReturnDirectly: returnDirectly},
 		Handlers: handlers,
-		Middlewares: []adk.AgentMiddleware{{AfterChatModel: func(ctx context.Context, state *adk.ChatModelAgentState) error {
-			if len(state.Messages) == 0 {
-				return fmt.Errorf("agent model returned no message")
-			}
-			message := state.Messages[len(state.Messages)-1]
-			response := responseFromEino(message, request)
-			result.Response = response
-			if callbacks.ToolCallRepetition != nil {
-				if err := callbacks.ToolCallRepetition.Check(response.Output); err != nil {
-					return err
-				}
-			}
-			if callbacks.AfterModelWithReasoning != nil {
-				return callbacks.AfterModelWithReasoning(ctx, response, reasoningFromEino(message))
-			}
-			return callbacks.AfterModel(ctx, response)
-		}}},
 	})
 	if err != nil {
 		return result, err

@@ -1145,7 +1145,9 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	if err != nil {
 		return s.fail(ctx, run, "agent_contract_unavailable")
 	}
-	var repetition aiagentruntime.ToolCallRepetition
+	var repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
+	wrapUp := false
+	emptyReminded := false
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
 			return false, err
@@ -1161,7 +1163,9 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 			return false, err
 		}
 		if run.ConversationRevision != previousRevision {
-			repetition = aiagentruntime.ToolCallRepetition{}
+			repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
+			wrapUp = false
+			emptyReminded = false
 		}
 		messages, err := s.runtimeMessages(ctx, run, version.ModelAlias)
 		if err != nil {
@@ -1185,14 +1189,18 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				}
 			}
 		}
-		if catalog, catalogErr := s.tools.CapabilityCatalog(ctx, scopeID); catalogErr == nil && len(catalog) > 0 {
+		if wrapUp {
+			// Steer the model to a natural conclusion; tools are withdrawn so the
+			// turn can only end with a user-facing reply, never a hard stop.
+			instructions += "\n\n" + prompt.MustGet("ai/repetition-wrap-up")
+		} else if catalog, catalogErr := s.tools.CapabilityCatalog(ctx, scopeID); catalogErr == nil && len(catalog) > 0 {
 			domains := make([]string, 0, len(catalog))
 			for _, entry := range catalog {
 				domains = append(domains, fmt.Sprintf("%s（%d 个工具）", entry.Capability, entry.Tools))
 			}
 			instructions += "\n\n" + prompt.Render("ai/tool-catalog", map[string]any{"Payload": strings.Join(domains, "、")})
 		}
-		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ReasoningEffort: run.ReasoningEffort, ToolScopeID: scopeID, EnableTools: true, Instructions: instructions, Messages: messages, Metadata: metadata}
+		request := aimodelruntime.GenerateRequest{ModelAlias: version.ModelAlias, ReasoningEffort: run.ReasoningEffort, ToolScopeID: scopeID, EnableTools: !wrapUp, Instructions: instructions, Messages: messages, Metadata: metadata}
 		estimatedInput, estimateErr := s.estimateRuntimeRequest(ctx, request)
 		if estimateErr != nil {
 			return false, s.fail(ctx, run, "model_context_budget_unavailable")
@@ -1206,13 +1214,16 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		// Each provider connection has its own timeout. The Run has no turn count
 		// or cumulative duration budget; cancellation remains authoritative.
 		request.TimeoutMS = 300000
-		response, reasoningText, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens, estimatedInput, &repetition)
+		response, reasoningText, waitMode, callErr := s.runEinoTurn(ctx, run, step, version, request, modelBudget.AvailableTokens, estimatedInput, repetition)
 		if ctx.Err() != nil {
 			if cancelled, err := s.runAlreadyCancelled(context.WithoutCancel(ctx), run.ID); err != nil || cancelled {
 				return false, err
 			}
 		}
 		run.ModelCalls++
+		if callErr == nil && repetition.WrapUp() {
+			wrapUp = true
+		}
 		terminalCtx, cancelTerminal := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		if e := s.attachModelInvocation(terminalCtx, run, step, response.InvocationID); e != nil {
 			cancelTerminal()
@@ -1295,6 +1306,14 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				return false, err
 			}
 			if strings.TrimSpace(text) == "" {
+				// Empty output is steered, not hard-stopped: one reminder-driven
+				// turn lets the model conclude naturally; a second empty reply is
+				// a genuine provider failure.
+				if !emptyReminded {
+					emptyReminded, wrapUp = true, true
+					_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "empty_output_wrap_up": true}, "")
+					return true, nil
+				}
 				_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason}, "model_empty_output")
 				return false, s.fail(ctx, run, "model_empty_output")
 			}

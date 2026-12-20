@@ -43,6 +43,7 @@ func testAction(a action.Action, description string) action.Action {
 	a.Meta.AI.Operation = action.AIOperationCreate
 	a.Meta.AI.Batch = &action.AIBatchMeta{Mode: action.AIBatchAsyncJob}
 	a.Meta.AI.SideEffect = "paid" // A real execution may charge and write data; never emit a trigger for a test.
+	a.Meta.AI.AlwaysConfirm = true
 	a.Meta.Idempotency.Mode = "required"
 	return a
 }

@@ -147,6 +147,7 @@ func requiredPromptKeys() []string {
 		"ai/trusted-runtime-context",
 		"ai/page-context",
 		"ai/untrusted-user-memory",
+		"ai/repetition-wrap-up",
 		"ai/attachment-reference-manifest",
 		"ai/attachment-content-inspect",
 		"ai/assistant-personalization",

@@ -18,40 +18,52 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 )
 
-func TestAgentTurnStopsBeforeThirdIdenticalToolCall(t *testing.T) {
-	var repetition aiagentruntime.ToolCallRepetition
+func TestAgentTurnRepetitionWrapsUpInsteadOfStopping(t *testing.T) {
+	repetition := aiagentruntime.NewToolCallRepetition(3)
 	var executions, persisted int
 	tool := aimodelruntime.ToolDefinition{Name: "lookup", Parameters: json.RawMessage(`{"type":"object"}`)}
 	for i, args := range []string{`{"a":1,"b":2}`, `{ "b":2, "a":1 }`, `{"a":1,"b":2}`} {
 		_, err := einoadapter.RunAgentTurn(context.Background(), fixture.NewScriptedTurnModel(tool.Name, args), aimodelruntime.GenerateRequest{}, []aimodelruntime.ToolDefinition{tool}, einoadapter.MiddlewareConfig{ContextWindowTokens: 100000}, einoadapter.TurnCallbacks{
-			ToolCallRepetition: &repetition,
+			ToolCallRepetition: repetition,
 			AfterModel:         func(context.Context, aimodelruntime.GenerateResponse) error { persisted++; return nil },
 			ExecuteTool:        func(context.Context, aimodelruntime.OutputItem) error { executions++; return nil },
 		})
-		if i < 2 && err != nil {
-			t.Fatal(err)
+		if err != nil {
+			t.Fatalf("turn %d must not hard-stop: %v", i, err)
 		}
-		if i == 2 {
-			category, _ := aiagentruntime.ClassifyTurnError(err)
-			decision := aiagentruntime.DecideTerminal(aiagentruntime.TerminalDecisionInput{ErrorCategory: category, CanUseModel: true})
-			if category != "repetitive_tool_call" || decision.TerminalReason != category || decision.Mode != aiagentruntime.FinalizationTemplate {
-				t.Fatalf("third turn: %v / %+v", err, decision)
-			}
+		if repetition.WrapUp() != (i == 2) {
+			t.Fatalf("turn %d wrap-up=%v", i, repetition.WrapUp())
 		}
 	}
-	if executions != 2 || persisted != 2 {
+	if executions != 3 || persisted != 3 {
 		t.Fatalf("executed %d calls, persisted %d batches", executions, persisted)
 	}
 }
 
+func TestAgentTurnRepetitionDefaultThresholdIsFive(t *testing.T) {
+	repetition := aiagentruntime.NewToolCallRepetition(0)
+	call := []aimodelruntime.OutputItem{{Type: aimodelruntime.PartToolCall, ToolName: "lookup", Arguments: json.RawMessage(`{"a":1}`)}}
+	for i := 0; i < 4; i++ {
+		if repetition.Check(call) || repetition.WrapUp() {
+			t.Fatalf("crossed early at %d", i+1)
+		}
+	}
+	if !repetition.Check(call) || !repetition.WrapUp() {
+		t.Fatal("fifth identical call must raise wrap-up")
+	}
+}
+
 func TestAgentTurnRepetitionTracksOnlyConsecutiveMatches(t *testing.T) {
-	var repetition aiagentruntime.ToolCallRepetition
+	repetition := aiagentruntime.NewToolCallRepetition(0)
 	for _, call := range []struct{ name, args string }{
 		{"a", "{}"}, {"a", "{}"}, {"b", "{}"}, {"a", "{}"}, {"a", `{"id":9007199254740992}`}, {"a", `{"id":9007199254740992}`}, {"a", `{"id":9007199254740993}`},
 	} {
-		if err := repetition.Check([]aimodelruntime.OutputItem{{Type: aimodelruntime.PartToolCall, ToolName: call.name, Arguments: json.RawMessage(call.args)}}); err != nil {
-			t.Fatal(err)
+		if repetition.Check([]aimodelruntime.OutputItem{{Type: aimodelruntime.PartToolCall, ToolName: call.name, Arguments: json.RawMessage(call.args)}}) {
+			t.Fatalf("non-consecutive sequence crossed at %s", call.name)
 		}
+	}
+	if repetition.WrapUp() {
+		t.Fatal("interrupted repeats must not raise wrap-up")
 	}
 }
 

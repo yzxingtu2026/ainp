@@ -15,10 +15,12 @@ func (m PermissionMode) Valid() bool {
 
 // Confirmation reports whether to ask and whether the mode approved an
 // otherwise gated invocation. Critical tools are rejected before this decision.
+// InteractiveOnly is a caller-kind gate enforced at projection/access time; it
+// must not force confirmation once the user opted into full access.
 func (m PermissionMode) Confirmation(d Definition) (ask, autoApproved bool) {
 	gated := d.RequiresConfirmation || d.Risk == RiskHigh || d.SideEffect == SideEffectWrite ||
 		d.SideEffect == SideEffectExternal || d.SideEffect == SideEffectPaid || d.SideEffect == SideEffectDestructive
-	if (d.InteractiveOnly || d.AlwaysConfirm) && gated {
+	if d.AlwaysConfirm && gated {
 		return true, false
 	}
 	switch m {
