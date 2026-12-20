@@ -32,6 +32,7 @@ const (
 type MemoryRecallRequest struct {
 	Automatic        bool
 	ToolCallIDs      []string
+	Revisions        map[string]uint64
 	SelectTopics     func(context.Context) ([]aimemory.File, error)
 	Query            string
 	AgentID          string

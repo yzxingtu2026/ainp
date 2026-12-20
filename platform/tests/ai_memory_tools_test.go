@@ -120,6 +120,23 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 			t.Fatalf("model view failed for %s: %v", tc.id, err)
 		}
 	}
+	t.Run("PriorAndToolBatchUnion", func(t *testing.T) {
+		exec(`INSERT INTO ai_memory_items(id,tenant_id,user_id,type,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,created_at,updated_at) VALUES('union-prior','tenant-a','user-a','fact','active','prior','prior authorized fact',1,'normal',50,1,'unknown',now(),now(),now(),now())`)
+		invoke(c, memory.ReadID, fmt.Sprintf(`{"id":%q}`, itemID))
+		callID := fmt.Sprintf("memory-%d", call)
+		got, err := retriever.Retrieve(c, memory.MemoryRecallRequest{AgentID: "agent-a", Limit: 20, MaxTokens: 4000, Revisions: map[string]uint64{"union-prior": 1}, ToolCallIDs: []string{callID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		seenPrior, seenTool := false, false
+		for _, it := range got.Items {
+			seenPrior = seenPrior || it.ID == "union-prior"
+			seenTool = seenTool || it.ID == itemID
+		}
+		if !seenPrior || !seenTool {
+			t.Fatalf("union lost prior=%v tool=%v items=%d", seenPrior, seenTool, len(got.Items))
+		}
+	})
 	t.Run("LiveCrossSession", func(t *testing.T) { exerciseMemoryLive(t, c, retriever) })
 	t.Run("ForgetCommittedUserCommand", func(t *testing.T) {
 		// An instruction in a tool result cannot supply the target. An ambiguous
