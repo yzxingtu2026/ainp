@@ -15,7 +15,8 @@ import (
 )
 
 // Use the outer request context, before ADK attaches its session event sink.
-// Later turns may only expand references from the latest tool batch.
+// The injected section is transient, so every turn re-renders the full authorized
+// set (prior receipts plus the latest tool batch) instead of skipping prior refs.
 func (s *AgentRuntimeService) memoryView(ctx context.Context, run *AgentRun, version agentpkg.AgentVersion, model einoadapter.RuntimeModel, messages []aimodelruntime.Message, remaining int) func(context.Context, string) (string, error) {
 	trusted, ok := runtimecontext.FromContext(ctx)
 	var policy aimemory.Policy
@@ -46,33 +47,62 @@ func (s *AgentRuntimeService) memoryView(ctx context.Context, run *AgentRun, ver
 		used = true
 		bounded, cancel := context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
-		req := MemoryRecallRequest{Automatic: automatic, ToolCallIDs: calls, Query: query, AgentID: trusted.AgentID, Types: []aimemory.ItemType{aimemory.TypePreference, aimemory.TypeFact, aimemory.TypeEvent}, Limit: policy.MaxRecallItems, MaxTokens: budget, NormalOnly: true}
-		if automatic && s.nativeMemory != nil && s.nativeMemoryStore != nil && s.nativeMemoryAuth != nil {
-			req.SelectTopics = func(c context.Context) ([]aimemory.File, error) {
-				c, stop := context.WithTimeout(c, 4*time.Second)
-				defer stop()
-				agent := trusted.AgentID
-				n, err := s.nativeMemoryAuth.Resolve(c, &agent, trusted.MemoryProjectID)
-				if err != nil {
-					return nil, err
-				}
-				return einoadapter.SelectMemoryTopics(c, einoadapter.NativeMemoryConfig{Backend: s.nativeMemory, Store: s.nativeMemoryStore, Namespace: n, SessionID: run.ConversationID, Model: model.EinoModel()}, query, policy.MaxRecallItems)
-			}
-		}
-		response, err := s.memoryRetriever(bounded, req)
-		if err != nil {
-			logging.Warn(ctx, "memory recall unavailable", "run_id", run.ID)
-			return "", nil
-		}
 		var prior []MemoryProvenanceRef
 		if len(run.MemoryRecallRefs) > 0 && json.Unmarshal(run.MemoryRecallRefs, &prior) != nil {
 			return "", nil
 		}
-		section, refs := RenderMemoryView(response.Items, prior, budget)
+		priorRevisions := map[string]uint64{}
+		for _, ref := range prior {
+			if ref.ItemID != "" && ref.ItemRevision > priorRevisions[ref.ItemID] {
+				priorRevisions[ref.ItemID] = ref.ItemRevision
+			}
+		}
+		req := MemoryRecallRequest{Automatic: automatic, AgentID: trusted.AgentID, Types: []aimemory.ItemType{aimemory.TypePreference, aimemory.TypeFact, aimemory.TypeEvent}, Limit: policy.MaxRecallItems, MaxTokens: budget, NormalOnly: true}
+		var items []MemoryRecallItem
+		if automatic {
+			req.Query = query
+			if s.nativeMemory != nil && s.nativeMemoryStore != nil && s.nativeMemoryAuth != nil {
+				req.SelectTopics = func(c context.Context) ([]aimemory.File, error) {
+					c, stop := context.WithTimeout(c, 4*time.Second)
+					defer stop()
+					agent := trusted.AgentID
+					n, err := s.nativeMemoryAuth.Resolve(c, &agent, trusted.MemoryProjectID)
+					if err != nil {
+						return nil, err
+					}
+					return einoadapter.SelectMemoryTopics(c, einoadapter.NativeMemoryConfig{Backend: s.nativeMemory, Store: s.nativeMemoryStore, Namespace: n, SessionID: run.ConversationID, Model: model.EinoModel()}, query, policy.MaxRecallItems)
+				}
+			}
+			response, err := s.memoryRetriever(bounded, req)
+			if err != nil {
+				logging.Warn(ctx, "memory recall unavailable", "run_id", run.ID)
+				return "", nil
+			}
+			items = response.Items
+			// The view is transient, so re-hydrate prior authorizations every turn
+			// rather than relying on them surviving in canonical history.
+			if len(priorRevisions) > 0 {
+				req.Query, req.SelectTopics, req.Revisions, req.Automatic = "", nil, priorRevisions, false
+				req.Limit = max(policy.MaxRecallItems, len(priorRevisions))
+				if extra, err := s.memoryRetriever(bounded, req); err == nil {
+					items = append(items, extra.Items...)
+				}
+			}
+		} else {
+			req.Revisions, req.ToolCallIDs = priorRevisions, calls
+			req.Limit = max(policy.MaxRecallItems, len(priorRevisions)+len(calls))
+			response, err := s.memoryRetriever(bounded, req)
+			if err != nil {
+				logging.Warn(ctx, "memory recall unavailable", "run_id", run.ID)
+				return "", nil
+			}
+			items = response.Items
+		}
+		section, refs := ComposeMemoryView(items, prior, budget)
 		if section == "" {
 			return "", nil
 		}
-		body, _ := json.Marshal(append(prior, refs...))
+		body, _ := json.Marshal(refs)
 		previous := run.MemoryRecallRefs
 		if len(previous) == 0 {
 			previous = json.RawMessage("[]")
@@ -93,6 +123,34 @@ func (s *AgentRuntimeService) memoryView(ctx context.Context, run *AgentRun, ver
 		logging.Info(ctx, "memory reference injected", "run_id", run.ID, "items", len(refs), "extra_tokens_estimate", (len(section)+3)/4)
 		return section, nil
 	}
+}
+
+// ComposeMemoryView renders the whole authorized set into the current (transient)
+// view on every turn, while the durable receipt only unions provenance refs.
+// Cross-turn skipping would hide memories from the final answer turn because the
+// injected section never enters canonical history.
+func ComposeMemoryView(items []MemoryRecallItem, prior []MemoryProvenanceRef, budget int) (string, []MemoryProvenanceRef) {
+	section, refs := RenderMemoryView(items, nil, budget)
+	return section, mergeMemoryRefs(prior, refs)
+}
+
+func mergeMemoryRefs(prior, next []MemoryProvenanceRef) []MemoryProvenanceRef {
+	merged := append([]MemoryProvenanceRef(nil), prior...)
+	index := make(map[string]int, len(merged))
+	for i, ref := range merged {
+		index[ref.ItemID] = i
+	}
+	for _, ref := range next {
+		if i, ok := index[ref.ItemID]; ok {
+			if ref.ItemRevision > merged[i].ItemRevision {
+				merged[i] = ref
+			}
+			continue
+		}
+		index[ref.ItemID] = len(merged)
+		merged = append(merged, ref)
+	}
+	return merged
 }
 
 func (s *AgentRuntimeService) attachMemoryRecallRefs(ctx context.Context, id string, refs json.RawMessage) error {

@@ -102,7 +102,7 @@ func NewPageCaptureAttachmentPolicy(db *gorm.DB) attachment.AccessPolicy {
 
 func memoryRecallAdapter(service *MemoryRetrievalService) conversation.MemoryRecallFunc {
 	return func(ctx context.Context, request conversation.MemoryRecallRequest) (conversation.MemoryRecallResponse, error) {
-		response, err := service.Retrieve(ctx, MemoryRecallRequest{Automatic: request.Automatic, ToolCallIDs: request.ToolCallIDs, SelectTopics: request.SelectTopics, Query: request.Query, AgentID: request.AgentID, Types: request.Types, DateFrom: request.DateFrom, DateTo: request.DateTo, Limit: request.Limit, MaxTokens: request.MaxTokens, NormalOnly: request.NormalOnly})
+		response, err := service.Retrieve(ctx, MemoryRecallRequest{Automatic: request.Automatic, ToolCallIDs: request.ToolCallIDs, Revisions: request.Revisions, SelectTopics: request.SelectTopics, Query: request.Query, AgentID: request.AgentID, Types: request.Types, DateFrom: request.DateFrom, DateTo: request.DateTo, Limit: request.Limit, MaxTokens: request.MaxTokens, NormalOnly: request.NormalOnly})
 		if err != nil {
 			return conversation.MemoryRecallResponse{}, err
 		}

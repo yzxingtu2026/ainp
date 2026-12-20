@@ -142,14 +142,26 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 		return out, err
 	}
 	if len(req.ToolCallIDs) > 0 {
-		req.Revisions, err = toolReferences(db, trusted, req.ToolCallIDs)
-		if err != nil || len(req.Revisions) == 0 {
+		var resolved map[string]uint64
+		resolved, err = toolReferences(db, trusted, req.ToolCallIDs)
+		if err != nil {
 			return out, err
 		}
-		req.Query = ""
-		if len(req.Revisions) > 0 {
-			req.Limit = min(req.Limit, len(req.Revisions))
+		// Union with caller-supplied revisions so already-authorized memories are
+		// re-hydrated alongside the newest tool batch instead of being replaced.
+		if req.Revisions == nil {
+			req.Revisions = map[string]uint64{}
 		}
+		for id, rev := range resolved {
+			if rev > req.Revisions[id] {
+				req.Revisions[id] = rev
+			}
+		}
+		if len(req.Revisions) == 0 {
+			return out, nil
+		}
+		req.Query = ""
+		req.Limit = min(req.Limit, len(req.Revisions))
 	}
 	plan := planRecall(req, n, trusted.Time)
 	routes := plan.routes(ctx, s, db, req)

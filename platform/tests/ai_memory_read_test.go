@@ -103,6 +103,32 @@ func TestMemoryReadBudgetAndRunDedup(t *testing.T) {
 		t.Fatal("wrapper exceeded context")
 	}
 }
+func TestMemoryViewPresentEveryTurn(t *testing.T) {
+	if err := prompt.LoadDir("../prompts"); err != nil {
+		t.Fatal(err)
+	}
+	item := conversation.MemoryRecallItem{Content: "宣传片工作流意图", Type: aimemory.TypePreference, Provenance: conversation.MemoryProvenanceRef{ItemID: "wf", ItemRevision: 1}}
+	section1, receipt1 := conversation.ComposeMemoryView([]conversation.MemoryRecallItem{item}, nil, 2000)
+	if !strings.Contains(section1, item.Content) || len(receipt1) != 1 {
+		t.Fatal("first turn missing memory")
+	}
+	// The section is transient, so a later (answer) turn must re-render prior
+	// authorizations instead of deduping them out of the model view.
+	section2, receipt2 := conversation.ComposeMemoryView([]conversation.MemoryRecallItem{item}, receipt1, 2000)
+	if !strings.Contains(section2, item.Content) {
+		t.Fatal("memory absent on later turn")
+	}
+	if len(receipt2) != 1 {
+		t.Fatalf("receipt duplicated: %d", len(receipt2))
+	}
+	other := item
+	other.Content = "另一条授权记忆"
+	other.Provenance = conversation.MemoryProvenanceRef{ItemID: "other", ItemRevision: 1}
+	section3, receipt3 := conversation.ComposeMemoryView([]conversation.MemoryRecallItem{item, other}, receipt2, 2000)
+	if !strings.Contains(section3, item.Content) || !strings.Contains(section3, other.Content) || len(receipt3) != 2 {
+		t.Fatal("union of prior and new missing")
+	}
+}
 func memoryRegistry(t *testing.T, tool *memory.MemoryTool) *aitool.Registry {
 	t.Helper()
 	reg := aitool.NewRegistry()
