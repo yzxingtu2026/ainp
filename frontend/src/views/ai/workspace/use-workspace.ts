@@ -149,7 +149,10 @@ function createAiConversationController() {
   const compacting = ref(false);
   const postCompactionTokens = ref<number | null>(null);
   const contextUsedTokens = computed(
-    () => postCompactionTokens.value ?? runDetail.value?.context_used_tokens ?? latestContextTokens(runDetail.value?.steps || [])
+    () =>
+      postCompactionTokens.value ??
+      runDetail.value?.context_used_tokens ??
+      latestContextTokens(runDetail.value?.steps || [])
   );
   const input = ref('');
   const attachments = ref<Api.Attachment.Item[]>([]);
@@ -183,7 +186,9 @@ function createAiConversationController() {
   const handledCaptureRequestIds = new Set<string>();
   const activeCaptureRequestIds = new Set<string>();
   let identityGeneration = 0;
-  let pageRun: { id: string; receive: NonNullable<ReturnType<typeof preparePageContextRun>>; seen: Set<string> } | undefined;
+  let pageRun:
+    | { id: string; receive: NonNullable<ReturnType<typeof preparePageContextRun>>; seen: Set<string> }
+    | undefined;
   const messageRefreshGate = createLatestRequestGate();
 
   const canSend = computed(() =>
@@ -290,7 +295,8 @@ function createAiConversationController() {
         for (const part of message.content) {
           const id = part.tool_call_id;
           if (!id) continue;
-          if (message.role === 'assistant' && part.type === 'tool_call' && part.tool_name) calls.set(id, part.tool_name);
+          if (message.role === 'assistant' && part.type === 'tool_call' && part.tool_name)
+            calls.set(id, part.tool_name);
           if (message.role === 'tool' && part.type === 'tool_result' && calls.has(id) && !pageRun.seen.has(id)) {
             pageRun.seen.add(id);
             pageRun.receive(calls.get(id)!, part.result);
@@ -346,7 +352,10 @@ function createAiConversationController() {
         queueRefreshGate.invalidate();
         queuedMessages.value = queuedMessages.value.filter(item => item.id !== message.id);
         if (edit) {
-          const text = message.content.filter(part => part.type === 'input_text').map(part => part.text).join('\n');
+          const text = message.content
+            .filter(part => part.type === 'input_text')
+            .map(part => part.text)
+            .join('\n');
           input.value = [text, input.value].filter(Boolean).join('\n');
           attachments.value = [...restored, ...attachments.value];
         }
@@ -380,14 +389,17 @@ function createAiConversationController() {
   }
 
   function applyRunStatus(run: Api.AI.AgentRun) {
-    if (run.status === 'paused' && (capturingPage.value || runDetail.value?.waiting_background_task)) status.value = 'running';
+    if (run.status === 'paused' && (capturingPage.value || runDetail.value?.waiting_background_task))
+      status.value = 'running';
     else if (run.status === 'waiting_confirmation' || run.status === 'paused') status.value = 'waiting_confirmation';
     else if (run.status === 'completed') status.value = 'completed';
     else if (run.status === 'failed') status.value = 'failed';
     else if (run.status === 'cancelled') status.value = 'cancelled';
     else status.value = 'running';
   }
-  function isWaitingBackgroundTask() { return Boolean(runDetail.value?.waiting_background_task); }
+  function isWaitingBackgroundTask() {
+    return Boolean(runDetail.value?.waiting_background_task);
+  }
 
   async function fulfillPageCapture(runId: string, captureRequestId: string) {
     if (
@@ -498,7 +510,10 @@ function createAiConversationController() {
     }
     if (data.run.status === 'failed' || data.run.status === 'cancelled') error.value = runFailureMessage(data);
     else if (isRunTerminal(data.run.status)) error.value = '';
-    if (data.run.status === 'waiting_confirmation' || (data.run.status === 'paused' && !capturingPage.value && !data.waiting_background_task)) {
+    if (
+      data.run.status === 'waiting_confirmation' ||
+      (data.run.status === 'paused' && !capturingPage.value && !data.waiting_background_task)
+    ) {
       await refreshConfirmations();
     }
     if (refreshContent || isRunTerminal(data.run.status)) {
@@ -630,7 +645,10 @@ function createAiConversationController() {
         return true;
       }
       return Boolean(
-        run && (isRunTerminal(run.status) || run.status === 'waiting_confirmation' || (run.status === 'paused' && !runDetail.value?.waiting_background_task))
+        run &&
+        (isRunTerminal(run.status) ||
+          run.status === 'waiting_confirmation' ||
+          (run.status === 'paused' && !runDetail.value?.waiting_background_task))
       );
     },
     onReconnect(cause) {
@@ -651,7 +669,12 @@ function createAiConversationController() {
     visibleSurfaces += 1;
     if (wasHidden && initialized) {
       const run = runDetail.value?.run;
-      if (run && !isRunTerminal(run.status) && run.status !== 'waiting_confirmation' && (run.status !== 'paused' || runDetail.value?.waiting_background_task)) {
+      if (
+        run &&
+        !isRunTerminal(run.status) &&
+        run.status !== 'waiting_confirmation' &&
+        (run.status !== 'paused' || runDetail.value?.waiting_background_task)
+      ) {
         void watchRun(run.id, eventCursor);
       }
     }
@@ -741,6 +764,7 @@ function createAiConversationController() {
     if (conversation.value) return conversation.value;
     const generation = identityGeneration;
     const { data, error: createError } = await createAIConversationForSlot('workspace.default', {
+      fallback_title: true,
       title: title.slice(0, 64) || $t('page.aiWorkspace.newConversation'),
       temporary: temporaryDraft.value,
       visibility: 'private'
@@ -970,9 +994,7 @@ function createAiConversationController() {
     if (
       data.some(
         task =>
-          previous.has(task.id) &&
-          previous.get(task.id) !== task.status &&
-          !['queued', 'running'].includes(task.status)
+          previous.has(task.id) && previous.get(task.id) !== task.status && !['queued', 'running'].includes(task.status)
       )
     ) {
       void refreshMessages();
@@ -982,7 +1004,8 @@ function createAiConversationController() {
     const followups = data.filter(task => task.followup_run_id);
     const signature = followups.map(task => `${task.id}:${task.followup_run_id}:${task.followup_status}`).join('|');
     const composing = followups.some(
-      task => task.followup_status && !isRunTerminal(task.followup_status) && task.followup_status !== 'waiting_confirmation'
+      task =>
+        task.followup_status && !isRunTerminal(task.followup_status) && task.followup_status !== 'waiting_confirmation'
     );
     if (signature !== followupSignature || composing) {
       followupSignature = signature;
@@ -1012,6 +1035,19 @@ function createAiConversationController() {
     if (taskPollTimer) clearInterval(taskPollTimer);
     taskPollTimer = setInterval(() => {
       void refreshBackgroundTasks();
+      if (!activeConversationList.items.some(item => item.auto_title_state)) return;
+      void (async () => {
+        const { data } = await fetchAIConversations(
+          { status: 'active', purpose: 'workspace', page: 1, page_size: 20 },
+          { errorMode: 'silent' }
+        );
+        if (!data) return;
+        for (const item of data.items || []) activeConversationList.update(item);
+        const current = conversation.value;
+        if (!current || current.temporary) return;
+        const refreshed = (data.items || []).find(item => item.id === current.id);
+        if (refreshed) conversation.value = { ...current, ...refreshed };
+      })();
     }, 4000);
   }
   startTaskPolling();

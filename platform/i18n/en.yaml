@@ -1176,3 +1176,7 @@ workflow.preflight.action_unavailable_fix: "Select an available action through w
 workflow.preflight.sandbox_policy: "Sandbox grants contain unavailable, confirmation-required or unauthorized actions."
 workflow.preflight.sandbox_policy_fix: "Remove unavailable or confirmation-required actions from sandbox.actions in the workflow editor and check action permissions in Roles."
 workflow.copilot.schema_drill: "If a schema is truncated, keep kind and one id and use schema_path as a JSON Pointer, such as /input_schema/properties/arguments/properties/references/items. Append /properties/field_name to drill deeper."
+setting.definition.ai.auto_title.title: "Automatic conversation titles"
+setting.definition.ai.auto_title.description: "Generate a short title from the first exchange"
+setting.field.ai.auto_title.enabled: "Enable automatic titles"
+setting.field.ai.auto_title.model_alias: "Title model alias"

@@ -121,6 +121,7 @@ declare namespace Api.AI {
   type ConversationVisibility = 'private' | 'tenant';
   type ConversationPurpose = 'workspace' | 'builder_preview';
   interface Conversation {
+    auto_title_state?: 'pending' | 'generating';
     temporary?: boolean;
     memory_project_id?: string;
     id: string;

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
@@ -67,6 +68,9 @@ func RegisterExampleSettings(a *app.App) error {
 		return err
 	}
 	if err := registerWorkflowExecutionPolicy(a); err != nil {
+		return err
+	}
+	if err := registerAutoTitleSetting(a); err != nil {
 		return err
 	}
 	return registerAssistantPersonalizationSetting(a)
@@ -171,6 +175,20 @@ func registerToolRepetitionSetting(a *app.App) error {
 
 func registerNavigationSearchSetting(a *app.App) error {
 	return a.RegisterSettingDefinition(setting.Definition{Key: menu.SettingKeySemanticSearch, CategoryKey: "ai", GroupKey: "tools", Title: "导航语义检索", Description: "配置功能导航索引和查询使用的 Embedding Model Alias；留空时无损降级为词法检索", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 30, SchemaVersion: 1, Fields: []setting.Field{{Key: menu.SettingFieldModelAlias, Type: setting.FieldRemoteSelect, Label: "Embedding 模型 Alias", Default: "", RemoteSource: aliasRemoteSource("embedding")}}})
+}
+
+func registerAutoTitleSetting(a *app.App) error {
+	return a.RegisterSettingDefinition(setting.Definition{
+		Key: aiconversation.AutoTitleSetting, CategoryKey: "ai", GroupKey: "assistant", Order: 20,
+		Title: "自动会话标题", TitleKey: "setting.definition.ai.auto_title.title",
+		Description: "根据首轮问答生成简短标题", DescriptionKey: "setting.definition.ai.auto_title.description",
+		Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, SchemaVersion: 1,
+		Fields: []setting.Field{
+			{Key: "enabled", Type: setting.FieldBoolean, Label: "启用自动标题", LabelKey: "setting.field.ai.auto_title.enabled", Default: false},
+			{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: "标题模型 Alias", LabelKey: "setting.field.ai.auto_title.model_alias", Default: "", Required: true,
+				RemoteSource: aliasRemoteSource("chat"), VisibleWhen: &setting.VisibleWhen{Field: "enabled", Eq: true}},
+		},
+	})
 }
 
 func registerAssistantPersonalizationSetting(a *app.App) error {

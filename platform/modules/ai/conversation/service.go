@@ -17,7 +17,9 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
+	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/modelruntime"
@@ -35,10 +37,13 @@ func withDocumentResolveCache(ctx context.Context) context.Context {
 }
 
 type ConversationService struct {
+	settings  *setting.Provider
 	db        tenantdata.GuardedDatabase
 	assets    aimodelruntime.AssetResolver
 	documents aimodelruntime.DocumentResolver
 }
+
+func (s *ConversationService) SetSettingProvider(provider *setting.Provider) { s.settings = provider }
 
 func (s *ConversationService) SetDocumentResolver(resolver aimodelruntime.DocumentResolver) {
 	s.documents = resolver
@@ -220,6 +225,7 @@ type ConversationListRequest struct {
 	Purpose    string `json:"purpose" validate:"omitempty"`
 }
 type ConversationCreateRequest struct {
+	FallbackTitle   bool    `json:"fallback_title,omitempty"`
 	Temporary       bool    `json:"temporary" validate:"omitempty"`
 	MemoryProjectID *string `json:"memory_project_id,omitempty" validate:"omitempty,max=128"`
 	AgentID         string  `json:"agent_id" validate:"required"`
@@ -229,6 +235,7 @@ type ConversationCreateRequest struct {
 	Purpose         string  `json:"purpose" validate:"omitempty"`
 }
 type ConversationCreateForSlotRequest struct {
+	FallbackTitle   bool    `json:"fallback_title,omitempty"`
 	Temporary       bool    `json:"temporary" validate:"omitempty"`
 	MemoryProjectID *string `json:"memory_project_id,omitempty" validate:"omitempty,max=128"`
 	SlotKey         string  `json:"slot_key" validate:"required"`
@@ -427,8 +434,20 @@ func (s *ConversationService) Create(ctx context.Context, r ConversationCreateRe
 			return nil, errs.New(errs.CodeNotFound, "memory project unavailable")
 		}
 	}
+	var titleState string
+	if (r.FallbackTitle || strings.TrimSpace(r.Title) == "") && !r.Temporary && purpose == ConversationPurposeWorkspace {
+		alias, settingErr := aiconversation.AutoTitleAlias(ctx, s.settings, ac.TenantID)
+		if settingErr != nil {
+			logging.Warn(ctx, "conversation auto-title setting unavailable")
+		} else if alias != "" {
+			titleState = titlePending
+			if r.FallbackTitle && strings.TrimSpace(r.Title) != "" {
+				title = "新会话"
+			}
+		}
+	}
 	row := Conversation{
-		Temporary: r.Temporary, MemoryProjectID: r.MemoryProjectID,
+		AutoTitleState: titleState, Temporary: r.Temporary, MemoryProjectID: r.MemoryProjectID,
 		ID: uuid.NewString(), TenantID: ac.TenantID, OwnerUserID: ac.PrincipalID, Title: title,
 		AgentID: r.AgentID, AgentVersionID: r.AgentVersionID, Purpose: purpose,
 		Visibility: r.Visibility, Status: "active", Revision: 1,
@@ -449,7 +468,7 @@ func (s *ConversationService) CreateForSlot(slots *agent.AgentSlotService) func(
 		if !resolved.Healthy || resolved.Agent == nil || resolved.AgentVersion == nil {
 			return nil, errs.New(errs.CodeConflict, "agent slot is unavailable")
 		}
-		return s.Create(ctx, ConversationCreateRequest{Temporary: r.Temporary, MemoryProjectID: r.MemoryProjectID, AgentID: resolved.Agent.ID, AgentVersionID: resolved.AgentVersion.ID, Title: r.Title, Visibility: r.Visibility, Purpose: ConversationPurposeWorkspace})
+		return s.Create(ctx, ConversationCreateRequest{FallbackTitle: r.FallbackTitle, Temporary: r.Temporary, MemoryProjectID: r.MemoryProjectID, AgentID: resolved.Agent.ID, AgentVersionID: resolved.AgentVersion.ID, Title: r.Title, Visibility: r.Visibility, Purpose: ConversationPurposeWorkspace})
 	}
 }
 
@@ -462,7 +481,7 @@ func (s *ConversationService) Update(ctx context.Context, r ConversationUpdateRe
 	if title == "" || utf8.RuneCountInString(title) > 256 {
 		return nil, errs.New(errs.CodeValidation, "invalid title")
 	}
-	res := s.db.WithContext(ctx).Model(&Conversation{}).Where("id=? AND revision=?", row.ID, r.Revision).Updates(map[string]any{"title": title, "revision": gorm.Expr("revision + 1")})
+	res := s.db.WithContext(ctx).Model(&Conversation{}).Where("id=? AND revision=?", row.ID, r.Revision).Updates(map[string]any{"auto_title_state": "", "auto_title_claimed_at": nil, "title": title, "revision": gorm.Expr("revision + 1")})
 	if res.Error != nil {
 		return nil, res.Error
 	}
