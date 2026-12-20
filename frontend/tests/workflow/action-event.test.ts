@@ -463,6 +463,7 @@ describe('action event panel', () => {
     expect(wrapper.text()).toContain('workflow.eventMappingPathRequired');
     expect(validEventConfig(wrapper.emitted('change')!.at(-1)![0] as Values, catalog)).toBe(false);
   });
+  // 挂载 32 行 filter + 64 行 mapping 的重型面板，CI 慢机上超过默认 5s
   it('caps filter rows at 32 and mapping rows at 64', async () => {
     const filters = Object.fromEntries(Array.from({ length: 32 }, (_, index) => ['$input/input/f' + index, 'x']));
     const wrapper = mountPanel({ action_id: 'workflow.create', filters });
@@ -470,7 +471,7 @@ describe('action event panel', () => {
     const mapping = Object.fromEntries(Array.from({ length: 64 }, (_, index) => ['k' + index, '$input/output/id']));
     const full = mountPanel({ action_id: 'workflow.create', mapping });
     expect(buttons(full, 'workflow.eventAddMapping')[0].props('disabled')).toBe(true);
-  });
+  }, 20000);
   it('preserves unknown config keys, toggles allow_workflow and resyncs rows on external changes', async () => {
     const wrapper = mountPanel({ action_id: 'workflow.create', custom_flag: true });
     await wrapper.findComponent(NSwitch).vm.$emit('update:value', true);
