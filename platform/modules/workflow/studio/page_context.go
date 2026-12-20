@@ -46,6 +46,9 @@ func (r editorResolver) Resolve(ctx context.Context, envelope pagecontext.Envelo
 		SafeSummary: fmt.Sprintf("Workflow %q revision %d (%s, enabled=%t). %s", detail.Code, detail.Revision, detail.Version.Status, detail.Enabled, selection),
 		ToolHints:   pagecontext.ToolHints{Capabilities: []string{"workflow"}, Queries: []string{"检查工作流草稿", "局部编辑节点"}},
 	}
+	if list, ok := r.service.app.Actions.Get("workflow.list"); ok && action.AllowsActor(actor, list.Meta, list.ID) {
+		snapshot.ToolHints.Queries = append(snapshot.ToolHints.Queries, "navigation.help ai.workflows 创建与编辑工作流草稿")
+	}
 	if id, _ := state["run_id"].(string); id != "" {
 		getRun, ok := r.service.app.Actions.Get("workflow.run_get")
 		if ok && action.AllowsActor(actor, getRun.Meta, getRun.ID) {

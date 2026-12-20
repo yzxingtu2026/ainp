@@ -153,3 +153,18 @@ go test ./tests -run '^TestWorkflow(ApplyAdmissionParityStorage|CopilotStorage|P
 `ApplyAdmissionParityStorage` 对同一 revision、同一 operations 依次预览与正式提交，覆盖默认/显式模型、能力不支持、参数越界、付费授权、成功保存、Deferred，以及目录能力变化后的再次校验。断言预览无持久化、失败错误一致、字段归属绕过后续 connect、成功只升一次 revision。另验证未知供应商错误脱敏、执行设置策略、脚本与模型目录权限提示。
 
 审查在隔离 PostgreSQL、Redis、独立 API/Worker、真实模型和浏览器中复测运营助手的原始改造批次，保存脱敏后的两次完整 arguments、revision、actor、默认 Alias 和目录版本。固定这些条件后比较 dry_run 和提交准入，改变任一条件时重新预检。通过 `workflow.catalog_describe` 的 schema_path 获取 image/video/agent 的 references.items，经模型实际收到的 Tool Result 核对 attachment_id、revision、path 与视频 role。按本文件商品工作流命令执行分进程回归，核对预览无写入和付费调用、正式版本与附件关系原子提交、撤权与跨租户拒绝。浏览器检查新报错及帮助内容。真实模型、多进程、浏览器和完整性能验收结果由审查单列，跳过保留为未验证。
+
+## #313 工作流页面帮助
+
+在 `platform/` 运行。第一组通过注册菜单、`navigation.help` 和默认 16 KiB 工具结果预算读取内嵌帮助，从模型可见文本提取 JSON，检查工具输入、草稿编译、模型配置和模拟分镜到首帧及视频输出的绑定，并验证复用原视频节点的改造步骤。第二组按本文约定设置隔离 PostgreSQL 的 `AINP_TEST_DATABASE_DSN` 后执行，未设置时跳过。
+
+```sh
+go test ./tests -run '^TestWorkflowPageHelp(Recipe|EditExisting)$' -count=1 -v
+go test ./tests -run '^TestWorkflow(PageHelpApplyStorage|CopilotStorage)$' -count=1 -v
+```
+
+数据库用例经真实 Action 和版本事务检查预览无写入、正式保存从 revision 1 到 2、五个节点和四条边、草稿预检及编辑页帮助提示的权限边界。测试使用确定性模型目录，不调用付费服务。
+
+审查用隔离租户、PostgreSQL、Redis、独立 API 和 Worker、浏览器与真实运营助手模型复测。准备有列表、详情、更新、节点目录及模型访问权限的账号，配置支持结构化输出的聊天别名、绘图别名和支持首帧的视频别名。保存仅含手动触发器直连 `promo_video` 的 `video_test`，从编辑页请助手先读工作流帮助，再把流程改为“一句话输入，生成分镜脚本、首帧和视频”。提供可用别名，明确测试租户的付费生成授权范围，仅保存草稿。
+
+核对 `navigation.help` 读取 `ai.workflows`，首次预览使用封闭的输出结构、裸参数名和首帧数字下标，无对应错误试探。核对预览不升版、正式保存只升一次、重开画布保留原节点及新连线、validate 通过。记录脱敏的工具顺序、修订号、字段和诊断。撤销 workflow.list 后应无帮助提示且读取被拒。完整回归与真实模型行为另列，模拟和跳过不计作实测。
