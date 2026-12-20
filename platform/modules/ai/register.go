@@ -316,6 +316,7 @@ func Register(a *app.App) error {
 	knowledge.SetRetrievalServices(retriever, retriever)
 	a.KnowledgeRetriever = retriever
 	conversations := NewConversationService(a.DB, a.AIAssetResolver)
+	conversations.SetSettingProvider(a.SettingValues)
 	conversations.SetDocumentResolver(a.AIDocumentResolver)
 	compactions := NewContextCompactionService(a.DB, conversations, svc)
 	memoryExtraction := NewMemoryExtractionService(a.DB, invocations)

@@ -81,8 +81,8 @@ export const resetAIAgentSlot = (slotKey: string, revision: number) =>
 export const reconcileAIAgentSlots = () => post<{ changed: boolean }>('agent-slots/reconcile');
 export const createAIConversationForSlot = (slotKey: string, data: Record<string, unknown> = {}) =>
   post<Api.AI.Conversation>('conversations/create-for-slot', { slot_key: slotKey, ...data });
-export const fetchAIConversations = (params: Record<string, unknown> = {}) =>
-  post<Api.AI.Page<Api.AI.Conversation>>('conversations/list', params);
+export const fetchAIConversations = (params: Record<string, unknown> = {}, options?: RequestErrorOptions) =>
+  post<Api.AI.Page<Api.AI.Conversation>>('conversations/list', params, options);
 export const fetchAIConversation = (id: string) => post<Api.AI.Conversation>('conversations/get', { id });
 export const fetchAssistantPersonalization = () =>
   post<Api.AI.AssistantPersonalization>('assistant-personalization/get');
@@ -97,8 +97,14 @@ export const archiveAIConversation = (id: string, revision: number) =>
 export const restoreAIConversation = (id: string, revision: number) =>
   post<Api.AI.Conversation>('conversations/restore', { id, revision });
 export const cancelAIQueuedMessage = (id: string) => post<Api.AI.ConversationMessage>('messages/queue/cancel', { id });
-export const interjectAIQueuedMessage = (id: string) => post<Api.AI.ConversationMessage>('messages/queue/interject', { id });
-export const fetchAIMessages = (conversationId: string, afterSequence = 0, limit = 50, status: 'committed' | 'queued' = 'committed') =>
+export const interjectAIQueuedMessage = (id: string) =>
+  post<Api.AI.ConversationMessage>('messages/queue/interject', { id });
+export const fetchAIMessages = (
+  conversationId: string,
+  afterSequence = 0,
+  limit = 50,
+  status: 'committed' | 'queued' = 'committed'
+) =>
   post<Api.AI.MessageCursorPage>('messages/list', {
     status,
     conversation_id: conversationId,

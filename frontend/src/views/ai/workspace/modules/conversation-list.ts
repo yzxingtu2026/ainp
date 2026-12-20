@@ -121,6 +121,13 @@ export function createConversationListStore(options: ConversationListStoreOption
       if (!exists) this.total += 1;
     },
 
+    /** 异步标题更新按 ID 合并到当前已加载页，不改变列表顺序。 */
+    update(item: Api.AI.Conversation): void {
+      const index = this.items.findIndex(existing => existing.id === item.id);
+      if (index < 0) return;
+      this.items = this.items.map(existing => (existing.id === item.id ? { ...existing, ...item } : existing));
+    },
+
     /** 归档 / 移出：仅当条目确实已加载时递减总数 */
     remove(id: string): void {
       const next = this.items.filter(item => item.id !== id);

@@ -968,6 +968,21 @@ func (s *AgentRuntimeService) finishStep(ctx context.Context, run *AgentRun, ste
 
 func safeSummary(values map[string]any) map[string]any { return values }
 
+func (s *AgentRuntimeService) authorizeRun(ctx context.Context, run *AgentRun) (context.Context, string) {
+	if s.authorization == nil {
+		return ctx, "authorization_unavailable"
+	}
+	principal := auth.PrincipalRef{Kind: auth.PrincipalKind(run.PrincipalKind), ID: run.UserID}
+	if !principal.Valid() {
+		return ctx, "principal_context_invalid"
+	}
+	snapshot, authErr := s.authorization.LoadAuthorization(ctx, auth.AuthorizationRequest{TenantID: run.TenantID, Principal: principal, PrincipalID: run.UserID, SessionID: run.SessionID, Realm: auth.RealmTenant, AuthVersion: run.AuthVersion, Audience: run.Audience, ClientSurface: run.ClientSurface})
+	if authErr != nil || snapshot == nil || snapshot.AuthVersion != run.AuthVersion {
+		return ctx, "authorization_changed"
+	}
+	return auth.WithContext(ctx, &auth.Context{RequestID: run.OriginRequestID, TraceID: run.TraceID, TenantID: snapshot.TenantID, Principal: principal, PrincipalID: snapshot.PrincipalID, Audience: snapshot.Audience, ClientSurface: snapshot.ClientSurface, SessionID: snapshot.SessionID, OrgID: snapshot.OrgID, DeptID: snapshot.DeptID, Roles: snapshot.Roles, Permissions: snapshot.Permissions, AuthVersion: snapshot.AuthVersion, Realm: auth.RealmTenant, Client: "agent", AgentRunID: run.ID, Authenticated: true}), ""
+}
+
 func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string) (resultErr error) {
 	run, reclaimed, err := s.claim(ctx, runID, worker)
 	if err != nil {
@@ -992,18 +1007,10 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	}
 	go s.heartbeatLease(execCtx, cancelExecution, run.ID, worker)
 	ctx = execCtx
-	if s.authorization == nil {
-		return s.fail(ctx, run, "authorization_unavailable")
+	ctx, denied := s.authorizeRun(ctx, run)
+	if denied != "" {
+		return s.fail(ctx, run, denied)
 	}
-	principal := auth.PrincipalRef{Kind: auth.PrincipalKind(run.PrincipalKind), ID: run.UserID}
-	if !principal.Valid() {
-		return s.fail(ctx, run, "principal_context_invalid")
-	}
-	snapshot, authErr := s.authorization.LoadAuthorization(ctx, auth.AuthorizationRequest{TenantID: run.TenantID, Principal: principal, PrincipalID: run.UserID, SessionID: run.SessionID, Realm: auth.RealmTenant, AuthVersion: run.AuthVersion, Audience: run.Audience, ClientSurface: run.ClientSurface})
-	if authErr != nil || snapshot.AuthVersion != run.AuthVersion {
-		return s.fail(ctx, run, "authorization_changed")
-	}
-	ctx = auth.WithContext(ctx, &auth.Context{RequestID: run.OriginRequestID, TraceID: run.TraceID, TenantID: snapshot.TenantID, Principal: principal, PrincipalID: snapshot.PrincipalID, Audience: snapshot.Audience, ClientSurface: snapshot.ClientSurface, SessionID: snapshot.SessionID, OrgID: snapshot.OrgID, DeptID: snapshot.DeptID, Roles: snapshot.Roles, Permissions: snapshot.Permissions, AuthVersion: snapshot.AuthVersion, Realm: auth.RealmTenant, Client: "agent", AgentRunID: run.ID, Authenticated: true})
 	ctx = withDocumentResolveCache(ctx)
 	pageSnapshot, pageErr := pageContextSnapshot(run.PageContextJSON)
 	if pageErr != nil {

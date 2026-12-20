@@ -151,6 +151,9 @@ func RegisterAgentRuntime(a *app.App, runtime *AgentRuntimeService) error {
 			return err
 		}
 	}
+	if err := registerAutoTitle(a, runtime); err != nil {
+		return err
+	}
 	return registerBackgroundTaskRuntime(a, runtime)
 }
 

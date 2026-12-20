@@ -151,6 +151,7 @@ func requiredPromptKeys() []string {
 		"ai/attachment-reference-manifest",
 		"ai/attachment-content-inspect",
 		"ai/assistant-personalization",
+		"ai/conversation-title",
 		"agent/system-operations",
 	}
 }

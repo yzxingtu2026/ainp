@@ -1177,3 +1177,7 @@ workflow.preflight.action_unavailable_fix: "通过 workflow.catalog_search 重�
 workflow.preflight.sandbox_policy: "沙箱授权包含不可用、需确认或超出权限的动作。"
 workflow.preflight.sandbox_policy_fix: "请在工作流编辑器的 sandbox.actions 中移除不可用或需确认的动作，并在角色管理中检查所选动作权限。"
 workflow.copilot.schema_drill: "结构截断时保留 kind、单个 id，使用 schema_path JSON Pointer 钻取，如 /input_schema/properties/arguments/properties/references/items；继续追加 /properties/字段名 可展开更深层。"
+setting.definition.ai.auto_title.title: "自动会话标题"
+setting.definition.ai.auto_title.description: "根据首轮问答生成简短标题"
+setting.field.ai.auto_title.enabled: "启用自动标题"
+setting.field.ai.auto_title.model_alias: "标题模型 Alias"

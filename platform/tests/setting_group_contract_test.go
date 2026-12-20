@@ -123,6 +123,7 @@ func TestSettingListProjectsGroupsPostgres(t *testing.T) {
 		"ai.tool_repetition_threshold":     "tools",
 		"ai.navigation_search":             "tools",
 		"ai.memory_policy":                 "assistant",
+		"ai.conversation_auto_title":       "assistant",
 		"ai.assistant_personalization":     "assistant",
 	}
 	seen := map[string]bool{}

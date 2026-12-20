@@ -13,6 +13,7 @@ const (
 )
 
 type Conversation struct {
+	AutoTitleState  string     `gorm:"size:16;not null;default:'';check:ck_ai_conversations_auto_title,auto_title_state IN ('','pending','generating')" json:"auto_title_state,omitempty" title:"自动标题状态"`
 	Temporary       bool       `gorm:"not null;default:false" json:"temporary" title:"临时对话"`
 	MemoryProjectID *string    `gorm:"size:128" json:"memory_project_id,omitempty" title:"记忆项目标识"`
 	ID              string     `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_conversations_tenant_id,priority:2" json:"id" title:"标识"`
