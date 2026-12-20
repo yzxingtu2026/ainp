@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -63,7 +64,7 @@ func ReadAgent(n Node) (AgentConfig, error) {
 		seenCodes[code] = true
 	}
 	if err := c.validateOutput(); err != nil {
-		return c, err
+		return c, &BindingError{Field: "output_schema", Cause: err}
 	}
 	if c.Arguments == nil {
 		c.Arguments = &agentArguments{}
@@ -85,7 +86,7 @@ func ReadAgent(n Node) (AgentConfig, error) {
 	}
 	for key, path := range c.Mapping {
 		if (key != "references" && key != "message" && (key != "model_alias" || c.Mode != AgentCustom)) || path == "" {
-			return c, errors.New("mapping：仅允许绑定素材、用户消息及自定义模型别名")
+			return c, &BindingError{Field: "mapping." + key, Cause: fmt.Errorf("mapping：当前 mode=%q；仅允许非空 references、message 绑定，model_alias 仅 mode=custom 允许；自定义模式可在 arguments.model_alias 设置固定别名", c.Mode)}
 		}
 	}
 	if c.Mode == AgentCustom {

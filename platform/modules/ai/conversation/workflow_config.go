@@ -218,7 +218,7 @@ func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.Agent
 					err = errWorkflowVision
 					continue
 				}
-				err = model.Check(c.ChatOptions, len(spec.tools) > 0)
+				err = checkWorkflowModel(ctx, model, c.ChatOptions, len(spec.tools) > 0)
 				if err == nil {
 					return spec, nil
 				}
@@ -257,7 +257,8 @@ func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.Agent
 	if images > 0 && !slices.Contains(requirements.Features, aimodel.FeatureVision) {
 		requirements.Features = append(requirements.Features, aimodel.FeatureVision)
 	}
-	if err = model.Check(spec.options, spec.withTools()); err != nil {
+	model.Alias = spec.version.ModelAlias
+	if err = checkWorkflowModel(ctx, model, spec.options, spec.withTools()); err != nil {
 		return spec, err
 	}
 	spec.target = aimodelruntime.NewChatTarget(resolved)
@@ -281,4 +282,20 @@ func (s *AgentRuntimeService) workflowSpec(ctx context.Context, c workflow.Agent
 
 func (spec workflowAgentVersion) withTools() bool {
 	return len(spec.tools) > 0 || len(spec.sources) > 0
+}
+
+// ChatModelOption.Check emits only local parameter errors. Convert that closed
+// contract to the same safe model/parameter diagnostics as generation nodes.
+func checkWorkflowModel(ctx context.Context, model aimodelruntime.ChatModelOption, options aimodelruntime.ChatOptions, tools bool) error {
+	err := model.Check(options, tools)
+	if err == nil {
+		return nil
+	}
+	parameter, _, _ := strings.Cut(err.Error(), "：")
+	category := aimodelruntime.ErrorInvalidRequest
+	_, effortSupported := model.Efforts[options.ReasoningEffort]
+	if parameter == "tools" || parameter == "reasoning_effort" && !effortSupported {
+		category = aimodelruntime.ErrorCapabilityNotSupported
+	}
+	return aimodelruntime.NewMediaFailure(ctx, &aimodelruntime.RuntimeError{Category: category, Stage: "request", Parameter: parameter}, model.Alias, auth.MustFromContext(ctx).TraceID)
 }

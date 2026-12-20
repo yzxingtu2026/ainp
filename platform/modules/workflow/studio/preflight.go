@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter/workflowgraph"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
@@ -252,6 +254,27 @@ func (s *Service) diagnose(ctx context.Context, g workflow.Graph, schemas workfl
 	if errors.As(err, &missing) {
 		d = newDiagnostic(ctx, missing.Reason, missing.NodeID, "edges")
 		d.Scope = append(d.Scope, missing.Scope...)
+	}
+	var check *admissionCheckError
+	if errors.As(err, &check) {
+		d.Code, d.Message, d.Suggestion = check.code, check.message, check.suggestion
+	}
+	// MediaFailure has already removed provider payloads, credentials and URLs.
+	var failure *aimodelruntime.MediaFailure
+	if errors.As(err, &failure) {
+		d.Code = "model_parameters"
+		if failure.Category == aimodelruntime.ErrorCapabilityNotSupported {
+			d.Code = "model_capability"
+		}
+		d.Message = fmt.Sprintf(i18n.T(i18n.FromCtx(ctx), "workflow.preflight."+d.Code), failure.Model, failure.Parameter, strings.TrimSpace(failure.Size+" "+failure.Reason))
+		d.Suggestion = strings.TrimSpace(failure.Suggestion + " " + failure.Recommended)
+	} else if appErr, ok := errs.AsAppError(err); ok {
+		switch appErr.Key() {
+		case "workflow.write_disabled", "workflow.destructive_disabled", "workflow.node_risk_denied", "workflow.node_public_denied", "workflow.node_side_effect_denied":
+			d.Code = "policy"
+			d.Message = i18n.T(i18n.FromCtx(ctx), appErr.Key())
+			d.Suggestion = i18n.T(i18n.FromCtx(ctx), "workflow.preflight.policy_fix")
+		}
 	}
 	var binding *workflow.BindingError
 	if errors.As(err, &binding) {

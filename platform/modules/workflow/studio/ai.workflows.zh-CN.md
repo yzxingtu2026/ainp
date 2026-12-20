@@ -1,6 +1,6 @@
 ---
 menu_id: ai.workflows
-version: 1.0.0
+version: 1.0.1
 locale: zh-CN
 use_cases:
   - 查找租户工作流
@@ -23,3 +23,20 @@ permission_refs:
 通过 `workflow.inspect` 先查看概要，再按需读取局部配置、字段绑定、上游与下游和输出结构。例如先调用 `{"code":"orders","view":"outline"}`，再用返回的节点定位调用 `{"code":"orders","view":"node","node_ids":[{"scope":[],"node_id":"generate"}],"include":["config","bindings","neighbors","outputs","inputs"]}`。`scope` 是从根开始的循环节点 ID 路径，循环内 `node_id` 是该作用域的本地节点 ID。`$nodes/<id>`、`$input`、`$item`、`$index`、`$vars/<name>` 沿用工作流引擎的引用路径规则。草稿输入结构与已发布正式运行输入结构分开返回。
 
 这些只读工具按当前主体的 Action 权限、租户资源和运行面重新过滤。真正执行仍由 Workflow Action、模型运行时和连接器服务按原权限及执行策略检查。
+
+
+## 子结构钻取与校验诊断
+
+目录结构被截断时，保留同一 `kind` 和单个 `id`，通过 `schema_path` 获取子结构。例如 `{"kind":"node","ids":["video.generate"],"schema_path":"/input_schema/properties/arguments/properties/references/items"}` 返回素材条目的完整 Schema。`image.generate` 和 `agent` 使用同一路径。返回的 `schema` 可继续通过原路径追加 `/properties/path` 等成员钻取。路径也支持 `/action_input_schema`、`/output_schema` 及 JSON Pointer 的 `~0`、`~1` 转义。
+
+| 诊断或报错 | 修正方法 |
+| --- | --- |
+| model_capability / model_parameters | 根据参数名、当前模型别名及安全原因，查询模型目录后修改参数或选择支持该参数的模型。默认模型取当前租户设置。 |
+| policy 且提到 waive_confirmation | 获得用户明确付费授权后，在对应节点开启允许付费生成。 |
+| policy 且提到 workflow.execution_policy | 租户管理员在系统设置中检查 allow_write / allow_destructive。公开、高风险或不支持的动作须重新选择。 |
+| permission | 由租户管理员在账号、角色管理中检查操作者和工作流创建者的权限，按诊断补齐权限码。 |
+| model_configuration | 核对模型别名、默认模型、智能体版本、工具与知识库配置及访问权限。 |
+| output_schema 不支持关键字 | 字段级仅允许 type、title、items、properties、required、additionalProperties，移除 description、maximum、minimum 等关键字。所有对象字段必填且 additionalProperties=false。 |
+| agent mapping 拒绝 | references、message 可绑定非空来源。model_alias 仅 mode=custom 允许；固定别名放在 arguments.model_alias。报错会给出当前 mode。 |
+
+`workflow.apply` 的 dry_run 与正式提交共用候选图预检。在批次、草稿修订、模型目录、租户默认设置和账号权限相同时，两种模式的静态准入结论一致。`preflight.deferred` 列出模型执行结果、动态参数、计费和外部连接等执行期条件。报错的 `operations` 下标从 0 开始，配置和绑定错误归属引入该字段的编辑操作。

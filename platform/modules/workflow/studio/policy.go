@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
@@ -34,11 +35,11 @@ func (s *Service) validateExecution(ctx context.Context, w Workflow, g workflow.
 			CurrentAccountPermissions(context.Context, string) ([]string, error)
 		})
 		if !ok {
-			return fmt.Errorf("无法校验工作流创建者的权限")
+			return admissionCheck(ctx, "permission", "owner_permissions", nil)
 		}
 		perms, err := lookup.CurrentAccountPermissions(ctx, w.OwnerID)
 		if err != nil {
-			return fmt.Errorf("工作流创建者不可用")
+			return admissionCheck(ctx, "permission", "owner_permissions", err)
 		}
 		ac = &auth.Context{Realm: auth.RealmTenant, TenantID: ac.TenantID, Authenticated: true, PrincipalID: w.OwnerID, Permissions: perms, ClientSurface: auth.TenantConsoleSurface}
 	}
@@ -58,6 +59,8 @@ type mediaFieldError struct {
 	error
 	node, parent, parameter string
 }
+
+func (e *mediaFieldError) Unwrap() error { return e.error }
 
 func graphValidation(err error, g workflow.Graph) error {
 	key, field := "workflow.invalid_graph", "graph_json"
@@ -91,7 +94,10 @@ func graphValidation(err error, g workflow.Graph) error {
 
 func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, g workflow.Graph, freeze bool) error {
 	if err := s.validateSandbox(ac, g.Sandbox); err != nil {
-		return err
+		if !ac.HasPermission(scriptPermission) {
+			return admissionCheck(ctx, "permission", "action_permission", err, scriptPermission)
+		}
+		return admissionCheck(ctx, "policy", "sandbox_policy", err)
 	}
 	for _, n := range g.Nodes {
 		if n.Type == "iteration" {
@@ -128,9 +134,20 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 		if err := s.validateAINode(auth.WithContext(ctx, ac), n, freeze); err != nil {
 			var failure *aimodelruntime.MediaFailure
 			if errors.As(err, &failure) && failure.Parameter != "" {
-				return &mediaFieldError{error: err, node: n.ID, parameter: failure.Parameter}
+				if workflow.IsMediaNode(n) {
+					return &mediaFieldError{error: err, node: n.ID, parameter: failure.Parameter}
+				}
+				field := "config." + failure.Parameter
+				if failure.Parameter == "model_alias" || failure.Parameter == "references" || failure.Parameter == "message" {
+					field = "config.arguments." + failure.Parameter
+				}
+				return locatedError(n.ID, field, err)
 			}
 			field := "config"
+			var check *admissionCheckError
+			if errors.As(err, &check) && check.field != "" {
+				field = check.field
+			}
 			// Validation of generation parameters uses a field-prefixed domain error.
 			if workflow.IsMediaNode(n) {
 				prefix := strings.TrimPrefix(err.Error(), fmt.Sprintf("节点 %s：", n.ID))
@@ -150,7 +167,7 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 			return locatedError(n.ID, "config.action_id", err)
 		}
 		if !action.AllowsActor(ac, a.Meta, a.ID) {
-			return locatedError(n.ID, "config.action_id", errs.ValidationKey("workflow.node_permission_denied", "当前账号无权执行所选节点的动作"))
+			return locatedError(n.ID, "config.action_id", admissionCheck(ctx, "permission", "action_permission", errs.ValidationKey("workflow.node_permission_denied", "当前账号无权执行所选节点的动作"), a.Meta.PermissionCode(a.ID)))
 		}
 	}
 	return nil
@@ -163,7 +180,7 @@ func (s *Service) checkAction(ctx context.Context, n workflow.Node) (action.Acti
 	}
 	a, ok := s.app.Actions.Get(id)
 	if !ok {
-		return a, fmt.Errorf("节点 %s 引用的动作不存在", n.ID)
+		return a, admissionCheck(ctx, "policy", "action_unavailable", nil)
 	}
 	if err := s.allowNodeAction(ctx, a.Meta); err != nil {
 		return a, fmt.Errorf("节点 %s：%w", n.ID, err)
@@ -177,8 +194,26 @@ func (s *Service) allowNodeAction(ctx context.Context, meta action.Metadata) err
 		var err error
 		policy, err = workflow.ReadExecutionPolicy(ctx, s.app.SettingValues)
 		if err != nil {
-			return err
+			return admissionCheck(ctx, "policy", "execution_settings", err)
 		}
 	}
 	return workflow.NodeAllowed(meta, policy)
+}
+
+// Only locally constructed, localized guidance may be projected verbatim.
+// Errors from runtime implementations retain their cause for classification.
+type admissionCheckError struct {
+	code, field, message, suggestion string
+	cause                            error
+}
+
+func (e *admissionCheckError) Error() string { return e.message }
+func (e *admissionCheckError) Unwrap() error { return e.cause }
+func admissionCheck(ctx context.Context, code, reason string, cause error, args ...any) *admissionCheckError {
+	message := i18n.T(i18n.FromCtx(ctx), "workflow.preflight."+reason)
+	if len(args) > 0 {
+		message = fmt.Sprintf(message, args...)
+	}
+	return &admissionCheckError{code: code, message: message,
+		suggestion: i18n.T(i18n.FromCtx(ctx), "workflow.preflight."+reason+"_fix"), cause: cause}
 }

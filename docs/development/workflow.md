@@ -930,3 +930,16 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 在顶部 AI 助手中附上素材并描述目标。助手查询当前租户可用的节点、模型和时长范围，创建草稿、试跑并展示结果。展开工具活动，可从创建或提交回执点击「打开工作流」；运行查询回执的同一入口定位到对应运行报告。费用、发布和启用按各自确认卡授权。若可用能力只能交付多段素材，先确认分段方案。
 
 在编辑器中选中节点或连线，可在同一助手中描述局部修改。脏画布、保存中和版本冲突会阻止带画布上下文的发送。助手提交后，原页面按修订号重读工作流，保留视口及仍有效的选择。刷新期间若已有手工编辑，则暂停自动保存；可保留本地内容供核对，或明确选择重新载入服务端版本。切页、切换身份后旧回执失效。关闭浏览器后，已经提交的任务仍由 Worker 执行；从运行报告查看终态、取消和产物。验收入口见 `frontend/tests/workflow/copilot-acceptance.md`。
+
+
+### #314 参数诊断与 Schema 钻取契约
+
+`workflow.apply` 的预览与提交都在 `EditDraft` 后调用 `preflight(..., "draft", false)`。预览返回前的检查覆盖模型静态参数与付费授权，正式持久化沿用版本事务、revision 条件更新与附件关系同步。执行期的模型响应、动态参数、费用与外部条件通过 `deferred` 暴露。
+
+诊断按 `model_capability`、`model_parameters`、`model_configuration`、`policy`、`permission` 分类。模型参数失败使用 `aimodelruntime.MediaFailure` 的白名单参数、可见 Alias、本地化原因与建议；字段包装保留错误链。运行时实现的任意错误正文不会进入预检诊断。策略错误给出付费授权字段、执行设置键或角色权限配置入口。
+
+批次字段归属以每次操作实际修改的配置叶子为依据，数组作为整体字段追踪。后续名称、其他参数或连线修改无法覆盖既有错误字段的归属。绑定错误沿用 `BindingError.Field`，嵌套循环使用各自作用域的来源记录。
+
+`workflow.catalog_describe` 新增可选 `schema_path`，要求单个资源 ID。路径为以 `/input_schema`、`/action_input_schema` 或 `/output_schema` 开始的 JSON Pointer，支持对象、数组和 `~0`、`~1` 转义。响应将选定子结构放到浅层 `schema` 字段，保留 `schema_path`。例如 `/input_schema/properties/arguments/properties/references/items` 可完整查看 image、video、agent 的素材格式。可在原路径追加 `/properties/字段名` 继续钻取。每次请求复用目录授权、脱敏和 64 KiB 服务端上限，再经 Tool Runtime 的字节预算及深度限制处理。
+
+本次使用既有数据结构。发布同步更新 API 与 Worker，回退时恢复两端旧二进制。已有图和版本无需数据迁移。新客户端传 `schema_path` 需与支持该参数的服务端配套发布。

@@ -101,7 +101,7 @@ func validateDraft(s *draftScope, scope *workflow.ItemScope, r *workflow.Registr
 		if mapping, ok := n.Config["mapping"].(map[string]any); ok {
 			for _, field := range sortedKeys(mapping) {
 				if !r.AllowsArgument(n.Type, field) {
-					return fail("field", fmt.Errorf("unknown argument %q", field))
+					return fail("config.mapping."+field, fmt.Errorf("unknown argument %q", field))
 				}
 			}
 		}

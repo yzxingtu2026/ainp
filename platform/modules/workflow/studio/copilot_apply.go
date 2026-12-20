@@ -119,7 +119,7 @@ func (s *Service) Apply(ctx context.Context, req ApplyRequest) (any, error) {
 		if d.OpIndex != nil {
 			d.Field = fmt.Sprintf("operations[%d].%s", *d.OpIndex, d.Field)
 		}
-		return nil, errs.WithSafeDetails(errs.ValidationKey("workflow.copilot.edit_invalid", d.Message, errs.FieldError{Field: d.Field, Message: d.Message}), errs.SafeDetails{Field: d.Field, Reason: d.Code + " " + d.NodeID, RefreshAction: "workflow.inspect"})
+		return nil, errs.WithSafeDetails(errs.ValidationKey("workflow.copilot.edit_invalid", d.Message+" "+d.Suggestion, errs.FieldError{Field: d.Field, Message: d.Message + " " + d.Suggestion}), errs.SafeDetails{Field: d.Field, Reason: d.Code + " " + d.NodeID, RefreshAction: "workflow.inspect"})
 	}
 	result := ApplyResult{Preflight: report, Code: req.Code, Revision: req.Revision, Aliases: edit.Aliases, Summary: edit.Summary, Diagnostics: []string{}, Validation: "basic", DryRun: req.DryRun, EditPath: editorPath(req.Code)}
 	if req.DryRun {

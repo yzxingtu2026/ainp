@@ -27,8 +27,9 @@ type CatalogSearchRequest struct {
 	Cursor string   `json:"cursor,omitempty" validate:"omitempty,max=2048" title:"上一页游标"`
 }
 type CatalogDescribeRequest struct {
-	Kind string   `json:"kind" validate:"required,oneof=node action agent model connector" title:"资源类型"`
-	IDs  []string `json:"ids" validate:"required,min=1,max=8,dive,required,max=256" title:"搜索返回的逻辑键"`
+	SchemaPath string   `json:"schema_path,omitempty" validate:"omitempty,max=1024" title:"单资源 JSON Pointer，如 /input_schema/properties/arguments/properties/references/items"`
+	Kind       string   `json:"kind" validate:"required,oneof=node action agent model connector" title:"资源类型"`
+	IDs        []string `json:"ids" validate:"required,min=1,max=8,dive,required,max=256" title:"搜索返回的逻辑键"`
 }
 type CatalogItem struct {
 	Kind    string `json:"kind" title:"资源类型"`
@@ -53,7 +54,9 @@ type CatalogDescription struct {
 	Notices           []string        `json:"notices" title:"费用、副作用与授权提示"`
 }
 type CatalogDescribeResult struct {
-	Items []CatalogDescription `json:"items" title:"按请求顺序返回的资源说明"`
+	SchemaPath string               `json:"schema_path,omitempty" title:"已展开的 JSON Pointer"`
+	Schema     any                  `json:"schema,omitempty" title:"指定子结构，可沿 properties 或 items 继续钻取"`
+	Items      []CatalogDescription `json:"items" title:"按请求顺序返回的资源说明"`
 }
 type catalogEntry struct {
 	item                       CatalogItem
@@ -81,7 +84,7 @@ func copilotRead[Output, Input any](verb, name, permission, summary string, hand
 func (s *Service) copilotActions() []action.Action {
 	return []action.Action{
 		copilotRead[CatalogSearchResult]("catalog_search", "搜索工作流配置目录", "workflow.node_catalog", "编排前按中文名称、描述或编码搜索可用节点、业务动作、已发布智能体、生成模型及连接器。query 来自用户意图，kinds 可收窄范围。仅返回摘要与游标，随后把 kind 和 id 传给 workflow.catalog_describe；候选不代表获准执行。", s.CatalogSearch),
-		copilotRead[CatalogDescribeResult]("catalog_describe", "查看工作流配置说明", "workflow.node_catalog", "把 workflow.catalog_search 返回的同一 kind 的 ids（最多8个）传入，获取输入输出、必填可选字段、最小配置及真实模型约束。example_status=unknown 时须补齐配置，未知能力不可猜测；随后用 workflow.inspect 查草稿引用。只读查询不执行或授权任何节点。", s.CatalogDescribe),
+		copilotRead[CatalogDescribeResult]("catalog_describe", "查看工作流配置说明", "workflow.node_catalog", "把 workflow.catalog_search 返回的同一 kind 的 ids（最多8个）传入，获取输入输出、必填可选字段、最小配置及真实模型约束。结构截断时只传一个 id 并用 schema_path JSON Pointer 钻取，如 /input_schema/properties/arguments/properties/references/items，可继续追加 /properties/字段名。example_status=unknown 时须补齐配置，未知能力不可猜测；随后用 workflow.inspect 查草稿引用。只读查询不执行或授权任何节点。", s.CatalogDescribe),
 		copilotRead[ValidationResult]("validate", "预检工作流", "workflow.get", "在编辑、试跑或发布前，使用 workflow.inspect 的 code、revision 和目标 mode（draft/run/publish）只读检查草稿。按 errors 的 scope、node_id、field 与候选局部 apply，冲突后重新 inspect。deferred 项在执行时校验。", s.Validate),
 		copilotRead[InspectResult]("inspect", "检查工作流局部结构", "workflow.get", "code 来自 workflow.list，先用 view=outline 获取 revision 与节点定位，再用 view=node、node_ids=[{scope:[],node_id:...}] 及 include 选择 config/bindings/neighbors/outputs/inputs。循环内部 scope 填容器节点ID路径。仅返回草稿结构和可引用输出，已发布 input_schema 单列；正式运行参数仍经 workflow.get 获取。", s.Inspect),
 	}
@@ -262,6 +265,17 @@ func (s *Service) CatalogDescribe(ctx context.Context, req CatalogDescribeReques
 		if !valid {
 			d.Notices = append(d.Notices, localized(ctx, "workflow.copilot.example_unknown", "缺少生成合法示例所需的业务值或能力信息，请按输入结构补齐。"))
 		}
+		if req.SchemaPath != "" {
+			if len(req.IDs) != 1 {
+				return nil, copilotInvalid()
+			}
+			schema, err := catalogSubschema(d, req.SchemaPath)
+			if err != nil {
+				return nil, err
+			}
+			return safeCopilot(CatalogDescribeResult{Items: []CatalogDescription{}, SchemaPath: req.SchemaPath, Schema: schema})
+		}
+		d.Notices = append(d.Notices, localized(ctx, "workflow.copilot.schema_drill", "结构截断时保留 kind、单个 id，使用 schema_path JSON Pointer 钻取，如 /input_schema/properties/arguments/properties/references/items；继续追加 /properties/字段名 可展开更深层。"))
 		out.Items = append(out.Items, d)
 	}
 	return safeCopilot(out)
@@ -314,4 +328,38 @@ func (s *Service) canInspectConnector(ctx context.Context) bool {
 	list, _ := s.app.Actions.Get("workflow.connector_list")
 	preview, _ := s.app.Actions.Get("workflow.capability_preview")
 	return action.AllowsActor(ac, list.Meta, list.ID) && action.AllowsActor(ac, preview.Meta, preview.ID)
+}
+
+// Resolve only schema roots of an already-authorized catalog entry. Returning
+// the subtree near the result root also keeps it within Tool Runtime's depth.
+func catalogSubschema(d CatalogDescription, path string) (any, error) {
+	if len(path) > 1024 || !strings.HasPrefix(path, "/") || !workflow.ValidPath("$input"+path) {
+		return nil, copilotInvalid()
+	}
+	parts := strings.Split(path[1:], "/")
+	roots := map[string]json.RawMessage{"input_schema": d.InputSchema, "action_input_schema": d.ActionInputSchema, "output_schema": d.OutputSchema}
+	raw, ok := roots[parts[0]]
+	var value any
+	if !ok || json.Unmarshal(raw, &value) != nil {
+		return nil, copilotInvalid()
+	}
+	for _, part := range parts[1:] {
+		key := strings.NewReplacer("~1", "/", "~0", "~").Replace(part)
+		switch current := value.(type) {
+		case map[string]any:
+			value, ok = current[key]
+		case []any:
+			index, err := strconv.Atoi(key)
+			ok = err == nil && index >= 0 && index < len(current) && strconv.Itoa(index) == key
+			if ok {
+				value = current[index]
+			}
+		default:
+			ok = false
+		}
+		if !ok {
+			return nil, copilotInvalid()
+		}
+	}
+	return value, nil
 }
