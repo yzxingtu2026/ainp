@@ -4,6 +4,7 @@
 - 已发布环境按编号执行本目录 SQL，不得只依赖 GORM Tag 改变存量结构。
 - 统一入口为 `ainp-migrate status|up|baseline`。新安装在完整 Schema 创建后自动 baseline；已有环境首次采用 runner 时必须先核对当前 Schema，再显式执行一次 `baseline`。
 - `up` 只按编号向前执行，每个文件与版本记录处于同一事务；已执行文件的名称、顺序或 SHA-256 校验和变化会 fail-closed。空库仍由安装向导创建当前完整 Schema。
+- 复合外键迁移的父键守卫位于 `migrations/guards/NNNN_*.sql`。runner 在执行对应的待迁移文件前，在同一事务中以 `CREATE UNIQUE INDEX IF NOT EXISTS (tenant_id,id)` 恢复缺失覆盖。守卫不属于已发布 SQL，因此不改变历史 checksum，也不会在 baseline 或已执行迁移上重放。重复名称但列错误的索引不会被接受，PostgreSQL 会回滚整批迁移。
 - `0002_users_auth_version.sql` 为存量用户补齐授权版本；执行后旧 JWT 需要重新登录。
 - `0003_role_management.sql` 只为角色补充描述与内置保护字段；初始管理员、内置角色和权限由安装向导创建。
 - `0004_tenant_setting_values.sql` 创建租户设置覆盖值表；分类/字段 Schema 由代码注册，不在库中存 Definition。

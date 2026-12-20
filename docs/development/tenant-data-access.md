@@ -194,6 +194,8 @@ tenant-owned 表必须具备：
 
 `0028_tenant_composite_constraints.sql` 收口 System 身份、Agent、Conversation、Tool 和 Agent Runtime 的关键复合关系。约束变更必须使用版本化 migration，不能只修改 GORM tag。
 
+迁移执行前必须确保被引用表已经有覆盖 `(tenant_id,id)` 的唯一键。历史数据库可能已记录旧版本台账却缺少这些索引，因而每个含复合外键的迁移都有同名的 `platform/migrations/guards/` 守卫，由 runner 在该迁移事务内先执行。守卫只使用 `IF NOT EXISTS`，同名但列定义错误的索引会让迁移失败并整体回滚。新增或修改 tenant-owned Model 时，GORM `uniqueIndex` 标签、迁移守卫和 SQL 复合外键必须保持结构等价，并在 `platform/tests/` 保留漂移升级回归。
+
 ## 10. 强制架构门禁
 
 `platform/tests/tenant_data_architecture_test.go` 加入默认 `go test ./...`，检查：

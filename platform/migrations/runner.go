@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
@@ -14,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-//go:embed *.sql
+//go:embed *.sql guards/*.sql
 var files embed.FS
 
 var migrationNamePattern = regexp.MustCompile(`^(\d{4})_[a-z0-9_]+\.sql$`)
@@ -144,6 +145,25 @@ func validateApplied(known []Migration, applied []Applied) error {
 	return nil
 }
 
+// Published SQL is checksummed verbatim. Only when executing a pending
+// built-in migration, restore its missing parent keys in the same transaction.
+// Never replay guards on baseline or on a later, possibly renamed schema.
+func executeBuiltin(tx *gorm.DB, migration Migration) error {
+	guard, err := files.ReadFile("guards/" + migration.Name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read guard for %s: %w", migration.Name, err)
+	}
+	if len(guard) > 0 {
+		if err := tx.Exec(string(guard)).Error; err != nil {
+			return fmt.Errorf("prepare parent keys for %s: %w", migration.Name, err)
+		}
+	}
+	if err := tx.Exec(migration.SQL).Error; err != nil {
+		return fmt.Errorf("execute %s: %w", migration.Name, err)
+	}
+	return nil
+}
+
 func Up(db *gorm.DB) (Status, error) {
 	status, err := Inspect(db)
 	if err != nil || !status.Initialized || len(status.Pending) == 0 {
@@ -164,8 +184,8 @@ func Up(db *gorm.DB) (Status, error) {
 			return fmt.Errorf("migration history is empty; verify the current schema and run baseline once")
 		}
 		for _, migration := range lockedStatus.Pending {
-			if execErr := tx.Exec(migration.SQL).Error; execErr != nil {
-				return fmt.Errorf("execute %s: %w", migration.Name, execErr)
+			if execErr := executeBuiltin(tx, migration); execErr != nil {
+				return execErr
 			}
 			row := Applied{Version: migration.Version, Name: migration.Name, Checksum: migration.Checksum, AppliedAt: time.Now().UTC()}
 			if createErr := tx.Create(&row).Error; createErr != nil {

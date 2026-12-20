@@ -15,8 +15,8 @@ const (
 type Conversation struct {
 	Temporary       bool       `gorm:"not null;default:false" json:"temporary" title:"临时对话"`
 	MemoryProjectID *string    `gorm:"size:128" json:"memory_project_id,omitempty" title:"记忆项目标识"`
-	ID              string     `gorm:"primaryKey;size:64" json:"id" title:"标识"`
-	TenantID        string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:1" json:"-"`
+	ID              string     `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_conversations_tenant_id,priority:2" json:"id" title:"标识"`
+	TenantID        string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:1;uniqueIndex:ux_ai_conversations_tenant_id,priority:1" json:"-"`
 	OwnerUserID     string     `gorm:"size:64;not null;index:idx_ai_conversation_list,priority:2" json:"owner_user_id" title:"所有者标识"`
 	Title           string     `gorm:"size:256;not null" json:"title" title:"标题"`
 	AgentID         string     `gorm:"size:64;not null;index" json:"agent_id" title:"智能体标识"`
@@ -33,8 +33,8 @@ type Conversation struct {
 func (Conversation) TableName() string { return "ai_conversations" }
 
 type ConversationMessage struct {
-	ID               string          `gorm:"primaryKey;size:64" json:"id" title:"标识"`
-	TenantID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:1;uniqueIndex:ux_ai_message_idem,priority:1" json:"-"`
+	ID               string          `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_messages_tenant_id,priority:2" json:"id" title:"标识"`
+	TenantID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:1;uniqueIndex:ux_ai_message_idem,priority:1;uniqueIndex:ux_ai_messages_tenant_id,priority:1" json:"-"`
 	ConversationID   string          `gorm:"size:64;not null;uniqueIndex:ux_ai_message_sequence,priority:2;uniqueIndex:ux_ai_message_idem,priority:2;index;index:idx_ai_messages_conversation_status,priority:1" json:"conversation_id" title:"会话标识"`
 	Role             string          `gorm:"size:16;not null;check:ck_ai_messages_role,role IN ('user','assistant','system','tool')" json:"role" title:"消息角色"`
 	Status           string          `gorm:"size:16;not null;index;index:idx_ai_messages_conversation_status,priority:2;check:ck_ai_messages_status,status IN ('queued','pending','committed','failed','cancelled')" json:"status" title:"状态"`
@@ -54,8 +54,8 @@ type ConversationMessage struct {
 func (ConversationMessage) TableName() string { return "ai_messages" }
 
 type ContextSnapshot struct {
-	ID                     string          `gorm:"primaryKey;size:64" json:"id"`
-	TenantID               string          `gorm:"size:64;not null;uniqueIndex:ux_ai_snapshot_idem,priority:1" json:"-"`
+	ID                     string          `gorm:"primaryKey;size:64;uniqueIndex:ux_ai_context_snapshots_tenant_id,priority:2" json:"id"`
+	TenantID               string          `gorm:"size:64;not null;uniqueIndex:ux_ai_snapshot_idem,priority:1;uniqueIndex:ux_ai_context_snapshots_tenant_id,priority:1" json:"-"`
 	ConversationID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_snapshot_idem,priority:2;index" json:"conversation_id"`
 	ConversationRevision   uint64          `gorm:"not null" json:"conversation_revision"`
 	AgentVersionID         string          `gorm:"size:64;not null" json:"agent_version_id"`

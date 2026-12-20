@@ -8,8 +8,8 @@ import (
 
 // Run is the PostgreSQL fact record for a background job (tenant-visible).
 type Run struct {
-	ID                string              `gorm:"primaryKey;size:64" json:"id"`
-	TenantID          string              `gorm:"size:64;not null;index:idx_job_runs_tenant" json:"tenant_id"`
+	ID                string              `gorm:"primaryKey;size:64;uniqueIndex:ux_job_runs_tenant_id,priority:2" json:"id"`
+	TenantID          string              `gorm:"size:64;not null;index:idx_job_runs_tenant;uniqueIndex:ux_job_runs_tenant_id,priority:1" json:"tenant_id"`
 	Realm             string              `gorm:"size:32;not null" json:"realm"`
 	JobType           string              `gorm:"size:128;not null;index:idx_job_runs_type" json:"job_type"`
 	SchemaVersion     int                 `gorm:"not null" json:"schema_version"`
