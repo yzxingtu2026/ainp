@@ -17,6 +17,7 @@ import { fetchAttachment } from '@/service/api';
 import { attachmentExtBadge, workspaceDocumentIcon } from '@/views/ai/workspace/modules/document-attachment';
 import { copyPlainText } from './clipboard';
 import { collapseRetriedToolOperations, type ToolOperation } from './tool-activity';
+import { formatRelativeDayTime } from '@/utils/datetime';
 
 defineOptions({ name: 'ChatMessageList' });
 
@@ -88,6 +89,11 @@ const emit = defineEmits<{
 
 const resolvedAgentName = computed(() => props.agentName || $t('page.aiWorkspace.assistant'));
 
+/** 消息时间：已提交用 committed_at，兜底 created_at；今天/昨天 HH:mm，更早带日期 */
+function formatMessageTime(value: string): string {
+  return formatRelativeDayTime(value, { today: $t('chat.today'), yesterday: $t('chat.yesterday') });
+}
+
 /** thinkingHint 未提供或文案为空时的兜底提示 */
 const hint = computed<ThinkingHint>(() => {
   const provided = props.thinkingHint;
@@ -99,6 +105,7 @@ interface RenderedUserItem {
   kind: 'user';
   key: string;
   text: string;
+  time: string;
   images: AttachmentRef[];
   documents: AttachmentRef[];
 }
@@ -113,6 +120,7 @@ interface RenderedRunItem {
   kind: 'run';
   key: string;
   runId: string;
+  time: string;
   segments: RunSegment[];
   live: boolean;
   fullText: string;
@@ -294,6 +302,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
         kind: 'user',
         key: message.id,
         text: messageText(message),
+        time: message.committed_at || message.created_at || '',
         images: contentParts
           .filter(part => part.type === 'input_image')
           .map((part, index) => {
@@ -328,6 +337,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
         kind: 'run',
         key: runId,
         runId,
+        time: '',
         segments: [],
         live: runId === props.activeRunId,
         fullText: '',
@@ -338,6 +348,8 @@ const renderedItems = computed<RenderedItem[]>(() => {
       runGroups.set(runId, group);
       items.push(group);
     }
+    const messageTime = message.committed_at || message.created_at || '';
+    if (messageTime) group.time = messageTime;
     // 按消息内顺序追加段：先文本段，再该消息的工具操作段
     const text = messageText(message);
     const reasoning = (message.content || [])
@@ -450,6 +462,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
       kind: 'run',
       key: props.activeRunId,
       runId: props.activeRunId,
+      time: '',
       segments: [
         ...(props.reasoningText
           ? [{ kind: 'reasoning' as const, key: 'streaming-reasoning', text: props.reasoningText }]
@@ -656,6 +669,8 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
             </div>
           </div>
 
+          <span v-if="item.time" class="message__time message__time--user">{{ formatMessageTime(item.time) }}</span>
+
           <div v-if="item.text" class="message__turn-actions message__turn-actions--user">
             <button
               type="button"
@@ -687,6 +702,9 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
             <span v-if="item.live" class="assistant-panel__live">
               <i aria-hidden="true" />
               {{ $t('chat.streamingLive') }}
+            </span>
+            <span v-else-if="item.time" class="message__time assistant-panel__time">
+              {{ formatMessageTime(item.time) }}
             </span>
           </header>
 
@@ -1193,6 +1211,17 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
   font-size: 11.5px;
   font-weight: 620;
   letter-spacing: 0.01em;
+}
+
+.message__time {
+  flex: none;
+  color: rgba(127, 127, 127, 0.78);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.message__time--user {
+  padding-right: 2px;
 }
 
 .assistant-panel__live {

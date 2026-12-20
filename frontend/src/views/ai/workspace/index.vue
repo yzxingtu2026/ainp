@@ -97,14 +97,15 @@ async function confirmRename() {
     >
       <div class="ai-workspace__sidebar-body">
         <ConversationPanel
-          :active="workspace.activeConversations.value"
-          :archived="workspace.archivedConversations.value"
+          :active-list="workspace.activeConversationList"
+          :archived-list="workspace.archivedConversationList"
           :current-id="workspace.conversation.value?.id"
           @new="workspace.newConversation"
           @select="chooseConversation"
           @rename="openRename"
           @archive="workspace.archiveConversation"
           @restore="workspace.restoreConversation"
+          @load-more="workspace.loadMoreConversations"
         />
       </div>
     </aside>
@@ -212,8 +213,8 @@ async function confirmRename() {
     <NDrawer v-model:show="conversationsVisible" placement="left" width="min(88vw, 320px)">
       <NDrawerContent body-content-style="padding: 0;">
         <ConversationPanel
-          :active="workspace.activeConversations.value"
-          :archived="workspace.archivedConversations.value"
+          :active-list="workspace.activeConversationList"
+          :archived-list="workspace.archivedConversationList"
           :current-id="workspace.conversation.value?.id"
           @new="
             workspace.newConversation();
@@ -223,6 +224,7 @@ async function confirmRename() {
           @rename="openRename"
           @archive="workspace.archiveConversation"
           @restore="workspace.restoreConversation"
+          @load-more="workspace.loadMoreConversations"
         />
       </NDrawerContent>
     </NDrawer>

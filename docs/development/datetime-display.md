@@ -12,6 +12,8 @@
 
 - 工具：`frontend/src/utils/datetime.ts` → `formatDateTime(value, format?)`
 - 运行历史类列表：`formatRelativeDayTime(value, { today, yesterday }, now?)`——当天/昨天显示「今天 HH:mm / 昨天 HH:mm」（标签由调用方经 i18n 传入），更早同年显示 `MM-DD HH:mm`，跨年补年份 `YYYY-MM-DD HH:mm`；空值/非法值同样展示 `-`
+- 日期分组列表（如 AI 会话列表）：`relativeDayGroup(value, now?)` 返回 `today / yesterday / earlier`（空值/非法值归入 `earlier`，展示仍为 `-`）；「更早」条目的日期后缀用 `formatDayDate(value, now?)`——同年 `MM-DD`，跨年 `YYYY-MM-DD`。分组标签文案由调用方经 i18n 传入
+- AI 会话消息气泡时间：`chat-message-list.vue` 对已提交消息用 `committed_at || created_at` 走 `formatRelativeDayTime`；流式生成中的 run 分组在提交前不显示时间
 - 组件：`DateTimeText`（`frontend/src/components/common/datetime-text.vue`），适合模板绑定
 - `format`：
   - `datetime`（默认）：`YYYY-MM-DD HH:mm`，列表/详情默认

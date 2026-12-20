@@ -396,3 +396,111 @@ describe('internal runtime events are not user-visible', () => {
     expect(wrapper.text()).not.toContain('"status":"completed"');
   });
 });
+
+describe('message timestamps', () => {
+  function message(overrides: Partial<Api.AI.ConversationMessage>): Api.AI.ConversationMessage {
+    return {
+      id: 'm-1',
+      conversation_id: 'c-1',
+      role: 'user',
+      status: 'committed',
+      sequence: 1,
+      content: [{ type: 'input_text', text: '你好' }],
+      created_at: new Date().toISOString(),
+      interject: false,
+      ...overrides
+    } as Api.AI.ConversationMessage;
+  }
+
+  function mountList(props: {
+    messages: Api.AI.ConversationMessage[];
+    activeRunId?: string;
+    streamingText?: string;
+  }) {
+    const wrapper = mount(ChatMessageList, {
+      props,
+      global: {
+        stubs: {
+          AiMascot: true,
+          MarkdownRenderer: { props: ['content'], template: '<div class="md-stub">{{ content }}</div>' },
+          NAlert: true,
+          NButton: true,
+          NSpin: true,
+          SvgIcon: true,
+          ToolActivityGroup: true,
+          ToolConfirmationCard: true
+        }
+      }
+    });
+    mounted.push(wrapper);
+    return wrapper;
+  }
+
+  it('shows today label for fresh messages and prefers committed_at over created_at', () => {
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+    const wrapper = mountList({
+      messages: [
+        message({ id: 'm-user', role: 'user', created_at: now.toISOString() }),
+        message({
+          id: 'm-assistant',
+          role: 'assistant',
+          run_id: 'run-1',
+          created_at: yesterday.toISOString(),
+          committed_at: now.toISOString(),
+          content: [{ type: 'output_text', text: '回复' }]
+        })
+      ]
+    });
+
+    const userTime = wrapper.get('.message__time--user');
+    expect(userTime.text()).toContain('chat.today');
+    const assistantTime = wrapper.get('.assistant-panel__time');
+    expect(assistantTime.text()).toContain('chat.today');
+    expect(assistantTime.text()).not.toContain('chat.yesterday');
+    expect(wrapper.html()).not.toContain(now.toISOString());
+  });
+
+  it('renders full date for older messages and hides time while the run is live', () => {
+    const wrapper = mountList({
+      messages: [
+        message({
+          id: 'm-old',
+          role: 'assistant',
+          run_id: 'run-old',
+          created_at: '2020-01-02T03:04:00Z',
+          content: [{ type: 'output_text', text: '旧消息' }]
+        }),
+        message({
+          id: 'm-live',
+          role: 'assistant',
+          run_id: 'run-live',
+          created_at: new Date().toISOString(),
+          content: [{ type: 'output_text', text: '生成中' }]
+        })
+      ],
+      activeRunId: 'run-live',
+      streamingText: '……'
+    });
+
+    const times = wrapper.findAll('.assistant-panel__time');
+    expect(times).toHaveLength(1);
+    expect(times[0].text()).toContain('2020-01-02');
+    expect(wrapper.get('[data-run-id="run-live"]').find('.assistant-panel__time').exists()).toBe(false);
+  });
+
+  it('shows a time for the live run once its message is committed and settled', () => {
+    const wrapper = mountList({
+      messages: [
+        message({
+          id: 'm-done',
+          role: 'assistant',
+          run_id: 'run-1',
+          committed_at: new Date().toISOString(),
+          content: [{ type: 'output_text', text: '完成' }]
+        })
+      ]
+    });
+    expect(wrapper.get('.assistant-panel__time').text()).toContain('chat.today');
+  });
+});

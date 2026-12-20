@@ -195,14 +195,15 @@ function expandWorkspace() {
             <strong>{{ $t('page.aiWorkspace.openConversations') }}</strong>
           </div>
           <ConversationPanel
-            :active="controller.activeConversations.value"
-            :archived="controller.archivedConversations.value"
+            :active-list="controller.activeConversationList"
+            :archived-list="controller.archivedConversationList"
             :current-id="controller.conversation.value?.id"
             @new="newConversation"
             @select="chooseConversation"
             @rename="openRename"
             @archive="controller.archiveConversation"
             @restore="controller.restoreConversation"
+            @load-more="controller.loadMoreConversations"
           />
         </div>
 
