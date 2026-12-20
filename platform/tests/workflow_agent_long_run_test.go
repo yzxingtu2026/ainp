@@ -46,17 +46,7 @@ func (l *longLookup) Execute(context.Context, aitool.LoadedTool, json.RawMessage
 func TestWorkflowAgentLongRunParity(t *testing.T) {
 	for _, mode := range []string{"standalone", "workflow"} {
 		t.Run(mode, func(t *testing.T) {
-			f := workflowModelFixture(t)
-			token := workflowOwnerToken(t, f)
-			grantWorkflowChat(t, f)
-			seedWorkflowChat(t, f, true)
-			slot := &longLookup{fakeRuntimeSlot: &fakeRuntimeSlot{id: "builtin:test.lookup", runtimeRef: "test.lookup", visible: true, direct: true}}
-			if err := f.platform.App.ToolRegistry.RegisterSlot(slot); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.platform.App.ToolRegistry.Refresh(f.ownerCtx); err != nil {
-				t.Fatal(err)
-			}
+			f, token, slot := newLookupAgentFixture(t)
 			var turns atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var body struct {
@@ -104,12 +94,6 @@ func TestWorkflowAgentLongRunParity(t *testing.T) {
 			if err := f.fresh().Model(&modelruntime.Deployment{}).Where("code=?", "test-chat").Update("limits_json", json.RawMessage(`{"context_window":5000,"max_output_tokens":512}`)).Error; err != nil {
 				t.Fatal(err)
 			}
-			if err := f.fresh().Model(&agentpkg.Agent{}).Where("id=?", "agent-exec").Updates(map[string]any{"contract_key": "", "contract_version": ""}).Error; err != nil {
-				t.Fatal(err)
-			}
-			if err := f.fresh().Create(&agentpkg.AgentToolBinding{ID: uuid.NewString(), TenantID: "tenant-a", AgentID: "agent-exec", ToolID: slot.id, Status: "enabled"}).Error; err != nil {
-				t.Fatal(err)
-			}
 			var id string
 			if mode == "workflow" {
 				_, row, err := executeModelWorkflow(t, f, token, "agent", map[string]any{"mode": "reference", "agent_code": "exec-agent", "agent_version": 1, "arguments": map[string]string{"message": "look up details"}}, "")
@@ -125,28 +109,7 @@ func TestWorkflowAgentLongRunParity(t *testing.T) {
 				}
 				id = answer.ID
 			} else {
-				svc := conversation.NewConversationService(f.platform.DB, nil)
-				c, err := svc.Create(f.ownerCtx, conversation.ConversationCreateRequest{AgentID: "agent-exec", AgentVersionID: "version-exec"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				cid := c.(conversation.Conversation).ID
-				actor := *auth.MustFromContext(f.ownerCtx)
-				actor.IdempotencyKey = uuid.NewString()
-				ctx := auth.WithContext(t.Context(), &actor)
-				msg, err := svc.CreateMessage(ctx, conversation.MessageCreateRequest{ConversationID: cid, Role: "user", Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "look up details"}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				runtime := f.platform.App.WorkflowAgent.(*conversation.AgentRuntimeService)
-				started, err := runtime.Start(ctx, conversation.AgentRunStartRequest{ConversationID: cid, TriggerMessageID: msg.(conversation.ConversationMessage).ID})
-				if err != nil {
-					t.Fatal(err)
-				}
-				id = started.(conversation.AgentRun).ID
-				if err = runtime.Execute(ctx, id, "long-test-worker"); err != nil {
-					t.Fatal(err)
-				}
+				id = executeLookupConversation(t, f)
 			}
 			var run conversation.AgentRun
 			if err := f.fresh().First(&run, "id=?", id).Error; err != nil {
@@ -158,4 +121,53 @@ func TestWorkflowAgentLongRunParity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func newLookupAgentFixture(t *testing.T) (*sandboxExecFixture, string, *longLookup) {
+	t.Helper()
+	f := workflowModelFixture(t)
+	token := workflowOwnerToken(t, f)
+	grantWorkflowChat(t, f)
+	seedWorkflowChat(t, f, true)
+	slot := &longLookup{fakeRuntimeSlot: &fakeRuntimeSlot{id: "builtin:test.lookup", runtimeRef: "test.lookup", visible: true, direct: true}}
+	if err := f.platform.App.ToolRegistry.RegisterSlot(slot); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.platform.App.ToolRegistry.Refresh(f.ownerCtx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fresh().Model(&agentpkg.Agent{}).Where("id=?", "agent-exec").Updates(map[string]any{"contract_key": "", "contract_version": ""}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fresh().Create(&agentpkg.AgentToolBinding{ID: uuid.NewString(), TenantID: "tenant-a", AgentID: "agent-exec", ToolID: slot.id, Status: "enabled"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return f, token, slot
+}
+
+func executeLookupConversation(t *testing.T, f *sandboxExecFixture) string {
+	t.Helper()
+	svc := conversation.NewConversationService(f.platform.DB, nil)
+	c, err := svc.Create(f.ownerCtx, conversation.ConversationCreateRequest{AgentID: "agent-exec", AgentVersionID: "version-exec"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid := c.(conversation.Conversation).ID
+	actor := *auth.MustFromContext(f.ownerCtx)
+	actor.IdempotencyKey = uuid.NewString()
+	ctx := auth.WithContext(t.Context(), &actor)
+	msg, err := svc.CreateMessage(ctx, conversation.MessageCreateRequest{ConversationID: cid, Role: "user", Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: "look up details"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := f.platform.App.WorkflowAgent.(*conversation.AgentRuntimeService)
+	started, err := runtime.Start(ctx, conversation.AgentRunStartRequest{ConversationID: cid, TriggerMessageID: msg.(conversation.ConversationMessage).ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := started.(conversation.AgentRun).ID
+	if err = runtime.Execute(ctx, id, "long-test-worker"); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

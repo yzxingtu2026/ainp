@@ -83,6 +83,7 @@ const (
 	ErrorBatchTooLarge            ErrorCategory = "batch_too_large"
 	ErrorDimensionsUnsupported    ErrorCategory = "dimensions_unsupported"
 	ErrorInvalidVector            ErrorCategory = "invalid_vector"
+	ErrorTextToolCall             ErrorCategory = "model_text_tool_call"
 	ErrorResponseMismatch         ErrorCategory = "response_mismatch"
 )
 

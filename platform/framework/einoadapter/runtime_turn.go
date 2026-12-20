@@ -45,9 +45,10 @@ type TurnResult struct {
 // middleware hook (the deprecated AgentMiddleware.AfterChatModel is removed upstream).
 type turnResultHandler struct {
 	*adk.BaseChatModelAgentMiddleware
-	request   aimodelruntime.GenerateRequest
-	callbacks TurnCallbacks
-	result    *TurnResult
+	request        aimodelruntime.GenerateRequest
+	callbacks      TurnCallbacks
+	result         *TurnResult
+	toolsWithdrawn bool
 }
 
 func (h *turnResultHandler) AfterModelRewriteState(ctx context.Context, state *adk.ChatModelAgentState, _ *adk.ModelContext) (context.Context, *adk.ChatModelAgentState, error) {
@@ -55,6 +56,9 @@ func (h *turnResultHandler) AfterModelRewriteState(ctx context.Context, state *a
 		return ctx, state, fmt.Errorf("agent model returned no message")
 	}
 	message := state.Messages[len(state.Messages)-1]
+	if h.toolsWithdrawn && len(message.ToolCalls) != 0 {
+		return ctx, state, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorResponseMismatch, Message: "model requested a tool on a tool-free turn"}
+	}
 	response := responseFromEino(message, h.request)
 	h.result.Response = response
 	if h.callbacks.ToolCallRepetition != nil {
@@ -174,7 +178,7 @@ func RunAgentTurn(ctx context.Context, runtimeModel RuntimeModel, request aimode
 	if err != nil {
 		return result, err
 	}
-	handlers = append(handlers, &turnResultHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, request: request, callbacks: callbacks, result: &result})
+	handlers = append(handlers, &turnResultHandler{BaseChatModelAgentMiddleware: &adk.BaseChatModelAgentMiddleware{}, request: request, callbacks: callbacks, result: &result, toolsWithdrawn: !request.EnableTools && len(tools) == 0})
 	// Apply the final-answer contract only to the agent, never to the summarizer.
 	if request.StructuredOutput != nil {
 		if adapter, ok := runtimeModel.(interface {

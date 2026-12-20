@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
 )
 
 // AgentOutputModel shares the direct adapter's ordered strategy selection.
@@ -48,6 +49,10 @@ type responseOnlyModel struct {
 func (m responseOnlyModel) answer(msg *schema.Message, err error) (*schema.Message, error) {
 	if err != nil {
 		return nil, err
+	}
+	// Let the shared turn recovery handle a text-only protocol envelope.
+	if msg != nil && len(msg.ToolCalls) == 0 && einoadapter.IsTextToolCall(msg.Content) {
+		return msg, nil
 	}
 	if msg == nil || len(msg.ToolCalls) != 1 || msg.ToolCalls[0].Function.Name != m.name || msg.Content != "" {
 		return nil, structuredMismatch("provider did not call the response function")
