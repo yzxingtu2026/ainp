@@ -362,6 +362,13 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 	var final string
 	var repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
 	wrapUp := false
+	emptyReminded := false
+	enterWrapUp := func() {
+		// Withdraw tools and remind the model to conclude naturally next turn.
+		wrapUp, withTools, definitions = true, false, nil
+		req.EnableTools, req.Tools = false, nil
+		req.Messages = append(req.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleSystem, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: prompt.MustGet("ai/repetition-wrap-up")}}})
+	}
 	seenCalls := map[string]bool{}
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if err := ctx.Err(); err != nil {
@@ -463,10 +470,7 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 		turn, callErr := einoadapter.RunAgentTurn(ctx, native, req, definitions, middleware, callbacks)
 		run.ModelCalls++
 		if callErr == nil && repetition.WrapUp() && !wrapUp {
-			// Withdraw tools and remind the model to conclude naturally next turn.
-			wrapUp, withTools, definitions = true, false, nil
-			req.EnableTools, req.Tools = false, nil
-			req.Messages = append(req.Messages, aimodelruntime.Message{Role: aimodelruntime.RoleSystem, Content: []aimodelruntime.ContentPart{{Type: aimodelruntime.PartInputText, Text: prompt.MustGet("ai/repetition-wrap-up")}}})
+			enterWrapUp()
 		}
 		finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -491,6 +495,15 @@ func (s *AgentRuntimeService) workflowTurns(ctx context.Context, run *AgentRun, 
 			return false, errors.New("智能体未完整返回结构化结果")
 		}
 		if req.StructuredOutput == nil && strings.TrimSpace(text) == "" {
+			// Steer one reminder-driven turn before treating empty output as a
+			// genuine provider failure.
+			if !emptyReminded {
+				emptyReminded = true
+				if !wrapUp {
+					enterWrapUp()
+				}
+				return true, nil
+			}
 			return false, errors.New("智能体未返回文本")
 		}
 		final = text

@@ -1147,6 +1147,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 	}
 	var repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
 	wrapUp := false
+	emptyReminded := false
 	err = einoadapter.RunTurnLoop(ctx, func(ctx context.Context) (bool, error) {
 		if cancelled, err := s.runAlreadyCancelled(ctx, run.ID); err != nil || cancelled {
 			return false, err
@@ -1164,6 +1165,7 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 		if run.ConversationRevision != previousRevision {
 			repetition = aiagentruntime.NewToolCallRepetition(aiagentruntime.RepetitionThreshold(ctx, s.settings, run.TenantID))
 			wrapUp = false
+			emptyReminded = false
 		}
 		messages, err := s.runtimeMessages(ctx, run, version.ModelAlias)
 		if err != nil {
@@ -1304,6 +1306,14 @@ func (s *AgentRuntimeService) Execute(ctx context.Context, runID, worker string)
 				return false, err
 			}
 			if strings.TrimSpace(text) == "" {
+				// Empty output is steered, not hard-stopped: one reminder-driven
+				// turn lets the model conclude naturally; a second empty reply is
+				// a genuine provider failure.
+				if !emptyReminded {
+					emptyReminded, wrapUp = true, true
+					_ = s.finishStep(ctx, run, step, "completed", map[string]any{"finish_reason": response.FinishReason, "empty_output_wrap_up": true}, "")
+					return true, nil
+				}
 				_ = s.finishStep(ctx, run, step, "failed", map[string]any{"finish_reason": response.FinishReason}, "model_empty_output")
 				return false, s.fail(ctx, run, "model_empty_output")
 			}
