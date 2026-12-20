@@ -496,6 +496,64 @@ func TestMemoryDreamProjectPostgres(t *testing.T) {
 	}
 }
 
+func TestMemoryDreamPreferenceCorrectionPostgres(t *testing.T) {
+	db, ctx, n := dreamDB(t)
+	body, err := os.ReadFile("testdata/memory/dream.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &dreamGenerator{output: string(body)}
+	svc := memory.NewMemoryConsolidationService(db, g)
+	if err := svc.Consolidate(ctx, n.UserID); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if err := db.Exec(q).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A preference reinforcement bumps the item revision; it is the only
+	// changed source in the next batch (superseded items never enter the
+	// dream source view).
+	exec("UPDATE ai_memory_items SET revision=revision+1 WHERE id='item-3'")
+	g.output = `{"operations":[{"operation":"summary","kind":"preference","title":"进度看板","summary":"汇报导入进度时用看板。","sources":[1]}]}`
+	if err := svc.Consolidate(ctx, n.UserID); err != nil {
+		t.Fatalf("preference-only plan rejected: %v", err)
+	}
+	var count int
+	if err := db.Raw("SELECT count(*) FROM ai_memory_dream_cursors WHERE item_id='item-3' AND item_revision=2").Scan(&count).Error; err != nil || count != 1 {
+		t.Fatalf("correction cursor not acknowledged: %d %v", count, err)
+	}
+	calls := g.calls
+	if err := svc.Consolidate(ctx, n.UserID); err != nil || g.calls != calls {
+		t.Fatalf("unchanged replay: %v calls=%d", err, g.calls)
+	}
+	// An empty plan must not silently acknowledge the correction.
+	exec("UPDATE ai_memory_items SET revision=revision+1 WHERE id='item-3'")
+	g.output = `{"operations":[]}`
+	if err := svc.Consolidate(ctx, n.UserID); err == nil {
+		t.Fatal("empty plan acknowledged a correction")
+	}
+	// Mixed batches keep the topic+stage contract.
+	exec("UPDATE ai_memory_items SET revision=revision+1 WHERE id='item-1'")
+	g.output = `{"operations":[{"operation":"summary","kind":"stage","title":"导入","summary":"整批导入超时。","sources":[1]}]}`
+	if err := svc.Consolidate(ctx, n.UserID); err == nil {
+		t.Fatal("stage-only plan accepted for a mixed batch")
+	}
+	// Invalid plans are permanent: temperature 0 reproduces them deterministically.
+	exec("UPDATE ai_memory_evidence SET created_at=created_at-interval '10 minutes'")
+	_, worker, _ := dreamRuntime(t, db, g)
+	raw, _ := json.Marshal(map[string]string{"user_id": n.UserID, "trigger": "idle"})
+	err = worker.Handle(ctx, job.Envelope{}, raw, testTaskReporter{})
+	if err == nil || job.IsRetryable(err) {
+		t.Fatalf("invalid plan must fail permanently: %v", err)
+	}
+	if category, _, _ := job.ErrorFacts(err); category != "dream_invalid_plan" {
+		t.Fatalf("category %q", category)
+	}
+}
+
 func TestMemoryDreamDayProfilePostgres(t *testing.T) {
 	db, ctx, _ := dreamDB(t)
 	if err := db.AutoMigrate(&memory.MemoryDaySummary{}, &memory.MemoryCurrentProfile{}, &memory.MemoryProjection{}); err != nil {
