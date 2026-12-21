@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, reactive, ref, watch, type Component } from 'vue';
 import { useResizeObserver } from '@vueuse/core';
 import {
   clampAttachmentPreviewImageOffset,
   nextAttachmentPreviewImageZoom
 } from '@/components/common/attachment-preview-image';
 import {
-  ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES,
+  attachmentTypeIcon,
   downloadAttachmentById,
   formatFileSize,
   triggerBrowserDownload,
   useAttachmentPreview,
-  isAttachmentUrlSource
+  isAttachmentUrlSource,
+  isAttachmentPreviewDescriptor
 } from '@/hooks/business/attachment';
-import type { AttachmentUrlSource } from '@/hooks/business/attachment';
+import type { AttachmentPreviewDescriptor, AttachmentUrlSource } from '@/hooks/business/attachment';
 import { $t } from '@/locales';
 import { getStandaloneErrorMessage } from '@/service/request';
 
@@ -23,7 +24,7 @@ const props = withDefaults(
   defineProps<{
     show: boolean;
     poster?: string;
-    attachment?: string | Api.Attachment.Item | AttachmentUrlSource | null;
+    attachment?: string | Api.Attachment.Item | AttachmentUrlSource | AttachmentPreviewDescriptor | null;
   }>(),
   {
     attachment: null
@@ -36,6 +37,8 @@ const emit = defineEmits<{
 
 const preview = useAttachmentPreview();
 const downloadLoading = ref(false);
+const officeRendered = ref(false);
+const officeFailed = ref(false);
 const imageStageRef = ref<HTMLElement | null>(null);
 const imageRef = ref<HTMLImageElement | null>(null);
 const imageZoom = ref(1);
@@ -49,6 +52,8 @@ const attachmentKey = computed(() => {
   if (typeof props.attachment === 'string') return props.attachment;
   const item = props.attachment;
   if (isAttachmentUrlSource(item)) return 'url:' + item.url;
+  if (isAttachmentPreviewDescriptor(item))
+    return ['descriptor', item.id, item.name, item.contentType, item.size].join(':');
   return [item.id, item.status, item.content_type, item.size, item.updated_at].join(':');
 });
 const attachmentId = computed(() =>
@@ -59,10 +64,65 @@ const attachmentId = computed(() =>
       : ''
 );
 
+function officeComponentLoader(loader: () => Promise<Component>) {
+  return defineAsyncComponent({
+    loader,
+    onError(_error, _retry, fail) {
+      officeFailed.value = true;
+      fail();
+    }
+  });
+}
+
+const VueOfficeDocx = officeComponentLoader(async () => {
+  const [component] = await Promise.all([
+    import('@vue-office/docx/lib/v3/vue-office-docx.mjs'),
+    import('@vue-office/docx/lib/v3/index.css')
+  ]);
+  return component.default;
+});
+const VueOfficeExcel = officeComponentLoader(async () => {
+  const [component] = await Promise.all([
+    import('@vue-office/excel/lib/v3/vue-office-excel.mjs'),
+    import('@vue-office/excel/lib/v3/index.css')
+  ]);
+  return component.default;
+});
+const VueOfficePdf = officeComponentLoader(() =>
+  import('@vue-office/pdf/lib/v3/vue-office-pdf.mjs').then(module => module.default)
+);
+const MarkdownRenderer = defineAsyncComponent(() =>
+  import('@/components/ai/markdown-renderer.vue').then(module => module.default)
+);
+
+const officeComponent = computed(() => {
+  if (preview.previewKind.value === 'docx') return VueOfficeDocx;
+  if (preview.previewKind.value === 'xlsx') return VueOfficeExcel;
+  if (preview.previewKind.value === 'pdf') return VueOfficePdf;
+  return null;
+});
+const officeSource = computed(() => preview.previewBuffer.value ?? new ArrayBuffer(0));
+const canOpenInNewWindow = computed(
+  () =>
+    Boolean(preview.objectUrl.value) &&
+    (preview.previewKind.value === 'image' ||
+      preview.previewKind.value === 'video' ||
+      preview.previewKind.value === 'pdf')
+);
+const fallbackDescription = computed(() => {
+  if (preview.state.value === 'unsupported') return $t('page.attachment.previewUnsupported');
+  if (preview.state.value === 'decode-failed') return $t('page.attachment.previewDecodeFailed');
+  if (preview.state.value === 'not-ready') return $t('page.attachment.previewNotReady');
+  if (preview.state.value === 'error') return preview.error.value || $t('page.attachment.previewFailed');
+  return $t('page.attachment.previewUnavailable');
+});
+
 watch(
   [() => props.show, attachmentKey],
   ([show]) => {
     resetImageTransform();
+    officeRendered.value = false;
+    officeFailed.value = false;
     if (show && props.attachment) {
       void preview.open(props.attachment);
       return;
@@ -71,6 +131,11 @@ watch(
   },
   { immediate: true }
 );
+
+watch([() => preview.previewKind.value, () => preview.previewBuffer.value], () => {
+  officeRendered.value = false;
+  officeFailed.value = false;
+});
 
 useResizeObserver(imageStageRef, clampImageOffset);
 onBeforeUnmount(resetImageTransform);
@@ -184,7 +249,7 @@ async function download() {
     <template #header-extra>
       <div class="flex items-center gap-4px">
         <ButtonIcon
-          v-if="preview.objectUrl.value"
+          v-if="canOpenInNewWindow"
           icon="mdi:open-in-new"
           :tooltip-content="$t('page.attachment.openInNewWindow')"
           :aria-label="$t('page.attachment.openInNewWindow')"
@@ -227,13 +292,6 @@ async function download() {
         @pointercancel="stopImagePan"
         @dblclick="resetImageTransform"
       />
-      <iframe
-        v-else-if="preview.state.value === 'ready' && preview.previewKind.value === 'pdf'"
-        :src="preview.objectUrl.value || ''"
-        :title="preview.previewName.value"
-        class="h-[75vh] min-h-480px w-full border-0"
-        referrerpolicy="no-referrer"
-      />
       <video
         v-else-if="preview.state.value === 'ready' && preview.previewKind.value === 'video'"
         :src="preview.objectUrl.value || ''"
@@ -243,24 +301,82 @@ async function download() {
         preload="metadata"
       />
 
-      <NAlert v-else-if="preview.state.value === 'too-large'" type="warning" class="max-w-560px">
-        {{
-          $t('page.attachment.previewTooLarge', {
-            size: formatFileSize(preview.previewSize.value),
-            limit: formatFileSize(ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES)
-          })
-        }}
-      </NAlert>
-      <NEmpty
-        v-else-if="preview.state.value === 'unsupported'"
-        :description="$t('page.attachment.previewUnsupported')"
-      />
-      <NEmpty v-else-if="preview.state.value === 'not-ready'" :description="$t('page.attachment.previewNotReady')" />
-      <NEmpty
-        v-else-if="preview.state.value === 'error'"
-        :description="preview.error.value || $t('page.attachment.previewFailed')"
-      />
-      <NEmpty v-else :description="$t('page.attachment.previewUnavailable')" />
+      <div
+        v-else-if="preview.state.value === 'ready' && officeComponent && preview.previewBuffer.value"
+        class="relative h-[75vh] min-h-480px w-full overflow-auto bg-white dark:bg-#18181c"
+      >
+        <component
+          :is="officeComponent"
+          v-show="officeRendered && !officeFailed"
+          :src="officeSource"
+          :class="preview.previewKind.value === 'pdf' ? 'h-full w-full' : ''"
+          @rendered="officeRendered = true"
+          @error="officeFailed = true"
+        />
+        <div v-if="officeFailed" class="h-full flex-col-center gap-12px p-24px">
+          <NEmpty :description="$t('page.attachment.previewRenderFailed')" />
+          <NButton
+            type="primary"
+            :loading="downloadLoading"
+            :disabled="!attachmentId && !preview.previewBlob.value"
+            @click="download"
+          >
+            <template #icon><SvgIcon icon="mdi:download-outline" /></template>
+            {{ $t('page.attachment.download') }}
+          </NButton>
+        </div>
+        <div v-else-if="!officeRendered" class="h-full flex-col-center">
+          <NSpin size="large" />
+        </div>
+      </div>
+
+      <div
+        v-else-if="
+          preview.state.value === 'ready' &&
+            (preview.previewKind.value === 'text' || preview.previewKind.value === 'markdown')
+        "
+        class="max-h-[75vh] w-full overflow-auto p-16px"
+      >
+        <NAlert v-if="preview.previewTextTruncated.value" type="warning" class="mb-12px">
+          {{ $t('page.attachment.previewTruncated') }}
+        </NAlert>
+        <pre
+          v-if="preview.previewKind.value === 'text'"
+          class="m-0 whitespace-pre-wrap break-words font-mono text-13px leading-relaxed"
+        >{{ preview.previewText.value }}</pre>
+        <MarkdownRenderer v-else :content="preview.previewText.value || ''" />
+      </div>
+
+      <div v-else class="max-w-560px flex-col-center gap-12px p-24px text-center">
+        <SvgIcon
+          :icon="attachmentTypeIcon(preview.previewType.value, preview.previewName.value)"
+          class="text-48px text-gray-400"
+        />
+        <div v-if="preview.previewName.value" class="max-w-full break-all text-14px font-500">
+          {{ preview.previewName.value }}
+        </div>
+        <div v-if="preview.previewSize.value" class="text-12px text-gray-500">
+          {{ formatFileSize(preview.previewSize.value) }}
+        </div>
+        <NAlert v-if="preview.state.value === 'too-large'" type="warning">
+          {{
+            $t('page.attachment.previewTooLarge', {
+              size: formatFileSize(preview.previewSize.value),
+              limit: formatFileSize(preview.previewSizeLimit.value)
+            })
+          }}
+        </NAlert>
+        <p v-else class="m-0 text-13px text-gray-500">{{ fallbackDescription }}</p>
+        <NButton
+          type="primary"
+          :loading="downloadLoading"
+          :disabled="!attachmentId && !preview.previewBlob.value"
+          @click="download"
+        >
+          <template #icon><SvgIcon icon="mdi:download-outline" /></template>
+          {{ $t('page.attachment.download') }}
+        </NButton>
+      </div>
     </div>
   </NModal>
 </template>

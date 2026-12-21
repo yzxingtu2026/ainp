@@ -10,6 +10,12 @@ export const ATTACHMENT_RESOURCE_TYPES = {
 export type RegisteredAttachmentResourceType =
   (typeof ATTACHMENT_RESOURCE_TYPES)[keyof typeof ATTACHMENT_RESOURCE_TYPES];
 
+/** 文本/Markdown 预览截断阈值：超出仅展示前部，完整内容走下载。 */
+export const ATTACHMENT_PREVIEW_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+
+/** office/pdf 渲染需整份文件进内存解析；超出直接下载兜底。 */
+export const ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES = 20 * 1024 * 1024;
+
 export const ATTACHMENT_ACTIONS = {
   uploadPrepare: 'system.attachment_upload_prepare',
   downloadPrepare: 'system.attachment_download_prepare',

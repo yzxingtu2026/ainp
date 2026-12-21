@@ -2,6 +2,9 @@ packages:
   - 'packages/*'
 allowBuilds:
   '@parcel/watcher': false
+  '@vue-office/docx': false
+  '@vue-office/excel': false
+  '@vue-office/pdf': false
   esbuild: false
   simple-git-hooks: false
   vue-demi: false

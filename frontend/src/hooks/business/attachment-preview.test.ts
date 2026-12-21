@@ -17,6 +17,7 @@ import {
   canPreviewAttachment,
   useAttachmentPreview
 } from './attachment';
+import { ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES, ATTACHMENT_PREVIEW_TEXT_MAX_BYTES } from '@/constants/attachment';
 
 vi.mock('@/service/api', () => ({
   fetchAttachment: vi.fn(),
@@ -122,16 +123,51 @@ describe('attachment preview support matrix', () => {
     ).toEqual({ x: 300, y: -250 });
   });
 
-  it('supports ready images, exact PDF MIME, and videos only', () => {
+  it('dispatches by MIME first with extension fallback for octet-stream uploads', () => {
     expect(attachmentPreviewKind('image/webp')).toBe('image');
     expect(attachmentPreviewKind('application/pdf')).toBe('pdf');
     expect(attachmentPreviewKind('video/mp4')).toBe('video');
+    expect(attachmentPreviewKind('text/plain')).toBe('text');
+    expect(attachmentPreviewKind('text/markdown')).toBe('markdown');
+    expect(attachmentPreviewKind('application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe(
+      'docx'
+    );
+    expect(attachmentPreviewKind('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe('xlsx');
+    expect(attachmentPreviewKind('application/octet-stream', 'notes.txt')).toBe('text');
+    expect(attachmentPreviewKind('application/octet-stream', 'README.md')).toBe('markdown');
+    expect(attachmentPreviewKind('', 'report.DOCX')).toBe('docx');
+    expect(attachmentPreviewKind('application/octet-stream', 'sheet.xlsx')).toBe('xlsx');
+    expect(attachmentPreviewKind('text/plain', 'README.md')).toBe('text');
     expect(attachmentPreviewKind('application/x-pdf')).toBe('unsupported');
+    expect(attachmentPreviewKind('application/octet-stream', 'legacy.pdf')).toBe('unsupported');
+  });
+
+  it('keeps pptx, legacy office, and archives on the download fallback', () => {
+    expect(attachmentPreviewKind('application/vnd.openxmlformats-officedocument.presentationml.presentation')).toBe(
+      'unsupported'
+    );
+    expect(attachmentPreviewKind('application/octet-stream', 'slides.pptx')).toBe('unsupported');
+    expect(attachmentPreviewKind('application/msword', 'legacy.doc')).toBe('unsupported');
+    expect(attachmentPreviewKind('application/vnd.ms-excel', 'legacy.xls')).toBe('unsupported');
+    expect(attachmentPreviewKind('application/vnd.ms-powerpoint', 'legacy.ppt')).toBe('unsupported');
+    expect(attachmentPreviewKind('application/zip', 'bundle.zip')).toBe('unsupported');
+    expect(attachmentPreviewKind('application/octet-stream', 'blob.bin')).toBe('unsupported');
+    expect(canPreviewAttachment(item('pptx', 'application/octet-stream', { original_name: 'slides.pptx' }))).toBe(
+      false
+    );
+  });
+
+  it('allows ready previews for all supported kinds and rejects non-ready attachments', () => {
     expect(canPreviewAttachment(item('image'))).toBe(true);
     expect(canPreviewAttachment(item('pdf', 'application/pdf'))).toBe(true);
     expect(canPreviewAttachment(item('video', 'video/webm'))).toBe(true);
+    expect(canPreviewAttachment(item('text', 'text/plain'))).toBe(true);
+    expect(canPreviewAttachment(item('markdown', 'text/markdown'))).toBe(true);
+    expect(
+      canPreviewAttachment(item('docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))
+    ).toBe(true);
+    expect(canPreviewAttachment(item('xlsx', 'application/octet-stream', { original_name: 'sheet.xlsx' }))).toBe(true);
     expect(canPreviewAttachment(item('pending', 'image/png', { status: 'pending' }))).toBe(false);
-    expect(canPreviewAttachment(item('text', 'text/plain'))).toBe(false);
   });
 
   it.each([
@@ -175,12 +211,130 @@ describe('attachment preview support matrix', () => {
 
     await preview.open(item('pending', 'image/png', { status: 'pending' }));
     expect(preview.state.value).toBe('not-ready');
-    await preview.open(item('unsupported', 'text/plain'));
+    await preview.open(item('unsupported', 'application/octet-stream', { original_name: 'slides.pptx' }));
     expect(preview.state.value).toBe('unsupported');
     await preview.open(item('large', 'video/mp4', { size: ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES + 1 }));
     expect(preview.state.value).toBe('too-large');
     expect(mockedPrepareDownload).not.toHaveBeenCalled();
     expect(mockedTransferBlob).not.toHaveBeenCalled();
+  });
+
+  it('guards office and pdf previews with the office size limit before download', async () => {
+    const preview = mountPreview();
+
+    await preview.open(
+      item('big-docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', {
+        size: ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES + 1
+      })
+    );
+    expect(preview.state.value).toBe('too-large');
+    expect(preview.previewSizeLimit.value).toBe(ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES);
+
+    await preview.open(item('big-pdf', 'application/pdf', { size: ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES + 1 }));
+    expect(preview.state.value).toBe('too-large');
+    expect(mockedPrepareDownload).not.toHaveBeenCalled();
+    expect(mockedTransferBlob).not.toHaveBeenCalled();
+  });
+
+  it('decodes UTF-8 text previews and keeps the Blob downloadable', async () => {
+    const attachment = item('note', 'text/plain');
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(attachment));
+    mockedTransferBlob.mockResolvedValueOnce(new Blob(['第一行\n第二行']));
+    const preview = mountPreview();
+
+    await preview.open(attachment);
+
+    expect(preview.state.value).toBe('ready');
+    expect(preview.previewKind.value).toBe('text');
+    expect(preview.previewText.value).toBe('第一行\n第二行');
+    expect(preview.previewTextTruncated.value).toBe(false);
+    expect(preview.previewBlob.value).toBeInstanceOf(Blob);
+  });
+
+  it('truncates oversized text at the byte limit without splitting multi-byte characters', async () => {
+    const attachment = item('long', 'text/plain', { size: ATTACHMENT_PREVIEW_TEXT_MAX_BYTES + 64 });
+    const content = `${'a'.repeat(ATTACHMENT_PREVIEW_TEXT_MAX_BYTES - 1)}中tail`;
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(attachment));
+    mockedTransferBlob.mockResolvedValueOnce(new Blob([content]));
+    const preview = mountPreview();
+
+    await preview.open(attachment);
+
+    expect(preview.state.value).toBe('ready');
+    expect(preview.previewTextTruncated.value).toBe(true);
+    expect(preview.previewText.value).toBe('a'.repeat(ATTACHMENT_PREVIEW_TEXT_MAX_BYTES - 1));
+    expect(preview.previewText.value).not.toContain('\uFFFD');
+  });
+
+  it('falls back to download for invalid UTF-8 text without leaking an Object URL', async () => {
+    const attachment = item('broken', 'text/plain');
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(attachment));
+    mockedTransferBlob.mockResolvedValueOnce(new Blob([new Uint8Array([0xff, 0xfe, 0x41])]));
+    const preview = mountPreview();
+
+    await preview.open(attachment);
+
+    expect(preview.state.value).toBe('decode-failed');
+    expect(preview.previewText.value).toBeNull();
+    expect(preview.previewBlob.value).toBeInstanceOf(Blob);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('loads docx/xlsx/pdf previews into an ArrayBuffer for vue-office', async () => {
+    const attachment = item('report', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(attachment));
+    mockedTransferBlob.mockResolvedValueOnce(new Blob(['docx']));
+    const preview = mountPreview();
+
+    await preview.open(attachment);
+
+    expect(preview.state.value).toBe('ready');
+    expect(preview.previewKind.value).toBe('docx');
+    expect(preview.previewBuffer.value).toBeInstanceOf(ArrayBuffer);
+    expect(preview.previewBuffer.value?.byteLength).toBe(4);
+  });
+
+  it('accepts business row descriptors without the attachment detail endpoint', async () => {
+    const attachment = item('knowledge-att', 'application/octet-stream', { original_name: 'guide.md' });
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(attachment));
+    mockedTransferBlob.mockResolvedValueOnce(new Blob(['# 标题']));
+    const preview = mountPreview();
+
+    await preview.open({ id: attachment.id, name: 'guide.md', contentType: 'application/octet-stream' });
+
+    expect(mockedFetchAttachment).not.toHaveBeenCalled();
+    expect(mockedPrepareDownload).toHaveBeenCalledWith(attachment.id, expect.objectContaining({ variant: 'original' }));
+    expect(preview.state.value).toBe('ready');
+    expect(preview.previewKind.value).toBe('markdown');
+    expect(preview.previewText.value).toBe('# 标题');
+  });
+
+  it('re-checks the size guard against real bytes when metadata size is unknown', async () => {
+    const attachment = item('unknown-size', 'text/plain');
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(attachment));
+    mockedTransferBlob.mockResolvedValueOnce(new Blob(['12345']));
+    const preview = mountPreview({ maxBlobSizeBytes: 4 });
+
+    await preview.open({ id: attachment.id, name: 'note.txt', contentType: 'text/plain' });
+
+    expect(preview.state.value).toBe('too-large');
+    expect(preview.previewSize.value).toBe(5);
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('keeps URL sources fail-closed for office and text kinds', async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const preview = mountPreview();
+
+    await preview.open({
+      url: 'https://example.com/report.docx',
+      name: 'report.docx',
+      contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    });
+
+    expect(preview.state.value).toBe('unsupported');
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 
   it('reports transfer failures without leaking an Object URL', async () => {

@@ -75,7 +75,7 @@ onCancel(() => task.abort());
 | `AttachmentPicker` | 选择器：我的上传 + 选择器内上传；业务主入口 |
 | `AttachmentUpload` | 队列上传 UI（由选择器/中心复用） |
 | `AttachmentList` | 列表、统一预览入口、下载、解绑/删除确认 |
-| `AttachmentPreview` | 图片/PDF/视频 Blob 预览、状态、下载、新窗口与资源回收 |
+| `AttachmentPreview` | 统一预览分派器：图片/PDF/视频/text/markdown/docx/xlsx，状态、下载兜底、新窗口与资源回收 |
 | `AttachmentField` | 打开选择器并绑定到 resource；无 resourceId 时临时 pending |
 
 `AttachmentPicker` 必须显式区分选择语义：默认 `replace` 返回最终选择集合；绑定型业务使用 `append` + `lockedSelectedIds`，已关联项显示锁定状态且确认事件只返回本次新增项。解除关联由业务列表独立操作，禁止把锁定项作为新增请求重复提交。
@@ -90,16 +90,28 @@ AI Builder 的预览消息仍只支持图片。全局助手/Workspace 的共享 
 
 ### 统一预览
 
-业务列表和附件中心必须复用 `AttachmentPreview`，不得在页面内分别维护 `img` / `iframe` / `video`、MIME 判断、Provider URL 或 transfer token。组件只接受 attachment ID 或 `Api.Attachment.Item`；传 ID 时先通过附件详情接口取得标准元数据。object key、Provider URL、公开对象地址和长期 token 都不是组件输入。
+业务列表、附件中心与知识库文档行必须复用 `AttachmentPreview`，不得在页面内分别维护 `img` / `iframe` / `video`、MIME 判断、Provider URL 或 transfer token。组件只接受 attachment ID、`Api.Attachment.Item` 或业务行描述符 `AttachmentPreviewDescriptor`；传 ID 时先通过附件详情接口取得标准元数据。object key、Provider URL、公开对象地址和长期 token 都不是组件输入。
 
-首期支持矩阵：
+统一分派矩阵（#334 起；`attachmentPreviewKind(contentType, fileName?)` MIME 优先、扩展名兜底）：
 
-| MIME / 状态 | 预览方式 | 说明 |
-|-------------|----------|------|
-| ready `image/*` | 原生 `img` | Blob Object URL，保持比例自适应 |
-| ready `application/pdf` | 原生 PDF iframe | 不解析、不批注；Chrome 兼容要求见下文 |
+| 类型判定 | 预览方式 | 说明 |
+|----------|----------|------|
+| ready `image/*` | 原生 `img` | Blob Object URL，保持比例自适应，滚轮缩放/拖动 |
+| ready 精确 `application/pdf` | `@vue-office/pdf` | pdfjs 受控渲染 ArrayBuffer，禁止 iframe |
 | ready `video/*` | 原生 `video` | Blob 全量下载后播放，不支持 Range、自适应码率或转码 |
-| 非 ready / 其他 MIME | 不预览 | fail-closed，不调用 download prepare/transfer；仍可按权限显式下载 |
+| ready `text/plain`（.txt 兜底） | 等宽 `pre` 纯文本 | 保留换行、不渲染 HTML（防 XSS）；>2 MiB 截断展示并提示下载完整内容 |
+| ready `text/markdown`（.md 兜底） | 复用 `markdown-renderer.vue` | 只读渲染，同样受 2 MiB 截断守卫 |
+| ready OOXML wordprocessingml（.docx 兜底） | `@vue-office/docx` | 输入 ArrayBuffer |
+| ready OOXML spreadsheetml（.xlsx 兜底） | `@vue-office/excel` | 输入 ArrayBuffer |
+| 非 ready / 其他类型（pptx、老版 .doc/.xls/.ppt、压缩包等） | 下载兜底卡片 | fail-closed，不调用 download prepare/transfer；卡片含文件名/大小/类型图标 + 下载按钮 |
+
+扩展名兜底仅覆盖 .txt/.md/.docx/.xlsx（这些文件常被上传为 octet-stream）；PDF 仍要求 MIME 精确等于 `application/pdf`，.pdf 扩展名不兜底。文本按 UTF-8 fatal 解码，非法编码转 `decode-failed` 下载兜底；截断按字节切块并用流式解码丢弃尾部不完整多字节字符。office/pdf 渲染失败（损坏文件、复杂排版）给中文提示 + 下载兜底，不白屏。
+
+vue-office 依赖锁定精确版本：`@vue-office/docx@1.6.3`、`@vue-office/excel@1.7.14`、`@vue-office/pdf@2.0.10`（MIT）+ `vue-demi`。组件经 `defineAsyncComponent` 按需加载（含样式），不进主 bundle；直接引用包内 `lib/v3/*.mjs` Vue3 ESM 构建，不依赖 postinstall 切换脚本（pnpm 默认忽略构建脚本）。`@vue-office/pptx` 不引入。audio 分支由 #331 在本分派结构上追加 `'audio'` kind。
+
+大小守卫常量在 `src/constants/attachment.ts`：文本截断 `ATTACHMENT_PREVIEW_TEXT_MAX_BYTES`（2 MiB）、office/pdf 整份解析上限 `ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES`（20 MiB，超限直接下载兜底）、其余 Blob 预览沿用 50 MiB。下载完成后按真实字节数复核守卫（描述符来源可能缺 size）。
+
+组件输入除 attachment ID / `Api.Attachment.Item` 外，还接受业务行描述符 `AttachmentPreviewDescriptor { id, name, contentType, size? }`：调用方已持有授权元数据（如知识库文档行，读者可能无附件详情权限）时跳过 `attachment_get`，直接走授权 download prepare/transfer。知识库页文档表格的「预览」入口即走该描述符，只读权限即可预览共享库他人文档；下载鉴权仍由后端 `knowledgeAttachmentPolicy.CanReadDocument` 把关。
 
 预览通过 `useAttachmentPreview()` 串联详情、download prepare 和 transfer，取消信号贯穿三段。打开新附件前、关闭和卸载时都必须中止当前请求并 `revokeObjectURL`；请求版本隔离保证旧请求完成后不能覆盖新附件。新窗口只打开当前 Blob URL，并使用 `noopener,noreferrer`。
 
@@ -107,7 +119,7 @@ AI Builder 的预览消息仍只支持图片。全局助手/Workspace 的共享 
 
 无附件实体的纯媒体 URL（如工作流快照中的图片/视频字段）经 `AttachmentUrlSource {url, name, contentType}` 描述符适配后复用同一查看器：`useAttachmentPreview.open` 直接 fetch 成 Blob，沿用 50 MiB 上限、取消信号与错误态，下载复用内存 Blob。URL 来源 fail-closed 只放行图片/视频（响应 content-type 优先、描述符兜底，两者都不得把 URL 来源升级为 PDF）；PDF iframe 仍只接受经鉴权 prepare/transfer 的附件 Blob。业务侧适配层见 `src/utils/workflow/media.ts` 的 `mediaPreviewSource`，不得另建第二套查看器。
 
-Chrome 原生 PDF Viewer 无法在 sandbox iframe 中运行，会显示“此页面已被 Chrome 屏蔽”；`allow-same-origin` 也不能解除该限制。因此统一组件的 PDF iframe **禁止设置 `sandbox`**，并必须保留 `referrerpolicy="no-referrer"`。这不是放宽附件来源：iframe 的 `src` 只能是组件在附件状态为 ready、MIME 精确等于 `application/pdf`、大小未超限后，经鉴权 prepare/transfer 创建的内存 Blob URL；业务 URL、Provider URL、object key 与长期 token 仍不能进入组件。若后续安全策略要求 iframe 必须 sandbox，则不得继续依赖浏览器原生 Viewer，应另行引入 PDF.js 等受控渲染方案。
+#334 起 PDF 不再使用浏览器原生 iframe Viewer（历史上 Chrome 原生 Viewer 与 sandbox iframe 不兼容），统一切换到 `@vue-office/pdf`（内嵌 pdfjs，无外部 worker/CDN 请求）受控渲染。组件内**禁止任何 iframe 预览分支**。这不是放宽附件来源：渲染输入只能是组件在附件状态为 ready、MIME 精确等于 `application/pdf`、大小未超限后，经鉴权 prepare/transfer 取得的内存 ArrayBuffer；业务 URL、Provider URL、object key 与长期 token 仍不能进入组件。新窗口打开仍只允许组件内部创建的 Blob URL，并使用 `noopener,noreferrer`。
 
 Blob 预览需要先完整下载到浏览器内存，统一上限为 **50 MiB**。超过上限时不调用 preview prepare/transfer，界面明确显示文件大小和上限，仅保留显式下载，不宣称流式播放。视频 Range 与短时流式 URL 由 #256 另行建设；在该能力交付前，大视频统一降级为下载。
 

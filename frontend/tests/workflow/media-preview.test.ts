@@ -293,7 +293,7 @@ describe('attachment viewer url adapter', () => {
     try {
       await flushPromises();
       expect(wrapper.find('img').exists()).toBe(false);
-      expect(wrapper.get('.empty').text()).toBe('page.attachment.previewFailed');
+      expect(wrapper.get('p.text-13px').text()).toBe('page.attachment.previewFailed');
     } finally {
       wrapper.unmount();
     }
@@ -312,7 +312,7 @@ describe('attachment viewer url adapter', () => {
       await flushPromises();
       expect(fetchMock).not.toHaveBeenCalled();
       expect(wrapper.find('iframe').exists()).toBe(false);
-      expect(wrapper.get('.empty').text()).toBe('page.attachment.previewUnsupported');
+      expect(wrapper.get('p.text-13px').text()).toBe('page.attachment.previewUnsupported');
     } finally {
       wrapper.unmount();
     }

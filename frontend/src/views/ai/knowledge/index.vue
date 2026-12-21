@@ -2,11 +2,13 @@
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import type { DataTableColumns, FormInst, FormRules } from 'naive-ui';
 import { NButton, NSpace } from 'naive-ui';
+import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 import DateTimeText from '@/components/common/datetime-text.vue';
 import { AI_ACTIONS } from '@/constants/ai';
 import { CODESET_KEYS } from '@/constants/codeset';
 import { pageAfterDelete } from '@/hooks/common/table';
+import type { AttachmentPreviewDescriptor } from '@/hooks/business/attachment';
 import { $t } from '@/locales';
 import { getRequestErrorMessage } from '@/service/request';
 import {
@@ -44,6 +46,8 @@ const editorVisible = ref(false);
 const editorLoading = ref(false);
 const editorRef = ref<FormInst | null>(null);
 const pickerVisible = ref(false);
+const previewVisible = ref(false);
+const previewDocument = ref<AttachmentPreviewDescriptor | null>(null);
 const retrievalLoading = ref(false);
 const retrievalQuery = ref('');
 const retrievalResults = ref<Api.AI.RetrievalResult[]>([]);
@@ -141,7 +145,7 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
   {
     title: $t('common.action'),
     key: 'actions',
-    width: 170,
+    width: 220,
     fixed: 'right',
     render: row =>
       h(
@@ -150,6 +154,11 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
         {
           default: () =>
             [
+              h(
+                NButton,
+                { size: 'small', secondary: true, type: 'primary', onClick: () => openDocumentPreview(row) },
+                { default: () => $t('page.knowledge.preview') }
+              ),
               ['pending', 'failed', 'ready'].includes(row.ingestion_status) && can(AI_ACTIONS.knowledgeDocumentRetry)
                 ? h(
                     NButton,
@@ -380,6 +389,15 @@ function confirmDeleteDocument(row: Api.AI.KnowledgeDocument) {
       await loadDocuments();
     }
   });
+}
+
+function openDocumentPreview(row: Api.AI.KnowledgeDocument) {
+  previewDocument.value = {
+    id: row.attachment_id,
+    name: row.original_name,
+    contentType: row.content_type
+  };
+  previewVisible.value = true;
 }
 
 async function runRetrieval() {
@@ -739,5 +757,7 @@ onMounted(() => {
       :locked-selected-ids="documents.map(item => item.attachment_id)"
       @confirm="addDocuments"
     />
+
+    <AttachmentPreview v-model:show="previewVisible" :attachment="previewDocument" />
   </div>
 </template>
