@@ -19,11 +19,11 @@ permission_refs:
 
 ## 从创建到保存
 
-1. 仅新建时调用 `workflow.create`，例如 `{"code":"video_test","name":"一句话生成视频"}`，得到停用的空草稿。改造已有流程时直接检查原图。
-2. 用 `workflow.inspect` 传 `{"code":"video_test","view":"outline"}`，记录 **revision**、节点 ID 和边。用返回的 ID 查看局部，例如 `{"code":"video_test","view":"node","node_ids":[{"scope":[],"node_id":"promo_video"}],"include":["config","bindings","neighbors","outputs","inputs"]}`。核对可引用输出、现有参数和素材数量。草稿与已发布输入结构分别返回。
-3. 用 `workflow.catalog_search` 搜索，再用 `workflow.catalog_describe` 取配置和输出 Schema。先确认模型、权限和付费授权，再编排操作。
-4. `workflow.apply` 需要 workflow.get 和 workflow.update。传 `code`、`revision` 和 1–64 条有序 `operations`，先设 `"dry_run":true`。预览不写入，检查变更摘要、`preflight.valid` 和警告。修正后重新预览。确认符合用户意图后只改为 `"dry_run":false` 正式保存，按工具要求处理确认。修订冲突时重新 inspect 并重算操作，不能只换修订号重试。
-5. 用保存返回的新 revision 调 `workflow.validate`，例如 `{"code":"video_test","revision":2,"mode":"draft"}`。检查 `valid`、`errors`、`warnings` 和 `deferred`。草稿可有未连通警告。试运行或发布前可分别用 `run` 或 `publish` 模式预检。校验不会执行、发布或启用工作流。
+1. 新建才调用 `workflow.create`，例如 `{"code":"video_test","name":"一句话生成视频"}`，得到停用空草稿。改造已有流程先 inspect。
+2. `workflow.inspect` 传 `{"code":"video_test","view":"outline"}`，记录 **revision**、节点 ID 和边，再按 ID 钻取局部。核对可引用输出、参数和素材。草稿与已发布输入结构分开返回。
+3. 先用 `workflow.catalog_search` 搜索，再用 `workflow.catalog_describe` 取 Schema，确认模型、权限和付费授权后编排。
+4. `workflow.apply` 需 workflow.get 和 workflow.update。传 `code`、`revision` 及 1–64 条有序 `operations`，先用 `"dry_run":true` 检查摘要、`preflight.valid` 和警告。确认意图后改为 `false` 保存，按要求处理确认。冲突时重新 inspect 并重算 operations。
+5. 保存后用新 revision 调 `workflow.validate`，检查 `valid`、`errors`、`warnings`、`deferred`。draft 可有未连通警告，试运行或发布前分别用 `run` 或 `publish` 预检。
 
 ### 发现配置与钻取
 
@@ -43,24 +43,24 @@ permission_refs:
 
 ## 选择绑定方式
 
-`set_binding` 的 `node`、`field` 指定目标。**普通参数只填裸名**，如 `prompt` 或 `message`，不要带 `arguments.`。来源 `source` 中 `node` 与 `root` 二选一。前者填同作用域可达的上游 ID（循环体内限直接前驱），后者填 `input` 或循环中的 `item`、`index`、`vars`。省略 `source.field` 取整体，单字段用裸名，嵌套字段用以斜杠开头的相对 JSON Pointer，如 `/structured/video_prompt`。连线决定执行顺序，绑定决定取值，两者都要设置。
+`set_binding` 的 `node`、`field` 指定目标。**普通参数填裸名**，如 `prompt` 或 `message`，不要带 `arguments.`。`source.node` 与 `source.root` 二选一，前者填同作用域可达的上游 ID（循环体内限直接前驱），后者填 `input` 或循环中的 `item`、`index`、`vars`。省略 `source.field` 取整体，单字段填裸名，嵌套字段填 `/...` 相对 JSON Pointer。连线定执行顺序，绑定定取值，两者都要设置。
 
 | mode | 适用场景与写法 |
 | --- | --- |
-| mapping（默认） | 将来源值整体传给参数，保留类型。适用于 action、connector.call、script、agent、image.generate、video.generate 等支持 mapping 的节点。下例把 idea 绑定为 `mapping.message="$input/idea"`，优先于同名 arguments。 |
-| template | 仅 action、connector.call、agent、image.generate、video.generate。把参数写成单一模板并清掉同名 mapping。下例的图片 prompt 会写成 `${$nodes/director/structured/image_prompt}`。要拼接文字，用 set_input 设置完整字符串，如 `"绘制首帧：${$nodes/director/structured/image_prompt}"`。 |
-| media | 仅 agent、image.generate、video.generate。编辑 `arguments.references` 的单个素材槽，设置时清掉整组 references 的 mapping。**field 是从 0 开始的纯数字字符串**。已有下标替换，等于当前长度追加，不可跳号。删除用同模式 remove_binding 和已有下标，后面的槽会前移。 |
+| mapping（默认） | 来源值整体传给参数并保留类型，适用于 action、connector.call、script、agent、image.generate、video.generate 等节点。例：`mapping.message="$input/idea"`，优先于同名 arguments。 |
+| template | 仅 action、connector.call、agent、image.generate、video.generate。参数写成单一模板并清掉同名 mapping。要拼接文字，用 set_input 设置完整字符串。 |
+| media | 仅 agent、image.generate、video.generate。编辑 `arguments.references` 的单个素材槽并清掉整组 mapping。**field 是从 0 开始的数字字符串**，已有下标替换，当前长度追加，不可跳号。删除用同模式 remove_binding，后面的槽前移。 |
 
-下例用 `"field":"0"` 绑定视频首帧，保存为 `{"path":"$nodes/draw/media","role":"first_frame"}`。动态槽运行时解析素材，无需预填 attachment_id。固定附件才填 `attachment_id`、`revision`、`media_type`，两种写法互斥。首帧优先取生图节点的 media 对象，保留附件版本。
+下例用 `"field":"0"` 绑定视频首帧，保存为 `{"path":"$nodes/draw/media","role":"first_frame"}`。动态槽运行时解析素材，无需预填 attachment_id。固定附件才填 `attachment_id`、`revision`、`media_type`，两种写法互斥。首帧优先取生图节点的 media 对象并保留附件版本。
 
-仅视频节点设置 `role`。首帧用 `first_frame`，尾帧用 `last_frame`，参考图用 `reference_image`。从 `kind=model` 的图像和视频生成模型中核对 `constraints` 的参数、模式、角色组合和数量。首尾帧按序放置，模型规定由首帧决定比例时移除 ratio。视频结果可经 end 输出，视频的首帧槽接收图片。
+仅视频节点设置 `role`，可用 `first_frame`、`last_frame`、`reference_image`。从 `kind=model` 的图像和视频模型核对 `constraints` 的参数、模式、角色组合和数量。首尾帧按序放置，比例由首帧决定时移除 ratio。视频结果可经 end 输出，首帧槽接收图片。
 
 ### agent 的消息与结构化分镜
 
-- `mode=custom` 时用 `arguments.model_alias` 指定已获授权的语言模型别名，确认它支持所需结构化输出。可从编辑器语言模型选项核实，不能从图像或视频模型目录猜测。固定指令写入 `system_prompt`，变量通过 `message` 传递。`mode=reference` 指定已发布的 `agent_code` 和 `agent_version`，继承其模型。
-- mapping 只允许非空的 `message`、`references` 来源，以及仅 custom 可用的 `model_alias` 来源。动态别名须整体绑定。引用模式也不能在 arguments 覆盖模型。
-- 仅 `output_mode="structured"` 可设 `output_schema`。根必须是非空 object。各层只接受 `type`、`title`、`items`、`properties`、`required`、`additionalProperties`。禁止 description、maximum、minimum 等其他关键字。每个对象的 properties 非空，required 恰好列出全部属性且不重复，additionalProperties 必须为 false。
-- type 只可选 string、integer、number、boolean、array、object。数组须用 items 声明元素结构。title 如填写须为非空字符串。下游从 `structured` 读取字段，不要把整段 text 当作分镜对象。
+- `mode=custom` 用 `arguments.model_alias` 指定已授权且支持所需结构化输出的语言模型，不能从图像或视频目录猜测。固定指令写入 `system_prompt`，变量经 `message` 传递。`mode=reference` 指定已发布的 `agent_code` 和 `agent_version`，继承其模型。
+- mapping 只允许非空的 `message`、`references` 来源，以及 custom 才能用的 `model_alias` 来源。动态别名须整体绑定，引用模式不能在 arguments 覆盖模型。
+- 仅 `output_mode="structured"` 可设 `output_schema`。根须为非空 object，各层仅可用 `type`、`title`、`items`、`properties`、`required`、`additionalProperties`。对象 properties 非空，required 恰好列出全部属性且不重复，additionalProperties 必须为 false。
+- type 仅 string、integer、number、boolean、array、object。数组须有 items，title 如填写须非空。下游从 `structured` 取字段，不要把整段 text 当分镜对象。
 
 ## 完整示例：一句话生成视频
 
@@ -112,9 +112,9 @@ permission_refs:
 
 inspect 确认已有 `start → promo_video` 时保留两节点，跳过对应 add_node，按实际 ID 操作。
 
-1. 先 `{"op":"disconnect","from":"start","to":"promo_video"}`，再复用示例中的输入、分镜、图片和绑定操作。要保留原输入，先合并 input_schema 再 set_input。
-2. 核对原视频节点的模型、付费授权、比例和素材，按需 update_node。替换已有首帧用其当前下标，保留其他素材须符合模型模式。
-3. 保留已有结束节点、连线和输出，用 `{"op":"connect","path":["start","director","draw","promo_video"]}` 补新链。缺结束节点时按示例补齐。合成一批预览，避免断开引用。
+1. 先断开该边，再复用示例的输入、分镜、图片和绑定操作。要保留原输入，先合并 input_schema 再 set_input。
+2. 核对原视频节点的模型、付费授权、比例和素材，按需 update_node。替换首帧用当前下标，其他素材须符合模型模式。
+3. 保留结束节点、连线和输出，补上 `start → director → draw → promo_video`。缺结束节点时按示例补齐。合成一批预览，避免断开引用。
 
 ## operations 速查
 
@@ -148,14 +148,15 @@ inspect 确认已有 `start → promo_video` 时保留两节点，跳过对应 a
 | 诊断或报错 | 修正方法 |
 | --- | --- |
 | invalid references index | media 的 field 用 "0" 等索引字符串，不能填 references、references/0 或 arguments.references/0/attachment_id。核对当前长度和删除后的下标。 |
-| unknown argument | 查看目标节点参数 Schema，去掉 arguments. 前缀。生图和视频用 prompt，智能体用 message。 |
-| agent mapping 拒绝 | 核对诊断里的 mode 和允许的字段，引用模式删除 model_alias 覆盖。 |
-| output_schema 不支持关键字 | 按上面的白名单递归清理，逐层检查 required 和 additionalProperties。 |
-| model_capability / model_parameters | 按模型别名、参数和原因查能力，删除不支持的参数、修正值或更换模型。未指定生成模型时核对租户默认设置。 |
-| model_configuration | 核对模型别名、默认模型、智能体版本、工具、知识库及访问权限。 |
-| policy 提到 waive_confirmation | 先取得明确付费授权，再在对应生成节点开启允许付费生成。 |
-| policy 提到 workflow.execution_policy | 租户管理员在系统设置检查 allow_write / allow_destructive。公开、高风险或不支持的动作须重新选择。 |
-| permission | 由租户管理员在账号和角色管理中核对操作者与工作流创建者权限，按诊断检查权限码。 |
+| unknown argument | 查目标 Schema，去掉 arguments. 前缀。生图/视频用 prompt，智能体用 message。 |
+| agent mapping 拒绝 | 按诊断里的 mode 清理字段，引用模式删除 model_alias 覆盖。 |
+| output_schema 不支持关键字 | 按白名单递归清理，检查 required 和 additionalProperties。 |
+| model_capability / model_parameters | 按别名、参数和原因查能力，删除不支持项、修正值或换模型。未指定时核对租户默认模型。 |
+| model_configuration | 核对模型别名、默认模型、智能体版本、工具、知识库和权限。 |
+| policy 提到 waive_confirmation | 先取得明确付费授权，再在生成节点开启允许付费生成。 |
+| policy 提到 workflow.execution_policy | 租户管理员检查 allow_write / allow_destructive，不支持时重新选择。 |
+| permission | 租户管理员核对操作者、创建者权限和诊断权限码。 |
+| audio_generation | 核对音频模型协议、参数及下载/附件保存诊断，修正后重试。 |
 
 ## 语音合成与音频生成
 
