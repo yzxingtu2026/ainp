@@ -47,7 +47,12 @@ func TestAssistantAudioDeliveryPostgres(t *testing.T) {
 		{rt.SpeechGenerationTaskType, conversation.TaskDeliveryWait, "generated-audio:"},
 		{rt.AudioGenerationTaskType, conversation.TaskDeliveryDetached, "background-task:"},
 	} {
-		task := ai.BackgroundTask{ID: "task-" + tc.mode, TenantID: run.TenantID, PrincipalID: run.UserID, RunID: &run.ID, ConversationID: &run.ConversationID, Kind: conversation.TaskKindExecuted, TaskType: tc.taskType, Status: conversation.TaskCompleted, DeliveryMode: tc.mode, PayloadJSON: json.RawMessage(`{}`), DeadlineAt: time.Now().Add(time.Hour)}
+		invocationID := "inv-" + tc.mode
+		invocation := tooling.ToolInvocation{ID: invocationID, TenantID: run.TenantID, PrincipalID: run.UserID, ScopeID: scope.ID, AgentRunID: &run.ID, ToolCallID: "call-" + tc.mode, ToolID: "builtin:" + tc.taskType, Source: "builtin", Risk: "medium", SideEffect: "paid", Status: tooling.ToolInvocationCompleted, StartedAt: time.Now(), ResultJSON: json.RawMessage(`{}`)}
+		if err := fixture.Create(&invocation).Error; err != nil {
+			t.Fatal(err)
+		}
+		task := ai.BackgroundTask{ID: "task-" + tc.mode, TenantID: run.TenantID, PrincipalID: run.UserID, RunID: &run.ID, InvocationID: &invocationID, ConversationID: &run.ConversationID, Kind: conversation.TaskKindExecuted, TaskType: tc.taskType, Status: conversation.TaskCompleted, DeliveryMode: tc.mode, PayloadJSON: json.RawMessage(`{}`), DeadlineAt: time.Now().Add(time.Hour)}
 		id := rt.AudioAttachmentID(task.TaskType, task.ID)
 		task.ResultRef = "attachment:" + id
 		task.ResultJSON = json.RawMessage(`{"status":"completed","data":{"attachment_id":"` + id + `","revision":"revision","duration_ms":2300}}`)
