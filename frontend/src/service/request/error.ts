@@ -29,6 +29,12 @@ export function isRequestError(error: unknown): boolean {
   return isAxiosError(error);
 }
 
+/** 后端 CodeRevisionConflict(40004)：乐观锁冲突，调用方保留本地内容并提示刷新。 */
+export function isRevisionConflictError(error: unknown): boolean {
+  if (!isAxiosError<AinPEnvelope>(error)) return false;
+  return String(error.response?.data?.code ?? '') === '40004';
+}
+
 /** For explicit non-unified chains such as fetch/download; Axios text is still never exposed. */
 export function getStandaloneErrorMessage(error: unknown, fallback: string): string {
   if (isAxiosError(error)) return getRequestErrorMessage(error, fallback);

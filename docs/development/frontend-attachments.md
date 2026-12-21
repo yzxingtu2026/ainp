@@ -127,6 +127,17 @@ Blob 预览需要先完整下载到浏览器内存，统一上限为 **50 MiB**�
 
 Demo：`/demo/attachments`（选择器主路径）。
 
+### 知识库 txt/md 在线编辑（#335）
+
+知识库文档行「编辑」入口仅对 `ai.knowledge_document_update` 权限者且 `knowledgeDocumentEditKind()` 判定为 txt/md 的行显示；判定复用预览器 `attachmentPreviewKind` 的 MIME 优先 + 扩展名兜底矩阵，office/pdf/图片等不进入编辑。编辑编排统一放在 `src/hooks/business/knowledge-document-edit.ts`，页面只做抽屉与状态展示：
+
+- 读取：`loadKnowledgeDocumentContent` 复用 `downloadAttachmentById` 授权下载流 + UTF-8 严格解码；>2 MiB（`ATTACHMENT_PREVIEW_TEXT_MAX_BYTES`）拒绝进入编辑并引导预览/下载，非法 UTF-8 同样转下载兜底。
+- 保存：`saveKnowledgeDocumentContent` 以编辑内容生成 Blob（保持原文件名；md=`text/markdown`、txt=`text/plain`，txt 不经任何 markdown 语义改写）→ `prepareAttachmentUpload` → raw PUT（完成即 ready）→ `updateKnowledgeDocument(id, attachment_id, revision)`。重索引由后端 `UpdateDocument` 既有 outbox 链路触发，前端不发任何额外摄取请求。
+- 空内容允许保存（size=0 上传仅对 raw text/plain / text/markdown 开放，见 `docs/development/attachments.md`）；摄取侧对无可索引文本按既有失败分类展示。
+- revision 冲突用公共 `isRevisionConflictError`（信封 code 40004）识别：提示「文档已被他人更新」，草稿保留在抽屉内，可复制草稿或确认后重新加载最新内容；其他保存失败提示可重试，未绑定新附件走既有附件清理策略。
+- 脏标记：内容与加载基线一致时保存禁用；有未保存变更关闭抽屉需确认。
+- 测试：`pnpm test:knowledge-document-edit`（入口判定、读取守卫、保存编排顺序与参数、冲突原样抛错）。
+
 ## 安全
 
 - transfer / download token 仅内存使用，不进 localStorage / sessionStorage / console

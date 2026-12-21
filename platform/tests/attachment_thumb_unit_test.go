@@ -165,7 +165,7 @@ func TestTransferTokenVariant(t *testing.T) {
 	}
 	if _, _, _, err := svc.Issue(attachment.IssueTransferInput{
 		TenantID: "t1", PrincipalID: "u1", AttachmentID: "a1",
-		Op: attachment.OpDownload, Variant: "original", TTL: time.Minute,
+		Op: attachment.OpDownload, Variant: "original", Size: -1, TTL: time.Minute,
 	}); err == nil {
 		t.Fatal("expected invalid download size")
 	}

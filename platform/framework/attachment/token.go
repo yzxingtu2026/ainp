@@ -104,7 +104,7 @@ func (s *TransferTokenService) Issue(in IssueTransferInput) (token string, jti s
 	default:
 		return "", "", time.Time{}, fmt.Errorf("invalid transfer variant")
 	}
-	if in.Op == OpDownload && in.Size <= 0 {
+	if in.Op == OpDownload && in.Size < 0 {
 		return "", "", time.Time{}, fmt.Errorf("invalid download transfer size")
 	}
 	if in.TTL <= 0 {
@@ -189,7 +189,7 @@ func (s *TransferTokenService) Parse(tokenString string) (*TransferClaims, error
 	default:
 		return nil, fmt.Errorf("invalid transfer variant")
 	}
-	if claims.Op == OpDownload && claims.Size <= 0 {
+	if claims.Op == OpDownload && claims.Size < 0 {
 		return nil, fmt.Errorf("invalid download transfer size")
 	}
 	return claims, nil

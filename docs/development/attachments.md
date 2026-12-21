@@ -35,6 +35,7 @@
 ## 上传协议
 
 1. Action `system.attachment_upload_prepare`：校验权限与上传策略，创建 `pending` 记录，签发短时 **upload** transfer JWT。请求可显式传 `transport=raw|multipart`，缺省为 `raw`，禁止按 User-Agent、Origin 或平台猜测。
+   - `size` 必须 ≥ 0；`size=0` 仅允许 raw 传输且 `content_type` 精确为 `text/plain` / `text/markdown`（知识库 txt/md 在线编辑保存空内容，#335），其余 MIME、multipart 与负数一律拒绝。空文本 ready 后 SHA-256 为空串摘要，下载令牌允许 size=0。
 2. prepare 返回服务端决定的 `upload_url`、`method`、`transport`、`token`、`expires_at`；multipart 额外返回固定 `field_name=file`，客户端不得硬猜字段名。
 3. Transfer JWT 的 `transport` claim 绑定传输入口；新 raw Token 只能 PUT，新 multipart Token 只能 POST。兼容窗口内缺少 claim 的旧 Token 仅解释为 raw，不能获得 multipart 权限。
 4. Raw 与 multipart 都在读取完整文件前通过数据库条件更新将同一 `attachment_id + upload_jti` 原子 claim；多实例下最多一个请求进入 ObjectStore Put。失败即清空 JTI 并进入 `failed`，Token 不可重放；进程异常留下的 claimed pending 仍由 `expires_at` + `CleanupExpired` 确定性清理。

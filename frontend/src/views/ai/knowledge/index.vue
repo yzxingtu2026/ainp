@@ -5,12 +5,20 @@ import { NButton, NSpace } from 'naive-ui';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 import DateTimeText from '@/components/common/datetime-text.vue';
+import MarkdownEditor from '@/components/common/markdown-editor.vue';
 import { AI_ACTIONS } from '@/constants/ai';
 import { CODESET_KEYS } from '@/constants/codeset';
 import { pageAfterDelete } from '@/hooks/common/table';
 import type { AttachmentPreviewDescriptor } from '@/hooks/business/attachment';
+import {
+  KnowledgeDocumentContentError,
+  knowledgeDocumentEditKind,
+  loadKnowledgeDocumentContent,
+  saveKnowledgeDocumentContent,
+  type KnowledgeDocumentEditKind
+} from '@/hooks/business/knowledge-document-edit';
 import { $t } from '@/locales';
-import { getRequestErrorMessage } from '@/service/request';
+import { getRequestErrorMessage, getStandaloneErrorMessage, isRevisionConflictError } from '@/service/request';
 import {
   createKnowledgeBase,
   createKnowledgeDocument,
@@ -20,6 +28,7 @@ import {
   fetchAIDeployments,
   fetchKnowledgeBase,
   fetchKnowledgeBases,
+  fetchKnowledgeDocument,
   fetchKnowledgeDocuments,
   resolveKnowledgeCitation,
   retryKnowledgeDocument,
@@ -48,6 +57,19 @@ const editorRef = ref<FormInst | null>(null);
 const pickerVisible = ref(false);
 const previewVisible = ref(false);
 const previewDocument = ref<AttachmentPreviewDescriptor | null>(null);
+const docEditorVisible = ref(false);
+const docEditorLoading = ref(false);
+const docEditorSaving = ref(false);
+const docEditorRow = ref<Api.AI.KnowledgeDocument | null>(null);
+const docEditorKind = ref<KnowledgeDocumentEditKind>('text');
+const docEditorText = ref('');
+const docEditorBaseline = ref('');
+const docEditorLoadError = ref('');
+const docEditorTooLarge = ref(false);
+const docEditorConflict = ref(false);
+let docEditorLoadVersion = 0;
+const docEditorDirty = computed(() => docEditorText.value !== docEditorBaseline.value);
+const docEditorReady = computed(() => !docEditorLoading.value && !docEditorLoadError.value);
 const retrievalLoading = ref(false);
 const retrievalQuery = ref('');
 const retrievalResults = ref<Api.AI.RetrievalResult[]>([]);
@@ -145,7 +167,7 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
   {
     title: $t('common.action'),
     key: 'actions',
-    width: 220,
+    width: 280,
     fixed: 'right',
     render: row =>
       h(
@@ -159,6 +181,13 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
                 { size: 'small', secondary: true, type: 'primary', onClick: () => openDocumentPreview(row) },
                 { default: () => $t('page.knowledge.preview') }
               ),
+              can(AI_ACTIONS.knowledgeDocumentUpdate) && knowledgeDocumentEditKind(row)
+                ? h(
+                    NButton,
+                    { size: 'small', secondary: true, onClick: () => openDocumentEditor(row) },
+                    { default: () => $t('common.edit') }
+                  )
+                : null,
               ['pending', 'failed', 'ready'].includes(row.ingestion_status) && can(AI_ACTIONS.knowledgeDocumentRetry)
                 ? h(
                     NButton,
@@ -398,6 +427,136 @@ function openDocumentPreview(row: Api.AI.KnowledgeDocument) {
     contentType: row.content_type
   };
   previewVisible.value = true;
+}
+
+function openDocumentEditor(row: Api.AI.KnowledgeDocument) {
+  const kind = knowledgeDocumentEditKind(row);
+  if (!kind) return;
+  docEditorRow.value = row;
+  docEditorKind.value = kind;
+  docEditorText.value = '';
+  docEditorBaseline.value = '';
+  docEditorConflict.value = false;
+  docEditorVisible.value = true;
+  void loadDocEditorContent(row);
+}
+
+async function loadDocEditorContent(row: Api.AI.KnowledgeDocument) {
+  docEditorLoadVersion += 1;
+  const version = docEditorLoadVersion;
+  docEditorLoading.value = true;
+  docEditorLoadError.value = '';
+  docEditorTooLarge.value = false;
+  try {
+    const { text } = await loadKnowledgeDocumentContent(row);
+    if (version !== docEditorLoadVersion) return;
+    docEditorText.value = text;
+    docEditorBaseline.value = text;
+  } catch (err) {
+    if (version !== docEditorLoadVersion) return;
+    if (err instanceof KnowledgeDocumentContentError && err.reason === 'too-large') {
+      docEditorTooLarge.value = true;
+    }
+    docEditorLoadError.value = getStandaloneErrorMessage(err, $t('page.knowledge.editLoadFailed'));
+  } finally {
+    if (version === docEditorLoadVersion) docEditorLoading.value = false;
+  }
+}
+
+function closeDocEditor() {
+  docEditorLoadVersion += 1;
+  docEditorVisible.value = false;
+  docEditorLoading.value = false;
+}
+
+function requestDocEditorClose() {
+  if (docEditorSaving.value) return;
+  if (docEditorDirty.value) {
+    window.$dialog?.warning({
+      title: $t('common.warning'),
+      content: $t('page.knowledge.editDiscardConfirm'),
+      positiveText: $t('common.confirm'),
+      negativeText: $t('common.cancel'),
+      onPositiveClick: closeDocEditor
+    });
+    return;
+  }
+  closeDocEditor();
+}
+
+function onDocEditorShowChange(show: boolean) {
+  if (!show) requestDocEditorClose();
+}
+
+async function saveDocumentEdit() {
+  const row = docEditorRow.value;
+  if (!row || !docEditorDirty.value || docEditorSaving.value || !docEditorReady.value) return;
+  docEditorSaving.value = true;
+  docEditorConflict.value = false;
+  try {
+    const updated = await saveKnowledgeDocumentContent({
+      id: row.id,
+      revision: row.revision,
+      originalName: row.original_name,
+      kind: docEditorKind.value,
+      text: docEditorText.value
+    });
+    docEditorRow.value = updated;
+    docEditorBaseline.value = docEditorText.value;
+    closeDocEditor();
+    window.$message?.success($t('page.knowledge.editSaved'));
+    await loadDocuments();
+  } catch (err) {
+    if (isRevisionConflictError(err)) {
+      docEditorConflict.value = true;
+      return;
+    }
+    window.$message?.error(getStandaloneErrorMessage(err, $t('page.knowledge.editSaveFailed')));
+  } finally {
+    docEditorSaving.value = false;
+  }
+}
+
+async function reloadDocEditorLatest() {
+  const row = docEditorRow.value;
+  if (!row || docEditorLoading.value || docEditorSaving.value) return;
+  const { data, error } = await fetchKnowledgeDocument(row.id, { errorMode: 'custom' });
+  if (error || !data) {
+    window.$message?.error(getRequestErrorMessage(error, $t('page.knowledge.editLoadFailed')));
+    return;
+  }
+  docEditorRow.value = data;
+  docEditorConflict.value = false;
+  await loadDocEditorContent(data);
+}
+
+function requestDocEditorReload() {
+  if (!docEditorDirty.value) {
+    void reloadDocEditorLatest();
+    return;
+  }
+  window.$dialog?.warning({
+    title: $t('common.warning'),
+    content: $t('page.knowledge.editReloadConfirm'),
+    positiveText: $t('common.confirm'),
+    negativeText: $t('common.cancel'),
+    onPositiveClick: () => reloadDocEditorLatest()
+  });
+}
+
+async function copyDocEditorText() {
+  try {
+    await navigator.clipboard.writeText(docEditorText.value);
+    window.$message?.success($t('page.knowledge.editCopied'));
+  } catch {
+    window.$message?.error($t('page.knowledge.editCopyFailed'));
+  }
+}
+
+function openDocEditorPreview() {
+  const row = docEditorRow.value;
+  if (!row) return;
+  openDocumentPreview(row);
 }
 
 async function runRetrieval() {
@@ -759,5 +918,76 @@ onMounted(() => {
     />
 
     <AttachmentPreview v-model:show="previewVisible" :attachment="previewDocument" />
+
+    <NDrawer :show="docEditorVisible" :width="720" class="max-w-100vw" @update:show="onDocEditorShowChange">
+      <NDrawerContent
+        :title="`${$t('page.knowledge.editDocument')} · ${docEditorRow?.original_name || ''}`"
+        closable
+        :native-scrollbar="false"
+        :body-content-style="{ height: '100%' }"
+      >
+        <div class="h-full flex-col gap-12px">
+          <NAlert v-if="docEditorConflict" type="warning" :title="$t('page.knowledge.editConflict')">
+            <div class="mt-8px flex flex-wrap gap-8px">
+              <NButton size="small" @click="copyDocEditorText">{{ $t('page.knowledge.editCopy') }}</NButton>
+              <NButton size="small" @click="requestDocEditorReload">{{ $t('page.knowledge.editReload') }}</NButton>
+            </div>
+          </NAlert>
+          <div v-if="docEditorLoading" class="flex-1 flex-col-center">
+            <NSpin size="large" />
+          </div>
+          <div v-else-if="docEditorLoadError" class="flex-1 flex-col-center gap-12px">
+            <NAlert type="error" :title="docEditorLoadError" />
+            <NButton v-if="docEditorTooLarge" type="primary" @click="openDocEditorPreview">
+              {{ $t('page.knowledge.editOpenPreview') }}
+            </NButton>
+            <NButton v-else @click="docEditorRow && loadDocEditorContent(docEditorRow)">
+              {{ $t('page.knowledge.retry') }}
+            </NButton>
+          </div>
+          <div v-else class="min-h-0 flex-1">
+            <MarkdownEditor
+              v-if="docEditorKind === 'markdown'"
+              v-model="docEditorText"
+              height="100%"
+              :disabled="docEditorSaving"
+            />
+            <NInput
+              v-else
+              v-model:value="docEditorText"
+              type="textarea"
+              :autosize="false"
+              :disabled="docEditorSaving"
+              class="doc-editor-fill"
+            />
+          </div>
+        </div>
+        <template #footer>
+          <div class="flex justify-end gap-8px">
+            <NButton :disabled="docEditorSaving" @click="requestDocEditorClose">{{ $t('common.cancel') }}</NButton>
+            <NButton
+              type="primary"
+              :loading="docEditorSaving"
+              :disabled="!docEditorDirty || !docEditorReady || docEditorSaving"
+              @click="saveDocumentEdit"
+            >
+              {{ $t('page.knowledge.editSave') }}
+            </NButton>
+          </div>
+        </template>
+      </NDrawerContent>
+    </NDrawer>
   </div>
 </template>
+
+<style scoped>
+.doc-editor-fill {
+  height: 100%;
+}
+
+.doc-editor-fill :deep(textarea) {
+  height: 100%;
+  resize: none;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+</style>

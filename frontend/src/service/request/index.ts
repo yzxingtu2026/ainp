@@ -180,5 +180,5 @@ export const demoRequest = createRequest(
   }
 );
 
-export { getRequestErrorMessage, getStandaloneErrorMessage, isRequestError } from './error';
+export { getRequestErrorMessage, getStandaloneErrorMessage, isRequestError, isRevisionConflictError } from './error';
 export type { RequestErrorOptions } from './type';

@@ -180,7 +180,7 @@ jobs:
         run: pnpm typecheck
       - name: Unit tests
         if: steps.scope.outputs.runtime == 'true'
-        run: pnpm test:attachment-picker && pnpm test:attachment-preview && pnpm test:composer && pnpm test:composition && pnpm test:conversation-list && pnpm test:menu && pnpm test:select && pnpm test:workflow
+        run: pnpm test:attachment-picker && pnpm test:attachment-preview && pnpm test:composer && pnpm test:composition && pnpm test:conversation-list && pnpm test:knowledge-document-edit && pnpm test:menu && pnpm test:select && pnpm test:workflow
       - name: Verify frontend baseline
         if: steps.scope.outputs.runtime == 'true'
         run: pnpm baseline:verify
