@@ -41,6 +41,11 @@ func workflowHelpExample(t *testing.T, a *app.App) json.RawMessage {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, term := range []string{"sandbox.nodes", "sandbox.actions", "workflow.script_execute", "在线运行器"} {
+		if !strings.Contains(rendered, term) {
+			t.Fatalf("missing sandbox guidance in model projection: %s", term)
+		}
+	}
 	_, block, found := strings.Cut(rendered, "```json")
 	example, _, closed := strings.Cut(block, "```")
 	if !found || !closed || !json.Valid([]byte(example)) {

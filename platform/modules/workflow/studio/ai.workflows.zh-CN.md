@@ -1,6 +1,6 @@
 ---
 menu_id: ai.workflows
-version: 1.1.0
+version: 1.2.0
 locale: zh-CN
 use_cases:
   - 查找租户工作流
@@ -15,7 +15,7 @@ permission_refs:
 ---
 # 工作流
 
-按编码查找租户工作流。列表与编辑页共用本帮助。修改已发布的图会另存为草稿，发布版本保留原画布。查看版本、发布和删除各需相应权限。在列表确认删除前先取消排队中或运行中的任务。运行历史会保留，工作流无法恢复。
+按编码查找租户工作流。编辑已发布图会另存草稿。查看版本、发布、删除各需相应权限。删除前先取消排队和运行中的任务。删除不可恢复，保留运行历史。
 
 ## 从创建到保存
 
@@ -29,9 +29,17 @@ permission_refs:
 
 `workflow.catalog_search` 的 `query` 可填中文名称、用途或逻辑编码，`kinds` 可选 `node`、`action`、`agent`、`model`、`connector`。每页默认 20 项，最多 50 项。将 `next_cursor` 传入下一页的 `cursor`。查询、租户、主体、访问面或权限变化后重新搜索。
 
-将结果的 `kind` 和同类 `id` 列表传给 `workflow.catalog_describe`，例如 `{"kind":"node","ids":["trigger.manual","agent","image.generate","video.generate","end"]}`。一次最多 8 项。节点配置看 `input_schema`，动作或连接器参数看 `action_input_schema`，输出看 `output_schema`。最小配置的 `example_status=validated` 表示通过节点配置校验，`unknown` 时须补齐业务值或核实能力。目录只读，不授予执行权限。
+`workflow.catalog_describe` 每次查同类最多 8 项，如 `{"kind":"node","ids":["trigger.manual","end"]}`。节点配置看 `input_schema`，动作或连接器参数看 `action_input_schema`，输出看 `output_schema`。`example_status=validated` 仅表示配置校验通过，`unknown` 须补值或核实能力。目录不授予执行权限。
 
-结构截断时只传一个 ID，如 `{"kind":"node","ids":["video.generate"],"schema_path":"/input_schema/properties/arguments/properties/references/items"}`。返回的 `schema` 是素材条目，原路径可继续追加 `/properties/path`。图片和智能体使用相同路径。支持从上述三个 Schema 根钻取，JSON Pointer 中 `~0` 表示波浪号，`~1` 表示斜杠。
+截断时用单个 ID 钻取，如 `{"kind":"node","ids":["video.generate"],"schema_path":"/input_schema/properties/arguments/properties/references/items"}`。图片和智能体素材同路径，可追加 `/properties/path`。支持上述三个 Schema 根，JSON Pointer 用 `~0` 表示 ~，`~1` 表示 /。
+
+### 沙箱脚本节点
+
+`type=script` 的 config 必填 `language`（python 或 node）和 `source`。执行时租户须有匹配的在线运行器，可用 `runner_name` 指定。
+
+`workflow.apply` 添加、插入或复制脚本时自动写入根图 `sandbox.nodes`。循环仅绑定容器 ID。删除时自动清理，最后一个脚本移除后解除对应绑定。新增脚本沿用 `sandbox.actions`，助手不能修改。请维护者到编辑器核对草稿，通过保存接口 `workflow.update` 配置清单。
+
+“缺少显式沙箱授权”表示图缺少绑定。操作者和所有者都须有 `workflow.script_execute`。无此权限时目录隐藏脚本节点。
 
 ## 选择绑定方式
 
@@ -56,7 +64,7 @@ permission_refs:
 
 ## 完整示例：一句话生成视频
 
-假设新建空草稿的 revision 为 1，租户有语言、图片、视频别名 `chat`、`image-a`、`video-default`，视频支持单首帧。按实际目录和 inspect 结果替换。**只有用户明确授权付费生成后**，才能在两个生成节点设置 `config.waive_confirmation=true`。以下是一次完整的 workflow.apply 预览请求。
+按 inspect 和目录替换草稿 revision、语言、图片和视频别名。视频须支持单首帧。**只有用户明确授权付费生成后**，才能在两个生成节点设置 `config.waive_confirmation=true`。下例预览 workflow.apply。
 
 ```json
 {
@@ -102,11 +110,11 @@ permission_refs:
 
 ### 改造已有 video_test
 
-若 inspect 确认已有 `start → promo_video`，保留两节点，跳过对应 add_node。按实际 ID 调整示例。
+inspect 确认已有 `start → promo_video` 时保留两节点，跳过对应 add_node，按实际 ID 操作。
 
 1. 先 `{"op":"disconnect","from":"start","to":"promo_video"}`，再复用示例中的输入、分镜、图片和绑定操作。要保留原输入，先合并 input_schema 再 set_input。
 2. 核对原视频节点的模型、付费授权、比例和素材，按需 update_node。替换已有首帧用其当前下标，保留其他素材须符合模型模式。
-3. 已有结束节点和连线时保留其输出，仅用 `{"op":"connect","path":["start","director","draw","promo_video"]}` 补新链。没有结束节点时按示例添加并连接。以上操作合成一批预览，避免中途留下断开的引用。
+3. 保留已有结束节点、连线和输出，用 `{"op":"connect","path":["start","director","draw","promo_video"]}` 补新链。缺结束节点时按示例补齐。合成一批预览，避免断开引用。
 
 ## operations 速查
 
@@ -117,7 +125,7 @@ permission_refs:
 | add_node | alias type | name description config | config 按节点 Schema 填写 |
 | duplicate_node | node alias | name | 复制配置，另行连线 |
 | update_node | node | name description patch | 至少改一项 |
-| remove_node | node | — | 先 disconnect 所有入边和出边，移除其他引用，循环先清空子图 |
+| remove_node | node | — | 先 disconnect 所有入边和出边，移除其他引用。已绑定脚本的循环连同子图删除，其他循环先清空子图 |
 | connect | — | from to handle path | 用 from 和 to，可带 handle，或只给 path 串联 2–64 个节点 |
 | disconnect | from to | handle | 分支端口用字符串 true 或 false |
 | insert_between | from to alias type | handle name description config | 在已有边中插入新节点 |
@@ -135,7 +143,7 @@ permission_refs:
 
 ## 常见报错
 
-先看从 0 开始的 `operations[i]`、节点和字段。预览与保存共用草稿预检。同一批次、修订、模型目录、租户默认设置和权限下，静态准入结论一致。模型结果、动态参数、费用和外部连接等仍须在执行期确认，见 `preflight.deferred`。
+先查 `operations[i]`（从 0 开始）、节点和字段。预览与保存共用预检。模型结果、动态参数、费用和外部连接留待执行期确认，见 `preflight.deferred`。
 
 | 诊断或报错 | 修正方法 |
 | --- | --- |

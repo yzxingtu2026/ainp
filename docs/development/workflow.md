@@ -854,7 +854,7 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 
 | 操作 | 用法 |
 | --- | --- |
-| add_node / duplicate_node / remove_node | 新节点的 alias 就是持久化 ID。同批别名唯一。复制节点及其配置，连线另建。删除前须显式断开相关边、移除引用、清空循环体。 |
+| add_node / duplicate_node / remove_node | 新节点的 alias 就是持久化 ID。同批别名唯一。复制节点及其配置，连线另建。删除前须断开相关边、移除数据引用。已绑定脚本的循环可连同子图删除，摘要计入体内节点和连线。普通循环须先清空循环体，同批临时添加脚本不解除此限制。 |
 | update_node | name、description 单独更新。patch.set 以配置根为起点，按 JSON Pointer 设置字段，patch.unset 显式删除。父对象须存在，数组整体替换。空字符串、false、0 均保留。 |
 | connect / disconnect | from、to、可选 handle。分支端口为 true、false 字符串。connect 也接受节点 ID 数组 path。 |
 | insert_between | from、to、handle 精确定位已有边，alias、type 和可选 config 定义新节点。原端口保留在第一段。 |
@@ -868,6 +868,12 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 `workflow.apply` 需要 `workflow.update` 和 `workflow.get`。HTTP 保存携带 Idempotency-Key，助手确认后由 Tool Runtime 提供。编辑已发布图时，首次保存创建下一草稿，发布指针与启用状态保持原值。冲突携带 `refresh_action=workflow.inspect`，读取新草稿后再决定如何编辑。
 
 `dry_run=true` 只返回预期的变更摘要，revision 为读取值。预览不写草稿、附件关系、幂等记录，也不发动作完成事件。保存整批只升一次 revision。两者均返回 aliases、summary、diagnostics、edit_path 和 `validation=basic`。候选图的检查结果见 preflight。只有可继续补齐的拓扑问题允许随草稿保存。
+
+**脚本与沙箱授权（#327）**。预览和保存都在草稿副本上处理授权。`add_node`、`insert_between` 和 `duplicate_node` 新增 `script` 时将 ID 加入根图 `sandbox.nodes`。循环体只绑定容器 ID，多个脚本共用一项，复制含脚本的容器会绑定副本 ID。`remove_node` 自动清理已删除节点的绑定，删除最后一个体内脚本时清理容器绑定。整批完成后清单为空才移除 `sandbox`，同批替换脚本保留原动作清单。
+
+新建授权的 `actions` 为空数组，已有动作对全部绑定节点生效。助手没有 `set_sandbox`，需要修改时由维护者通过编辑器保存接口 `POST /api/v1/workflows/update` 提交当前 code、revision 和完整 `graph_json`，核对 `sandbox.actions` 后重新预检。节点目录仍按 `workflow.script_execute` 过滤，预检、发布和运行按[沙箱运行身份](#沙箱运行身份)检查权限。执行时还须有匹配的在线运行器，预览和保存不会派发脚本。
+
+本次无数据库迁移或环境变量变化。回退 API 与 Worker 到上一版即可，已保存的授权沿用原图格式。回退后用画布增删脚本节点。
 
 局部修改示例：在上述 revision 2 的草稿上，仅提交 `{"op":"update_node","node":"movie","patch":{"set":{"/arguments/duration":8}}}`。结果差异如下，节点 ID、边和手调位置均沿用原值。
 

@@ -168,3 +168,18 @@ go test ./tests -run '^TestWorkflow(PageHelpApplyStorage|CopilotStorage)$' -coun
 审查用隔离租户、PostgreSQL、Redis、独立 API 和 Worker、浏览器与真实运营助手模型复测。准备有列表、详情、更新、节点目录及模型访问权限的账号，配置支持结构化输出的聊天别名、绘图别名和支持首帧的视频别名。保存仅含手动触发器直连 `promo_video` 的 `video_test`，从编辑页请助手先读工作流帮助，再把流程改为“一句话输入，生成分镜脚本、首帧和视频”。提供可用别名，明确测试租户的付费生成授权范围，仅保存草稿。
 
 核对 `navigation.help` 读取 `ai.workflows`，首次预览使用封闭的输出结构、裸参数名和首帧数字下标，无对应错误试探。核对预览不升版、正式保存只升一次、重开画布保留原节点及新连线、validate 通过。记录脱敏的工具顺序、修订号、字段和诊断。撤销 workflow.list 后应无帮助提示且读取被拒。完整回归与真实模型行为另列，模拟和跳过不计作实测。
+
+## #327 工作流助手沙箱脚本
+
+在 `platform/` 运行下列命令。第一组检查工具 Schema、草稿编译、脚本与容器授权、目录权限和默认预算内的页面帮助。第二组需按本文约定设置隔离 PostgreSQL 的 `AINP_TEST_DATABASE_DSN`，未设置时跳过。
+
+```sh
+go test ./tests -run '^TestWorkflow(ApplySandbox(Iteration|PreservesActions|Catalog)?|ApplyFieldProvenance|CatalogSubschema|Copilot(Replay|IterationAndBranch|WriteExposure|DiscoveryContracts)|PageHelp(Recipe|EditExisting))$' -count=1 -v
+go test ./tests -run '^TestWorkflow(ApplySandboxStorage|ApplyAdmissionParityStorage|CopilotStorage|PageHelpApplyStorage)$' -count=1 -v
+```
+
+真实助手验收使用隔离租户、PostgreSQL、Redis、独立 API 和 Worker、浏览器和支持工具调用的真实模型。给内置运营助手的测试账号授予 workflow.list、workflow.get、workflow.create、workflow.update、workflow.node_catalog 和 workflow.script_execute。
+
+1. 在工作流列表请助手先读页面帮助，创建停用草稿 `script_check`，将手动触发器、输出 42 的 Python 脚本 `calc` 和结束节点串联，先预览再保存，只编辑草稿。按提示确认。
+2. 记录脱敏工具轨迹或截图。核对 create 返回 revision 1，apply 预览的 preflight.valid 为 true、无 graph 诊断且修订不变，正式保存后为 2。用 workflow.validate 检查 draft，再读 workflow.get 确认 version.graph_json.sandbox 为 `{"nodes":["calc"],"actions":[]}`。重开画布检查连线。保存不要求派发脚本。
+3. 撤销脚本执行权限后重新登录。确认目录隐藏 script，已有草稿的预检返回 permission，指出 workflow.script_execute。不要将缺少图绑定、权限不足和运行器离线混为一谈。
