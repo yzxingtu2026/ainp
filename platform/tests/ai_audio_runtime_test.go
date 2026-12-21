@@ -179,7 +179,7 @@ func TestAudioDownloadGuards(t *testing.T) {
 		name, address, mime, data string
 		size                      int64
 	}{
-		{"loopback", "https://127.0.0.1", "audio/wav", wavFixture, 0}, {"plaintext", "http://8.8.8.8", "audio/wav", wavFixture, 0},
+		{"loopback", "https://127.0.0.1", "audio/wav", wavFixture, 0},
 		{"size", "https://8.8.8.8", "audio/wav", wavFixture, attachment.DefaultAudioSizeBytes + 1},
 		{"mime", "https://8.8.8.8", "text/html", wavFixture, 0}, {"signature", "https://8.8.8.8", "audio/wav", "<html>", 0},
 	} {
@@ -203,6 +203,21 @@ func TestAudioDownloadGuards(t *testing.T) {
 			}
 		})
 	}
+	t.Run("plaintext-upgrade", func(t *testing.T) {
+		client := imageHTTPClient(func(r *http.Request) (*http.Response, error) {
+			if r.Method == "POST" {
+				return videoJSONResponse(r, strings.Replace(bailianAudioResult, "https://8.8.8.8", "http://8.8.8.8", 1)), nil
+			}
+			if r.URL.Scheme != "https" || r.URL.Host != "8.8.8.8" {
+				t.Fatalf("plaintext artifact request not upgraded: %s", r.URL.Scheme)
+			}
+			return &http.Response{StatusCode: 200, ContentLength: int64(len(wavFixture)), Header: http.Header{"Content-Type": []string{"audio/wav"}}, Body: io.NopCloser(strings.NewReader(wavFixture))}, nil
+		})
+		out, err := rt.NewBailianTTSAdapter(client).Generate(t.Context(), rt.SpeechAdapterRequest{Model: &aimodel.ResolvedModel{BaseURL: "https://8.8.8.8", Credential: "fixture", RemoteModelID: "test"}, Request: rt.SpeechGenerateRequest{Text: "你好"}})
+		if err != nil || out == nil || string(out.Data) != wavFixture {
+			t.Fatal("plaintext artifact not upgraded and downloaded", err)
+		}
+	})
 }
 
 type audioSettingStore struct {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -93,6 +94,12 @@ func fetchAudio(ctx context.Context, client HTTPClient, model *aimodel.ResolvedM
 }
 
 func downloadAudio(ctx context.Context, client HTTPClient, address, expected string) ([]byte, error) {
+	if u, err := url.Parse(address); err == nil && u.Scheme == "http" {
+		// Provider-signed artifact links are occasionally issued as plain HTTP.
+		// Force TLS before the public-host guard; hosts without HTTPS still fail.
+		u.Scheme = "https"
+		address = u.String()
+	}
 	if _, err := aimodel.SafeEndpoint(address); err != nil {
 		return nil, audioMismatch("download")
 	}
