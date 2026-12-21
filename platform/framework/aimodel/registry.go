@@ -25,6 +25,7 @@ type ConfigField struct {
 	Required bool   `json:"required" title:"必需"`
 }
 type ProviderType struct {
+	ModelTypes     []ModelType   `json:"model_types" title:"可用模型类型"`
 	Protocol       string        `json:"protocol" title:"协议"`
 	Name           string        `json:"name" title:"名称"`
 	ConfigSchema   []ConfigField `json:"config_schema" title:"配置字段" nullable:"true"`
@@ -60,6 +61,7 @@ func (r *ProviderTypeRegistry) Register(v ProviderType) error {
 	if _, ok := r.values[v.Protocol]; ok {
 		return fmt.Errorf("provider type already registered: %s", v.Protocol)
 	}
+	v.ModelTypes = deploymentTypes(v.Capabilities)
 	r.values[v.Protocol] = v
 	return nil
 }
@@ -86,7 +88,14 @@ func RegisterBuiltinProviderTypes(r *ProviderTypeRegistry) error {
 	image := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityImage}, Features: []Feature{FeatureImageGeneration}}
 	video := Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityVideo}, Features: []Feature{FeatureVideoGeneration}}
 	arkVideo := ProviderType{Protocol: ProtocolArkVideo, Name: "Ark Seedance Video", ConfigSchema: []ConfigField{{Key: "video_profile", Type: "string"}, {Key: "video_model_family", Type: "string"}}, Capabilities: video}
-	for _, v := range []ProviderType{{ProtocolOpenAI, "OpenAI", nil, true, chat}, {ProtocolAnthropic, "Anthropic", nil, true, Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityText}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureStructuredOutput, FeatureVision, FeatureReasoning}}}, {ProtocolOpenAICompatible, "OpenAI Compatible", []ConfigField{{Key: "models_path", Type: "string"}}, true, compatible}, {ProtocolOpenRouterImage, "OpenRouter Image API", nil, true, image}, {ProtocolDashScopeVideo, "DashScope Video (wan2.7)", nil, false, video}, arkVideo} {
+	for _, v := range []ProviderType{
+		{Protocol: ProtocolOpenAI, Name: "OpenAI", ModelDiscovery: true, Capabilities: chat},
+		{Protocol: ProtocolAnthropic, Name: "Anthropic", ModelDiscovery: true, Capabilities: Capabilities{InputModalities: []Modality{ModalityText, ModalityImage}, OutputModalities: []Modality{ModalityText}, Features: []Feature{FeatureStreaming, FeatureToolCalling, FeatureStructuredOutput, FeatureVision, FeatureReasoning}}},
+		{Protocol: ProtocolOpenAICompatible, Name: "OpenAI Compatible", ConfigSchema: []ConfigField{{Key: "models_path", Type: "string"}}, ModelDiscovery: true, Capabilities: compatible},
+		{Protocol: ProtocolOpenRouterImage, Name: "OpenRouter Image API", ModelDiscovery: true, Capabilities: image},
+		{Protocol: ProtocolDashScopeVideo, Name: "DashScope Video (wan2.7)", Capabilities: video},
+		arkVideo,
+	} {
 		if err := r.Register(v); err != nil {
 			return err
 		}

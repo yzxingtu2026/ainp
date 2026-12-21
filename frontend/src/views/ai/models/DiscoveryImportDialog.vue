@@ -5,20 +5,39 @@ import type { DataTableColumns } from 'naive-ui';
 import { $t } from '@/locales';
 import { MODEL_FEATURES, MODEL_MODALITIES, MODEL_TYPES, STRUCTURED_OUTPUT_STRATEGIES } from '@/constants/ai';
 import { importAIDeployments } from '@/service/api';
+import AppSelect from '@/components/common/app-select.vue';
+import { executionTypes, preferredProtocol, protocolOptions } from './protocols';
 import { loadDiscoveredModels } from './model-discovery';
 import { resolveModelContextBudget, type ContextBudgetFieldError } from './model-context-budget';
 
 const props = defineProps<{
   providerId: string;
+  providerTypes: Api.AI.ProviderType[];
+  initialProtocol?: string;
   canImport?: boolean;
   initialModelId?: string;
   configureModelIds?: string[];
 }>();
 const emit = defineEmits<{
   imported: [];
-  configure: [model: Api.AI.RemoteModel, queuedModelIds: string[]];
+  configure: [model: Api.AI.RemoteModel, queuedModelIds: string[], protocol: string];
 }>();
 const show = defineModel<boolean>('show', { required: true });
+const discoveryTypes = computed(() => props.providerTypes.filter(type => type.model_discovery));
+const protocol = ref<string | null>(null);
+const pins = ref(new Map<string, string>());
+watch(
+  [
+    show,
+    () => props.providerId,
+    () => props.initialProtocol,
+    () => discoveryTypes.value.map(type => type.protocol).join(',')
+  ],
+  () => {
+    if (show.value) protocol.value = preferredProtocol(discoveryTypes.value, props.initialProtocol);
+  },
+  { immediate: true }
+);
 const discoveryLoading = ref(false);
 const discoveryError = ref('');
 const discoveryRetry = ref(0);
@@ -95,6 +114,13 @@ function capabilitySummary(model: Api.AI.RemoteModel) {
 function modelRowKey(model: Api.AI.RemoteModel) {
   return model.id;
 }
+function modelProtocols(model: Api.AI.RemoteModel) {
+  return executionTypes(props.providerTypes, advancedOverride.value ? importType.value : model.suggested_type || '');
+}
+function modelProtocol(model: Api.AI.RemoteModel) {
+  return preferredProtocol(modelProtocols(model), pins.value.get(model.id) || protocol.value || undefined);
+}
+watch([advancedOverride, importType], () => pins.value.clear());
 const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
   { type: 'selection' },
   { title: '模型 ID', key: 'id' },
@@ -102,6 +128,24 @@ const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
     title: '类型',
     key: 'suggested_type',
     render: model => (model.metadata_source ? model.suggested_type : '需人工选择')
+  },
+  {
+    title: $t('aiModel.deploymentProtocol'),
+    key: 'protocol',
+    width: 190,
+    render: model => {
+      if (!model.metadata_source) return '—';
+      const options = protocolOptions(modelProtocols(model));
+      if (options.length < 2) return options[0]?.label || $t('aiModel.noProtocol');
+      return h(AppSelect, {
+        value: modelProtocol(model),
+        options,
+        size: 'small',
+        'onUpdate:value': value => {
+          if (typeof value === 'string') pins.value.set(model.id, value);
+        }
+      });
+    }
   },
   { title: '能力', key: 'suggested_capabilities', render: capabilitySummary },
   {
@@ -134,7 +178,8 @@ function configureNextManualModel() {
     emit(
       'configure',
       model,
-      manualQueue.value.map(item => item.id)
+      manualQueue.value.map(item => item.id),
+      protocol.value || ''
     );
 }
 function queueManualModels(models: Api.AI.RemoteModel[]) {
@@ -149,8 +194,8 @@ function invalidStructuredOutputConfig(features: string[], strategies: string[])
   return features.includes('structured_output') !== strategies.length > 0;
 }
 watch(
-  [show, () => props.providerId, discoveryRetry],
-  async ([visible, providerId]) => {
+  [show, () => props.providerId, protocol, discoveryRetry],
+  async ([visible, providerId, selectedProtocol]) => {
     const requestId = ++discoveryRequest;
     if (!visible || !providerId) return;
     remoteModels.value = [];
@@ -159,10 +204,13 @@ watch(
     advancedOverride.value = false;
     remoteKeyword.value = '';
     discoveryError.value = '';
+    pins.value.clear();
+    discoveryLoading.value = false;
+    if (!selectedProtocol) return;
     if (props.initialModelId) remoteKeyword.value = props.initialModelId;
     discoveryLoading.value = true;
     try {
-      const models = await loadDiscoveredModels(providerId);
+      const models = await loadDiscoveredModels(providerId, undefined, selectedProtocol);
       if (requestId === discoveryRequest) {
         remoteModels.value = models;
         if (props.configureModelIds?.length) {
@@ -195,7 +243,6 @@ async function importSelected() {
   if (!models.length) return;
   const missing = models.filter(x => !x.metadata_source);
   const known = models.filter(x => x.metadata_source);
-  selectedRemote.value = selectedRemote.value.filter(id => !models.some(model => model.id === String(id)));
   if (!known.length) {
     queueManualModels(missing);
     return;
@@ -219,6 +266,7 @@ async function importSelected() {
       : x.suggested_limits;
     return {
       provider_id: props.providerId,
+      protocol: modelProtocol(x),
       code: deploymentCode(x.id),
       remote_model_id: x.id,
       display_name: x.display_name || x.id,
@@ -252,6 +300,10 @@ async function importSelected() {
     window.$message?.warning('模型能力与模态或结构化输出策略不匹配');
     return;
   }
+  if (items.some(item => !item.protocol)) {
+    window.$message?.warning($t('aiModel.selectDeploymentProtocol'));
+    return;
+  }
   importing.value = true;
   try {
     const { error } = await importAIDeployments(items);
@@ -268,13 +320,24 @@ async function importSelected() {
 
 <template>
   <NModal v-model:show="show" preset="card" title="发现并导入模型" class="w-900px max-w-90vw">
-    <NAlert v-if="discoveryError" type="error" :bordered="false" class="mb-12px" title="模型发现失败">
+    <NFormItem v-if="discoveryTypes.length > 1" :label="$t('aiModel.discoveryProtocol')">
+      <AppSelect
+        v-model:value="protocol"
+        :disabled="importing"
+        :options="protocolOptions(discoveryTypes)"
+        :placeholder="$t('aiModel.chooseProtocol')"
+      />
+    </NFormItem>
+    <NAlert v-if="!discoveryTypes.length" type="warning" class="mb-12px">
+      {{ $t('aiModel.discoveryUnsupported') }}
+    </NAlert>
+    <NAlert v-else-if="discoveryError" type="error" :bordered="false" class="mb-12px" title="模型发现失败">
       <div class="flex-col gap-8px">
         <span class="text-12px">{{ discoveryError }}</span>
         <NButton size="tiny" class="self-start" :loading="discoveryLoading" @click="discoveryRetry += 1">重试</NButton>
       </div>
     </NAlert>
-    <div v-else-if="!discoveryLoading && remoteModels.length === 0" class="mb-12px text-12px text-gray-500">
+    <div v-else-if="protocol && !discoveryLoading && remoteModels.length === 0" class="mb-12px text-12px text-gray-500">
       供应商返回了空模型列表。请确认该 Endpoint 提供 /models 接口，或改用手动添加模型。
     </div>
     <NInput v-model:value="remoteKeyword" class="mb-12px" :disabled="discoveryLoading" placeholder="搜索模型 ID" />
@@ -290,7 +353,7 @@ async function importSelected() {
     <NDataTable
       v-model:checked-row-keys="selectedRemote"
       :loading="discoveryLoading"
-      :scroll-x="1000"
+      :scroll-x="1200"
       max-height="min(430px, 50vh)"
       virtual-scroll
       :row-key="modelRowKey"

@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -73,6 +73,9 @@ func dbError(err error, what string) error {
 		return nil
 	}
 	s := strings.ToLower(err.Error())
+	if (what == "delete provider" || what == "delete deployment") && (errors.Is(err, gorm.ErrForeignKeyViolated) || strings.Contains(s, "23503")) {
+		return errs.NewKey(errs.CodeConflict, "ai.catalog.still_referenced", "catalog entry is still referenced")
+	}
 	if strings.Contains(s, "duplicate") || strings.Contains(s, "unique") {
 		switch what {
 		case "provider", "update provider":
@@ -96,13 +99,15 @@ type IDRequest = action.IDRequest
 type ProviderCreateRequest struct {
 	Code       string         `json:"code" validate:"required"`
 	Name       string         `json:"name" validate:"required"`
-	Protocol   string         `json:"protocol" validate:"required"`
+	Protocols  []string       `json:"protocols" validate:"required,min=1,dive,required"`
 	BaseURL    string         `json:"base_url"`
 	Credential string         `json:"credential" validate:"required"`
 	Status     string         `json:"status"`
 	Config     map[string]any `json:"config"`
 }
 type ProviderUpdateRequest struct {
+	Protocols  []string       `json:"protocols" validate:"required,min=1,dive,required"`
+	Revision   int64          `json:"revision" validate:"omitempty,min=1"`
 	ID         string         `json:"id" validate:"required"`
 	Name       string         `json:"name" validate:"required"`
 	BaseURL    string         `json:"base_url"`
@@ -114,11 +119,13 @@ type StatusRequest struct {
 	Status string `json:"status" validate:"required"`
 }
 type DiscoverRequest struct {
+	Protocol   string `json:"protocol" validate:"omitempty"`
 	ProviderID string `json:"provider_id" validate:"required"`
 	Cursor     string `json:"cursor" validate:"omitempty"`
 	Limit      int    `json:"limit" validate:"omitempty"`
 }
 type DeploymentCreateRequest struct {
+	Protocol      string               `json:"protocol" validate:"omitempty"`
 	ProviderID    string               `json:"provider_id" validate:"required"`
 	Code          string               `json:"code" validate:"required"`
 	RemoteModelID string               `json:"remote_model_id" validate:"required"`
@@ -130,6 +137,8 @@ type DeploymentCreateRequest struct {
 	Config        map[string]any       `json:"config" validate:"omitempty"`
 }
 type DeploymentUpdateRequest struct {
+	Revision     int64                `json:"revision" validate:"omitempty,min=1"`
+	Protocol     string               `json:"protocol" validate:"omitempty"`
 	ID           string               `json:"id" validate:"required"`
 	DisplayName  string               `json:"display_name" validate:"required"`
 	ModelType    aimodel.ModelType    `json:"model_type" validate:"required"`
@@ -197,8 +206,15 @@ func (s *Service) CreateProvider(ctx context.Context, r ProviderCreateRequest) (
 	if !codePattern.MatchString(r.Code) {
 		return nil, errs.Validation("invalid code")
 	}
-	if _, ok := s.types.Get(r.Protocol); !ok {
-		return nil, errs.Validation("unknown protocol")
+	protocols, e := s.providerProtocols(r.Protocols)
+	if e != nil {
+		return nil, e
+	}
+	if e = s.providerConfig(protocols, r.Config); e != nil {
+		return nil, e
+	}
+	if r.Config == nil {
+		r.Config = map[string]any{}
 	}
 	if r.Status == "" {
 		r.Status = enabled
@@ -216,8 +232,11 @@ func (s *Service) CreateProvider(ctx context.Context, r ProviderCreateRequest) (
 	if e != nil {
 		return nil, errs.Wrap(errs.CodeInternal, "encrypt provider credential failed", e)
 	}
-	v := Provider{ID: providerID, TenantID: tid, Code: r.Code, Name: r.Name, Protocol: r.Protocol, BaseURL: r.BaseURL, CredentialCiphertext: ciphertext, Status: r.Status, ConfigJSON: marshal(r.Config)}
+	v := Provider{ID: providerID, TenantID: tid, Code: r.Code, Name: r.Name, Protocols: protocols, BaseURL: r.BaseURL, CredentialCiphertext: ciphertext, Status: r.Status, ConfigJSON: marshal(r.Config)}
 	e = s.db.WithContext(ctx).Create(&v).Error
+	if e == nil {
+		auth.MustFromContext(ctx).SetAuditResource("ai_provider", v.ID)
+	}
 	configureProviderView(&v)
 	return v, dbError(e, "provider")
 }
@@ -231,7 +250,14 @@ func (s *Service) UpdateProvider(ctx context.Context, r ProviderUpdateRequest) (
 			return nil, errs.Validation(e.Error())
 		}
 	}
-	updates := map[string]any{"name": r.Name, "base_url": r.BaseURL, "config_json": marshal(r.Config)}
+	protocols, e := s.providerProtocols(r.Protocols)
+	if e != nil {
+		return nil, e
+	}
+	if r.Config == nil {
+		r.Config = map[string]any{}
+	}
+	updates := map[string]any{"name": r.Name, "protocols_json": marshal(protocols), "base_url": r.BaseURL, "config_json": marshal(r.Config)}
 	if r.Credential != "" {
 		ciphertext, err := s.credentials.Encrypt(ctx, r.Credential, credentialAAD(tid, r.ID))
 		if err != nil {
@@ -239,13 +265,28 @@ func (s *Service) UpdateProvider(ctx context.Context, r ProviderUpdateRequest) (
 		}
 		updates["credential_ciphertext"] = ciphertext
 	}
-	res := s.db.WithContext(ctx).Model(&Provider{}).Where("id=?", r.ID).Updates(updates)
-	if res.Error != nil {
-		return nil, dbError(res.Error, "update provider")
+	e = s.withProviders(ctx, []string{r.ID}, func(scoped *Service, providers map[string]Provider) error {
+		current := providers[r.ID]
+		var codes []string
+		if err := scoped.db.WithContext(ctx).Model(&Deployment{}).
+			Where("provider_id=? AND protocol NOT IN ?", r.ID, protocols).Order("code").Pluck("code", &codes).Error; err != nil {
+			return dbError(err, "check protocol references")
+		}
+		if len(codes) > 0 {
+			return errs.WithPublicCodes(errs.NewKey(errs.CodeConflict, "ai.provider.protocol_in_use", "protocol still used by deployments"), codes)
+		}
+		if err := s.providerConfig(protocols, r.Config); err != nil {
+			return err
+		}
+		if r.Revision == 0 {
+			r.Revision = current.Revision
+		}
+		return updateCatalogRow(scoped.db.WithContext(ctx).Model(&Provider{}), r.ID, r.Revision, updates, "provider")
+	})
+	if e != nil {
+		return nil, e
 	}
-	if res.RowsAffected == 0 {
-		return nil, errs.New(errs.CodeNotFound, "provider not found")
-	}
+	auth.MustFromContext(ctx).SetAuditResource("ai_provider", r.ID)
 	return s.GetProvider(ctx, IDRequest{ID: r.ID})
 }
 func (s *Service) UpdateProviderStatus(ctx context.Context, r StatusRequest) (any, error) {
@@ -256,7 +297,10 @@ func (s *Service) UpdateProviderStatus(ctx context.Context, r StatusRequest) (an
 	if e != nil {
 		return nil, e
 	}
-	res := s.db.WithContext(ctx).Model(&Provider{}).Where("id=?", r.ID).Update("status", r.Status)
+	res := s.db.WithContext(ctx).Model(&Provider{}).Where("id=?", r.ID).Updates(map[string]any{"status": r.Status, "revision": gorm.Expr("revision + 1")})
+	if res.Error != nil {
+		return nil, dbError(res.Error, "update provider status")
+	}
 	if res.RowsAffected == 0 {
 		return nil, errs.New(errs.CodeNotFound, "provider not found")
 	}
@@ -273,15 +317,18 @@ func (s *Service) Discover(ctx context.Context, r DiscoverRequest) (any, error) 
 	if e != nil {
 		return nil, errs.New(errs.CodeNotFound, "enabled provider not found")
 	}
-	pt, ok := s.types.Get(p.Protocol)
-	if !ok || !pt.ModelDiscovery {
-		return nil, errs.New(errs.CodeValidation, "model discovery is not supported")
+	pt, err := s.types.DiscoveryProtocol(p.Protocols, r.Protocol)
+	if errors.Is(err, aimodel.ErrProtocolAmbiguous) {
+		return nil, errs.ValidationKey("ai.provider.choose_protocol", "choose a matching protocol")
+	}
+	if err != nil {
+		return nil, errs.ValidationKey("ai.provider_discovery.unsupported", "model discovery is not supported for this protocol")
 	}
 	key, e := s.credentials.Decrypt(ctx, p.CredentialCiphertext, credentialAAD(tid, p.ID))
 	if e != nil {
 		return nil, errs.New(errs.CodeValidation, "provider credential cannot be decrypted")
 	}
-	adapter := s.adapters[p.Protocol]
+	adapter := s.adapters[pt.Protocol]
 	if adapter == nil {
 		return nil, errs.New(errs.CodeValidation, "model discovery adapter is unavailable")
 	}
@@ -335,7 +382,7 @@ func discoveryError(err error) error {
 	return appErr
 }
 
-func (s *Service) validateDeployment(ctx context.Context, r DeploymentCreateRequest) error {
+func (s *Service) validateDeployment(provider Provider, r *DeploymentCreateRequest) error {
 	if !codePattern.MatchString(r.Code) || !r.ModelType.Valid() {
 		return errs.Validation("invalid deployment code or model type")
 	}
@@ -353,49 +400,63 @@ func (s *Service) validateDeployment(ctx context.Context, r DeploymentCreateRequ
 	if err := aimodel.ValidateDeploymentLimits(r.ModelType, status, r.Limits); err != nil {
 		return deploymentLimitsError(err)
 	}
-	if r.ModelType == aimodel.ModelTypeEmbedding && status == enabled {
-		var provider Provider
-		if r.ProviderID == "" || s.db.WithContext(ctx).Where("id=?", r.ProviderID).First(&provider).Error != nil {
-			return errs.Validation("embedding provider is unavailable")
-		}
-		_, adapterSupported := s.types.Get(provider.Protocol)
-		if err := aimodel.ValidateEmbeddingDeployment(r.ModelType, r.Capabilities, r.Limits, adapterSupported && (provider.Protocol == aimodel.ProtocolOpenAI || provider.Protocol == aimodel.ProtocolOpenAICompatible)); err != nil {
+	if !statusOK(status) {
+		return errs.Validation("invalid status")
+	}
+	pt, err := s.types.DeploymentProtocol(provider.Protocols, r.ModelType, r.Protocol, status == enabled)
+	if errors.Is(err, aimodel.ErrProtocolAmbiguous) {
+		return errs.ValidationKey("ai.provider.choose_protocol", "choose a matching protocol")
+	}
+	if err != nil {
+		return deploymentProtocolError(r.ModelType, provider.Protocols, r.Protocol)
+	}
+	r.Protocol = pt.Protocol
+	if status != enabled {
+		return nil
+	}
+	switch r.ModelType {
+	case aimodel.ModelTypeEmbedding:
+		if err := aimodel.ValidateEmbeddingDeployment(r.ModelType, r.Capabilities, r.Limits, aimodel.Satisfies(pt.Capabilities, aimodel.EmbeddingRequirements())); err != nil {
 			return errs.Validation(err.Error())
 		}
-	}
-	if r.ModelType == aimodel.ModelTypeImage && status == enabled {
-		var provider Provider
-		if r.ProviderID == "" || s.db.WithContext(ctx).Where("id=?", r.ProviderID).First(&provider).Error != nil {
-			return errs.Validation("image provider is unavailable")
-		}
-		pt, supported := s.types.Get(provider.Protocol)
-		if !supported || (provider.Protocol != aimodel.ProtocolOpenAI && provider.Protocol != aimodel.ProtocolOpenAICompatible && provider.Protocol != aimodel.ProtocolOpenRouterImage) || !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.ImageRequirements(false)) {
+	case aimodel.ModelTypeImage:
+		if !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.ImageRequirements(false)) {
 			return errs.Validation("image deployment requires an available image generation protocol and capabilities")
 		}
-		if provider.Protocol == aimodel.ProtocolOpenRouterImage && len(r.Limits.ImageParameters) == 0 {
-			return errs.Validation("OpenRouter image deployment requires discovered or manually entered image_parameters")
+		if pt.Protocol == aimodel.ProtocolOpenRouterImage && len(r.Limits.ImageParameters) == 0 {
+			return errs.ValidationKey("ai.deployment.image_parameters_required", "OpenRouter image deployment requires image_parameters")
 		}
-	}
-	if r.ModelType == aimodel.ModelTypeVideo && status == enabled {
-		var provider Provider
-		if r.ProviderID == "" || s.db.WithContext(ctx).Where("id=?", r.ProviderID).First(&provider).Error != nil {
-			return errs.Validation("video provider is unavailable")
-		}
-		pt, supported := s.types.Get(provider.Protocol)
-		if !supported || (provider.Protocol != aimodel.ProtocolArkVideo && provider.Protocol != aimodel.ProtocolDashScopeVideo) {
-			return errs.ValidationKey("ai.deployment.video_protocol_required", "视频模型须收录在 ark_video（Ark Seedance Video）或 dashscope_video（DashScope Video）协议的供应商下，请新建对应类型供应商后重试。")
-		}
+	case aimodel.ModelTypeVideo:
 		if !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
 			return errs.Validation("video deployment requires an available video generation protocol and capabilities")
 		}
 	}
-	if r.Status == "" {
-		return nil
-	}
-	if !statusOK(r.Status) {
-		return errs.Validation("invalid status")
-	}
 	return nil
+}
+
+func deploymentProtocolError(kind aimodel.ModelType, protocols []string, explicit string) error {
+	key, fallback := "ai.deployment.invalid_protocol", "choose a compatible provider protocol"
+	if explicit == "" {
+		switch kind {
+		case aimodel.ModelTypeChat:
+			key, fallback = "ai.deployment.chat_protocol_required", "chat requires openai, anthropic or openai_compatible"
+		case aimodel.ModelTypeEmbedding:
+			key, fallback = "ai.deployment.embedding_protocol_required", "embedding requires openai or openai_compatible"
+		case aimodel.ModelTypeImage:
+			key, fallback = "ai.deployment.image_protocol_required", "image requires openai, openai_compatible or openrouter_image"
+		case aimodel.ModelTypeVideo:
+			key, fallback = "ai.deployment.video_protocol_required", "video requires ark_video or dashscope_video"
+		}
+	}
+	return errs.WithPublicCodes(errs.ValidationKey(key, fallback), protocols)
+}
+
+func (s *Service) validateStoredDeployment(p Provider, d Deployment) error {
+	r := DeploymentCreateRequest{ProviderID: d.ProviderID, Protocol: d.Protocol, Code: d.Code, ModelType: aimodel.ModelType(d.ModelType), Status: enabled}
+	if d.Protocol == "" || json.Unmarshal(d.CapabilitiesJSON, &r.Capabilities) != nil || json.Unmarshal(d.LimitsJSON, &r.Limits) != nil {
+		return errs.Validation("deployment metadata is invalid")
+	}
+	return s.validateDeployment(p, &r)
 }
 
 func deploymentLimitsError(err error) error {
@@ -408,13 +469,9 @@ func deploymentLimitsError(err error) error {
 	}
 	return errs.Validation(err.Error())
 }
-func (s *Service) createDeployment(ctx context.Context, tid string, r DeploymentCreateRequest) (Deployment, error) {
-	if e := s.validateDeployment(ctx, r); e != nil {
+func (s *Service) createDeployment(ctx context.Context, tid string, provider Provider, r DeploymentCreateRequest) (Deployment, error) {
+	if e := s.validateDeployment(provider, &r); e != nil {
 		return Deployment{}, e
-	}
-	var count int64
-	if e := s.db.WithContext(ctx).Model(&Provider{}).Where("id=?", r.ProviderID).Count(&count).Error; e != nil || count == 0 {
-		return Deployment{}, errs.New(errs.CodeNotFound, "provider not found")
 	}
 	if r.Status == "" {
 		r.Status = enabled
@@ -429,7 +486,7 @@ func (s *Service) createDeployment(ctx context.Context, tid string, r Deployment
 	if !ok || (source != aimodel.MetadataManual && source != aimodel.MetadataOpenRouter && source != aimodel.MetadataLiteLLM) {
 		return Deployment{}, errs.Validation("invalid metadata source")
 	}
-	v := Deployment{ID: uuid.NewString(), TenantID: tid, ProviderID: r.ProviderID, Code: r.Code, RemoteModelID: r.RemoteModelID, DisplayName: r.DisplayName, ModelType: string(r.ModelType), CapabilitiesJSON: marshal(r.Capabilities), LimitsJSON: marshal(r.Limits), Status: r.Status, ConfigJSON: marshal(r.Config)}
+	v := Deployment{ID: uuid.NewString(), TenantID: tid, ProviderID: r.ProviderID, Protocol: r.Protocol, Code: r.Code, RemoteModelID: r.RemoteModelID, DisplayName: r.DisplayName, ModelType: string(r.ModelType), CapabilitiesJSON: marshal(r.Capabilities), LimitsJSON: marshal(r.Limits), Status: r.Status, ConfigJSON: marshal(r.Config)}
 	e := s.db.WithContext(ctx).Create(&v).Error
 	return v, dbError(e, "deployment")
 }
@@ -438,7 +495,12 @@ func (s *Service) CreateDeployment(ctx context.Context, r DeploymentCreateReques
 	if e != nil {
 		return nil, e
 	}
-	deployment, err := s.createDeployment(ctx, tid, r)
+	var deployment Deployment
+	err := s.withProviders(ctx, []string{r.ProviderID}, func(scoped *Service, providers map[string]Provider) error {
+		var err error
+		deployment, err = scoped.createDeployment(ctx, tid, providers[r.ProviderID], r)
+		return err
+	})
 	if err == nil {
 		auth.MustFromContext(ctx).SetAuditResource("ai_model_deployment", deployment.ID)
 	}
@@ -450,11 +512,13 @@ func (s *Service) ImportDeployments(ctx context.Context, r ImportRequest) (any, 
 		return nil, e
 	}
 	out := make([]Deployment, 0, len(r.Items))
-	e = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		copy := *s
-		copy.db = tenantdata.GuardedDB(tx)
+	ids := make([]string, 0, len(r.Items))
+	for _, item := range r.Items {
+		ids = append(ids, item.ProviderID)
+	}
+	e = s.withProviders(ctx, ids, func(scoped *Service, providers map[string]Provider) error {
 		for _, item := range r.Items {
-			v, e := copy.createDeployment(ctx, tid, item)
+			v, e := scoped.createDeployment(ctx, tid, providers[item.ProviderID], item)
 			if e != nil {
 				return e
 			}
@@ -462,7 +526,10 @@ func (s *Service) ImportDeployments(ctx context.Context, r ImportRequest) (any, 
 		}
 		return nil
 	})
-	return out, e
+	if e != nil {
+		return nil, e
+	}
+	return out, nil
 }
 func (s *Service) ListDeployments(ctx context.Context, r ListRequest) (any, error) {
 	_, e := tenant(ctx)
@@ -499,20 +566,24 @@ func (s *Service) UpdateDeployment(ctx context.Context, r DeploymentUpdateReques
 	if e != nil {
 		return nil, e
 	}
-	var current Deployment
-	if e = s.db.WithContext(ctx).Where("id=?", r.ID).First(&current).Error; e != nil {
-		return nil, errs.New(errs.CodeNotFound, "deployment not found")
-	}
-	tmp := DeploymentCreateRequest{ProviderID: current.ProviderID, Code: "valid", ModelType: r.ModelType, Capabilities: r.Capabilities, Limits: r.Limits, Status: current.Status}
-	if e = s.validateDeployment(ctx, tmp); e != nil {
+	e = s.withDeployment(ctx, r.ID, func(scoped *Service, provider Provider, current Deployment) error {
+		if r.Protocol == "" {
+			r.Protocol = current.Protocol
+		}
+		if r.Revision == 0 {
+			r.Revision = current.Revision
+		}
+		tmp := DeploymentCreateRequest{ProviderID: current.ProviderID, Protocol: r.Protocol, Code: current.Code, ModelType: r.ModelType, Capabilities: r.Capabilities, Limits: r.Limits, Status: current.Status}
+		if err := s.validateDeployment(provider, &tmp); err != nil {
+			return err
+		}
+		return updateCatalogRow(scoped.db.WithContext(ctx).Model(&Deployment{}), r.ID, r.Revision, map[string]any{
+			"display_name": r.DisplayName, "model_type": r.ModelType, "protocol": tmp.Protocol,
+			"capabilities_json": marshal(r.Capabilities), "limits_json": marshal(r.Limits), "config_json": marshal(r.Config),
+		}, "deployment")
+	})
+	if e != nil {
 		return nil, e
-	}
-	res := s.db.WithContext(ctx).Model(&Deployment{}).Where("id=?", r.ID).Updates(map[string]any{"display_name": r.DisplayName, "model_type": r.ModelType, "capabilities_json": marshal(r.Capabilities), "limits_json": marshal(r.Limits), "config_json": marshal(r.Config)})
-	if res.Error != nil {
-		return nil, dbError(res.Error, "update deployment")
-	}
-	if res.RowsAffected == 0 {
-		return nil, errs.New(errs.CodeNotFound, "deployment not found")
 	}
 	auth.MustFromContext(ctx).SetAuditResource("ai_model_deployment", r.ID)
 	return s.GetDeployment(ctx, IDRequest{ID: r.ID})
@@ -521,32 +592,19 @@ func (s *Service) UpdateDeploymentStatus(ctx context.Context, r StatusRequest) (
 	if !statusOK(r.Status) {
 		return nil, errs.Validation("invalid status")
 	}
-	_, e := tenant(ctx)
-	if e != nil {
-		return nil, e
+	if _, err := tenant(ctx); err != nil {
+		return nil, err
 	}
-	if r.Status == enabled {
-		var deployment Deployment
-		if e = s.db.WithContext(ctx).Where("id=?", r.ID).First(&deployment).Error; e != nil {
-			return nil, errs.New(errs.CodeNotFound, "deployment not found")
-		}
-		if aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeEmbedding || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeChat || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeImage || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeVideo {
-			var capabilities aimodel.Capabilities
-			var limits aimodel.Limits
-			if json.Unmarshal(deployment.CapabilitiesJSON, &capabilities) != nil || json.Unmarshal(deployment.LimitsJSON, &limits) != nil {
-				return nil, errs.Validation("deployment metadata is invalid")
-			}
-			if e = s.validateDeployment(ctx, DeploymentCreateRequest{ProviderID: deployment.ProviderID, Code: "valid", ModelType: aimodel.ModelType(deployment.ModelType), Capabilities: capabilities, Limits: limits, Status: enabled}); e != nil {
-				return nil, e
+	err := s.withDeployment(ctx, r.ID, func(scoped *Service, provider Provider, current Deployment) error {
+		if r.Status == enabled {
+			if err := s.validateStoredDeployment(provider, current); err != nil {
+				return err
 			}
 		}
-	}
-	res := s.db.WithContext(ctx).Model(&Deployment{}).Where("id=?", r.ID).Update("status", r.Status)
-	if res.Error != nil {
-		return nil, dbError(res.Error, "update deployment status")
-	}
-	if res.RowsAffected == 0 {
-		return nil, errs.New(errs.CodeNotFound, "deployment not found")
+		return updateCatalogRow(scoped.db.WithContext(ctx).Model(&Deployment{}), r.ID, current.Revision, map[string]any{"status": r.Status}, "deployment")
+	})
+	if err != nil {
+		return nil, err
 	}
 	auth.MustFromContext(ctx).SetAuditResource("ai_model_deployment", r.ID)
 	return s.GetDeployment(ctx, IDRequest{ID: r.ID})
@@ -605,8 +663,8 @@ func (s *Service) ListAvailableChatModels(ctx context.Context, _ struct{}) (any,
 		if err := s.db.WithContext(ctx).Where("id=? AND status=?", deployment.ProviderID, enabled).First(&provider).Error; err != nil {
 			continue
 		}
-		providerType, ok := s.types.Get(provider.Protocol)
-		if !ok {
+		providerType, ok := s.types.Get(deployment.Protocol)
+		if !ok || !slices.Contains(provider.Protocols, deployment.Protocol) {
 			continue
 		}
 		var declared aimodel.Capabilities
@@ -623,14 +681,14 @@ func (s *Service) ListAvailableChatModels(ctx context.Context, _ struct{}) (any,
 		}
 		model := AvailableChatModel{Code: alias.Code, DisplayName: deployment.DisplayName, ContextWindow: limits.ContextWindow, SupportsReasoning: containsFeature(effective.Features, aimodel.FeatureReasoning), AvailableEfforts: []string{}}
 		if model.SupportsReasoning {
-			if provider.Protocol != aimodel.ProtocolOpenAI {
+			if deployment.Protocol != aimodel.ProtocolOpenAI {
 				model.AvailableEfforts = append(model.AvailableEfforts, "off")
 			}
 			for _, option := range []struct {
 				name   string
 				budget int64
 			}{{"low", 1024}, {"medium", 2048}, {"high", 4096}} {
-				if provider.Protocol != aimodel.ProtocolAnthropic || option.budget < limits.MaxOutputTokens {
+				if deployment.Protocol != aimodel.ProtocolAnthropic || option.budget < limits.MaxOutputTokens {
 					model.AvailableEfforts = append(model.AvailableEfforts, option.name)
 				}
 			}
@@ -680,15 +738,12 @@ func (s *Service) UpsertAlias(ctx context.Context, r AliasUpsertRequest) (any, e
 	if e == gorm.ErrRecordNotFound {
 		return nil, errs.Validation("enabled deployment not found")
 	}
-	if aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeEmbedding || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeChat || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeImage || aimodel.ModelType(deployment.ModelType) == aimodel.ModelTypeVideo {
-		var capabilities aimodel.Capabilities
-		var limits aimodel.Limits
-		if json.Unmarshal(deployment.CapabilitiesJSON, &capabilities) != nil || json.Unmarshal(deployment.LimitsJSON, &limits) != nil {
-			return nil, errs.Validation("deployment metadata is invalid")
-		}
-		if e = s.validateDeployment(ctx, DeploymentCreateRequest{ProviderID: deployment.ProviderID, Code: "valid", ModelType: aimodel.ModelType(deployment.ModelType), Capabilities: capabilities, Limits: limits, Status: enabled}); e != nil {
-			return nil, e
-		}
+	var provider Provider
+	if err := s.db.WithContext(ctx).Where("id=?", deployment.ProviderID).First(&provider).Error; err != nil {
+		return nil, catalogReadError(err, "provider")
+	}
+	if err := s.validateStoredDeployment(provider, deployment); err != nil {
+		return nil, err
 	}
 	var v Alias
 	e = s.db.WithContext(ctx).Where("code=?", r.Code).First(&v).Error
@@ -739,8 +794,8 @@ func (s *Service) Resolve(ctx context.Context, code string, req aimodel.Capabili
 }
 
 func (s *Service) resolveDeployment(ctx context.Context, tid string, d Deployment, p Provider, req aimodel.CapabilityRequirements) (*aimodel.ResolvedModel, error) {
-	pt, ok := s.types.Get(p.Protocol)
-	if !ok {
+	pt, ok := s.types.Get(d.Protocol)
+	if !ok || !slices.Contains(p.Protocols, d.Protocol) {
 		return nil, errs.New(errs.CodeValidation, "provider protocol is unavailable")
 	}
 	if aimodel.ModelType(d.ModelType) != req.ModelType {
@@ -764,7 +819,7 @@ func (s *Service) resolveDeployment(ctx context.Context, tid string, d Deploymen
 		return nil, errs.New(errs.CodeValidation, "provider credential cannot be decrypted")
 	}
 	_ = json.Unmarshal(d.ConfigJSON, &config)
-	return &aimodel.ResolvedModel{ProviderID: p.ID, Protocol: p.Protocol, BaseURL: p.BaseURL, Credential: credential, DeploymentID: d.ID, RemoteModelID: d.RemoteModelID, ModelType: aimodel.ModelType(d.ModelType), Capabilities: effective, Limits: limits, Config: config}, nil
+	return &aimodel.ResolvedModel{ProviderID: p.ID, Protocol: d.Protocol, BaseURL: p.BaseURL, Credential: credential, DeploymentID: d.ID, RemoteModelID: d.RemoteModelID, ModelType: aimodel.ModelType(d.ModelType), Capabilities: effective, Limits: limits, Config: config}, nil
 }
 
 func modelCapabilityError(have aimodel.Capabilities, req aimodel.CapabilityRequirements) error {
@@ -787,4 +842,3 @@ func containsFeature(items []aimodel.Feature, target aimodel.Feature) bool {
 }
 
 var _ aimodel.Resolver = (*Service)(nil)
-var _ = fmt.Sprintf

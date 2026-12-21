@@ -1926,6 +1926,17 @@ declare namespace App {
         attributes: string;
       };
       aiModel: {
+        protocol: string;
+        protocols: string;
+        selectProtocols: string;
+        chooseProtocol: string;
+        noProtocol: string;
+        deleteProviderConfirm: string;
+        discoveryProtocol: string;
+        discoveryUnsupported: string;
+        deploymentProtocol: string;
+        selectDeploymentProtocol: string;
+        sharedEndpoint: string;
         alias: string;
         bindAlias: string;
         enabled: string;

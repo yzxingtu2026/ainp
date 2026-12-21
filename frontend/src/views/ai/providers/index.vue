@@ -2,10 +2,15 @@
 import { computed, h, onMounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import type { DataTableColumns, FormInst } from 'naive-ui';
-import { NButton, NSpace, NTag } from 'naive-ui';
+import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { useIdempotentAction } from '@/utils/idempotency';
+import { $t } from '@/locales';
+import { useRevisionForm } from '@/hooks/common/useRevisionForm';
+import { providerConfig, protocolOptions, selectedTypes } from '../models/protocols';
 import { AI_ACTIONS } from '@/constants/ai';
 import {
   createAIProvider,
+  deleteAIProvider,
   fetchAIProviders,
   fetchProviderTypes,
   updateAIProvider,
@@ -16,6 +21,7 @@ import DiscoveryImportDialog from '../models/DiscoveryImportDialog.vue';
 
 defineOptions({ name: 'AIProviders' });
 const auth = useAuthStore();
+const { execute: deleteOnce, isSubmitting: deleting } = useIdempotentAction(AI_ACTIONS.providerDelete);
 const router = useRouter();
 const loading = ref(false);
 const saving = ref(false);
@@ -25,17 +31,19 @@ const query = reactive({ page: 1, page_size: 20, keyword: '', status: '' });
 const visible = ref(false);
 const editing = ref<Api.AI.Provider | null>(null);
 const formRef = ref<FormInst | null>(null);
-const protocols = ref<Array<{ protocol: string; name: string; model_discovery: boolean }>>([]);
+const protocols = ref<Api.AI.ProviderType[]>([]);
+const { loadRevision, expectedRevision } = useRevisionForm<Api.AI.Provider>();
 const form = reactive({
   code: '',
   name: '',
-  protocol: 'openai',
+  protocols: ['openai'],
   base_url: '',
   credential: '',
   status: 'enabled' as Api.AI.Status
 });
 const endpointPlaceholder = computed(() => {
-  switch (form.protocol) {
+  if (form.protocols.length !== 1) return 'https://api.example.com/v1';
+  switch (form.protocols[0]) {
     case 'openrouter_image':
       return 'https://openrouter.ai/api/v1（留空使用官方地址）';
     case 'openai_compatible':
@@ -47,11 +55,14 @@ const endpointPlaceholder = computed(() => {
   }
 });
 const endpointHint = computed(() =>
-  form.protocol === 'openai_compatible'
-    ? '填写带版本段的完整地址：通用 /v1，火山方舟 /api/v3。仅填域名会自动补 /v1。'
-    : '填写带版本段的完整地址（如 /v1）。留空使用官方默认地址；仅填域名会自动补 /v1。'
+  form.protocols.length > 1
+    ? $t('aiModel.sharedEndpoint')
+    : form.protocols.includes('openai_compatible')
+      ? '填写带版本段的完整地址：通用 /v1，火山方舟 /api/v3。仅填域名会自动补 /v1。'
+      : '填写带版本段的完整地址（如 /v1）。留空使用官方默认地址；仅填域名会自动补 /v1。'
 );
-const discoveryProvider = ref('');
+const discoveryProvider = ref<Api.AI.Provider | null>(null);
+const discoveryTypes = computed(() => selectedTypes(protocols.value, discoveryProvider.value?.protocols));
 const discoveryVisible = ref(false);
 const can = (p: string) => auth.userInfo.buttons.includes(p) || auth.userInfo.buttons.includes('*');
 async function load() {
@@ -68,13 +79,14 @@ async function load() {
 }
 function edit(row?: Api.AI.Provider) {
   editing.value = row || null;
+  loadRevision(row);
   Object.assign(
     form,
     row
       ? {
           code: row.code,
           name: row.name,
-          protocol: row.protocol,
+          protocols: [...row.protocols],
           base_url: row.base_url,
           credential: '',
           status: row.status
@@ -82,7 +94,7 @@ function edit(row?: Api.AI.Provider) {
       : {
           code: '',
           name: '',
-          protocol: 'openai',
+          protocols: ['openai'],
           base_url: '',
           credential: '',
           status: 'enabled'
@@ -94,15 +106,18 @@ async function save() {
   await formRef.value?.validate();
   saving.value = true;
   try {
+    const config = providerConfig(selectedTypes(protocols.value, form.protocols), editing.value?.config_json ?? {});
     const r = editing.value
       ? await updateAIProvider({
           id: editing.value.id,
+          revision: expectedRevision.value,
+          protocols: form.protocols,
           name: form.name,
           base_url: form.base_url,
           credential: form.credential,
-          config: {}
+          config
         })
-      : await createAIProvider({ ...form, config: {} });
+      : await createAIProvider({ ...form, config });
     if (!r.error) {
       visible.value = false;
       window.$message?.success('保存成功');
@@ -116,15 +131,23 @@ async function toggle(row: Api.AI.Provider) {
   const status = row.status === 'enabled' ? 'disabled' : 'enabled';
   if (!(await updateAIProviderStatus(row.id, status)).error) await load();
 }
-async function discover(row: Api.AI.Provider) {
-  discoveryProvider.value = row.id;
+async function removeProvider(row: Api.AI.Provider) {
+  if (deleting.value) return;
+  const { error } = await deleteOnce({ id: row.id }, key => deleteAIProvider(row.id, key));
+  if (error) return;
+  if (query.page > 1 && rows.value.length === 1) query.page -= 1;
+  await load();
+}
+function discover(row: Api.AI.Provider) {
+  discoveryProvider.value = row;
   discoveryVisible.value = true;
 }
-async function configureDiscoveredModel(model: Api.AI.RemoteModel, queuedModelIds: string[]) {
+async function configureDiscoveredModel(model: Api.AI.RemoteModel, queuedModelIds: string[], protocol: string) {
   await router.push({
     name: 'ai_models',
     query: {
-      discovery_provider: discoveryProvider.value,
+      discovery_provider: discoveryProvider.value?.id,
+      discovery_protocol: protocol,
       configure_model: [model.id, ...queuedModelIds]
     }
   });
@@ -132,7 +155,20 @@ async function configureDiscoveredModel(model: Api.AI.RemoteModel, queuedModelId
 const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
   { title: '代码', key: 'code', minWidth: 130 },
   { title: '名称', key: 'name', minWidth: 140 },
-  { title: '协议', key: 'protocol', width: 150 },
+  {
+    title: $t('aiModel.protocols'),
+    key: 'protocols',
+    minWidth: 190,
+    render: row =>
+      h(
+        NSpace,
+        { size: 4 },
+        {
+          default: () =>
+            row.protocols.map(protocol => h(NTag, { size: 'small', key: protocol }, { default: () => protocol }))
+        }
+      )
+  },
   {
     title: 'Endpoint',
     key: 'base_url',
@@ -164,7 +200,7 @@ const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
   {
     title: '操作',
     key: 'actions',
-    width: 260,
+    width: 340,
     render: r =>
       h(NSpace, null, {
         default: () =>
@@ -177,10 +213,27 @@ const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
                   NButton,
                   {
                     size: 'small',
-                    disabled: r.status !== 'enabled',
+                    disabled:
+                      r.status !== 'enabled' ||
+                      !selectedTypes(protocols.value, r.protocols).some(type => type.model_discovery),
                     onClick: () => discover(r)
                   },
                   { default: () => '获取模型' }
+                )
+              : null,
+            r.status === 'disabled' && can(AI_ACTIONS.providerDelete)
+              ? h(
+                  NPopconfirm,
+                  { onPositiveClick: () => removeProvider(r) },
+                  {
+                    trigger: () =>
+                      h(
+                        NButton,
+                        { size: 'small', type: 'error', disabled: deleting.value },
+                        { default: () => $t('common.delete') }
+                      ),
+                    default: () => $t('aiModel.deleteProviderConfirm', { name: r.name })
+                  }
                 )
               : null,
             can(AI_ACTIONS.providerStatus)
@@ -235,12 +288,12 @@ onMounted(async () => {
           <NInput v-model:value="form.code" :disabled="Boolean(editing)" />
         </NFormItem>
         <NFormItem label="名称"><NInput v-model:value="form.name" /></NFormItem>
-        <NFormItem label="协议">
-          <AppSelect
-            v-model:value="form.protocol"
-            :disabled="Boolean(editing)"
-            :options="protocols.map(x => ({ label: x.name, value: x.protocol }))"
-          />
+        <NFormItem
+          :label="$t('aiModel.protocols')"
+          path="protocols"
+          :rule="{ type: 'array', required: true, min: 1, message: $t('aiModel.selectProtocols') }"
+        >
+          <AppSelect v-model:value="form.protocols" multiple :options="protocolOptions(protocols)" />
         </NFormItem>
         <NFormItem label="Endpoint">
           <div class="w-full">
@@ -264,13 +317,21 @@ onMounted(async () => {
       <template #footer>
         <NSpace justify="end">
           <NButton @click="visible = false">取消</NButton>
-          <NButton type="primary" :loading="saving" @click="save">保存</NButton>
+          <NButton
+            type="primary"
+            :loading="saving"
+            :disabled="!form.protocols.length || !protocols.length"
+            @click="save"
+          >
+            保存
+          </NButton>
         </NSpace>
       </template>
     </NModal>
     <DiscoveryImportDialog
       v-model:show="discoveryVisible"
-      :provider-id="discoveryProvider"
+      :provider-id="discoveryProvider?.id || ''"
+      :provider-types="discoveryTypes"
       :can-import="can(AI_ACTIONS.deploymentImport)"
       @configure="configureDiscoveredModel"
     />

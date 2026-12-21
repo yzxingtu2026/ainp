@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiknowledge"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
@@ -158,7 +159,7 @@ func TestKnowledgeIngestionReservesVersionWithResolvedDeployment(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployment := ai.Deployment{
-		ID: "deployment-v1", TenantID: "tenant-a", ProviderID: "provider-a", Code: "embed-v1",
+		ID: "deployment-v1", TenantID: "tenant-a", ProviderID: "provider-a", Protocol: aimodel.ProtocolOpenAI, Code: "embed-v1",
 		RemoteModelID: "embed-v1", DisplayName: "Embedding V1", ModelType: "embedding",
 		CapabilitiesJSON: json.RawMessage(`{"input_modalities":["text"],"output_modalities":[],"features":["embeddings"]}`),
 		LimitsJSON:       json.RawMessage(`{"dimensions":3}`), Status: "enabled", ConfigJSON: json.RawMessage(`{}`),

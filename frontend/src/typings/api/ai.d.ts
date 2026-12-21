@@ -320,11 +320,19 @@ declare namespace Api.AI {
     status: string;
   }
   type Status = 'enabled' | 'disabled';
+  interface ProviderType {
+    protocol: string;
+    name: string;
+    model_discovery: boolean;
+    model_types: string[];
+    config_schema: { key: string; type: string; required: boolean }[] | null;
+  }
   interface Provider {
+    revision: number;
     id: string;
     code: string;
     name: string;
-    protocol: string;
+    protocols: string[];
     base_url: string;
     credential_configured: boolean;
     status: Status;
@@ -333,6 +341,8 @@ declare namespace Api.AI {
     updated_at: string;
   }
   interface Deployment {
+    revision: number;
+    protocol: string;
     id: string;
     provider_id: string;
     code: string;

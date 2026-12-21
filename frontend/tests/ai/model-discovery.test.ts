@@ -10,10 +10,10 @@ describe('cursor model discovery', () => {
       .fn()
       .mockResolvedValueOnce({ data: { items: [model('first'), model('same')], next_cursor: 'more-models' } })
       .mockResolvedValueOnce({ data: { items: [model('same'), model('last')] } });
-    const items = await loadDiscoveredModels('provider-1', request as typeof discoverAIModels);
+    const items = await loadDiscoveredModels('provider-1', request as typeof discoverAIModels, 'anthropic');
     expect(request.mock.calls).toEqual([
-      ['provider-1', ''],
-      ['provider-1', 'more-models']
+      ['provider-1', '', 'anthropic'],
+      ['provider-1', 'more-models', 'anthropic']
     ]);
     expect(items.map(item => item.id)).toEqual(['first', 'same', 'last']);
   });

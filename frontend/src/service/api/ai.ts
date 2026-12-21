@@ -2,19 +2,26 @@ import { request } from '../request';
 import type { RequestErrorOptions } from '../request';
 const post = <T>(path: string, data: Record<string, unknown> = {}, options?: RequestErrorOptions) =>
   request<T>({ url: `/api/v1/ai/${path}`, method: 'post', data, errorMode: options?.errorMode });
-export const fetchProviderTypes = () =>
-  post<Array<{ protocol: string; name: string; model_discovery: boolean }>>('provider-types/list');
+export const fetchProviderTypes = () => post<Api.AI.ProviderType[]>('provider-types/list');
 export const fetchAIProviders = (params: Record<string, unknown>) =>
   post<Api.AI.Page<Api.AI.Provider>>('providers/list', params);
 export const createAIProvider = (data: Record<string, unknown>) => post<Api.AI.Provider>('providers/create', data);
 export const updateAIProvider = (data: Record<string, unknown>) => post<Api.AI.Provider>('providers/update', data);
+export const deleteAIProvider = (id: string, key: string) =>
+  request<{ deleted: boolean }>({
+    url: '/api/v1/ai/providers/delete',
+    method: 'post',
+    data: { id },
+    headers: { 'Idempotency-Key': key }
+  });
 export const updateAIProviderStatus = (id: string, status: Api.AI.Status) =>
   post<Api.AI.Provider>('providers/status/update', { id, status });
-export const discoverAIModels = (providerId: string, cursor = '') =>
+export const discoverAIModels = (providerId: string, cursor = '', protocol?: string) =>
   post<{ items: Api.AI.RemoteModel[]; next_cursor?: string }>(
     'providers/discover-models',
     {
       provider_id: providerId,
+      protocol,
       limit: 100,
       cursor
     },

@@ -85,7 +85,7 @@ func TestWorkflowAgentCreateCompletion(t *testing.T) {
 	}
 
 	models := f.platform.App.ModelResolver.(*ai.Service)
-	provider, err := models.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "event-model", Name: "Event fixture", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://example.org/v1", Credential: "fixture", Status: "enabled"})
+	provider, err := models.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "event-model", Name: "Event fixture", Protocols: []string{aimodel.ProtocolOpenAICompatible}, BaseURL: "https://example.org/v1", Credential: "fixture", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestWorkflowLiveModelNodes(t *testing.T) {
 			a := f.platform.App
 			svc := a.ModelResolver.(*ai.Service)
 			ctx := f.ownerCtx
-			pv, err := svc.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "wf-model", Name: "Workflow", BaseURL: cfg.baseURL, Protocol: cfg.protocol, Credential: cfg.apiKey, Status: "enabled"})
+			pv, err := svc.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "wf-model", Name: "Workflow", BaseURL: cfg.baseURL, Protocols: []string{cfg.protocol}, Credential: cfg.apiKey, Status: "enabled"})
 			if err != nil {
 				t.Fatalf("创建测试供应商失败 (%T)", err)
 			}
@@ -387,7 +387,7 @@ func seedWorkflowChat(t *testing.T, f *sandboxExecFixture, tools bool) {
 func seedWorkflowChatCapabilities(t *testing.T, f *sandboxExecFixture, tools, vision bool) {
 	t.Helper()
 	svc := f.platform.App.ModelResolver.(*ai.Service)
-	provider, err := svc.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "test-provider", Name: "test", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://example.org/v1", Credential: "fixture", Status: "enabled"})
+	provider, err := svc.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "test-provider", Name: "test", Protocols: []string{aimodel.ProtocolOpenAICompatible}, BaseURL: "https://example.org/v1", Credential: "fixture", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

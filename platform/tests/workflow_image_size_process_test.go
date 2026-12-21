@@ -30,7 +30,7 @@ func TestWorkflowImageSizeAcrossProcesses(t *testing.T) {
 	a := f.platform.App
 	models := a.ModelResolver.(*modelruntime.Service)
 	provider, err := models.CreateProvider(f.ownerCtx, modelruntime.ProviderCreateRequest{
-		Code: "pixels", Name: "Pixels", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://example.com", Credential: "fixture-only", Status: "enabled"})
+		Code: "pixels", Name: "Pixels", Protocols: []string{aimodel.ProtocolOpenAICompatible}, BaseURL: "https://example.com", Credential: "fixture-only", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

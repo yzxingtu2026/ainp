@@ -53,7 +53,7 @@ func TestSandboxExecDetachedJailAcrossProcesses(t *testing.T) {
 
 	_, task := f.startDetached(t, aitool.PermissionAuto, "printf 'jail-%s' stdout; printf 'jail-%s' stderr >&2")
 	catalog := f.platform.App.ModelResolver.(*ai.Service)
-	provider, err := catalog.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "exec-test", Name: "exec-test", Protocol: aimodel.ProtocolOpenAICompatible, Credential: "fixture", Status: "enabled"})
+	provider, err := catalog.CreateProvider(f.ownerCtx, ai.ProviderCreateRequest{Code: "exec-test", Name: "exec-test", Protocols: []string{aimodel.ProtocolOpenAICompatible}, Credential: "fixture", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

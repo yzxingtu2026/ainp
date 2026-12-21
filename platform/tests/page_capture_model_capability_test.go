@@ -104,7 +104,7 @@ func TestPageCaptureCompatibleModelCapabilityProjectionPostgres(t *testing.T) {
 		{"anthropic_vision", aimodel.ProtocolAnthropic, vision, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			providerValue, err := models.CreateProvider(ctx, ai.ProviderCreateRequest{Code: tc.name, Name: tc.name, Protocol: tc.protocol, Credential: "test-credential", Status: "enabled"})
+			providerValue, err := models.CreateProvider(ctx, ai.ProviderCreateRequest{Code: tc.name, Name: tc.name, Protocols: []string{tc.protocol}, Credential: "test-credential", Status: "enabled"})
 			if err != nil {
 				t.Fatal(err)
 			}

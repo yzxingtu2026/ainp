@@ -80,6 +80,15 @@ func AutoMigrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(&Provider{}, &Deployment{}, &Alias{}, &ModelInvocation{}, &ToolCatalog{}, &ToolSearchDocument{}, &NavigationSearchDocument{}, &ToolScope{}, &ConversationToolWorkingSet{}, &ToolConfirmation{}, &ToolInvocation{}, &Agent{}, &AgentVersion{}, &AgentToolBinding{}, &AgentSlotBinding{}, &AgentSlotPreference{}, &Conversation{}, &ConversationMessage{}, &ContextSnapshot{}, &AgentRun{}, &AgentStep{}, &AgentRunEvent{}, &PageCaptureRequest{}, &BackgroundTask{}, &MemoryItem{}, &MemoryItemVersion{}, &MemoryEvidence{}, &MemoryProjection{}, &MemoryDaySummary{}, &MemoryCurrentProfile{}, &MemoryEvaluation{}, &MemoryGovernanceDecision{}, &MemoryRelation{}, &AssistantPersonalizationSnapshot{}); err != nil {
 		return err
 	}
+	// Fresh installs baseline the migration stream. Install the same catalog
+	// constraints as an upgraded database (including the tenant-scoped FK).
+	protocolMigration, err := migrations.Find(114)
+	if err != nil {
+		return err
+	}
+	if err := db.Exec(protocolMigration.SQL).Error; err != nil {
+		return err
+	}
 	// A previous model briefly created a tenant-only unique index after
 	// stream_id was removed. Baseline skips SQL migrations, so converge it here.
 	messageIndexMigration, err := migrations.Find(75)

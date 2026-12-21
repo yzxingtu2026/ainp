@@ -3,6 +3,7 @@ package errs
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 const (
@@ -73,9 +74,25 @@ type AppError struct {
 	Code       int
 	MessageKey string
 	Message    string
-	Fields     []FieldError
-	Cause      error
-	Details    *SafeDetails
+	// PublicCodes contains display-safe resource codes, never request bodies or credentials.
+	PublicCodes []string `json:"-"`
+	Fields      []FieldError
+	Cause       error
+	Details     *SafeDetails
+}
+
+// WithPublicCodes keeps the same code list in the fallback and localized message.
+func WithPublicCodes(err *AppError, codes []string) *AppError {
+	err.PublicCodes = codes
+	err.Message = err.AppendPublicCodes(err.Message)
+	return err
+}
+
+func (e *AppError) AppendPublicCodes(message string) string {
+	if len(e.PublicCodes) == 0 {
+		return message
+	}
+	return message + " (" + strings.Join(e.PublicCodes, ", ") + ")"
 }
 
 type categorizedError struct {
