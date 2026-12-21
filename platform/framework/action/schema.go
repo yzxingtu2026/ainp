@@ -144,6 +144,21 @@ func schemaForType(t reflect.Type) map[string]any {
 			if f.Tag.Get("x-ainp-multiline") == "true" {
 				fieldSchema["x-ainp-multiline"] = true
 			}
+			if links := f.Tag.Get("x-ainp-doc-link"); links != "" {
+				docs := []map[string]string{}
+				description, _ := fieldSchema["description"].(string)
+				for _, entry := range strings.Split(links, "|") {
+					label, href, ok := strings.Cut(entry, "=")
+					if ok && label != "" && strings.HasPrefix(href, "https://") {
+						docs = append(docs, map[string]string{"label": label, "url": href})
+						description += " " + label + " " + href
+					}
+				}
+				if len(docs) > 0 {
+					fieldSchema["x-ainp-doc-link"] = docs
+					fieldSchema["description"] = strings.TrimSpace(description)
+				}
+			}
 			properties[name] = fieldSchema
 			validateRules := fieldValidationRules(f.Tag.Get("validate"))
 			applyValidation(fieldSchema, validateRules, f.Type)

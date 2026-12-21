@@ -67,7 +67,7 @@ export interface ImageSizing {
 export interface GenerationModel {
   alias: string;
   display_name: string;
-  kind: 'image' | 'video';
+  kind: 'image' | 'video' | 'speech' | 'audio';
   default: boolean;
   modes: GenerationMode[];
   parameters: Record<string, Schema & { special?: number[]; pattern?: string; sizing?: ImageSizing }>;
@@ -98,6 +98,7 @@ export interface Catalog {
   previews?: Record<string, Capability[]>;
   groups?: CatalogGroup[];
   node_types: {
+    media_kind?: GenerationModel['kind'];
     id: string;
     title: string;
     description?: string;

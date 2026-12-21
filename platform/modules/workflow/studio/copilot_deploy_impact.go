@@ -71,6 +71,9 @@ func (s *Service) deploymentGraphImpact(tx tenant.TenantDatabase, online, target
 				}
 			}
 		}
+		if workflow.IsMediaNode(n) {
+			out.External = append(out.External, n.Type)
+		}
 		switch n.Type {
 		case "connector.call":
 			out.External = append(out.External, n.Type)
@@ -93,7 +96,7 @@ func (s *Service) deploymentGraphImpact(tx tenant.TenantDatabase, online, target
 			if method != "GET" && method != "HEAD" {
 				out.Writes = append(out.Writes, n.Type+" "+method)
 			}
-		case "agent", "script", "image.generate", "video.generate":
+		case "agent", "script":
 			out.External = append(out.External, n.Type)
 		}
 	}

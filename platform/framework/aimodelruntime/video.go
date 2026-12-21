@@ -19,7 +19,7 @@ const (
 	VideoReferenceImage VideoReferenceRole = "reference_image"
 )
 
-const maxVideoReferenceImages = 9
+const MaxVideoReferenceImages = 9
 
 type VideoReference struct {
 	Role      VideoReferenceRole `json:"role"`
@@ -50,7 +50,7 @@ func (r VideoGenerateRequest) Validate() error {
 	if strings.TrimSpace(r.ModelAlias) == "" || strings.TrimSpace(r.Prompt) == "" || len(r.Prompt) > 16000 {
 		return invalid("model_alias and prompt are required and prompt must be at most 16000 characters")
 	}
-	if len(r.References) > maxVideoReferenceImages || r.Duration < -1 || r.Duration > 60 || len(r.Resolution) > 32 || len(r.Ratio) > 32 {
+	if len(r.References) > MaxVideoReferenceImages || r.Duration < -1 || r.Duration > 60 || len(r.Resolution) > 32 || len(r.Ratio) > 32 {
 		return invalid("video intent exceeds supported limits")
 	}
 	seen := map[VideoReferenceRole]bool{}

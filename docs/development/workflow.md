@@ -951,3 +951,7 @@ Copilot responses redact credentials, headers, attachment IDs, base64 fields, bo
 `workflow.catalog_describe` 新增可选 `schema_path`，要求单个资源 ID。路径为以 `/input_schema`、`/action_input_schema` 或 `/output_schema` 开始的 JSON Pointer，支持对象、数组和 `~0`、`~1` 转义。响应将选定子结构放到浅层 `schema` 字段，保留 `schema_path`。例如 `/input_schema/properties/arguments/properties/references/items` 可完整查看 image、video、agent 的素材格式。可在原路径追加 `/properties/字段名` 继续钻取。每次请求复用目录授权、脱敏和 64 KiB 服务端上限，再经 Tool Runtime 的字节预算及深度限制处理。
 
 本次使用既有数据结构。发布同步更新 API 与 Worker，回退时恢复两端旧二进制。已有图和版本无需数据迁移。新客户端传 `schema_path` 需与支持该参数的服务端配套发布。
+
+### 媒体种类注册表
+
+工作流媒体节点由 `framework/workflow` 的 `MediaKind` 描述符注册。描述符同时定义节点类型、模型需求、输入字段、参考素材规则、输出媒体标记和预检代码。当前内置 `image.generate`、`video.generate`、`speech.synthesize` 和 `audio.generate`。新增媒体种类必须注册描述符并接入统一 Schema、绑定、预检、执行和前端目录，不得在业务入口复制媒体类型 switch。

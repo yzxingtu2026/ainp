@@ -1,3 +1,4 @@
+import { mediaNodeKind } from '@/utils/workflow/media';
 import type { Catalog, NodeRun } from '@/service/api/workflows';
 import { $t } from '@/locales';
 import { isObject } from '@/utils/workflow/graph';
@@ -15,7 +16,9 @@ export function mediaFailures(rows: NodeRun[], graph: Graph | undefined, catalog
     const node = nodes?.find(item => item.id === record.node_id);
     if (
       !record.media_failure &&
-      (record.output_json || record.video || (node?.type !== 'image.generate' && node?.type !== 'video.generate'))
+      (record.output_json ||
+        record.video ||
+        !mediaNodeKind(node?.type, catalog.node_types.find(t => t.id === node?.type)))
     )
       return [];
     const summary = isObject(parent?.input_json) ? parent.input_json : {};

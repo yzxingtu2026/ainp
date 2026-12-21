@@ -444,6 +444,7 @@ const local: App.I18n.Schema = {
       generic: 'Generation failed'
     },
     imageShortfall: 'Requested {requested} images. The provider returned {returned}, all of which were saved.',
+    voiceList: 'View provider voices ({provider})',
     generationDefault: 'Default is {value}',
     generationConflict: 'The setting “{value}” is unavailable. Edit or clear it, or switch models.',
     clearParameter: 'Clear setting',
@@ -1880,6 +1881,8 @@ const local: App.I18n.Schema = {
       vision: 'Vision',
       reasoning: 'Reasoning',
       embeddings: 'Embeddings',
+      speech_synthesis: 'Speech synthesis',
+      audio_generation: 'Audio generation',
       video_generation: 'Video generation',
       image_generation: 'Image Generation',
       audio_input: 'Audio Input',

@@ -61,6 +61,19 @@ const groups = computed(() => {
   const advanced = all.filter(field => field.spec.generation?.advanced);
   return [{ advanced: false, fields: basic }, ...(advanced.length ? [{ advanced: true, fields: advanced }] : [])];
 });
+function docLinks(spec: Schema) {
+  const links = spec['x-ainp-doc-link'];
+  return Array.isArray(links)
+    ? links.filter(
+        link => typeof link?.label === 'string' && typeof link.url === 'string' && /^https:\/\//i.test(link.url)
+      )
+    : [];
+}
+function fieldHelp(spec: Schema) {
+  return docLinks(spec)
+    .reduce((help, link) => help.replace(link.label + ' ' + link.url, ''), spec.description ?? '')
+    .trim();
+}
 function dropClass(key: string) {
   if (!props.dragActive || props.dropTarget?.key !== key) return '';
   return props.dropTarget.valid ? 'drop-ok' : 'drop-bad';
@@ -140,7 +153,17 @@ function dropClass(key: string) {
               </NButton>
             </div>
           </template>
-          <small v-if="field.help">{{ field.help }}</small>
+          <small v-if="field.help">{{ fieldHelp(field.spec) }}</small>
+          <a
+            v-for="link in docLinks(field.spec)"
+            :key="link.url"
+            :href="link.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="block text-primary underline"
+          >
+            {{ $t('workflow.voiceList', { provider: link.label }) }}
+          </a>
         </div>
       </NFormItem>
     </component>

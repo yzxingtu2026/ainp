@@ -27,13 +27,13 @@ func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
 	fields := make(map[string]any)
 	var keys []string
 	policy := TemplateNullEmpty
-	switch n.Type {
-	case "action", "connector.call", "agent", "image.generate", "video.generate":
+	switch {
+	case n.Type == "action" || n.Type == "connector.call" || n.Type == "agent" || IsMediaNode(n):
 		keys = []string{"arguments"}
-	case "http":
+	case n.Type == "http":
 		keys = []string{"url", "body", "headers", "query"}
 		policy = TemplateNullStrict
-	case "branch":
+	case n.Type == "branch":
 		if legacy, ok := n.Config["condition"].(string); ok && expression.MatchString(legacy) {
 			fields["condition"] = legacy
 		}

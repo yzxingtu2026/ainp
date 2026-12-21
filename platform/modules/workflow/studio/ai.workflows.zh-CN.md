@@ -156,3 +156,16 @@ inspect 确认已有 `start → promo_video` 时保留两节点，跳过对应 a
 | policy 提到 waive_confirmation | 先取得明确付费授权，再在对应生成节点开启允许付费生成。 |
 | policy 提到 workflow.execution_policy | 租户管理员在系统设置检查 allow_write / allow_destructive。公开、高风险或不支持的动作须重新选择。 |
 | permission | 由租户管理员在账号和角色管理中核对操作者与工作流创建者权限，按诊断检查权限码。 |
+
+## 语音合成与音频生成
+
+`speech.synthesize` 将不超过 600 字符的文本转换为音频附件，`audio.generate` 按不超过 10000 字符的提示词生成音频。节点都需要 `waive_confirmation: true`，并使用租户默认模型或已授权的 `model_alias`。模型部署必须声明 speech/audio 类型和对应协议。
+
+最小编排片段如下。
+
+```json
+{"op":"add_node","alias":"speech","type":"speech.synthesize","config":{"waive_confirmation":true,"arguments":{"text":"你好","voice":"Cherry"}}}
+{"op":"add_node","alias":"sound","type":"audio.generate","config":{"waive_confirmation":true,"arguments":{"prompt":"雨声"}}}
+```
+
+`voice` 透传供应商预置音色。百炼系统音色见 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u，方舟豆包 TTS 2.0 的 `speaker://` 音色见 https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1。节点输出使用 `$nodes/<id>/attachment_id` 引用已保存的音频附件。音频结果不会将原始 URL 或字节写入工作流快照。音频生成失败、模型不可用、参数不支持和下载失败都在节点上报告安全诊断。

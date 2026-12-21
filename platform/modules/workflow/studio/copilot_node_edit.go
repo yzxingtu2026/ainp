@@ -190,9 +190,7 @@ func editBinding(n *workflow.Node, op DraftOperation) error {
 		}
 		return setEntry(n.Config, group, op.Field, path, remove)
 	case "template":
-		switch n.Type {
-		case "action", "agent", "image.generate", "video.generate", "connector.call":
-		default:
+		if n.Type != "action" && n.Type != "agent" && n.Type != "connector.call" && !workflow.IsMediaNode(*n) {
 			return fmt.Errorf("unsupported argument template")
 		}
 		if !remove {
@@ -207,7 +205,7 @@ func editBinding(n *workflow.Node, op DraftOperation) error {
 		}
 		return setEntry(n.Config, "arguments", op.Field, "${"+path+"}", remove)
 	case "media":
-		if !workflow.IsMediaNode(*n) && n.Type != "agent" {
+		if k, ok := workflow.MediaKindForNode(n.Type); n.Type != "agent" && (!ok || k.ReferenceRules.Max == 0) {
 			return fmt.Errorf("unsupported media binding")
 		}
 		args, ok := n.Config["arguments"].(map[string]any)

@@ -43,7 +43,9 @@ const attachmentItems = ref<Api.Attachment.Item[]>([]);
 const pendingIds = new Set<string>();
 let disposed = false;
 const attachmentIds = computed(() =>
-  rows.value.flatMap(row => (row.media && isMediaAttachment(row.media) ? [row.media.attachmentId] : []))
+  rows.value.flatMap(row =>
+    row.media && row.media.kind !== 'audio' && isMediaAttachment(row.media) ? [row.media.attachmentId] : []
+  )
 );
 const thumbs = useAttachmentGridThumbs(attachmentItems, {
   enabled: computed(() => attachmentIds.value.length > 0)
@@ -107,7 +109,8 @@ function thumbUrl(media: SnapshotMedia): string | undefined {
               @error="markFailed(row.path)"
             />
             <template v-else>
-              <Icon :icon="row.media.kind === 'image' ? 'mdi:image-outline' : 'mdi:film-open-play-outline'" />
+              <Icon v-if="row.media.kind === 'audio'" icon="mdi:volume-high" />
+              <Icon v-else :icon="row.media.kind === 'image' ? 'mdi:image-outline' : 'mdi:film-open-play-outline'" />
               <small v-if="row.media.kind === 'video'">{{ $t('workflow.resultPanel.videoThumb') }}</small>
             </template>
           </button>

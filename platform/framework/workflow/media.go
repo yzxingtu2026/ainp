@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -36,8 +37,6 @@ type MediaInfo struct {
 
 type MediaInfoLookup func(context.Context, string) (MediaInfo, error)
 
-func IsMediaNode(n Node) bool { return n.Type == "image.generate" || n.Type == "video.generate" }
-
 func MediaSchema(kind string, list bool) map[string]any {
 	var item map[string]any
 	_ = json.Unmarshal(action.SchemaFor[MediaRef](), &item)
@@ -52,20 +51,29 @@ func MediaSchema(kind string, list bool) map[string]any {
 	return item
 }
 
-func mediaConfigSchema() json.RawMessage {
+func (k MediaKind) ConfigSchema() json.RawMessage {
 	var root map[string]any
 	_ = json.Unmarshal(action.SchemaFor[mediaConfig](), &root)
 	args := root["properties"].(map[string]any)["arguments"].(map[string]any)
-	refs := args["properties"].(map[string]any)["references"].(map[string]any)
+	fields := args["properties"].(map[string]any)
+	maps.DeleteFunc(fields, func(name string, _ any) bool { return !k.AllowsArgument(name) })
+	if k.MaxCharacters > 0 {
+		fields[k.InputField].(map[string]any)["maxLength"] = k.MaxCharacters
+	}
+	if k.ReferenceRules.Max == 0 {
+		raw, _ := json.Marshal(root)
+		return raw
+	}
+	refs := fields["references"].(map[string]any)
 	refs["minItems"] = 1
 	item := refs["items"].(map[string]any)
 	delete(item, "required")
 	props := item["properties"].(map[string]any)
-	props["media_type"].(map[string]any)["enum"] = []string{"image"}
+	props["media_type"].(map[string]any)["enum"] = []string{k.ReferenceRules.MediaType}
 	props["path"] = map[string]any{"type": "string", "title": "素材变量路径"}
 	props["revision"].(map[string]any)["pattern"] = sha256Value.String()
 	props["mime"].(map[string]any)["pattern"] = imageMIME.String()
-	props["role"].(map[string]any)["enum"] = []string{"first_frame", "last_frame", "reference_image"}
+	props["role"].(map[string]any)["enum"] = videoRoles
 	item["oneOf"] = []any{
 		map[string]any{"required": []string{"path"}, "propertyNames": map[string]any{"enum": []string{"path", "role"}}},
 		map[string]any{"required": []string{"attachment_id", "revision", "media_type"}, "not": map[string]any{"required": []string{"path"}}},
@@ -117,6 +125,19 @@ func validAgentFormat(kind, mime string) bool {
 // Keep the graph's ban on physical IDs everywhere except a closed, pinned
 // reference in a generation or agent node. Check retained literals even when mapped.
 func validateMediaConfig(n Node, scope *ItemScope) error {
+	kind, media := MediaKindForNode(n.Type)
+	rules := kind.ReferenceRules
+	if media {
+		mapping, _ := n.Config["mapping"].(map[string]any)
+		for field := range mapping {
+			if !kind.AllowsArgument(field) {
+				return fmt.Errorf("mapping.%s：不支持的生成参数", field)
+			}
+		}
+		if len(mediaItems(n)) > rules.Max {
+			return fmt.Errorf("references：超过素材上限 %d", rules.Max)
+		}
+	}
 	cfg := maps.Clone(n.Config)
 	if args := maps.Clone(mediaArgs(n)); args != nil {
 		delete(args, "references")
@@ -134,8 +155,8 @@ func validateMediaConfig(n Node, scope *ItemScope) error {
 	}
 	for i, v := range mediaItems(n) {
 		row, _ := v.(map[string]any)
-		role, hasRole := row["role"]
-		if hasRole && (n.Type != "video.generate" || role != "first_frame" && role != "last_frame" && role != "reference_image") {
+		role, hasRole := row["role"].(string)
+		if hasRole && !rules.AllowsRole(role) {
 			return fmt.Errorf("references[%d].role：图片角色无效", i)
 		}
 		if path, ok := row["path"].(string); ok {
@@ -154,7 +175,7 @@ func validateMediaConfig(n Node, scope *ItemScope) error {
 			}
 			continue
 		}
-		if !uuidValue.MatchString(id) || !sha256Value.MatchString(rev) || row["media_type"] != "image" || !validMIME(row) {
+		if !uuidValue.MatchString(id) || !sha256Value.MatchString(rev) || row["media_type"] != rules.MediaType || !validMIME(row) {
 			return fmt.Errorf("references[%d]：请重新选择已固定版本的图片", i)
 		}
 	}
@@ -366,7 +387,8 @@ var mediaArgumentTypes = func() map[string]any {
 // decoding into the typed contract, so they cannot silently become defaults.
 func NewMediaRequest(n Node, raw json.RawMessage) (MediaRequest, error) {
 	req := MediaRequest{Kind: n.Type, WaiveConfirmation: n.Config["waive_confirmation"] == true}
-	if !IsMediaNode(n) || !req.WaiveConfirmation {
+	kind, ok := MediaKindForNode(n.Type)
+	if !ok || !req.WaiveConfirmation {
 		return req, fmt.Errorf("请显式授权工作流执行付费生成")
 	}
 	var values map[string]json.RawMessage
@@ -374,7 +396,7 @@ func NewMediaRequest(n Node, raw json.RawMessage) (MediaRequest, error) {
 		return req, fmt.Errorf("生成参数格式无效")
 	}
 	for key, value := range values {
-		if mediaArgumentTypes[key] == nil || string(value) == "null" || string(value) == `""` {
+		if !kind.AllowsArgument(key) || string(value) == "null" || string(value) == `""` {
 			return req, fmt.Errorf("%s：生成参数无效，请检查或移除该字段", key)
 		}
 	}
@@ -389,10 +411,22 @@ func NewMediaRequest(n Node, raw json.RawMessage) (MediaRequest, error) {
 	if _, present := values["references"]; present && len(req.Arguments.References) == 0 {
 		return req, fmt.Errorf("references：素材列表为空")
 	}
+	if kind.MaxCharacters > 0 {
+		if err := CheckMediaSnapshot(raw); err != nil {
+			return req, err
+		}
+		var input string
+		if json.Unmarshal(values[kind.InputField], &input) != nil || strings.TrimSpace(input) == "" || utf8.RuneCountInString(input) > kind.MaxCharacters {
+			return req, fmt.Errorf("%s：内容为空或超过 %d 字符", kind.InputField, kind.MaxCharacters)
+		}
+	}
+	if len(req.Arguments.References) > kind.ReferenceRules.Max {
+		return req, fmt.Errorf("references：素材数量超限")
+	}
 	// Older video inputs carry only the ID, revision and role.
 	for i := range req.Arguments.References {
 		if req.Arguments.References[i].MediaType == "" {
-			req.Arguments.References[i].MediaType = "image"
+			req.Arguments.References[i].MediaType = kind.ReferenceRules.MediaType
 		}
 	}
 	return req, nil
@@ -543,7 +577,7 @@ func (g Graph) UsesMedia() bool {
 
 // Reject common transfer payloads before recording external input, including
 // debug fixtures. Plain business URLs outside MediaRef remain valid.
-var unsafeMediaText = regexp.MustCompile(`(?i)(data:[^,]*;base64,|[?&](x-amz-signature|x-oss-signature|x-goog-signature|signature|access_token|token|sig|ossaccesskeyid|auth_key)=|^(iVBORw0KGgo|/9j/|R0lGOD|UklGR)[a-z0-9+/=]{16,})`)
+var unsafeMediaText = regexp.MustCompile(`(?i)(data:[^,]*;base64,|[?&](x-amz-signature|x-oss-signature|x-goog-signature|signature|access_token|token|sig|ossaccesskeyid|auth_key)=|^(iVBORw0KGgo|/9j/|R0lGOD|UklGR|T2dnUw|SUQz|ZkxhQw)[a-z0-9+/=]{16,})`)
 
 func CheckMediaSnapshot(raw json.RawMessage) error {
 	var value any

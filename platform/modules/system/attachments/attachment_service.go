@@ -266,7 +266,7 @@ func (s *AttachmentService) prepareDownload(ctx context.Context, req attachmentD
 		return TransferPrepareView{}, err
 	}
 	if row.Status != status.AttachmentReady || mediaOnly && (row.SHA256 == "" || revision != "" && row.SHA256 != revision ||
-		!attachment.IsImageMIME(row.ContentType) && !attachment.IsVideoMIME(row.ContentType)) {
+		!attachment.IsImageMIME(row.ContentType) && !attachment.IsVideoMIME(row.ContentType) && !attachment.IsGeneratedAudioMIME(row.ContentType)) {
 		return TransferPrepareView{}, errs.NewKey(errs.CodeNotFound, "attachment.not_found", "attachment not found")
 	}
 	if err := s.authorizeDownload(ctx, tenantID, userID, row); err != nil {

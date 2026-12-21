@@ -1,3 +1,4 @@
+import { mediaNodeKind } from './media';
 import { rewriteTemplateSources, templateReference } from './template';
 import type { CanvasNode, Graph, GraphNode, Values } from './graph';
 import { isObject } from './graph';
@@ -70,7 +71,7 @@ function rewritePath(path: string, ids: Map<string, string>) {
 function remapConfig(node: GraphNode, ids: Map<string, string>) {
   const config = node.config;
   if (
-    ['agent', 'image.generate', 'video.generate'].includes(node.type) &&
+    (node.type === 'agent' || Boolean(mediaNodeKind(node.type))) &&
     isObject(config.arguments) &&
     Array.isArray(config.arguments.references)
   )
@@ -157,7 +158,7 @@ export function rewriteConfigBindings(type: string, config: Values, from: string
       if (isObject(group) && Array.isArray(group.sources)) group.sources = group.sources.map(path);
   if (type === 'iteration.set_variable') next.source = path(next.source);
   if (
-    ['agent', 'image.generate', 'video.generate'].includes(type) &&
+    (type === 'agent' || Boolean(mediaNodeKind(type))) &&
     isObject(next.arguments) &&
     Array.isArray(next.arguments.references)
   )

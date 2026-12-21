@@ -426,6 +426,7 @@ const local: App.I18n.Schema = {
       generic: '生成失败'
     },
     imageShortfall: '请求 {requested} 张，供应商仅返回 {returned} 张。已保存全部返回图片。',
+    voiceList: '查看供应商音色列表（{provider}）',
     generationDefault: '缺省值为 {value}',
     generationConflict: '当前设置「{value}」不适用，请修改、清除或切换模型。',
     clearParameter: '清除设置',
@@ -1838,6 +1839,8 @@ const local: App.I18n.Schema = {
       vision: '视觉理解',
       reasoning: '思考',
       embeddings: '向量嵌入',
+      speech_synthesis: '语音合成',
+      audio_generation: '音频生成',
       video_generation: '视频生成',
       image_generation: '图像生成',
       audio_input: '音频输入',

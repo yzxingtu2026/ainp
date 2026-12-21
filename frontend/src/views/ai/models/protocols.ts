@@ -22,3 +22,13 @@ export function providerConfig(types: Api.AI.ProviderType[], config: Record<stri
   const keys = new Set(types.flatMap(type => type.config_schema?.map(field => field.key) || []));
   return Object.fromEntries(Object.entries(config).filter(([key]) => keys.has(key)));
 }
+
+export function audioCapabilities(kind: string) {
+  if (kind !== 'speech' && kind !== 'audio') return null;
+  return {
+    input_modalities: ['text'],
+    output_modalities: ['audio'],
+    features: [kind === 'speech' ? 'speech_synthesis' : 'audio_generation'],
+    structured_output_strategies: []
+  };
+}

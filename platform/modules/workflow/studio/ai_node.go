@@ -16,12 +16,11 @@ import (
 )
 
 func (s *Service) validateAINode(ctx context.Context, n workflow.Node, freeze bool) error {
-	key := "prompt"
-	switch n.Type {
-	case "agent":
+	kind, media := workflow.MediaKindForNode(n.Type)
+	key := kind.InputField
+	if n.Type == "agent" {
 		key = "message"
-	case "image.generate", "video.generate":
-	default:
+	} else if !media {
 		return nil
 	}
 	args, _ := n.Config["arguments"].(map[string]any)
@@ -61,7 +60,7 @@ func (s *Service) validateAINode(ctx context.Context, n workflow.Node, freeze bo
 			}
 			n.Config["reference_tools"] = frozen
 		}
-	case "image.generate", "video.generate":
+	default:
 		if s.app.WorkflowMedia == nil {
 			return admissionCheck(ctx, "model_configuration", "media_configuration", nil)
 		}

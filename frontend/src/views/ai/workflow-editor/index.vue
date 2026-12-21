@@ -37,7 +37,8 @@ import {
   terminal,
   withinBody
 } from '@/utils/workflow/iteration';
-import { argumentTemplateNodes, httpTemplateKeys } from '@/utils/workflow/template';
+import { generationKind } from '@/utils/workflow/media';
+import { argumentTemplateNode, httpTemplateKeys } from '@/utils/workflow/template';
 import { iterationProgress } from '@/utils/workflow/iteration-runs';
 import { newImageArguments } from './image-size';
 import AgentOptions from './agent-options.vue';
@@ -481,7 +482,7 @@ const sourceTree = computed(() => sourcesFor(selectedId.value));
 const configTemplates = computed(() => {
   const kind = selected.value?.type;
   if (kind === 'http') return httpTemplateKeys;
-  if (kind && argumentTemplateNodes.includes(kind) && configSchema.value.properties?.arguments) return ['arguments'];
+  if (kind && argumentTemplateNode(kind) && configSchema.value.properties?.arguments) return ['arguments'];
   return undefined;
 });
 // Chips can still render while the drawer leaves after selection is cleared.
@@ -1015,7 +1016,12 @@ function createNode(kind: string, id: string, point?: { x: number; y: number }, 
     position: point ?? { x: 32 + nodes.value.length * 32, y: 64 },
     data: { kind, config: entry.config ? { ...entry.config } : kind === 'action' ? { action_id: id } : {} }
   };
-  if (kind === 'image.generate') {
+  const media = generationKind(
+    kind,
+    catalog.value.node_types.find(type => type.id === kind)
+  );
+  if (media) node.data.config.waive_confirmation = false;
+  if (media === 'image') {
     const args = newImageArguments(catalog.value.media_models ?? []);
     if (Object.keys(args).length) node.data.config.arguments = args;
   }

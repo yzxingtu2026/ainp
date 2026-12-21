@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-var presetName = regexp.MustCompile(`^[^[:cntrl:]:/]{1,255}$`)
+var presetName = regexp.MustCompile(`^[^\x00-\x1f\x7f:/]{1,255}$`)
 
 type BailianTTSAdapter struct{ client HTTPClient }
 

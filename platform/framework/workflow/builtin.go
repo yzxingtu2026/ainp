@@ -64,11 +64,9 @@ const branchConfigSchema = `{
 }`
 
 func RegisterBuiltins(r *Registry) error {
-	for _, n := range []NodeType{
+	nodes := []NodeType{
 		{ID: "connector.call", Title: "调用连接器", Category: "connector", ConfigSchema: action.SchemaFor[connectorConfig]()},
 		{ID: "agent", Title: "智能体", Category: "action", ConfigSchema: agentConfigSchema(), OutputSchema: action.SchemaFor[AgentOutput]()},
-		{ID: "image.generate", Title: "生成图片", Category: "action", ConfigSchema: mediaConfigSchema(), OutputSchema: mediaOutputSchema("image")},
-		{ID: "video.generate", Title: "生成视频", Category: "action", ConfigSchema: mediaConfigSchema(), OutputSchema: mediaOutputSchema("video")},
 		{ID: "script", Title: "沙箱脚本", Category: "action", ConfigSchema: action.SchemaFor[scriptConfig]()},
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[manualConfig]()},
@@ -80,7 +78,11 @@ func RegisterBuiltins(r *Registry) error {
 		{ID: "iteration.set_variable", Title: "设置变量", Category: "control", ConfigSchema: json.RawMessage(setVariableSchema), OutputSchema: json.RawMessage(`{"type":"object","properties":{"value":{},"before_summary":{"type":"string"},"after_summary":{"type":"string"}}}`)},
 		{ID: "end", Title: "结束输出", Category: "control", ConfigSchema: json.RawMessage(endConfigSchema)},
 		{ID: "branch", Title: "条件分支", Category: "control", ConfigSchema: json.RawMessage(branchConfigSchema)},
-	} {
+	}
+	for _, k := range mediaKinds {
+		nodes = append(nodes, NodeType{ID: k.NodeType, Title: k.Title, Category: "action", MediaKind: string(k.ID), ConfigSchema: k.ConfigSchema(), OutputSchema: k.OutputSchema()})
+	}
+	for _, n := range nodes {
 		n.TitleKey = "workflow.node." + n.ID + ".title"
 		n.DescriptionKey = "workflow.node." + n.ID + ".description"
 		n.ExecutorRef = n.ID

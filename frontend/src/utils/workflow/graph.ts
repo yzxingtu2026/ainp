@@ -1,3 +1,4 @@
+import { mediaNodeKind } from './media';
 import { rewriteTemplateSources } from './template';
 import { bodyCanvasId, bodyInset, bodyOf, entryHandle, entryNode, remapIterationCopy, terminal } from './iteration';
 import { parse, stringify } from 'lossless-json';
@@ -46,6 +47,7 @@ export interface Schema {
   'x-ainp-max-bytes'?: number;
   /** 智能输入显式多行模式：保留换行/空行/缩进，提供放大编辑与字数提示。 */
   'x-ainp-multiline'?: boolean;
+  'x-ainp-doc-link'?: { label: string; url: string }[];
   'x-ainp-task-data'?: boolean;
 }
 export type MediaKind = 'image' | 'video' | 'audio' | 'file';
@@ -350,7 +352,7 @@ export function duplicateNode(source: CanvasNode, title: string, suffix: string)
     config.mapping = Object.fromEntries(Object.entries(config.mapping).filter(([, path]) => !isNodePath(path)));
   }
   if (
-    ['agent', 'image.generate', 'video.generate'].includes(source.data.kind) &&
+    (source.data.kind === 'agent' || Boolean(mediaNodeKind(source.data.kind))) &&
     isObject(config.arguments) &&
     Array.isArray(config.arguments.references)
   ) {
