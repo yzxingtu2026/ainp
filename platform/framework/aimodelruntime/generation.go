@@ -63,6 +63,12 @@ var errGeneration = errors.New("model_alias：模型能力不足，请重新选�
 var pixelSize = regexp.MustCompile(`^[1-9][0-9]*[x*][1-9][0-9]*$`)
 
 func (p GenerationParameter) MatchesText(value string) bool {
+	if p.Pattern == speakerID.String() {
+		return speakerID.MatchString(value)
+	}
+	if p.Pattern == presetName.String() {
+		return presetName.MatchString(value)
+	}
 	if strings.TrimSpace(value) == "" || len(value) > 32 {
 		return false
 	}
@@ -92,6 +98,10 @@ func ProjectGeneration(m *aimodel.ResolvedModel) (GenerationModel, *GenerationTa
 	}
 	out.Kind = m.ModelType
 	switch m.ModelType {
+	case aimodel.ModelTypeSpeech, aimodel.ModelTypeAudio:
+		if !out.audio(m) {
+			return GenerationModel{}, nil, errGeneration
+		}
 	case aimodel.ModelTypeImage:
 		if !aimodel.Satisfies(m.Capabilities, aimodel.ImageRequirements(false)) || !out.image(m) {
 			return GenerationModel{}, nil, errGeneration

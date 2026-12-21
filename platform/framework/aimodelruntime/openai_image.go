@@ -97,7 +97,7 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 			payload["image"] = refs
 		}
 	}
-	resp, err := postImageJSON(ctx, a.Client, endpoint(base, "/images/generations"), in.Model.Credential, payload)
+	resp, err := postMediaJSON(ctx, a.Client, endpoint(base, "/images/generations"), in.Model.Credential, payload)
 	if err != nil {
 		if len(in.Request.References) > 0 {
 			if runtimeErr, ok := err.(*RuntimeError); ok && (runtimeErr.Category == ErrorInvalidRequest || runtimeErr.Category == ErrorModelNotFound) {
@@ -164,12 +164,12 @@ func (a *OpenAIImageAdapter) Generate(ctx context.Context, in ImageAdapterReques
 	return out, nil
 }
 
-// Image requests and responses can contain image bytes. Never route them
+// Media requests and responses can contain bytes or signed URLs. Never route them
 // through the shared provider raw-body debug logger.
-func postImageJSON(ctx context.Context, client HTTPClient, address, credential string, payload any) (*http.Response, error) {
+func postMediaJSON(ctx context.Context, client HTTPClient, address, credential string, payload any) (*http.Response, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "cannot encode image request", Cause: err}
+		return nil, &RuntimeError{Category: ErrorInvalidRequest, Stage: "request", Message: "cannot encode media request", Cause: err}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(body))
 	if err != nil {

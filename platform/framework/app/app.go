@@ -109,6 +109,9 @@ type App struct {
 	EmbeddingRuntime           aimodelruntime.EmbeddingRuntime
 	ImageRuntime               aimodelruntime.ImageRuntime
 	CreateGeneratedImage       func(context.Context, string, string, string, []byte) (string, string, error)
+	SpeechRuntime              aimodelruntime.SpeechRuntime
+	AudioRuntime               aimodelruntime.AudioRuntime
+	CreateGeneratedAudio       func(context.Context, string, string, string, []byte) (string, string, error)
 	VideoRuntime               aimodelruntime.VideoRuntime
 	LookupGeneratedVideo       aimodelruntime.VideoAttachmentLookup
 	CreateGeneratedVideo       func(context.Context, string, string, string, []byte) (string, string, error)

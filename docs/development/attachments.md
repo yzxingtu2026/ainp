@@ -178,3 +178,9 @@ MCP `system.attachment_upload_prepare` Tool 为完成原始字节传输而返回
 ### 工作流原文件交付
 
 `workflow.media_resolve` 与 HTTP 节点的显式媒体字段共用附件服务的下载准备逻辑。按当前租户、主体、ready、版本和资源策略校验同一行，再为原文件签发短期下载凭据。交付视图使用现有 transfer GET 和 query token，`url_expires_at` 取实际过期时间。网关和客户端日志须去掉查询字符串。权限变化立即影响重新签发，已签发链接仍遵循上文 TTL 和附件状态规则。缩略图及视频封面仍单独申请 `variant=thumb`。字段与限制见[工作流交付](./workflow.md#生成结果和原文件交付)。
+
+### 服务端生成音频
+
+`App.CreateGeneratedAudio(ctx, id, name, contentType, data)` 接受 WAV、MP3、Ogg Opus（`audio/wav`、`audio/mpeg`、`audio/ogg`）。按容器签名校验，单件上限 `attachment.DefaultAudioSizeBytes` 为 80 MiB，可容纳 6 分钟 48 kHz 双声道 16 位 WAV。原始 PCM 仅供运行时返回，需要保存时请求带容器的格式。该上限不改变普通上传策略。
+
+使用稳定的附件 ID，可重复取得当前租户同一上传主体的同类型 ready 附件和 SHA-256。并发写入使用独立对象，未胜出的对象会清理。音频不生成缩略图。读取和绑定沿用既有附件授权流程。

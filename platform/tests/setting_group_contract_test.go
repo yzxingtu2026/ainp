@@ -114,6 +114,9 @@ func TestSettingListProjectsGroupsPostgres(t *testing.T) {
 		}
 	}
 	wantDefinitionGroups := map[string]string{
+		"ai.default_speech_model":          "aigc",
+		"ai.default_audio_model":           "aigc",
+		"ai.audio_request_timeout_seconds": "aigc",
 		"ai.default_image_model":           "aigc",
 		"ai.image_request_timeout_seconds": "aigc",
 		"ai.default_video_model":           "aigc",

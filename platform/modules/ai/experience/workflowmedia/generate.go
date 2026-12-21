@@ -44,7 +44,12 @@ func authorized(ctx context.Context) bool {
 
 func (s *Service) defaultAlias(ctx context.Context, kind aimodel.ModelType) string {
 	key := imagegeneration.SettingKey
-	if kind == aimodel.ModelTypeVideo {
+	switch kind {
+	case aimodel.ModelTypeSpeech:
+		key = aimodelruntime.DefaultSpeechModelSettingKey
+	case aimodel.ModelTypeAudio:
+		key = aimodelruntime.DefaultAudioModelSettingKey
+	case aimodel.ModelTypeVideo:
 		key = videogeneration.SettingKey
 	}
 	if s.Settings == nil {

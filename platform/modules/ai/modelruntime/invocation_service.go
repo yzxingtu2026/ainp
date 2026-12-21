@@ -17,6 +17,7 @@ import (
 	einomodel "github.com/yzxingtu2026/ainp/platform/framework/einoadapter/model"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
+	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
 )
@@ -32,6 +33,9 @@ type InvocationService struct {
 	embeddingAdapters *aimodelruntime.EmbeddingAdapterRegistry
 	imageAdapters     *aimodelruntime.ImageAdapterRegistry
 	videoAdapters     *aimodelruntime.VideoAdapterRegistry
+	speechAdapters    *aimodelruntime.SpeechAdapterRegistry
+	audioAdapters     *aimodelruntime.AudioAdapterRegistry
+	audioSettings     *setting.Provider
 	writer            outbox.Writer
 	tools             ToolProjector
 	assets            aimodelruntime.AssetResolver
@@ -65,6 +69,8 @@ type invocationFinishedPayload struct {
 	TotalTokens         *int64  `json:"total_tokens,omitempty"`
 	UsageReported       bool    `json:"usage_reported"`
 	CostUSD             *string `json:"cost_usd,omitempty"`
+	AudioDurationMS     *int64  `json:"audio_duration_ms,omitempty"`
+	InputCharacters     *int64  `json:"input_characters,omitempty"`
 	VideoSeconds        *int64  `json:"video_seconds,omitempty"`
 	FinishReason        string  `json:"finish_reason,omitempty"`
 	ErrorCategory       string  `json:"error_category,omitempty"`
@@ -609,6 +615,10 @@ func runtimeErrorSummary(err error) string {
 }
 
 func (s *InvocationService) finishMediaError(ctx context.Context, row *ModelInvocation, err error) error {
+	return s.finishMediaErrorWithUsage(ctx, row, err, nil)
+}
+
+func (s *InvocationService) finishMediaErrorWithUsage(ctx context.Context, row *ModelInvocation, err error, usage *aimodelruntime.Usage) error {
 	failure := aimodelruntime.NewMediaFailure(ctx, err, row.ModelAlias, row.TraceID)
 	row.MediaFailure, _ = json.Marshal(failure)
 	requestID := row.ProviderRequestID
@@ -619,7 +629,7 @@ func (s *InvocationService) finishMediaError(ctx context.Context, row *ModelInvo
 	if failure.ProviderCode == "ark_model_not_enabled" {
 		summary = aimodelruntime.ArkModelNotEnabledSummary
 	}
-	return s.finishWithSummary(ctx, row, nil, aimodelruntime.FinishError, runtimeErrorCategory(err), requestID, summary)
+	return s.finishWithSummary(ctx, row, usage, aimodelruntime.FinishError, runtimeErrorCategory(err), requestID, summary)
 }
 
 func (s *InvocationService) finish(ctx context.Context, row *ModelInvocation, usage *aimodelruntime.Usage, reason aimodelruntime.FinishReason, category aimodelruntime.ErrorCategory, providerRequestID string, statusOverride ...string) error {
@@ -652,6 +662,10 @@ func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInv
 		updates["reasoning_tokens"] = usage.ReasoningTokens
 		updates["usage_reported"] = usage.Reported
 		updates["cost_usd"] = usage.CostUSD
+		if row.Mode == string(aimodel.ModelTypeSpeech) || row.Mode == string(aimodel.ModelTypeAudio) {
+			updates["audio_duration_ms"] = usage.AudioDurationMS
+			updates["input_characters"] = usage.InputCharacters
+		}
 		if row.Mode == "video" {
 			updates["video_seconds"] = usage.VideoSeconds
 		}
@@ -679,6 +693,10 @@ func (s *InvocationService) finishWithSummary(ctx context.Context, row *ModelInv
 		payload.TotalTokens = usage.TotalTokens
 		payload.UsageReported = usage.Reported
 		payload.CostUSD = usage.CostUSD
+		if row.Mode == string(aimodel.ModelTypeSpeech) || row.Mode == string(aimodel.ModelTypeAudio) {
+			payload.AudioDurationMS = usage.AudioDurationMS
+			payload.InputCharacters = usage.InputCharacters
+		}
 		if row.Mode == "video" {
 			payload.VideoSeconds = usage.VideoSeconds
 		}
@@ -706,7 +724,9 @@ func (s *InvocationService) RecoverStale(ctx context.Context, olderThan time.Dur
 	type staleInvocation ModelInvocation
 	var staleRows []staleInvocation
 	videoCutoff := time.Now().UTC().Add(-65 * time.Minute)
-	if err := s.trustedRecoveryDB.WithContext(ctx).Raw("SELECT * FROM ai_model_invocations WHERE status = ? AND ((mode <> 'video' AND started_at < ?) OR (mode = 'video' AND started_at < ?)) ORDER BY started_at", "running", cutoff, videoCutoff).Scan(&staleRows).Error; err != nil {
+	// Synchronous audio can outlive the ordinary ten-minute recovery window.
+	audioCutoff := time.Now().UTC().Add(-aimodelruntime.MaxAudioTimeoutSeconds*time.Second - 5*time.Minute)
+	if err := s.trustedRecoveryDB.WithContext(ctx).Raw("SELECT * FROM ai_model_invocations WHERE status = ? AND ((mode NOT IN ('video','speech','audio') AND started_at < ?) OR (mode = 'video' AND started_at < ?) OR (mode IN ('speech','audio') AND started_at < ?)) ORDER BY started_at", "running", cutoff, videoCutoff, audioCutoff).Scan(&staleRows).Error; err != nil {
 		return err
 	}
 	for i := range staleRows {

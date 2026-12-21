@@ -44,3 +44,32 @@ Response-only function 是模型内部的输出约束，不注册 Tool、Scope�
 ## 测试
 
 协议测试集中在 `platform/tests`。使用三协议 Eino fixture 验证请求/响应映射、工具配对、结构化输出、真实流式事件、取消与敏感字段；用 PG 集成测试验证 Invocation 终态和租户隔离。真实模型测试仅通过 `AINP_TEST_LLM_*` 显式启用，环境变量缺失时跳过；两组变量与协议的对应关系（`AINP_TEST_LLM_RESPONSES_*` 实为 anthropic）见根 README「测试与验收」节与 `platform/tests/README.md` 的环境契约表。
+
+## 同步音频生成
+
+下游通过 Host 装配的 `App.SpeechRuntime` 和 `App.AudioRuntime` 调用公共方法。请传入已认证的租户上下文，使用[模型目录](ai-model-providers.md#语音合成与音频生成330)中的 Alias。需要在编辑与执行间校验目标时可传入 `ProjectGeneration` 返回的 `Target`，调用前会重新解析并比较。
+
+```go
+speech, err := a.SpeechRuntime.GenerateSpeech(ctx, aimodelruntime.SpeechGenerateRequest{
+    ModelAlias: "voice-default", Text: "欢迎使用。", Voice: "Cherry", Language: "Chinese",
+})
+if err != nil {
+    return err
+}
+_, _, err = a.CreateGeneratedAudio(ctx, attachmentID, "welcome.wav", speech.MediaType, speech.Data)
+if err != nil {
+    return err
+}
+audio, err := a.AudioRuntime.GenerateAudio(ctx, aimodelruntime.AudioGenerateRequest{
+    ModelAlias: "sound-default", Prompt: "五秒海浪声", OutputFormat: "mp3", SampleRate: 44100,
+})
+if err != nil {
+    return err
+}
+_, _, err = a.CreateGeneratedAudio(ctx, anotherID, "waves.mp3", audio.MediaType, audio.Data)
+return err
+```
+
+单次超时覆盖同步生成和一次安全下载，调用方的 Context 可以更早取消。两家链接有效期均约 24 小时，方舟另有 100 次下载限制。结果只交付字节和元数据。调用方及时保存附件，重试保存时复用附件 ID，避免重复付费生成。
+
+`speech` / `audio` 调用先写 running，再将终态与 finished 事件同事务落库。百炼仅取供应商报告的字符数，方舟取毫秒数。未报告用量和美元费用保留空值，不推算 Token 或费用。下载失败仍保留已收到的计量和请求 ID。禁止将文本、音色、供应商原始错误、签名链接或音频字节写入账本、事件和日志。供应商 401 归类为模型凭证错误。超过 35 分钟仍处于 running 的调用可恢复为 unknown，不自动重放。

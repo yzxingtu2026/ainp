@@ -413,6 +413,14 @@ func (s *Service) validateDeployment(provider Provider, r *DeploymentCreateReque
 		if pt.Protocol == aimodel.ProtocolOpenRouterImage && len(r.Limits.ImageParameters) == 0 {
 			return errs.ValidationKey("ai.deployment.image_parameters_required", "OpenRouter image deployment requires image_parameters")
 		}
+	case aimodel.ModelTypeSpeech, aimodel.ModelTypeAudio:
+		req := aimodel.SpeechRequirements()
+		if r.ModelType == aimodel.ModelTypeAudio {
+			req = aimodel.AudioRequirements()
+		}
+		if !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), req) {
+			return errs.ValidationKey("ai.deployment.audio_capabilities_required", "audio output, text input and the corresponding generation feature are required")
+		}
 	case aimodel.ModelTypeVideo:
 		if !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
 			return errs.Validation("video deployment requires an available video generation protocol and capabilities")
@@ -449,8 +457,12 @@ func (s *Service) validateDeploymentShape(r *DeploymentCreateRequest) error {
 
 func deploymentProtocolError(kind aimodel.ModelType, protocols []string, explicit string) error {
 	key, fallback := "ai.deployment.invalid_protocol", "choose a compatible provider protocol"
-	if explicit == "" {
+	if explicit == "" || kind == aimodel.ModelTypeAudio || kind == aimodel.ModelTypeSpeech {
 		switch kind {
+		case aimodel.ModelTypeSpeech:
+			key, fallback = "ai.deployment.speech_protocol_required", "speech requires bailian_tts or ark_audio"
+		case aimodel.ModelTypeAudio:
+			key, fallback = "ai.deployment.audio_protocol_required", "audio requires ark_audio"
 		case aimodel.ModelTypeChat:
 			key, fallback = "ai.deployment.chat_protocol_required", "chat requires openai, anthropic or openai_compatible"
 		case aimodel.ModelTypeEmbedding:
@@ -827,6 +839,18 @@ func (s *Service) resolveDeployment(ctx context.Context, tid string, d Deploymen
 		return nil, deploymentLimitsError(e)
 	}
 	effective := aimodel.Intersect(pt.Capabilities, declared)
+	if req.ModelType == aimodel.ModelTypeSpeech || req.ModelType == aimodel.ModelTypeAudio {
+		if !slices.Contains(pt.ModelTypes, req.ModelType) {
+			return nil, deploymentProtocolError(req.ModelType, p.Protocols, d.Protocol)
+		}
+		required := aimodel.SpeechRequirements()
+		if req.ModelType == aimodel.ModelTypeAudio {
+			required = aimodel.AudioRequirements()
+		}
+		if !aimodel.Satisfies(effective, required) {
+			return nil, modelCapabilityError(effective, required)
+		}
+	}
 	if !aimodel.Satisfies(effective, req) {
 		return nil, modelCapabilityError(effective, req)
 	}
