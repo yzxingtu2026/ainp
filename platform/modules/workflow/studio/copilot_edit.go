@@ -74,13 +74,37 @@ func (s *draftScope) child(id string) (*draftScope, error) {
 	s.children[id] = child
 	return child, nil
 }
+
+func (s *draftScope) hasScripts() bool {
+	return slices.ContainsFunc(s.graph.Nodes, func(n workflow.Node) bool { return n.Type == "script" })
+}
+
+func (s *draftScope) grantSandbox(id string) {
+	if s.graph.Sandbox == nil {
+		s.graph.Sandbox = &workflow.SandboxGrant{Actions: []string{}}
+	}
+	grant := s.graph.Sandbox
+	if !slices.Contains(grant.Nodes, id) {
+		grant.Nodes = append(grant.Nodes, id)
+	}
+}
+
+func (s *draftScope) revokeSandbox(id string) {
+	if grant := s.graph.Sandbox; grant != nil {
+		grant.Nodes = slices.DeleteFunc(grant.Nodes, func(node string) bool { return node == id })
+	}
+}
+
 func (s *draftScope) finish(full bool) error {
 	for i := range s.graph.Nodes {
 		n := &s.graph.Nodes[i]
+		if s.container == nil && n.Type == "script" && s.fresh[n.ID] {
+			s.grantSandbox(n.ID)
+		}
 		if n.Type != "iteration" {
 			continue
 		}
-		if s.children[n.ID] == nil && !(full || s.layoutAll) {
+		if s.children[n.ID] == nil && !(full || s.layoutAll || s.fresh[n.ID]) {
 			continue
 		}
 		child, err := s.child(n.ID)
@@ -89,6 +113,17 @@ func (s *draftScope) finish(full bool) error {
 		}
 		if err = child.finish(full || s.layoutAll); err != nil {
 			return err
+		}
+		// Body projects the original container grant onto local scripts. Only
+		// the container ID belongs in the persisted graph, even for a copy.
+		if child.graph.Sandbox != nil {
+			if !child.hasScripts() {
+				s.revokeSandbox(n.ID)
+			}
+		} else if slices.ContainsFunc(child.graph.Nodes, func(local workflow.Node) bool {
+			return local.Type == "script" && (s.fresh[n.ID] || child.fresh[local.ID])
+		}) {
+			s.grantSandbox(n.ID)
 		}
 		if err = child.storeBody(n); err != nil {
 			return err
@@ -181,6 +216,10 @@ func EditDraft(g workflow.Graph, req ApplyRequest, r *workflow.Registry, actions
 	last := len(req.Operations) - 1
 	if err = root.finish(req.AutoLayout == "all"); err != nil {
 		return DraftEdit{}, editError(last, req.Operations[last], "auto_layout", err)
+	}
+	// Keep actions across a remove-and-replace batch until all additions are known.
+	if grant := root.graph.Sandbox; grant != nil && len(grant.Nodes) == 0 {
+		root.graph.Sandbox = nil
 	}
 	if err = ValidateDraft(root.graph, r, actions, lang); err != nil {
 		if issue, ok := err.(*draftNodeError); ok {
@@ -385,20 +424,27 @@ func (s *draftScope) apply(op DraftOperation, result *DraftEdit) error {
 				}
 			}
 		}
-		if s.container == nil && s.graph.Sandbox != nil && slices.Contains(s.graph.Sandbox.Nodes, n.ID) {
-			refs = append(refs, "sandbox.nodes")
-		}
 		if n.Type == "iteration" {
 			child, err := s.child(n.ID)
 			if err != nil {
 				return err
 			}
 			if len(child.graph.Nodes) > 0 {
-				refs = append(refs, "iteration body")
+				// Only a scripted container may be removed with its body.
+				// Adding a temporary script must not unlock an existing ordinary loop.
+				if !child.hasScripts() || (child.graph.Sandbox == nil && !s.fresh[n.ID]) {
+					refs = append(refs, "iteration body")
+				} else {
+					sum.Removed += len(child.graph.Nodes)
+					sum.Disconnected += len(child.graph.Edges)
+				}
 			}
 		}
 		if len(refs) > 0 {
 			return fmt.Errorf("disconnect edges and remove references first: %s", strings.Join(refs, ", "))
+		}
+		if s.container == nil {
+			s.revokeSandbox(n.ID)
 		}
 		s.graph.Nodes = slices.DeleteFunc(s.graph.Nodes, func(candidate workflow.Node) bool { return candidate.ID == op.Node })
 		delete(s.children, op.Node)
