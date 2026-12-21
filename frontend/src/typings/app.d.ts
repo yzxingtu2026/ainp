@@ -1023,6 +1023,7 @@ declare namespace App {
           addDocument: string;
           documentName: string;
           contentType: string;
+          preview: string;
           ingestionStatus: string;
           retry: string;
           reindex: string;
@@ -1507,6 +1508,9 @@ declare namespace App {
           previewUnsupported: string;
           previewNotReady: string;
           previewTooLarge: string;
+          previewTruncated: string;
+          previewDecodeFailed: string;
+          previewRenderFailed: string;
           openInNewWindow: string;
           download: string;
           unbind: string;

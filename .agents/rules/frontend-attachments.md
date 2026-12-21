@@ -11,10 +11,10 @@
 - 个人头像单选替换必须按“绑定新头像 → 更新资料 attachment ID → 解绑旧头像”执行，失败回滚新绑定；认证 store 只保存 ID。
 - 宫格仅在 `thumb_status=ready` 时请求 `variant=thumb`；禁止未就绪时 silent 降级拉原图；禁止拼 OSS/ObjectStore URL。
 - Picker 与 AI Composer 必须复用 `useAttachmentThumbStatusPolling`：仅在调用方可见且存在 pending 图/视缩略图时短间隔批量轮询当前用户已加载范围并按 ID 合并；全部完成、隐藏或卸载必须停止，不得重置选择、草稿和滚动位置。
-- 图片、PDF、视频预览必须复用 `AttachmentPreview`，业务页禁止自建 MIME/`img`/`iframe`/`video` 分支或直接预览 Provider URL；组件只接收 attachment ID/标准 Item。
-- 预览仅允许 `ready` 的 `image/*`、精确 `application/pdf`、`video/*`；其他状态/类型 fail-closed。Blob 全量预览上限 50 MiB，超限只提示下载；切换、关闭、卸载必须取消请求并回收 Object URL。
+- 图片、PDF、视频、text/markdown/docx/xlsx 预览必须复用 `AttachmentPreview` 统一分派器（含知识库文档行「预览」入口），业务页禁止自建 MIME/`img`/`iframe`/`video` 分支或直接预览 Provider URL；组件只接收 attachment ID/标准 Item/业务行描述符 `AttachmentPreviewDescriptor`（已持有授权元数据时跳过附件详情）。
+- 预览仅允许 `ready` 的 `image/*`、精确 `application/pdf`、`video/*`、`text/plain`、`text/markdown`、OOXML docx/xlsx；.txt/.md/.docx/.xlsx 扩展名兜底 octet-stream，PDF 不兜底；pptx/老版 office/压缩包等 fail-closed 落下载兜底卡片。文本 >2 MiB 截断展示、非法 UTF-8 转下载兜底；office/pdf >20 MiB 直接下载兜底；其余 Blob 上限 50 MiB。切换、关闭、卸载必须取消请求并回收 Object URL。
 - 图片预览交互由 `AttachmentPreview` 统一提供：滚轮缩放限制为 25%–500%，放大后可拖动，双击、切换附件或关闭时复位；业务页禁止重复实现。
-- Chrome 原生 PDF Viewer 不兼容 sandbox iframe；PDF iframe 禁止 `sandbox`，必须保留 `referrerpolicy="no-referrer"`，且 `src` 只能是组件内部校验后创建的 Blob URL。若必须 sandbox，应另用 PDF.js 等受控渲染器。
+- PDF 统一走 `@vue-office/pdf` 受控渲染（禁 iframe）；vue-office 三包精确锁版（docx@1.6.3 / excel@1.7.14 / pdf@2.0.10，MIT）+ vue-demi，`defineAsyncComponent` 按需加载并直引 `lib/v3/*.mjs`，不依赖 postinstall；渲染输入只能是经鉴权 prepare/transfer 的 ArrayBuffer，渲染失败给中文提示 + 下载兜底。
 - 变更同步 `docs/development/frontend-attachments.md` 并 `agent-rules sync`。
 
 详规：`docs/development/frontend-attachments.md`

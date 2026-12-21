@@ -1,12 +1,21 @@
 import { computed, onBeforeUnmount, reactive, ref, watch, type Ref } from 'vue';
 import { fetchAttachment, prepareAttachmentDownload } from '@/service/api';
 import { getAttachmentTransferBlob } from '@/service/attachment/transfer';
+import { ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES, ATTACHMENT_PREVIEW_TEXT_MAX_BYTES } from '@/constants/attachment';
 import { $t } from '@/locales';
 import { getRequestErrorMessage, getStandaloneErrorMessage } from '@/service/request';
 
 export type AttachmentDownloadVariant = Api.Attachment.DownloadVariant;
-export type AttachmentPreviewKind = 'image' | 'pdf' | 'video' | 'unsupported';
-export type AttachmentPreviewState = 'idle' | 'loading' | 'ready' | 'error' | 'not-ready' | 'too-large' | 'unsupported';
+export type AttachmentPreviewKind = 'image' | 'pdf' | 'video' | 'text' | 'markdown' | 'docx' | 'xlsx' | 'unsupported';
+export type AttachmentPreviewState =
+  | 'idle'
+  | 'loading'
+  | 'ready'
+  | 'error'
+  | 'not-ready'
+  | 'too-large'
+  | 'unsupported'
+  | 'decode-failed';
 
 /** 纯 URL 预览描述符：工作流媒体字段等没有附件实体的来源，经适配后复用同一查看器。 */
 export interface AttachmentUrlSource {
@@ -15,25 +24,61 @@ export interface AttachmentUrlSource {
   contentType: string;
 }
 
+/** 业务行预览描述符：调用方已持有授权元数据（如知识库文档行），跳过附件详情直接走授权下载流。 */
+export interface AttachmentPreviewDescriptor {
+  id: string;
+  name: string;
+  contentType: string;
+  size?: number;
+}
+
 export function isAttachmentUrlSource(
-  input: string | Api.Attachment.Item | AttachmentUrlSource
+  input: string | Api.Attachment.Item | AttachmentUrlSource | AttachmentPreviewDescriptor
 ): input is AttachmentUrlSource {
   return typeof input === 'object' && 'url' in input;
+}
+
+export function isAttachmentPreviewDescriptor(
+  input: string | Api.Attachment.Item | AttachmentUrlSource | AttachmentPreviewDescriptor
+): input is AttachmentPreviewDescriptor {
+  return typeof input === 'object' && 'id' in input && 'name' in input && !('url' in input);
 }
 
 /** Blob 预览会完整占用浏览器内存；更大的附件只允许显式下载。 */
 export const ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES = 50 * 1024 * 1024;
 
-export function attachmentPreviewKind(contentType: string): AttachmentPreviewKind {
+const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/** MIME 优先、扩展名兜底（.md/.txt/.docx/.xlsx 常被上传为 octet-stream）；老版 office/pptx/压缩包保持下载兜底。 */
+export function attachmentPreviewKind(contentType: string, fileName = ''): AttachmentPreviewKind {
   const normalized = contentType.trim().toLowerCase();
   if (normalized.startsWith('image/')) return 'image';
   if (normalized === 'application/pdf') return 'pdf';
   if (normalized.startsWith('video/')) return 'video';
+  if (normalized === 'text/plain') return 'text';
+  if (normalized === 'text/markdown') return 'markdown';
+  if (normalized === DOCX_MIME) return 'docx';
+  if (normalized === XLSX_MIME) return 'xlsx';
+  const dotIndex = fileName.lastIndexOf('.');
+  const extension = dotIndex >= 0 ? fileName.slice(dotIndex + 1).toLowerCase() : '';
+  if (extension === 'txt') return 'text';
+  if (extension === 'md' || extension === 'markdown') return 'markdown';
+  if (extension === 'docx') return 'docx';
+  if (extension === 'xlsx') return 'xlsx';
   return 'unsupported';
 }
 
-export function canPreviewAttachment(item: Pick<Api.Attachment.Item, 'content_type' | 'status'>): boolean {
-  return item.status === 'ready' && attachmentPreviewKind(item.content_type) !== 'unsupported';
+/** 各预览类型的整份下载上限：office/pdf 解析进内存限 20 MiB，其余沿用 50 MiB Blob 上限（文本另有截断阈值）。 */
+export function attachmentPreviewKindMaxBytes(kind: AttachmentPreviewKind): number {
+  if (kind === 'docx' || kind === 'xlsx' || kind === 'pdf') return ATTACHMENT_PREVIEW_OFFICE_MAX_BYTES;
+  return ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES;
+}
+
+export function canPreviewAttachment(
+  item: Pick<Api.Attachment.Item, 'content_type' | 'status'> & { original_name?: string }
+): boolean {
+  return item.status === 'ready' && attachmentPreviewKind(item.content_type, item.original_name) !== 'unsupported';
 }
 
 /** 下载准备 → 短时 URL 拉流；不缓存 token。 */
@@ -96,9 +141,13 @@ export function triggerBrowserDownload(blob: Blob, filename: string) {
 export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
   const objectUrl = ref<string | null>(null);
   const previewBlob = ref<Blob | null>(null);
+  const previewBuffer = ref<ArrayBuffer | null>(null);
+  const previewText = ref<string | null>(null);
+  const previewTextTruncated = ref(false);
   const previewName = ref('');
   const previewType = ref('');
   const previewSize = ref(0);
+  const previewSizeLimit = ref(ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES);
   const previewKind = ref<AttachmentPreviewKind>('unsupported');
   const state = ref<AttachmentPreviewState>('idle');
   const loading = ref(false);
@@ -114,9 +163,12 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
       objectUrl.value = null;
     }
     previewBlob.value = null;
+    previewBuffer.value = null;
+    previewText.value = null;
+    previewTextTruncated.value = false;
   }
 
-  async function open(input: string | Api.Attachment.Item | AttachmentUrlSource) {
+  async function open(input: string | Api.Attachment.Item | AttachmentUrlSource | AttachmentPreviewDescriptor) {
     close();
     const version = requestVersion;
     loading.value = true;
@@ -128,7 +180,7 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
       if (isAttachmentUrlSource(input)) {
         previewName.value = input.name;
         previewType.value = input.contentType;
-        previewKind.value = attachmentPreviewKind(input.contentType);
+        previewKind.value = attachmentPreviewKind(input.contentType, input.name);
         if (previewKind.value !== 'image' && previewKind.value !== 'video') {
           state.value = 'unsupported';
           return;
@@ -143,9 +195,9 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
           return;
         }
         const responseType = response.headers.get('content-type') || '';
-        const responseKind = attachmentPreviewKind(responseType);
+        const responseKind = attachmentPreviewKind(responseType, input.name);
         previewType.value = responseKind === 'image' || responseKind === 'video' ? responseType : input.contentType;
-        previewKind.value = attachmentPreviewKind(previewType.value);
+        previewKind.value = attachmentPreviewKind(previewType.value, previewName.value);
         previewBlob.value = blob;
         objectUrl.value = URL.createObjectURL(blob);
         state.value = previewKind.value === 'unsupported' ? 'unsupported' : 'ready';
@@ -161,6 +213,17 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
           throw new Error(getRequestErrorMessage(requestError, $t('page.attachment.previewFailed')));
         }
         item = data;
+      } else if (isAttachmentPreviewDescriptor(input)) {
+        item = {
+          id: input.id,
+          original_name: input.name,
+          content_type: input.contentType,
+          size: input.size ?? 0,
+          status: 'ready',
+          uploader_id: '',
+          created_at: '',
+          updated_at: ''
+        };
       } else {
         item = input;
       }
@@ -169,7 +232,7 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
       previewName.value = item.original_name;
       previewType.value = item.content_type;
       previewSize.value = item.size;
-      previewKind.value = attachmentPreviewKind(item.content_type);
+      previewKind.value = attachmentPreviewKind(item.content_type, item.original_name);
 
       if (item.status !== 'ready') {
         state.value = 'not-ready';
@@ -179,7 +242,8 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
         state.value = 'unsupported';
         return;
       }
-      if (item.size > (options?.maxBlobSizeBytes ?? ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES)) {
+      previewSizeLimit.value = options?.maxBlobSizeBytes ?? attachmentPreviewKindMaxBytes(previewKind.value);
+      if (item.size > previewSizeLimit.value) {
         state.value = 'too-large';
         return;
       }
@@ -190,11 +254,42 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
         signal: controller.signal
       });
       if (version !== requestVersion || controller.signal.aborted) return;
+      previewName.value = result.name || item.original_name;
+      previewType.value = result.contentType || item.content_type;
+      previewKind.value = attachmentPreviewKind(previewType.value, previewName.value);
+      previewSize.value = result.blob.size || item.size;
+      if (previewKind.value === 'unsupported') {
+        state.value = 'unsupported';
+        return;
+      }
+      previewSizeLimit.value = options?.maxBlobSizeBytes ?? attachmentPreviewKindMaxBytes(previewKind.value);
+      // 描述符来源可能缺 size；下载后按真实字节数复核守卫。
+      if (previewSize.value > previewSizeLimit.value) {
+        state.value = 'too-large';
+        return;
+      }
+      if (previewKind.value === 'text' || previewKind.value === 'markdown') {
+        const buffer = await result.blob.arrayBuffer();
+        if (version !== requestVersion || controller.signal.aborted) return;
+        const truncated = result.blob.size > ATTACHMENT_PREVIEW_TEXT_MAX_BYTES;
+        const bytes = truncated ? new Uint8Array(buffer, 0, ATTACHMENT_PREVIEW_TEXT_MAX_BYTES) : new Uint8Array(buffer);
+        let text: string;
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated });
+        } catch {
+          previewBlob.value = result.blob;
+          state.value = 'decode-failed';
+          return;
+        }
+        previewText.value = text;
+        previewTextTruncated.value = truncated;
+      } else if (previewKind.value === 'docx' || previewKind.value === 'xlsx' || previewKind.value === 'pdf') {
+        const buffer = await result.blob.arrayBuffer();
+        if (version !== requestVersion || controller.signal.aborted) return;
+        previewBuffer.value = buffer;
+      }
       previewBlob.value = result.blob;
       objectUrl.value = URL.createObjectURL(result.blob);
-      previewName.value = result.name;
-      previewType.value = result.contentType;
-      previewKind.value = attachmentPreviewKind(result.contentType || item.content_type);
       state.value = 'ready';
     } catch (err) {
       if (version !== requestVersion || controller.signal.aborted) return;
@@ -216,6 +311,7 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
     previewName.value = '';
     previewType.value = '';
     previewSize.value = 0;
+    previewSizeLimit.value = ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES;
     previewKind.value = 'unsupported';
     state.value = 'idle';
     loading.value = false;
@@ -227,9 +323,13 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
   return {
     objectUrl,
     previewBlob,
+    previewBuffer,
+    previewText,
+    previewTextTruncated,
     previewName,
     previewType,
     previewSize,
+    previewSizeLimit,
     previewKind,
     state,
     loading,
@@ -360,11 +460,27 @@ export function isVideoContentType(contentType: string): boolean {
   return contentType.toLowerCase().startsWith('video/');
 }
 
-export function attachmentTypeIcon(contentType: string): string {
-  if (isImageContentType(contentType)) return 'mdi:image-outline';
-  if (isVideoContentType(contentType)) return 'mdi:video-outline';
-  if (contentType.toLowerCase().includes('pdf')) return 'mdi:file-pdf-box';
-  if (contentType.toLowerCase().includes('zip')) return 'mdi:folder-zip-outline';
+export function attachmentTypeIcon(contentType: string, fileName = ''): string {
+  const kind = attachmentPreviewKind(contentType, fileName);
+  if (kind === 'image') return 'mdi:image-outline';
+  if (kind === 'video') return 'mdi:video-outline';
+  if (kind === 'pdf') return 'mdi:file-pdf-box';
+  if (kind === 'docx') return 'mdi:file-word-outline';
+  if (kind === 'xlsx') return 'mdi:file-excel-outline';
+  if (kind === 'text') return 'mdi:file-document-outline';
+  if (kind === 'markdown') return 'mdi:language-markdown-outline';
+  const normalized = contentType.toLowerCase();
+  const extension = fileName.slice(fileName.lastIndexOf('.') + 1).toLowerCase();
+  if (
+    normalized.includes('presentation') ||
+    normalized.includes('powerpoint') ||
+    extension === 'pptx' ||
+    extension === 'ppt'
+  )
+    return 'mdi:file-powerpoint-outline';
+  if (normalized.includes('msword') || extension === 'doc') return 'mdi:file-word-outline';
+  if (normalized.includes('ms-excel') || extension === 'xls') return 'mdi:file-excel-outline';
+  if (normalized.includes('zip')) return 'mdi:folder-zip-outline';
   return 'mdi:file-outline';
 }
 
