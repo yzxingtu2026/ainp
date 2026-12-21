@@ -309,6 +309,7 @@ async function download() {
           :is="officeComponent"
           v-show="officeRendered && !officeFailed"
           :src="officeSource"
+          :class="preview.previewKind.value === 'pdf' ? 'h-full w-full' : ''"
           @rendered="officeRendered = true"
           @error="officeFailed = true"
         />
