@@ -50,8 +50,11 @@ type SpeechGenerateRequest struct {
 	Metadata     map[string]string `json:"metadata,omitempty"`
 }
 
-// AudioGenerateRequest is text-only. Use GenerateSpeech for a preset speaker.
+// AudioGenerateRequest accepts a text prompt and an optional preset speaker URI, never an attachment.
 type AudioGenerateRequest struct {
+	// Voice is an optional Ark speaker://ID. 方舟 https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1
+	// 百炼 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u
+	Voice        string            `json:"voice,omitempty" description:"方舟 speaker://ID https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1 百炼语音合成 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u"`
 	ModelAlias   string            `json:"model_alias"`
 	Prompt       string            `json:"prompt"`
 	OutputFormat string            `json:"output_format,omitempty"`
@@ -134,6 +137,11 @@ func (r *audioRegistry[R]) Get(protocol string) (audioAdapter[R], bool) {
 	defer r.mu.RUnlock()
 	a, ok := r.items[protocol]
 	return a, ok
+}
+
+// AudioSpeakerParameter describes the optional preset reference for workflows.
+func AudioSpeakerParameter() GenerationParameter {
+	return GenerationParameter{Title: "方舟预置音色", Type: "string", Pattern: speakerURI.String()}
 }
 
 func (g *GenerationModel) audio(m *aimodel.ResolvedModel) bool {

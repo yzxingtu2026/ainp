@@ -207,10 +207,13 @@ func (s *Service) checkNodeResources(ctx context.Context, db tenant.TenantDataba
 		switch n.Type {
 		case "connector.call", "http":
 			code = "external"
-		case "agent", "image.generate", "video.generate":
+		case "agent":
 			code = "model"
 		case "script":
 			code = "dynamic"
+		}
+		if k, ok := workflow.MediaKindForNode(n.Type); ok {
+			code = k.DeferredCode
 		}
 		if code != "" {
 			d := newDiagnostic(ctx, code, n.ID, "config")

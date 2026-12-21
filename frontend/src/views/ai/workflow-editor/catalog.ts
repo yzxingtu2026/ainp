@@ -9,7 +9,7 @@ import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/uti
 import { isObject, matches, portable, bindingSources, upstreamIds } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { imageSourceSchema, mediaConfigPortable, mediaFields } from '@/utils/workflow/media-ref';
-import { mediaNodeKind } from '@/utils/workflow/media';
+import { mediaNodeKind, generationKind } from '@/utils/workflow/media';
 
 import { agentOutput } from './agent-output';
 import { agentInput, agentIssue } from './agent';
@@ -57,9 +57,8 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
           c => c.name === node.config.capability && c.fingerprint === node.config.fingerprint
         )
       : undefined;
-  const modelInput = ['agent', 'image.generate', 'video.generate'].includes(node.type)
-    ? type?.config_schema.properties?.arguments
-    : undefined;
+  const generationType = generationKind(node.type, type);
+  const modelInput = node.type === 'agent' || generationType ? type?.config_schema.properties?.arguments : undefined;
   const manual =
     node.type === 'trigger.manual' && isObject(node.config.input_schema)
       ? mediaFields(node.config.input_schema as Schema)
@@ -74,11 +73,11 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
           : node.type === 'trigger.action_event'
             ? deriveEventOutput(node.config, catalog)
             : (manual ?? action?.output_schema ?? type?.output_schema);
-  const mediaKind = mediaNodeKind(node.type);
+  const mediaKind = mediaNodeKind(node.type, type);
   const attachment = output?.properties?.attachment_id;
   const generation =
-    mediaKind && modelInput
-      ? generationInput(mediaKind, node.config, modelInput, catalog.media_models ?? [])
+    generationType && modelInput
+      ? generationInput(generationType, node.config, modelInput, catalog.media_models ?? [])
       : undefined;
   return {
     type,
@@ -504,11 +503,12 @@ export function validDraft(graph: Graph, catalog: Catalog, saving = false): bool
       if (!validTemplates(owner[key])) return false;
     }
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
+    const media = generationKind(node.type, type);
     const validConfig =
-      mediaNodeKind(node.type) || node.type === 'agent'
+      media || node.type === 'agent'
         ? mediaConfigPortable(
             node.config,
-            node.type === 'video.generate',
+            media === 'video',
             path => !bindingIssue(graph, catalog, node.id, path, input?.properties?.references),
             node.type === 'agent'
           )
@@ -520,7 +520,7 @@ export function validDraft(graph: Graph, catalog: Catalog, saving = false): bool
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (
-      ['action', 'connector.call', 'script', 'agent', 'image.generate', 'video.generate'].includes(node.type) &&
+      (media || ['action', 'connector.call', 'script', 'agent'].includes(node.type)) &&
       mapped !== undefined &&
       (!isObject(mapped) ||
         !Object.entries(mapped).every(
@@ -530,13 +530,13 @@ export function validDraft(graph: Graph, catalog: Catalog, saving = false): bool
               catalog,
               node.id,
               path,
-              mediaNodeKind(node.type) || node.type === 'agent' ? input?.properties?.[key] : undefined
+              media || node.type === 'agent' ? input?.properties?.[key] : undefined
             )
         ))
     )
       return false;
     if (!input) return true;
-    const incompleteSize = saving && node.type === 'image.generate';
+    const incompleteSize = saving && media === 'image';
     if (
       Object.entries(input.properties ?? {}).some(
         ([key, field]) => field.generation?.conflict && !(incompleteSize && ['size', 'aspect_ratio'].includes(key))

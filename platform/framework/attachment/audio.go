@@ -17,3 +17,8 @@ func GeneratedAudioMIME(data []byte) string {
 	}
 	return ""
 }
+
+// IsGeneratedAudioMIME limits workflow delivery to supported audio containers.
+func IsGeneratedAudioMIME(mime string) bool {
+	return mime == "audio/wav" || mime == "audio/mpeg" || mime == "audio/ogg"
+}

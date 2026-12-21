@@ -113,7 +113,11 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 		if n.ID == "script" && !ac.HasPermission("workflow.script_execute") {
 			continue
 		}
-		entries = append(entries, catalogEntry{item: CatalogItem{"node", n.ID, n.Title, n.Description, "unknown"}, nodeType: n.ID, input: n.ConfigSchema, output: n.OutputSchema, config: nodeExample(n.ID), effect: "unknown"})
+		effect := "unknown"
+		if _, ok := workflow.MediaKindForNode(n.ID); ok {
+			effect = "paid"
+		}
+		entries = append(entries, catalogEntry{item: CatalogItem{"node", n.ID, n.Title, n.Description, "unknown"}, nodeType: n.ID, input: n.ConfigSchema, output: n.OutputSchema, config: nodeExample(n.ID), effect: effect})
 	}
 	var actionExample map[string]any
 	for _, item := range c.Actions {
@@ -142,8 +146,12 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 		entries = append(entries, catalogEntry{item: CatalogItem{"agent", r.Code + "@" + strconv.Itoa(r.Version), r.Name, localized(ctx, "workflow.copilot.agent_purpose", "已发布智能体"), "medium"}, nodeType: "agent", input: nodeTypes["agent"].ConfigSchema, output: nodeTypes["agent"].OutputSchema, config: map[string]any{"mode": "reference", "agent_code": r.Code, "agent_version": r.Version, "arguments": map[string]any{"message": "Hello"}}, effect: "paid"})
 	}
 	for _, m := range c.MediaModels {
-		typ := string(m.Kind) + ".generate"
-		purpose := localized(ctx, "workflow.copilot.model_"+string(m.Kind), map[string]string{"video": "视频生成模型", "image": "图像生成模型"}[string(m.Kind)])
+		kind, ok := workflow.MediaKindForModel(m.Kind)
+		if !ok {
+			continue
+		}
+		typ := kind.NodeType
+		purpose := localized(ctx, "workflow.copilot.model_"+string(m.Kind), kind.Title+"模型")
 		for _, mode := range m.Modes {
 			purpose += " · " + mode.Title
 		}
@@ -295,13 +303,14 @@ func emptyInput(raw json.RawMessage) (map[string]any, bool) {
 	return map[string]any{}, true
 }
 func nodeExample(id string) map[string]any {
+	if kind, ok := workflow.MediaKindForNode(id); ok {
+		return map[string]any{"waive_confirmation": false, "arguments": map[string]any{kind.InputField: "Hello"}}
+	}
 	switch id {
 	case "trigger.manual", "end", "iteration.break", "iteration.continue":
 		return map[string]any{}
 	case "agent":
 		return map[string]any{"mode": "custom", "output_mode": "text", "arguments": map[string]any{"message": "Hello"}}
-	case "image.generate", "video.generate":
-		return map[string]any{"waive_confirmation": false, "arguments": map[string]any{"prompt": "Hello"}}
 	case "branch":
 		return map[string]any{"condition": "$input/ready"}
 	case "aggregate":
@@ -320,7 +329,14 @@ func modelExample(m aimodelruntime.GenerationModel) map[string]any {
 	if !slices.ContainsFunc(m.Modes, func(mode aimodelruntime.GenerationMode) bool { return mode.MinImages == 0 }) {
 		return nil
 	}
-	return map[string]any{"waive_confirmation": false, "arguments": map[string]any{"model_alias": m.Alias, "prompt": "Hello"}}
+	kind, ok := workflow.MediaKindForModel(m.Kind)
+	if !ok {
+		return nil
+	}
+	cfg := nodeExample(kind.NodeType)
+	args := cfg["arguments"].(map[string]any)
+	args["model_alias"] = m.Alias
+	return cfg
 }
 
 func (s *Service) canInspectConnector(ctx context.Context) bool {

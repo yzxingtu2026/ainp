@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
@@ -31,7 +32,11 @@ func (s *Service) Validate(ctx context.Context, n workflow.Node) error {
 		dynamic[key] = true
 		delete(values, key)
 	}
-	if refs, ok := values["references"].([]any); ok && n.Type != "video.generate" {
+	kind, ok := workflow.MediaKindForNode(n.Type)
+	if !ok {
+		return unavailable
+	}
+	if refs, ok := values["references"].([]any); ok && kind.ID == aimodel.ModelTypeImage {
 		for _, v := range refs {
 			row, _ := v.(map[string]any)
 			if _, bound := row["path"]; bound {
@@ -58,17 +63,30 @@ func (s *Service) resolve(ctx context.Context, kind string, values map[string]an
 	if !authorized(ctx) {
 		return "", nil, unavailable
 	}
-	req := aimodel.ImageRequirements(false)
-	switch kind {
-	case "video.generate":
-		req = aimodel.VideoRequirements(false)
-	case "image.generate":
-	default:
+	desc, ok := workflow.MediaKindForNode(kind)
+	if !ok {
 		return "", nil, unavailable
 	}
-	prompt, _ := values["prompt"].(string)
-	if !dynamic["prompt"] && (strings.TrimSpace(prompt) == "" || len(prompt) > 16000) {
-		return "", nil, errors.New("prompt：请填写非空提示词，最多 16000 字节")
+	req := desc.Requirements()
+	for key := range values {
+		if !desc.AllowsArgument(key) {
+			return "", nil, fmt.Errorf("%s：不支持的生成参数", key)
+		}
+	}
+	for key := range dynamic {
+		if !desc.AllowsArgument(key) {
+			return "", nil, fmt.Errorf("%s：不支持的生成参数", key)
+		}
+	}
+	if !dynamic[desc.InputField] {
+		input, _ := values[desc.InputField].(string)
+		if desc.MaxCharacters > 0 {
+			if strings.TrimSpace(input) == "" || utf8.RuneCountInString(input) > desc.MaxCharacters {
+				return "", nil, fmt.Errorf("%s：请填写非空文本，最多 %d 个字符", desc.InputField, desc.MaxCharacters)
+			}
+		} else if strings.TrimSpace(input) == "" || len(input) > 16000 {
+			return "", nil, errors.New("prompt：请填写非空提示词，最多 16000 字节")
+		}
 	}
 	value, explicit := values["model_alias"]
 	if (explicit || dynamic["model_alias"]) && !auth.MustFromContext(ctx).HasPermission(AliasPermission) {
@@ -109,6 +127,7 @@ func (s *Service) resolve(ctx context.Context, kind string, values map[string]an
 	if err != nil {
 		return "", nil, err
 	}
+	model = workflowModel(model)
 	model.Alias = alias
 	if err = checkFields(ctx, model, values, dynamic); err != nil {
 		return "", nil, err
@@ -131,6 +150,12 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 			}
 		}
 	}()
+	if model.Kind == aimodel.ModelTypeSpeech && model.Parameters["voice"].Default == nil && values["voice"] == nil && !dynamic["voice"] {
+		return errors.New("voice：请填写方舟预置音色 ID")
+	}
+	if values["output_format"] == "ogg_opus" && values["sample_rate"] != nil && fmt.Sprint(values["sample_rate"]) != "48000" {
+		return errors.New("sample_rate：ogg_opus 仅支持 48000 Hz")
+	}
 	if model.Kind == aimodel.ModelTypeVideo && (dynamic["references"] || values["references"] != nil) && (dynamic["ratio"] || values["ratio"] != nil) && !slices.ContainsFunc(model.Modes, func(m aimodelruntime.GenerationMode) bool { return m.MinImages > 0 && m.Ratio != "omit" }) {
 		return errors.New("ratio：当前模型使用参考图时由首帧决定画幅，请移除宽高比")
 	}
@@ -139,7 +164,7 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 		return errors.New("references：当前模型需要首帧图片")
 	}
 	for _, key := range slices.Sorted(maps.Keys(dynamic)) {
-		if key == "model_alias" || key == "prompt" {
+		if key == "model_alias" || key == "prompt" || key == "text" {
 			continue
 		}
 		if _, ok := model.Parameters[key]; !ok {
@@ -147,7 +172,7 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(values)) {
-		if key == "model_alias" || key == "prompt" {
+		if key == "model_alias" || key == "prompt" || key == "text" {
 			continue
 		}
 		field, ok := model.Parameters[key]
@@ -165,7 +190,7 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 			}
 		case "string":
 			text, ok := v.(string)
-			if !ok || !field.MatchesText(text) {
+			if !ok || strings.TrimSpace(text) == "" || !field.MatchesText(text) {
 				if key == "size" || key == "aspect_ratio" {
 					f := aimodelruntime.NewMediaFailure(ctx, &aimodelruntime.RuntimeError{Category: aimodelruntime.ErrorInvalidRequest, Stage: "request", Parameter: key}, model.Alias, auth.MustFromContext(ctx).TraceID)
 					if field.Sizing != nil {
@@ -186,7 +211,7 @@ func checkFields(ctx context.Context, model aimodelruntime.GenerationModel, valu
 		case "integer":
 			raw, _ := json.Marshal(v)
 			var number int
-			if v == nil || json.Unmarshal(raw, &number) != nil || !slices.Contains(field.Special, number) && (number < field.Minimum || number > field.Maximum) {
+			if v == nil || json.Unmarshal(raw, &number) != nil || !slices.Contains(field.Special, number) && (number < field.Minimum || field.Maximum != 0 && number > field.Maximum) {
 				extra := ""
 				if len(field.Special) > 0 {
 					extra = fmt.Sprintf("，或使用特殊值 %v", field.Special)

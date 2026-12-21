@@ -114,9 +114,9 @@ func compileGraph(ctx context.Context, spec workflow.Graph, types *workflow.Regi
 			if err := types.ValidateAggregate(spec, n, upstream[n.ID], actions, lang); err != nil {
 				return nil, err
 			}
-		case "iteration", "iteration.set_variable", "branch", "action", "http", "connector.call", "script", "agent", "image.generate", "video.generate":
+		case "iteration", "iteration.set_variable", "branch", "action", "http", "connector.call", "script", "agent":
 		default:
-			if _, ok := types.Extension(n.Type); !ok {
+			if _, ok := types.Extension(n.Type); !ok && !workflow.IsMediaNode(n) {
 				return nil, fmt.Errorf("节点 %s 的执行器尚未注册", n.ID)
 			}
 		}

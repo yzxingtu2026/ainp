@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 )
 
@@ -58,7 +59,13 @@ func cleanCopilot(value any, depth int, schema bool, properties ...bool) any {
 		}
 		return out
 	case string:
-		v = copilotURL.ReplaceAllString(v, "[REDACTED]")
+		v = copilotURL.ReplaceAllStringFunc(v, func(link string) string {
+			// Only exact public documentation URLs survive in schemas, never signed variants.
+			if schema && (link == aimodelruntime.BailianVoiceList || link == aimodelruntime.ArkVoiceList) {
+				return link
+			}
+			return "[REDACTED]"
+		})
 		if utf8.RuneCountInString(v) > 2048 {
 			return string([]rune(v)[:2048]) + "…"
 		}

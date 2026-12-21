@@ -5,7 +5,7 @@ import type { DataTableColumns } from 'naive-ui';
 import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
 import { $t } from '@/locales';
 import { useRevisionForm } from '@/hooks/common/useRevisionForm';
-import { executionTypes, preferredProtocol, protocolOptions, selectedTypes } from './protocols';
+import { audioCapabilities, executionTypes, preferredProtocol, protocolOptions, selectedTypes } from './protocols';
 import {
   AI_ACTIONS,
   MODEL_FEATURES,
@@ -64,6 +64,20 @@ const form = reactive({
   image_parameters_json: '',
   image_profile: ''
 });
+function changeModelType(kind: string | number | (string | number)[] | null) {
+  if (typeof kind !== 'string') return;
+  const previous = audioCapabilities(form.model_type);
+  form.model_type = kind;
+  const caps = audioCapabilities(kind);
+  if (caps) Object.assign(form, caps);
+  else if (previous)
+    Object.assign(form, {
+      input_modalities: ['text'],
+      output_modalities: ['text'],
+      features: [],
+      structured_output_strategies: []
+    });
+}
 const executionProtocols = computed(() => executionTypes(providerTypes(form.provider_id), form.model_type));
 watch(
   [() => form.provider_id, () => form.model_type],
@@ -497,7 +511,11 @@ watch(
         </NFormItem>
         <NFormItem label="显示名称"><NInput v-model:value="form.display_name" /></NFormItem>
         <NFormItem label="模型类型">
-          <AppSelect v-model:value="form.model_type" :options="MODEL_TYPES.map(x => ({ label: x, value: x }))" />
+          <AppSelect
+            :value="form.model_type"
+            @update:value="changeModelType"
+            :options="MODEL_TYPES.map(x => ({ label: x, value: x }))"
+          />
         </NFormItem>
         <NFormItem :label="$t('aiModel.deploymentProtocol')" required>
           <AppSelect

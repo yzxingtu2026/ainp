@@ -16,6 +16,7 @@ import (
 )
 
 type NodeType struct {
+	MediaKind      string          `json:"media_kind,omitempty" title:"生成模型类型"`
 	ID             string          `json:"id" title:"类型标识"`
 	Title          string          `json:"title" title:"名称"`
 	TitleKey       string          `json:"title_key" title:"翻译键"`

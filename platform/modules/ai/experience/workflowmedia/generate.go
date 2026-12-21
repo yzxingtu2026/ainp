@@ -33,6 +33,10 @@ type Service struct {
 	Video       aimodelruntime.VideoRuntime
 	LookupVideo aimodelruntime.VideoAttachmentLookup
 	SaveVideo   videogeneration.SaveVideo
+	Speech      aimodelruntime.SpeechRuntime
+	Audio       aimodelruntime.AudioRuntime
+	SaveAudio   func(context.Context, string, string, string, []byte) (string, string, error)
+	LookupAudio workflow.MediaInfoLookup
 }
 
 const AliasPermission = aimodelruntime.AliasPermission
@@ -76,6 +80,7 @@ func (s *Service) Catalog(ctx context.Context) ([]aimodelruntime.GenerationModel
 		if _, ok := defaults[m.Kind]; !ok {
 			defaults[m.Kind] = s.defaultAlias(ctx, m.Kind)
 		}
+		models[i] = workflowModel(m)
 		models[i].Default = m.Alias == defaults[m.Kind]
 	}
 	return models, nil
@@ -94,20 +99,27 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 	if !req.WaiveConfirmation {
 		return out, errors.New("请显式授权工作流执行付费生成")
 	}
-	kind, args := req.Kind, req.Arguments
+	kind, ok := workflow.MediaKindForNode(req.Kind)
+	if !ok {
+		return out, unavailable
+	}
+	args := req.Arguments
 	var values map[string]any
 	raw, err := json.Marshal(args)
 	if err != nil || json.Unmarshal(raw, &values) != nil {
 		return out, errors.New("生成参数格式无效，请检查字段类型")
 	}
-	alias, target, err := s.resolve(ctx, kind, values, nil)
+	alias, target, err := s.resolve(ctx, req.Kind, values, nil)
 	if err != nil {
 		return out, err
 	}
 	args.ModelAlias = alias
 	req.Arguments = args
 	timeout := 300 * time.Second
-	if kind == "video.generate" {
+	if kind.OutputMedia == "audio" {
+		return s.generateAudio(job.WithTaskID(ctx, ac.WorkflowNodeRunID), kind, req, target)
+	}
+	if kind.ID == aimodel.ModelTypeVideo {
 		timeout, err = aimodelruntime.VideoTaskTimeout(ctx, s.Settings)
 		if err != nil {
 			return out, errors.New("视频任务超时设置不可用")
@@ -115,8 +127,11 @@ func (s *Service) Generate(ctx context.Context, req workflow.MediaRequest) (work
 	}
 	ctx, cancel := context.WithTimeout(job.WithTaskID(ctx, ac.WorkflowNodeRunID), timeout)
 	defer cancel()
-	if kind == "image.generate" {
+	if kind.ID == aimodel.ModelTypeImage {
 		return s.generateImages(ctx, req, target)
+	}
+	if kind.ID != aimodel.ModelTypeVideo {
+		return out, unavailable
 	}
 	expected := workflow.GeneratedAttachment{MediaRef: workflow.MediaRef{AttachmentID: aimodelruntime.VideoAttachmentID(ac.WorkflowNodeRunID)}}
 	if req.Resume {

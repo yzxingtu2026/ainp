@@ -63,6 +63,9 @@ var errGeneration = errors.New("model_alias：模型能力不足，请重新选�
 var pixelSize = regexp.MustCompile(`^[1-9][0-9]*[x*][1-9][0-9]*$`)
 
 func (p GenerationParameter) MatchesText(value string) bool {
+	if p.Pattern == speakerURI.String() {
+		return speakerURI.MatchString(value)
+	}
 	if p.Pattern == speakerID.String() {
 		return speakerID.MatchString(value)
 	}
@@ -234,7 +237,7 @@ func (g *GenerationModel) video(m *aimodel.ResolvedModel) bool {
 		if adaptiveFrames {
 			frameRatio = "adaptive"
 		}
-		imageLimit = maxVideoReferenceImages
+		imageLimit = MaxVideoReferenceImages
 	default:
 		return false
 	}

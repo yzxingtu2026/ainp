@@ -32,6 +32,10 @@ type OriginalURLProvider interface {
 func (d *MediaDelivery) ResolveOriginal(ctx context.Context, provider OriginalURLProvider) {
 	d.OriginalURL, d.OriginalURLExpiresAt = nil, nil
 	d.OriginalURLReason = "供应商仅返回文件或无法重新提供原始地址"
+	if d.MediaType == "audio" {
+		d.OriginalURLReason = "音频协议不允许交付供应商地址"
+		return
+	}
 	if d.MediaType != "image" {
 		d.OriginalURLReason = "视频协议不允许交付供应商地址"
 		return

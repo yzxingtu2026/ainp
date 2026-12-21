@@ -53,6 +53,10 @@ type MediaRequest struct {
 // The portable graph carries intent only. The tenant/model-specific constraints
 // are provided separately by MediaRuntime.Catalog and rechecked on execution.
 type MediaArguments struct {
+	Text          string           `json:"text,omitempty" validate:"omitempty,max=600" title:"朗读文本" x-ainp-multiline:"true"`
+	Voice         string           `json:"voice,omitempty" title:"音色" description:"语音合成填预置名或 ID，音频生成可填 speaker://ID。" x-ainp-doc-link:"百炼系统音色=https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u|方舟豆包 TTS 2.0（speaker:// ID）=https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1"`
+	Language      string           `json:"language,omitempty" title:"语言"`
+	SampleRate    *int             `json:"sample_rate,omitempty" validate:"omitempty,min=1" title:"采样率（Hz）"`
 	ModelAlias    string           `json:"model_alias,omitempty" title:"生成模型"`
 	Prompt        string           `json:"prompt,omitempty" validate:"omitempty,max=16000" title:"生成提示词" x-ainp-multiline:"true"`
 	Size          string           `json:"size,omitempty" title:"尺寸"`

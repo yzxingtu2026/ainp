@@ -52,7 +52,7 @@ func safeRequestID(id string) string {
 
 func safeParameter(name string) string {
 	switch name {
-	case "temperature", "top_p", "reasoning_effort", "max_output_tokens", "tools", "size", "width", "height", "aspect_ratio", "resolution", "ratio", "duration", "n", "output_format", "background", "watermark", "image", "references", "input_references", "generate_audio", "prompt", "model", "model_alias":
+	case "temperature", "top_p", "reasoning_effort", "max_output_tokens", "tools", "size", "width", "height", "aspect_ratio", "resolution", "ratio", "duration", "n", "output_format", "background", "watermark", "image", "references", "input_references", "generate_audio", "text", "voice", "language", "sample_rate", "prompt", "model", "model_alias":
 		return name
 	}
 	return ""

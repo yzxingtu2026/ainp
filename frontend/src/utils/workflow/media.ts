@@ -1,7 +1,8 @@
 import type { AttachmentUrlSource } from '@/hooks/business/attachment';
+import type { Catalog, GenerationModel } from '@/service/api/workflows';
 import type { Schema } from './graph';
 
-export type MediaKind = 'image' | 'video';
+export type MediaKind = 'image' | 'video' | 'audio';
 export interface MediaValue {
   kind: MediaKind;
   url: string;
@@ -53,11 +54,25 @@ export function mediaUrl(value: string): { kind: MediaKind; contentType: string 
   return null;
 }
 
-/** Node types whose `url` output field is media even without a whitelisted extension. */
-export function mediaNodeKind(nodeType?: string): MediaKind | null {
-  if (nodeType === 'image.generate') return 'image';
-  if (nodeType === 'video.generate') return 'video';
+// Snapshots and clipboard graphs can outlive the catalog that produced them.
+const builtinKinds: Record<string, GenerationModel['kind']> = {
+  'image.generate': 'image',
+  'video.generate': 'video',
+  'speech.synthesize': 'speech',
+  'audio.generate': 'audio'
+};
+export function generationKind(nodeType?: string, definition?: Catalog['node_types'][number]) {
+  if (definition?.media_kind) return definition.media_kind;
+  if (nodeType && Object.hasOwn(builtinKinds, nodeType)) return builtinKinds[nodeType];
+  const marker = definition?.output_schema?.properties?.attachment_id?.['x-ainp-media'];
+  if (definition?.config_schema.properties?.arguments && marker && marker !== 'file') return marker;
   return null;
+}
+export function mediaNodeKind(nodeType?: string, definition?: Catalog['node_types'][number]): MediaKind | null {
+  const marker = definition?.output_schema?.properties?.attachment_id?.['x-ainp-media'];
+  if (marker && marker !== 'file') return marker;
+  const kind = generationKind(nodeType, definition);
+  return kind === 'speech' ? 'audio' : kind;
 }
 
 const attachmentIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,11 +87,13 @@ export function rowMedia(
 ): SnapshotMedia | null {
   if (typeof value !== 'string' || key === 'original_url') return null;
   const mime = parent?.mime_type ?? parent?.mime;
-  const contentType = typeof mime === 'string' && /^(image|video)\/[a-z0-9.+-]+$/i.test(mime) ? mime.toLowerCase() : '';
+  const contentType =
+    typeof mime === 'string' && /^(image|video|audio)\/[a-z0-9.+-]+$/i.test(mime) ? mime.toLowerCase() : '';
   const category = contentType.split('/')[0] || parent?.media_type;
-  const inferred = category === 'image' || category === 'video' ? category : mediaNodeKind(nodeType);
+  const inferred =
+    category === 'image' || category === 'video' || category === 'audio' ? category : mediaNodeKind(nodeType);
   const declared = schema?.['x-ainp-media'];
-  const marked = declared === 'image' || declared === 'video' ? declared : null;
+  const marked = declared === 'image' || declared === 'video' || declared === 'audio' ? declared : null;
   const kind = marked ?? (key === 'attachment_id' || key === 'url' ? inferred : null);
   if (kind && attachmentIdPattern.test(value)) {
     const revision = key === 'attachment_id' && typeof parent?.revision === 'string' ? parent.revision : undefined;
@@ -87,7 +104,12 @@ export function rowMedia(
       contentType: contentType || `${kind}/*`
     };
   }
-  if (kind && key === 'url' && typeof parent?.attachment_id === 'string' && attachmentIdPattern.test(parent.attachment_id))
+  if (
+    kind &&
+    key === 'url' &&
+    typeof parent?.attachment_id === 'string' &&
+    attachmentIdPattern.test(parent.attachment_id)
+  )
     return null;
   const direct = mediaUrl(value);
   if (kind && /^https?:\/\//i.test(value)) {

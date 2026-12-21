@@ -186,7 +186,7 @@ func TestWorkflowCatalogAndMenus(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := result.(studio.Catalog)
-		if len(c.NodeTypes) != 16 {
+		if len(c.NodeTypes) != 18 {
 			t.Fatalf("missing builtins: %+v", c.NodeTypes)
 		}
 		items := map[string]studio.ActionNode{}

@@ -32,6 +32,7 @@ type VideoProperties struct {
 }
 
 type MediaOutput struct {
+	DurationMS int64 `json:"duration_ms,omitempty" title:"音频时长（毫秒）"`
 	GeneratedAttachment
 	Media          *GeneratedAttachment  `json:"media,omitempty" title:"生成素材（首项）"`
 	Images         []GeneratedAttachment `json:"images,omitempty" title:"生成图片（按返回顺序）"`
@@ -64,37 +65,55 @@ func VideoOutput(video GeneratedAttachment, props VideoProperties) (MediaOutput,
 
 // Delivery credentials intentionally have no selectable variable paths.
 // Keep ID-only snapshots readable without claiming a revision for them.
-func mediaOutputSchema(kind string) json.RawMessage {
+func mediaOutputSchema(kind string, project func(map[string]any)) json.RawMessage {
 	var root map[string]any
 	_ = json.Unmarshal(action.SchemaFor[MediaOutput](), &root)
 	root["required"] = []string{"attachment_id"}
 	fields := root["properties"].(map[string]any)
-	mark := func(spec map[string]any) {
-		props := spec["properties"].(map[string]any)
-		props["attachment_id"].(map[string]any)["x-ainp-media"] = kind
-		props["media_type"].(map[string]any)["enum"] = []string{kind}
-	}
-	mark(root)
+	markMedia(root, kind)
 	item := fields["media"].(map[string]any)
 	item["x-ainp-media"] = kind
-	mark(item)
-	if kind == "image" {
-		for _, name := range []string{"duration", "fps", "has_audio", "cover"} {
-			delete(fields, name)
-		}
-		image := fields["images"].(map[string]any)["items"].(map[string]any)
-		image["title"], image["x-ainp-media"] = "生成图片", kind
-		// Early multi-image snapshots contained ID-only array items.
-		image["required"] = []string{"attachment_id"}
-		mark(image)
-	} else {
-		delete(fields, "images")
-		delete(fields, "count")
-		delete(fields, "requested_count")
-		delete(fields, "returned_count")
-		cover := fields["cover"].(map[string]any)["properties"].(map[string]any)
-		cover["variant"].(map[string]any)["enum"] = []string{"thumb"}
-	}
+	markMedia(item, kind)
+	project(fields)
 	raw, _ := json.Marshal(root)
 	return raw
+}
+
+func imageFields(fields map[string]any) {
+	for _, name := range []string{"duration_ms", "duration", "fps", "has_audio", "cover"} {
+		delete(fields, name)
+	}
+	image := fields["images"].(map[string]any)["items"].(map[string]any)
+	image["title"], image["x-ainp-media"] = "生成图片", "image"
+	// Early multi-image snapshots contained ID-only array items.
+	image["required"] = []string{"attachment_id"}
+	markMedia(image, "image")
+}
+
+func singleAttachment(fields map[string]any) {
+	for _, name := range []string{"images", "count", "requested_count", "returned_count"} {
+		delete(fields, name)
+	}
+}
+
+func videoFields(fields map[string]any) {
+	singleAttachment(fields)
+	delete(fields, "duration_ms")
+	cover := fields["cover"].(map[string]any)["properties"].(map[string]any)
+	cover["variant"].(map[string]any)["enum"] = []string{"thumb"}
+}
+
+func audioFields(fields map[string]any) {
+	singleAttachment(fields)
+	for _, name := range []string{"duration", "fps", "has_audio", "cover", "width", "height"} {
+		delete(fields, name)
+	}
+	item := fields["media"].(map[string]any)["properties"].(map[string]any)
+	delete(item, "width")
+	delete(item, "height")
+}
+func markMedia(spec map[string]any, kind string) {
+	props := spec["properties"].(map[string]any)
+	props["attachment_id"].(map[string]any)["x-ainp-media"] = kind
+	props["media_type"].(map[string]any)["enum"] = []string{kind}
 }

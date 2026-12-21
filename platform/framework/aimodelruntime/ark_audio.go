@@ -20,7 +20,10 @@ func NewArkSpeechAdapter(client HTTPClient) *ArkSpeechAdapter {
 	return &ArkSpeechAdapter{audioHTTPClient(client)}
 }
 
-var speakerID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,255}$`)
+const speakerPattern = `[a-zA-Z0-9_-]{1,255}$`
+
+var speakerURI = regexp.MustCompile("^speaker://" + speakerPattern)
+var speakerID = regexp.MustCompile("^" + speakerPattern)
 
 func (a *ArkSpeechAdapter) Generate(ctx context.Context, in SpeechAdapterRequest) (*SpeechGenerateResponse, error) {
 	r := in.Request
@@ -36,7 +39,15 @@ func (a *ArkSpeechAdapter) Generate(ctx context.Context, in SpeechAdapterRequest
 }
 
 func (a *ArkAudioAdapter) Generate(ctx context.Context, in AudioAdapterRequest) (*AudioGenerateResponse, error) {
-	return generateArkAudio(ctx, a.client, in.Model, in.Request, "")
+	voice := ""
+	if in.Request.Voice != "" {
+		var ok bool
+		voice, ok = strings.CutPrefix(in.Request.Voice, "speaker://")
+		if !ok || !speakerID.MatchString(voice) {
+			return nil, audioParameter(audioRejection(ArkVoiceList))
+		}
+	}
+	return generateArkAudio(ctx, a.client, in.Model, in.Request, voice)
 }
 
 type arkAudioConfig struct {

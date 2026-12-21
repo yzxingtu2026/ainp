@@ -186,13 +186,10 @@ func (x *nodeRunner) execute(ctx context.Context, n workflow.Node, parents workf
 	if failure == nil && n.Type == "script" {
 		out, failure = x.script(ctx, n, row)
 	}
-	if failure == nil {
-		switch n.Type {
-		case "agent", "image.generate", "video.generate":
-			out, failure = x.aiNode(ctx, n, row, resumed)
-			if n.Type == "image.generate" && failure != nil && len(out) > 0 && workflow.CheckMediaSnapshot(out) == nil {
-				partialImages = out
-			}
+	if failure == nil && (n.Type == "agent" || workflow.IsMediaNode(n)) {
+		out, failure = x.aiNode(ctx, n, row, resumed)
+		if n.Type == "image.generate" && failure != nil && len(out) > 0 && workflow.CheckMediaSnapshot(out) == nil {
+			partialImages = out
 		}
 	}
 	if resumed && n.Type == "connector.call" {

@@ -717,6 +717,7 @@ declare namespace App {
           generic: string;
         };
         imageShortfall: string;
+        voiceList: string;
         generationDefault: string;
         generationConflict: string;
         clearParameter: string;

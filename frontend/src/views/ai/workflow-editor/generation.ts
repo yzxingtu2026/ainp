@@ -3,7 +3,6 @@ import type { GenerationModel } from '@/service/api/workflows';
 import { isObject, matches } from '@/utils/workflow/graph';
 import type { GenerationMode, Schema, Values } from '@/utils/workflow/graph';
 import { templateParts } from '@/utils/workflow/template';
-import type { MediaKind } from '@/utils/workflow/media';
 
 function parameterSchema(field: GenerationModel['parameters'][string]): Schema {
   if (field.type === 'boolean') return { ...field, enum: [true, false] };
@@ -41,7 +40,12 @@ function videoModes(model: GenerationModel, refs: unknown, mapped: boolean): Gen
   });
 }
 
-export function generationInput(kind: MediaKind, config: Values, base: Schema, models: GenerationModel[]): Schema {
+export function generationInput(
+  kind: GenerationModel['kind'],
+  config: Values,
+  base: Schema,
+  models: GenerationModel[]
+): Schema {
   const args = isObject(config.arguments) ? config.arguments : {};
   const mapping = isObject(config.mapping) ? config.mapping : {};
   const alias = args.model_alias;
@@ -50,6 +54,7 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
   const options = models.filter(m => m.kind === kind);
   const selected = options.find(m => (alias === undefined ? m.default : m.alias === alias));
   const candidates = dynamic ? options : options.filter(m => m === selected);
+  const main = base.properties?.text ? 'text' : 'prompt';
   const properties: Record<string, Schema> = {
     model_alias: {
       ...base.properties?.model_alias,
@@ -64,17 +69,18 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
         modes: dynamic ? [] : selected?.modes
       }
     },
-    prompt: base.properties?.prompt ?? { type: 'string' }
+    [main]: base.properties?.[main] ?? { type: 'string' }
   };
   const keys = new Set([
     ...candidates.flatMap(m => Object.keys(m.parameters)),
+    ...(!candidates.length && base.properties?.voice ? Object.keys(base.properties) : []),
     ...Object.keys(args),
     ...Object.keys(mapping)
   ]);
   const imageOrder = ['references', 'aspect_ratio', 'size', 'n', 'output_format', 'background', 'watermark'];
   const ordered = kind === 'image' ? [...new Set([...imageOrder.filter(key => keys.has(key)), ...keys])] : keys;
   for (const key of ordered) {
-    if (key === 'model_alias' || key === 'prompt') continue;
+    if (key === 'model_alias' || key === main) continue;
     const fields = candidates.flatMap(m => {
       if (!Object.hasOwn(m.parameters, key)) return [];
       if (kind === 'image' && key === 'size' && dynamic && (args.aspect_ratio !== undefined || mapping.aspect_ratio)) {
@@ -97,7 +103,15 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
       }
       return [parameter];
     });
-    if (!fields.length && !Object.hasOwn(args, key) && !Object.hasOwn(mapping, key)) continue;
+    if (!options.length && !alias && !dynamic && base.properties?.voice && base.properties[key]) {
+      properties[key] = base.properties[key];
+      continue;
+    }
+    if (!fields.length && !Object.hasOwn(args, key) && !Object.hasOwn(mapping, key)) {
+      // A tenant default can be used without permission to list model aliases.
+      if (!candidates.length && base.properties?.voice) properties[key] = base.properties[key];
+      continue;
+    }
     const field = fields.length ? choices(fields.map(parameterSchema)) : { ...base.properties?.[key] };
     const value = args[key];
     const bound = Object.hasOwn(mapping, key);
@@ -139,12 +153,21 @@ export function generationInput(kind: MediaKind, config: Values, base: Schema, m
           : undefined;
       const advanced = kind === 'image' && ['output_format', 'background', 'watermark'].includes(key);
       properties[key] = {
+        ...base.properties?.[key],
         ...field,
+        ...(base.properties?.[key]?.['x-ainp-doc-link'] && { title: base.properties[key].title }),
         enum: templated && field.enum ? [...field.enum, value] : field.enum,
         generation: { conflict, advanced, allowTemplate, imageSizes }
       };
     }
   }
   const needsFrame = candidates.length > 0 && candidates.every(m => m.modes.every(mode => mode.min_images > 0));
-  return { ...base, properties, required: needsFrame ? ['prompt', 'references'] : ['prompt'] };
+  const required = needsFrame ? [main, 'references'] : [main];
+  if (
+    kind === 'speech' &&
+    candidates.length &&
+    candidates.every(m => m.parameters.voice && !m.parameters.voice.default)
+  )
+    required.push('voice');
+  return { ...base, properties, required };
 }
