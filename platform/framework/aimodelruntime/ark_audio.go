@@ -36,7 +36,15 @@ func (a *ArkSpeechAdapter) Generate(ctx context.Context, in SpeechAdapterRequest
 }
 
 func (a *ArkAudioAdapter) Generate(ctx context.Context, in AudioAdapterRequest) (*AudioGenerateResponse, error) {
-	return generateArkAudio(ctx, a.client, in.Model, in.Request, "")
+	voice := ""
+	if in.Request.Voice != "" {
+		var ok bool
+		voice, ok = strings.CutPrefix(in.Request.Voice, "speaker://")
+		if !ok || !speakerID.MatchString(voice) {
+			return nil, audioParameter(audioRejection(ArkVoiceList))
+		}
+	}
+	return generateArkAudio(ctx, a.client, in.Model, in.Request, voice)
 }
 
 type arkAudioConfig struct {

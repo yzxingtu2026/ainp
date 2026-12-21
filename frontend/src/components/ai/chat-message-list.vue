@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, reactive, ref, toRef, watch } from 'vue';
 import { $t } from '@/locales';
 import { useAttachmentAvatar } from '@/hooks/business/agent-avatar';
 import {
+  type AttachmentPreviewDescriptor,
+  attachmentPreviewKind,
   attachmentTypeIcon,
   canPreviewAttachment,
   formatFileSize,
@@ -114,7 +116,14 @@ type RunSegment =
   | { kind: 'text'; key: string; text: string }
   | { kind: 'reasoning'; key: string; text: string }
   | { kind: 'process'; key: string; text: string }
-  | { kind: 'media'; key: string; media: AttachmentRef; video: boolean }
+  | {
+      kind: 'media';
+      key: string;
+      media: AttachmentRef;
+      video: boolean;
+      audio?: AttachmentPreviewDescriptor | null;
+      duration?: string;
+    }
   | { kind: 'operations'; key: string; operations: ToolOperation[] };
 interface RenderedRunItem {
   kind: 'run';
@@ -140,7 +149,7 @@ const thumbs = useAttachmentGridThumbs(resolvedMediaItems, { enabled: thumbsEnab
 useAttachmentThumbStatusPolling(resolvedMediaItems, { enabled: thumbsEnabled, maxItems: 48 });
 
 const previewVisible = ref(false);
-const previewTarget = ref<Api.Attachment.Item | null>(null);
+const previewTarget = ref<Api.Attachment.Item | AttachmentPreviewDescriptor | null>(null);
 
 const copiedKeys = reactive<Record<string, boolean>>({});
 const copyTimers = new Map<string, number>();
@@ -210,6 +219,23 @@ watch(
   },
   { immediate: true }
 );
+
+function audioDuration(milliseconds?: number): string | undefined {
+  if (!milliseconds || milliseconds <= 0) return undefined;
+  const seconds = Math.ceil(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function audioPreview(part: Api.AI.ConversationContentPart): AttachmentPreviewDescriptor | null {
+  const { audio, audio_attachment_id: id, attachment_revision: revision } = part;
+  if (!id || !revision || !audio?.file_name || attachmentPreviewKind(audio.media_type) !== 'audio') return null;
+  return { id, revision, name: audio.file_name, contentType: audio.media_type, size: audio.size_bytes };
+}
+
+function playAudio(target: AttachmentPreviewDescriptor) {
+  previewTarget.value = target;
+  previewVisible.value = true;
+}
 
 function canOpenPreview(entry?: AttachmentMetaEntry): boolean {
   return Boolean(entry?.state === 'available' && entry.item && canPreviewAttachment(entry.item));
@@ -371,12 +397,16 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
     for (const [index, part] of (message.content || []).entries()) {
       const video = part.type === 'output_video';
-      if (!video && part.type !== 'output_image') continue;
-      const attachmentId = (video ? part.video_attachment_id : part.image_attachment_id) || '';
+      const audio = part.type === 'output_audio';
+      if (!video && !audio && part.type !== 'output_image') continue;
+      const attachmentId =
+        (audio ? part.audio_attachment_id : video ? part.video_attachment_id : part.image_attachment_id) || '';
       const revision = part.attachment_revision || '';
       group.segments.push({
         kind: 'media',
         video,
+        audio: audio ? audioPreview(part) : undefined,
+        duration: audioDuration(part.audio?.duration_ms),
         key: `${message.id}-media-${index}`,
         media: {
           key: attachmentId && revision ? attachmentKey(attachmentId, revision) : `missing-img-${message.id}-${index}`,
@@ -725,6 +755,21 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                 :content="segment.text"
                 :streaming="item.live && Boolean(streamingText) && segment.key === item.lastTextKey"
               />
+              <div v-else-if="segment.kind === 'media' && segment.audio !== undefined" class="user-attachments">
+                <button
+                  v-if="segment.audio"
+                  type="button"
+                  class="flex max-w-full items-center gap-10px rounded-12px bg-primary/8 px-14px py-10px text-primary hover:bg-primary/15"
+                  :title="segment.audio.name"
+                  @click="playAudio(segment.audio)"
+                >
+                  <SvgIcon icon="mdi:play-circle-outline" class="shrink-0 text-26px" />
+                  <span class="truncate">{{ segment.audio.name }}</span>
+                  <span v-if="segment.duration" class="shrink-0 text-13px tabular-nums">{{ segment.duration }}</span>
+                  <span class="shrink-0 text-13px">{{ $t('chat.playAudio') }}</span>
+                </button>
+                <span v-else class="text-13px opacity-70">{{ $t('page.aiWorkspace.audioUnavailable') }}</span>
+              </div>
               <div v-else-if="segment.kind === 'media'" class="user-attachments user-attachments--images">
                 <button
                   v-if="canOpenPreview(attachmentMeta[segment.media.key])"

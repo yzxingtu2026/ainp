@@ -72,6 +72,7 @@ func TestAudioProviderWireAndDownload(t *testing.T) {
 	for _, tc := range []struct{ mode, path, body, reply, mime, data string }{
 		{"bailian", "/api/v1/services/aigc/multimodal-generation/generation", `{"model":"remote","input":{"text":"你好","voice":"Cherry","language_type":"Chinese"}}`, bailianAudioResult, "audio/wav", wavFixture},
 		{"speaker", "/api/v3/contents/generations", `{"model":"remote","output_format":"mp3","content":[{"type":"text","text":"你好"},{"type":"audio_url","audio_url":{"url":"speaker://zh_female_1"},"role":"reference_audio"}],"audio_config":{"sample_rate":44100,"speech_rate":-50,"pitch_rate":12,"loudness_rate":100}}`, arkAudioResult, "audio/mpeg", "ID3\x04\x00\x00\x00\x00\x00\x00"},
+		{"audio-preset", "/api/v3/contents/generations", `{"model":"remote","output_format":"wav","content":[{"type":"text","text":"wind"},{"type":"audio_url","audio_url":{"url":"speaker://preset_1"},"role":"reference_audio"}]}`, arkAudioResult, "audio/wav", wavFixture},
 		{"audio", "/api/v3/contents/generations", `{"model":"remote","output_format":"wav","content":[{"type":"text","text":"wind"}]}`, arkAudioResult, "audio/wav", wavFixture},
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
@@ -116,6 +117,8 @@ func TestAudioProviderWireAndDownload(t *testing.T) {
 				out, err = rt.NewBailianTTSAdapter(client).Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: "你好", Voice: "Cherry", Language: "Chinese"}})
 			case "speaker":
 				out, err = rt.NewArkSpeechAdapter(client).Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: "你好", Voice: "zh_female_1", OutputFormat: "mp3", SampleRate: 44100, SpeechRate: -50, LoudnessRate: 100, PitchRate: 12}})
+			case "audio-preset":
+				out, err = rt.NewArkAudioAdapter(client).Generate(t.Context(), rt.AudioAdapterRequest{Model: model, Request: rt.AudioGenerateRequest{Prompt: "wind", Voice: "speaker://preset_1"}})
 			case "audio":
 				out, err = rt.NewArkAudioAdapter(client).Generate(t.Context(), rt.AudioAdapterRequest{Model: model, Request: rt.AudioGenerateRequest{Prompt: "wind"}})
 			}
@@ -164,7 +167,7 @@ func TestAudioRejectionsAndLimits(t *testing.T) {
 	if _, err = b.Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: strings.Repeat("音", 601)}}); err == nil {
 		t.Fatal("long TTS input accepted")
 	}
-	for _, r := range []rt.AudioGenerateRequest{{Prompt: strings.Repeat("音", 10001)}, {Prompt: "a", SpeechRate: 101}, {Prompt: "a", LoudnessRate: -51}, {Prompt: "a", PitchRate: 13}, {Prompt: "a", OutputFormat: "ogg_opus", SampleRate: 44100}, {Prompt: "a", OutputFormat: "unknown"}} {
+	for _, r := range []rt.AudioGenerateRequest{{Prompt: "wind", Voice: "preset_1"}, {Prompt: "wind", Voice: "speaker://../../file"}, {Prompt: "wind", Voice: "https://example.com/a"}, {Prompt: strings.Repeat("音", 10001)}, {Prompt: "a", SpeechRate: 101}, {Prompt: "a", LoudnessRate: -51}, {Prompt: "a", PitchRate: 13}, {Prompt: "a", OutputFormat: "ogg_opus", SampleRate: 44100}, {Prompt: "a", OutputFormat: "unknown"}} {
 		if _, err := rt.NewArkAudioAdapter(client).Generate(t.Context(), rt.AudioAdapterRequest{Model: model, Request: r}); err == nil {
 			t.Fatal("invalid parameters accepted")
 		}

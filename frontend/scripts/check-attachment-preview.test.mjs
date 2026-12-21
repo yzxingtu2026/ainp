@@ -6,7 +6,7 @@ import test from 'node:test';
 import { findAttachmentPreviewViolations } from './check-attachment-preview.mjs';
 
 const COMPONENT =
-  'useAttachmentPreview noopener,noreferrer @wheel.prevent="zoomImage" <img /> <video /> <pre ' +
+  'useAttachmentPreview noopener,noreferrer @wheel.prevent="zoomImage" <img /> <video /> <audio /> <pre ' +
   'defineAsyncComponent @vue-office/docx @vue-office/excel @vue-office/pdf markdown-renderer.vue previewRenderFailed';
 const HOOK =
   "normalized === 'application/pdf' ATTACHMENT_PREVIEW_MAX_BLOB_SIZE_BYTES ATTACHMENT_PREVIEW_TEXT_MAX_BYTES " +
@@ -42,13 +42,16 @@ test('detects preview support and interaction regressions', t => {
   writeFixture(
     root,
     'src/components/common/attachment-preview.vue',
-    'useAttachmentPreview icon="mdi:close" <img /> <video /> <pre ' +
+    'useAttachmentPreview icon="mdi:close" <img /> <video /> <audio /> <pre ' +
       'defineAsyncComponent @vue-office/docx @vue-office/excel @vue-office/pdf markdown-renderer.vue previewRenderFailed'
   );
   const violations = findAttachmentPreviewViolations(root);
   assert.ok(violations.some(item => item.includes('禁止重复添加 Modal 已内置的关闭按钮')));
   assert.ok(violations.some(item => item.includes('新窗口预览必须使用 noopener,noreferrer')));
   assert.ok(violations.some(item => item.includes('图片预览必须保留鼠标滚轮缩放')));
+
+  writeFixture(root, 'src/components/common/attachment-preview.vue', COMPONENT.replace('<audio />', ''));
+  assert.ok(findAttachmentPreviewViolations(root).some(item => item.includes('audio 渲染分支')));
 
   writeFixture(root, 'src/components/common/attachment-preview.vue', COMPONENT.replace('<video />', ''));
   assert.ok(findAttachmentPreviewViolations(root).some(item => item.includes('video 渲染分支')));

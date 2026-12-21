@@ -92,10 +92,16 @@ func (s *ContextCompactionService) EstimateRequestTokens(ctx context.Context, re
 	for i, msg := range request.Messages {
 		var projected []aimodelruntime.ContentPart
 		for j, part := range msg.Content {
-			if part.Type != aimodelruntime.PartOutputVideo {
+			var text aimodelruntime.ContentPart
+			var err error
+			switch part.Type {
+			case aimodelruntime.PartOutputVideo:
+				text, err = part.ProjectOutputVideo()
+			case aimodelruntime.PartOutputAudio:
+				text, err = part.ProjectOutputAudio()
+			default:
 				continue
 			}
-			text, err := part.ProjectOutputVideo()
 			if err != nil {
 				return 0, err
 			}

@@ -113,6 +113,7 @@ type App struct {
 	AudioRuntime               aimodelruntime.AudioRuntime
 	CreateGeneratedAudio       func(context.Context, string, string, string, []byte) (string, string, error)
 	VideoRuntime               aimodelruntime.VideoRuntime
+	LookupGeneratedAudio       aimodelruntime.AudioAttachmentLookup
 	LookupGeneratedVideo       aimodelruntime.VideoAttachmentLookup
 	CreateGeneratedVideo       func(context.Context, string, string, string, []byte) (string, string, error)
 	ToolRegistry               *aitool.Registry

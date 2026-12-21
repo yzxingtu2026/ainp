@@ -788,7 +788,7 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 		// in the provider view. The canonical sequence stays in commit order.
 		isMediaNotice := record.RunID != nil && record.Role == string(aimodelruntime.RoleAssistant) && strings.HasPrefix(record.IdempotencyKey, "background-task:") &&
 			slices.ContainsFunc(content, func(p aimodelruntime.ContentPart) bool {
-				return p.Type == aimodelruntime.PartOutputImage || p.Type == aimodelruntime.PartOutputVideo
+				return p.Type == aimodelruntime.PartOutputImage || p.Type == aimodelruntime.PartOutputVideo || p.Type == aimodelruntime.PartOutputAudio
 			})
 		if len(deferredMedia) > 0 && (record.RunID == nil || *record.RunID != mediaRunID || (!isMediaNotice && record.Role != string(aimodelruntime.RoleTool))) {
 			out.Messages = append(out.Messages, deferredMedia...)
@@ -799,6 +799,14 @@ func (s *ConversationService) projectSession(ctx context.Context, r aiconversati
 		var captureImages []aimodelruntime.ContentPart
 		for partIndex, part := range content {
 			switch part.Type {
+			case aimodelruntime.PartOutputAudio:
+				text, err := part.ProjectOutputAudio()
+				if err != nil {
+					return nil, err
+				}
+				out.AttachmentManifest.Attachments = append(out.AttachmentManifest.Attachments, aiconversation.AttachmentReference{SourceSequence: record.Sequence, AttachmentID: part.AudioAttachmentID, AttachmentRevision: part.AttachmentRevision, ContentKind: "audio"})
+				expanded = append(expanded, text)
+				continue
 			case aimodelruntime.PartOutputVideo:
 				text, err := part.ProjectOutputVideo()
 				if err != nil {

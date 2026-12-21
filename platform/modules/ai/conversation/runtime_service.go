@@ -74,6 +74,7 @@ type AgentRuntimeService struct {
 	nativeMemoryAuth   aimemory.NamespaceAuthorizer
 	contracts          *aiagent.Registry
 	settings           *setting.Provider
+	audioLookup        aimodelruntime.AudioAttachmentLookup
 	videoLookup        aimodelruntime.VideoAttachmentLookup
 	captureAssets      aimodelruntime.AssetResolver
 	attachmentLinker   attachment.ResourceLinker

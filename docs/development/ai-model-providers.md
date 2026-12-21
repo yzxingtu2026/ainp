@@ -149,7 +149,7 @@ Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`s
 ```
 
 - 百炼使用 HTTPS 域名根，兼容地址的路径会被替换为原生多模态生成路径。单次最多 600 个字符，默认音色 Cherry、语言 Auto，返回 WAV。[百炼系统音色](https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u)按名称传入。
-- 方舟使用含 `/api/v3` 的 HTTPS 地址，同步调用 `/contents/generations`。单次文本最多 10000 个字符，音频最长 6 分钟。语音合成必填[方舟豆包 TTS 2.0 音色 ID](https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1)，只传 ID，由适配器添加 `speaker://`。文生音频只传提示词。协议可接收音频模态，本期不开放用户参考音频、音色注册或实时合成。
+- 方舟使用含 `/api/v3` 的 HTTPS 地址，同步调用 `/contents/generations`。单次文本最多 10000 个字符，音频最长 6 分钟。语音合成必填[方舟豆包 TTS 2.0 音色 ID](https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1)，只传 ID，由适配器添加 `speaker://`。文生音频可在提示词之外指定预置音色，格式为 `speaker://ID`。协议可接收音频模态，本期不开放用户参考音频、音色注册或实时合成。
 - 方舟默认 WAV，可选 mp3、pcm、ogg_opus。省略采样率时使用供应商默认值，前三种默认 44100 Hz，ogg_opus 仅支持 48000 Hz。语速、响度取 -50 至 100，音调取 -12 至 12。
 - 租户设置 `ai.default_speech_model`、`ai.default_audio_model` 分别保存两种 Alias。公共方法要求调用方明确传入 Alias。`ai.audio_request_timeout_seconds` 统一控制生成和下载，默认 300 秒，范围 30–1800 秒。详见[设置系统](settings-system.md)和[调用示例](ai-model-runtime.md#同步音频生成)。
 

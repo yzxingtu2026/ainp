@@ -36,10 +36,12 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/storage"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/audiogeneration"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/imagegeneration"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/navigation"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/pagecapture"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/sandboxexec"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/speechsynthesis"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/videogeneration"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"github.com/yzxingtu2026/ainp/platform/modules/system"
@@ -374,6 +376,7 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 		pagecapture.New(resolver, runtimeSvc.LookupRunModelAlias),
 		sandboxexec.New(nil, nil, 0, 0),
 		videogeneration.New(nil, nil, nil),
+		speechsynthesis.New(nil, nil), audiogeneration.New(nil, nil),
 		imagegeneration.New(nil, nil),
 	); err != nil {
 		t.Fatal(err)

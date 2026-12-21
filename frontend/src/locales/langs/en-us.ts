@@ -1257,6 +1257,7 @@ const local: App.I18n.Schema = {
       scrollToBottom: 'Scroll to bottom',
       scrollToBottomStreaming: 'Jump to live output',
       shortcutHint: 'Enter to send · Shift + Enter for new line',
+      audioUnavailable: 'The audio attachment is unavailable or has changed',
       videoUnavailable: 'The video attachment is unavailable or has changed',
       imageUnavailable: 'The image attachment is unavailable or has changed',
       previewAttachment: 'Preview attachment'
@@ -1916,6 +1917,7 @@ const local: App.I18n.Schema = {
     thinkingPageCapture: 'AI is viewing the current page',
     thinkingFinalize: 'Composing final response',
     thinkingSlow: 'Taking a bit longer than expected, please wait…',
+    playAudio: 'Play audio',
     videoAttachment: 'Video attachment',
     imageAttachment: 'Image attachment',
     documentAttachment: 'Document attachment',

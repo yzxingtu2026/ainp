@@ -70,7 +70,7 @@ func (s *AgentRuntimeService) conversationAttachment(ctx context.Context, scopeI
 			if (part.Type == aimodelruntime.PartInputImage || part.Type == aimodelruntime.PartOutputImage) && part.ImageAttachmentID == attachmentID && part.AttachmentRevision == revision {
 				return true
 			}
-			if !imageOnly && part.AttachmentRevision == revision && ((part.Type == aimodelruntime.PartOutputVideo && part.VideoAttachmentID == attachmentID) || (part.Type == aimodelruntime.PartInputFile && part.FileAttachmentID == attachmentID)) {
+			if !imageOnly && part.AttachmentRevision == revision && ((part.Type == aimodelruntime.PartOutputAudio && part.AudioAttachmentID == attachmentID) || (part.Type == aimodelruntime.PartOutputVideo && part.VideoAttachmentID == attachmentID) || (part.Type == aimodelruntime.PartInputFile && part.FileAttachmentID == attachmentID)) {
 				return true
 			}
 			if id, rev, ok := extractPageCaptureImagePart(part); ok && id == attachmentID && rev == revision {
@@ -476,7 +476,8 @@ func (s *AgentRuntimeService) executeBackgroundTask(ctx context.Context, taskID 
 			}
 		}
 	}()
-	ref, summary, execErr := executor(job.WithTaskID(workCtx, task.ID), task.PayloadJSON, backgroundTaskReporter{service: s, taskID: task.ID, base: reporter})
+	taskCtx := job.WithTaskAttempt(job.WithTaskID(workCtx, task.ID), task.Attempt)
+	ref, summary, execErr := executor(taskCtx, task.PayloadJSON, backgroundTaskReporter{service: s, taskID: task.ID, base: reporter})
 	close(stop)
 	if errors.Is(execErr, job.ErrTaskPending) {
 		// Make the next check durable before relinquishing this job. An

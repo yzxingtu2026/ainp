@@ -240,6 +240,15 @@ func verifyAudioAttachment(t *testing.T, a *app.App, ctx context.Context, typ st
 	if err != nil || saved != id || digest == "" {
 		t.Fatal("save generated audio", err)
 	}
+	part, err := a.LookupGeneratedAudio(ctx, id)
+	if err != nil || part == nil || part.AudioAttachmentID != id || part.AttachmentRevision != digest || part.Audio == nil || part.Audio.MediaType != typ || part.Audio.SizeBytes != int64(len(data)) {
+		t.Fatal("audio lookup", err)
+	}
+	for _, foreign := range []context.Context{platformResourceContext("audio-tenant", "other"), platformResourceContext("other-tenant", "actor-a")} {
+		if other, _ := a.LookupGeneratedAudio(foreign, id); other != nil {
+			t.Fatal("foreign audio visible")
+		}
+	}
 	if _, replay, err := a.CreateGeneratedAudio(ctx, id, name, typ, data); err != nil || replay != digest {
 		t.Fatal("replay", err)
 	}

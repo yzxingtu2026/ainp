@@ -173,6 +173,9 @@ describe('attachment preview support matrix', () => {
   it.each([
     ['image/png', 'image'],
     ['application/pdf', 'pdf'],
+    ['audio/wav', 'audio'],
+    ['audio/mpeg', 'audio'],
+    ['audio/ogg', 'audio'],
     ['video/mp4', 'video']
   ] as const)('loads and revokes a %s Blob preview', async (contentType, kind) => {
     const attachment = item(kind, contentType);
@@ -186,6 +189,20 @@ describe('attachment preview support matrix', () => {
     expect(preview.objectUrl.value).toBe('blob:preview-1');
     preview.close();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview-1');
+  });
+
+  it('checks the audio revision at prepare without requiring management access', async () => {
+    const preview = mountPreview();
+    const descriptor = { id: 'audio', name: 'music.wav', contentType: 'audio/wav', size: 512, revision: 'expected' };
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(item('audio', 'audio/wav', { sha256: 'changed' })));
+    await preview.open(descriptor);
+    expect(preview.state.value).toBe('error');
+    expect(mockedTransferBlob).not.toHaveBeenCalled();
+    mockedPrepareDownload.mockResolvedValueOnce(prepareResult(item('audio', 'audio/wav', { sha256: 'expected' })));
+    await preview.open(descriptor);
+    expect(preview.state.value).toBe('ready');
+    expect(mockedFetchAttachment).not.toHaveBeenCalled();
+    expect(mockedTransferBlob).toHaveBeenCalledTimes(1);
   });
 
   it('loads metadata for an attachment ID before previewing', async () => {

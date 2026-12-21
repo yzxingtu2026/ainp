@@ -75,7 +75,7 @@ onCancel(() => task.abort());
 | `AttachmentPicker` | 选择器：我的上传 + 选择器内上传；业务主入口 |
 | `AttachmentUpload` | 队列上传 UI（由选择器/中心复用） |
 | `AttachmentList` | 列表、统一预览入口、下载、解绑/删除确认 |
-| `AttachmentPreview` | 统一预览分派器：图片/PDF/视频/text/markdown/docx/xlsx，状态、下载兜底、新窗口与资源回收 |
+| `AttachmentPreview` | 统一预览分派器：图片/PDF/视频/音频/text/markdown/docx/xlsx，状态、下载兜底、新窗口与资源回收 |
 | `AttachmentField` | 打开选择器并绑定到 resource；无 resourceId 时临时 pending |
 
 `AttachmentPicker` 必须显式区分选择语义：默认 `replace` 返回最终选择集合；绑定型业务使用 `append` + `lockedSelectedIds`，已关联项显示锁定状态且确认事件只返回本次新增项。解除关联由业务列表独立操作，禁止把锁定项作为新增请求重复提交。
@@ -98,6 +98,7 @@ AI Builder 的预览消息仍只支持图片。全局助手/Workspace 的共享 
 |----------|----------|------|
 | ready `image/*` | 原生 `img` | Blob Object URL，保持比例自适应，滚轮缩放/拖动 |
 | ready 精确 `application/pdf` | `@vue-office/pdf` | pdfjs 受控渲染 ArrayBuffer，禁止 iframe |
+| ready `audio/*` | 原生 `audio controls` | 经附件鉴权下载整段，展示文件名和大小，沿用 50 MiB 上限 |
 | ready `video/*` | 原生 `video` | Blob 全量下载后播放，不支持 Range、自适应码率或转码 |
 | ready `text/plain`（.txt 兜底） | 等宽 `pre` 纯文本 | 保留换行、不渲染 HTML（防 XSS）；>2 MiB 截断展示并提示下载完整内容 |
 | ready `text/markdown`（.md 兜底） | 复用 `markdown-renderer.vue` | 只读渲染，同样受 2 MiB 截断守卫 |
@@ -133,7 +134,7 @@ Demo：`/demo/attachments`（选择器主路径）。
 - multipart 上传只传平台 `filePath`，不在 JS 内存全量读取；filename、Part MIME 和表单字段不能作为正式元数据
 - 不发送 `tenant_id`、完整 object key 或未注册 `resource_type`
 - **禁止**拼 ObjectStore / OSS URL 或厂商图片处理参数
-- 业务页面禁止绕过 `AttachmentPreview` 自建图片/PDF/视频预览分支
+- 业务页面禁止绕过 `AttachmentPreview` 自建图片/PDF/视频/音频预览分支
 - 预览 Object URL 关闭/卸载时 `revokeObjectURL`
 
 ## 检查清单
@@ -141,7 +142,7 @@ Demo：`/demo/attachments`（选择器主路径）。
 - [ ] 业务只用统一 Client / 组件，不拼 Provider URL
 - [ ] `resourceType` 来自常量且后端已注册 AccessPolicy
 - [ ] 宫格不在 thumb 未就绪时拉原图
-- [ ] 图片/PDF/视频预览复用 `AttachmentPreview`，非 ready/不支持/超限不发起预览下载
+- [ ] 图片/PDF/视频/音频预览复用 `AttachmentPreview`，非 ready/不支持/超限不发起预览下载
 - [ ] `pnpm test:attachment-preview` 通过并由 CI 明确执行
 - [ ] `pnpm typecheck` / `pnpm build` 通过
 - [ ] 变更同步本文档与 Agent 规则并 `agent-rules sync`
@@ -155,3 +156,6 @@ Demo：`/demo/attachments`（选择器主路径）。
 取消选择不会改动字段。取消传输或关闭上传面板由共享队列中止请求，pending/failed 按原 expires_at 清理，重试重新 prepare。已完成的 ready 上传保留在「我的上传」，取消选择或从草稿移除不会删除用户文件。只有保存图才建立工作流版本链接。示例和权限矩阵见[工作流媒体契约](workflow.md#mediaref-与有序绑定图版本-1)。
 
 工作流快照通过附件 ID 复用缩略图与查看器。有 `workflow.run_get` 权限的调用者可按需复制原文件临时链接。每次点击都提交当前 ID 和已有 revision，按统一附件传输基址解析相对路径，仅提示本地化过期时间。禁止把链接写回快照或缓存到 Store。已有附件时优先走附件链路，无扩展名的历史 URL 可按 MIME 或媒体类型识别，供应商来源不自动预览。
+
+
+助手音频卡片从 `output_audio` 取得服务端生成的文件名、类型、大小和可选时长，使用带 `revision` 的 `AttachmentPreviewDescriptor`。播放与下载均走当前用户的 download prepare，核对返回 ID 和 SHA-256 后才执行 transfer，无需附件管理详情权限。历史消息、工作台与侧边栏共用同一入口。纯 URL 来源仍仅支持图片和视频。超过 50 MiB 的音频沿用手动下载兜底。

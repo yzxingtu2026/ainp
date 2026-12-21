@@ -125,3 +125,34 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 	}
 	return toAttachmentView(row), nil
 }
+
+// LookupGeneratedAudio checks the original owner even when the actor can manage
+// other users' attachments. Recovery must never adopt someone else's output.
+func (s *AttachmentService) LookupGeneratedAudio(ctx context.Context, id string) (*aimodelruntime.ContentPart, error) {
+	tenant, user, err := tenantIdentity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := newAttachmentRepositories(ctx, s.db)
+	if err != nil {
+		return nil, err
+	}
+	row, err := repos.attachments.GetByID(id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if row.TenantID != tenant || row.Status != status.AttachmentReady || row.UploaderID != user || row.UploaderKind != string(attachmentPrincipal(ctx).Kind) {
+		return nil, errors.New("generated audio unavailable")
+	}
+	if err := s.authorizeDownload(ctx, tenant, user, &row); err != nil {
+		return nil, err
+	}
+	part := aimodelruntime.ContentPart{Type: aimodelruntime.PartOutputAudio, AudioAttachmentID: row.ID, AttachmentRevision: row.SHA256, Audio: &aimodelruntime.AudioMetadata{MediaType: row.ContentType, SizeBytes: row.Size}}
+	if _, err := part.ProjectOutputAudio(); err != nil {
+		return nil, err
+	}
+	return &part, nil
+}

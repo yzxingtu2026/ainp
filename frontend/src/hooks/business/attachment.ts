@@ -6,7 +6,16 @@ import { $t } from '@/locales';
 import { getRequestErrorMessage, getStandaloneErrorMessage } from '@/service/request';
 
 export type AttachmentDownloadVariant = Api.Attachment.DownloadVariant;
-export type AttachmentPreviewKind = 'image' | 'pdf' | 'video' | 'text' | 'markdown' | 'docx' | 'xlsx' | 'unsupported';
+export type AttachmentPreviewKind =
+  | 'image'
+  | 'pdf'
+  | 'video'
+  | 'audio'
+  | 'text'
+  | 'markdown'
+  | 'docx'
+  | 'xlsx'
+  | 'unsupported';
 export type AttachmentPreviewState =
   | 'idle'
   | 'loading'
@@ -30,6 +39,7 @@ export interface AttachmentPreviewDescriptor {
   name: string;
   contentType: string;
   size?: number;
+  revision?: string;
 }
 
 export function isAttachmentUrlSource(
@@ -56,6 +66,7 @@ export function attachmentPreviewKind(contentType: string, fileName = ''): Attac
   if (normalized.startsWith('image/')) return 'image';
   if (normalized === 'application/pdf') return 'pdf';
   if (normalized.startsWith('video/')) return 'video';
+  if (normalized.startsWith('audio/')) return 'audio';
   if (normalized === 'text/plain') return 'text';
   if (normalized === 'text/markdown') return 'markdown';
   if (normalized === DOCX_MIME) return 'docx';
@@ -84,7 +95,7 @@ export function canPreviewAttachment(
 /** 下载准备 → 短时 URL 拉流；不缓存 token。 */
 export async function downloadAttachmentById(
   id: string,
-  options?: { variant?: AttachmentDownloadVariant; signal?: AbortSignal }
+  options?: { variant?: AttachmentDownloadVariant; signal?: AbortSignal; revision?: string }
 ): Promise<{ blob: Blob; name: string; contentType: string; variant: AttachmentDownloadVariant }> {
   const variant = options?.variant || 'original';
   const { data, error } = await prepareAttachmentDownload(id, {
@@ -94,6 +105,9 @@ export async function downloadAttachmentById(
   });
   if (error || !data) {
     throw new Error(getRequestErrorMessage(error, $t('page.attachment.downloadFailed')));
+  }
+  if (options?.revision && (data.attachment.id !== id || data.attachment.sha256 !== options.revision)) {
+    throw new Error($t('page.attachment.previewUnavailable'));
   }
   const transferToken = data.token;
   const downloadUrl = data.download_url || `/api/v1/attachments/transfer/${data.attachment.id}`;
@@ -251,6 +265,7 @@ export function useAttachmentPreview(options?: { maxBlobSizeBytes?: number }) {
       // 详情预览用原文件；宫格另走 useAttachmentGridThumbs。
       const result = await downloadAttachmentById(item.id, {
         variant: 'original',
+        revision: typeof input !== 'string' && isAttachmentPreviewDescriptor(input) ? input.revision : undefined,
         signal: controller.signal
       });
       if (version !== requestVersion || controller.signal.aborted) return;
@@ -464,6 +479,7 @@ export function attachmentTypeIcon(contentType: string, fileName = ''): string {
   const kind = attachmentPreviewKind(contentType, fileName);
   if (kind === 'image') return 'mdi:image-outline';
   if (kind === 'video') return 'mdi:video-outline';
+  if (kind === 'audio') return 'mdi:music-note-outline';
   if (kind === 'pdf') return 'mdi:file-pdf-box';
   if (kind === 'docx') return 'mdi:file-word-outline';
   if (kind === 'xlsx') return 'mdi:file-excel-outline';
