@@ -1052,6 +1052,22 @@ declare namespace App {
           citationFailed: string;
           confirmDeleteBase: string;
           confirmDeleteDocument: string;
+          editDocument: string;
+          editSave: string;
+          editSaved: string;
+          editLoadFailed: string;
+          editSaveFailed: string;
+          editUnsupported: string;
+          editTooLarge: string;
+          editDecodeFailed: string;
+          editConflict: string;
+          editDiscardConfirm: string;
+          editReloadConfirm: string;
+          editCopy: string;
+          editCopied: string;
+          editCopyFailed: string;
+          editReload: string;
+          editOpenPreview: string;
           validation: { name: string };
         };
         aiAgents: {

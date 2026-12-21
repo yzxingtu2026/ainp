@@ -4,6 +4,7 @@ import {
   getRequestErrorMessage,
   getRequestErrorMode,
   getStandaloneErrorMessage,
+  isRevisionConflictError,
   shouldShowGlobalRequestError
 } from './error';
 
@@ -40,4 +41,17 @@ test('request messages use the localized envelope and never Axios technical text
 
 test('standalone local errors may retain an explicitly constructed user-facing message', () => {
   assert.equal(getStandaloneErrorMessage(new Error('授权请求无效或已过期'), '操作失败'), '授权请求无效或已过期');
+});
+
+test('revision conflict detection only matches backend code 40004 on the envelope', () => {
+  const conflict = axiosError();
+  conflict.response.data.code = 40004;
+  assert.equal(isRevisionConflictError(conflict), true);
+  const stringCode = axiosError();
+  (stringCode.response.data as { code: unknown }).code = '40004';
+  assert.equal(isRevisionConflictError(stringCode), true);
+  assert.equal(isRevisionConflictError(axiosError()), false);
+  assert.equal(isRevisionConflictError(new Error('40004')), false);
+  assert.equal(isRevisionConflictError(null), false);
+  assert.equal(isRevisionConflictError({ isAxiosError: true }), false);
 });

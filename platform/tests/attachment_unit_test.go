@@ -78,6 +78,30 @@ func TestAttachmentTransferTokenIssueAndParse(t *testing.T) {
 	}
 }
 
+func TestAttachmentTransferTokenZeroSizeDownload(t *testing.T) {
+	svc, err := attachment.NewTransferTokenService("unit-secret", "ainp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, _, err := svc.Issue(attachment.IssueTransferInput{
+		TenantID: "t1", PrincipalID: "u1", AttachmentID: "a-empty",
+		Op: attachment.OpDownload, Size: 0, TTL: time.Minute,
+	})
+	if err != nil || token == "" {
+		t.Fatalf("zero-size download issue = %q %v", token, err)
+	}
+	claims, err := svc.Parse(token)
+	if err != nil || claims.Size != 0 || claims.Op != attachment.OpDownload {
+		t.Fatalf("zero-size download claims = %#v %v", claims, err)
+	}
+	if _, _, _, err := svc.Issue(attachment.IssueTransferInput{
+		TenantID: "t1", PrincipalID: "u1", AttachmentID: "a-neg",
+		Op: attachment.OpDownload, Size: -1, TTL: time.Minute,
+	}); err == nil {
+		t.Fatal("negative download size must stay rejected")
+	}
+}
+
 func TestAttachmentTransferTokenLegacyUIDFallbackAndConflict(t *testing.T) {
 	svc, err := attachment.NewTransferTokenService("unit-secret", "ainp")
 	if err != nil {

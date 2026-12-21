@@ -40,6 +40,7 @@ export const AI_ACTIONS = {
   knowledgeBaseStatus: 'ai.knowledge_base_status_update',
   knowledgeBaseDelete: 'ai.knowledge_base_delete',
   knowledgeDocumentList: 'ai.knowledge_document_list',
+  knowledgeDocumentGet: 'ai.knowledge_document_get',
   knowledgeDocumentCreate: 'ai.knowledge_document_create',
   knowledgeDocumentUpdate: 'ai.knowledge_document_update',
   knowledgeDocumentDelete: 'ai.knowledge_document_delete',

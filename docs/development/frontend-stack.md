@@ -75,6 +75,8 @@ if (result.error) {
 
 原生 `fetch`、附件 Transfer、SSE 等非统一请求链路可以本地展示，但必须通过 `getStandaloneErrorMessage(error, fallback)` 过滤 Axios 技术文案。统一请求失败不得经 `throw error` 后在外层 catch 再次显示；必须区分 Axios 请求错误与本地异常，确保只有一个展示方。
 
+乐观锁冲突统一用 `isRevisionConflictError(error)`（`src/service/request/error.ts`，信封 code 40004）识别，禁止各页面散落硬编码数字比较；冲突分支保留本地草稿并提示刷新重试。
+
 `pnpm test:request-error-boundary` 同时执行错误模式单测、静态扫描正反例和全仓扫描。门禁会追踪 `await` 返回的解构 `error`、别名以及 `result.error`，阻止其 `.message` 流入 toast 或内联状态；无需展示文案的默认失败分支直接返回即可。
 
 ## 列表页滚动容器

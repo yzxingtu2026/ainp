@@ -162,13 +162,20 @@ export const deleteKnowledgeBase = (id: string, revision: number) =>
   post<{ deleted: boolean }>('knowledge-bases/delete', { id, revision });
 export const fetchKnowledgeDocuments = (params: Record<string, unknown>) =>
   post<Api.AI.Page<Api.AI.KnowledgeDocument>>('knowledge-documents/list', params);
+export const fetchKnowledgeDocument = (id: string, options?: RequestErrorOptions) =>
+  post<Api.AI.KnowledgeDocument>('knowledge-documents/get', { id }, options);
 export const createKnowledgeDocument = (knowledgeBaseId: string, attachmentId: string) =>
   post<Api.AI.KnowledgeDocument>('knowledge-documents/create', {
     knowledge_base_id: knowledgeBaseId,
     attachment_id: attachmentId
   });
-export const updateKnowledgeDocument = (id: string, attachmentId: string, revision: number) =>
-  post<Api.AI.KnowledgeDocument>('knowledge-documents/update', { id, attachment_id: attachmentId, revision });
+export const updateKnowledgeDocument = (
+  id: string,
+  attachmentId: string,
+  revision: number,
+  options?: RequestErrorOptions
+) =>
+  post<Api.AI.KnowledgeDocument>('knowledge-documents/update', { id, attachment_id: attachmentId, revision }, options);
 export const deleteKnowledgeDocument = (id: string, revision: number) =>
   post<{ deleted: boolean }>('knowledge-documents/delete', { id, revision });
 export const retryKnowledgeDocument = (id: string) =>

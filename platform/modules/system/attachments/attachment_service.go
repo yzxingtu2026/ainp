@@ -73,7 +73,7 @@ func (s *AttachmentService) Policies() *attachment.PolicyRegistry { return s.pol
 type attachmentPrepareRequest struct {
 	OriginalName string `json:"original_name" validate:"required,max=255"`
 	ContentType  string `json:"content_type,omitempty" validate:"omitempty"`
-	Size         int64  `json:"size" validate:"required,min=1"`
+	Size         int64  `json:"size" validate:"omitempty,min=0"`
 	Transport    string `json:"transport,omitempty" validate:"omitempty,oneof=raw multipart"`
 }
 
@@ -154,7 +154,10 @@ func (s *AttachmentService) UploadPrepare(ctx context.Context, input json.RawMes
 	req.OriginalName = strings.TrimSpace(req.OriginalName)
 	req.ContentType = strings.TrimSpace(req.ContentType)
 	req.Transport = strings.TrimSpace(strings.ToLower(req.Transport))
-	if req.OriginalName == "" || req.Size <= 0 {
+	if req.OriginalName == "" || req.Size < 0 {
+		return nil, errs.ValidationKey("attachment.invalid_meta", "original_name and size required")
+	}
+	if req.Size == 0 && !emptyTextUploadAllowed(req.ContentType, req.Transport) {
 		return nil, errs.ValidationKey("attachment.invalid_meta", "original_name and size required")
 	}
 	if err := validateOriginalName(req.OriginalName); err != nil {
@@ -1159,6 +1162,14 @@ func mimeAllowed(allowed []string, mime string) bool {
 		}
 	}
 	return false
+}
+
+func emptyTextUploadAllowed(contentType, transport string) bool {
+	normalized := strings.ToLower(strings.TrimSpace(strings.Split(contentType, ";")[0]))
+	if normalized != "text/plain" && normalized != "text/markdown" {
+		return false
+	}
+	return transport == "" || transport == attachment.TransferTransportRaw
 }
 
 func setAttachmentAudit(ctx context.Context, attachmentID, summary string) {
