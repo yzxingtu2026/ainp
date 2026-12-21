@@ -72,7 +72,7 @@ func TestDashScopeVideoAliasInvocationPostgres(t *testing.T) {
 	}
 	svc := ai.NewService(db, types, cipher)
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t1", PrincipalID: "u1", SessionID: "s1", Realm: auth.RealmTenant})
-	value, err := svc.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "bailian-video", Name: "Bailian", Protocol: aimodel.ProtocolDashScopeVideo, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", Credential: "DO-NOT-PERSIST-RAW", Status: "enabled"})
+	value, err := svc.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "bailian-video", Name: "Bailian", Protocols: []string{aimodel.ProtocolDashScopeVideo}, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", Credential: "DO-NOT-PERSIST-RAW", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

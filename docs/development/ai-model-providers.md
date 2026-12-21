@@ -6,7 +6,7 @@
 
 `Alias -> ModelResolver -> Deployment -> Provider -> ProviderTypeRegistry / CredentialCipher`
 
-模型列表发现、Generate/Stream 与 Embedding Runtime 已纳入平台能力；图片/音频生成、RAG 业务检索与完整 Workspace 仍按各自 Issue 交付。业务只能引用 Alias，不得旁路 Resolver。Provider `protocol` 只描述线协议、认证和请求/响应格式，不代表具体模型能力。
+聊天、向量、图像和视频均按部署固定的单一协议执行。供应商的 `protocols` 描述可选传输协议、认证和请求/响应格式，模型实际能力仍由部署声明并与所选协议取交集。
 
 ## Provider Type
 
@@ -18,6 +18,33 @@ Provider Type 由代码注册，`protocol` 是稳定契约。注册项包含配�
 2. 如支持发现，实现 `ModelDiscoveryProvider`，输出标准 `RemoteModelPage`。
 3. 明确 Adapter 已实现能力。Deployment 勾选不能扩大此上限。
 4. 添加 Registry、发现响应限制、错误脱敏和 SSRF 测试。
+
+## 供应商、部署与发现协议（#329）
+
+- `providers/create` 和 `providers/update` 均提交非空 `protocols` 字符串数组，例如 `["openai","openai_compatible","dashscope_video"]`。服务按注册表逐项校验，去掉首尾空格，按首次出现顺序去重。列表和详情只返回 `protocols`。所有协议共用一个 Endpoint 和一份凭证，留空地址时各适配器沿用自己的默认行为。
+- `config` 按选中协议的 `config_schema` 并集校验键名，持久化为平铺的 `config_json`。编辑端保留仍适用的配置，移除协议时去掉其独有键。供应商配置不覆盖部署的模型参数。
+- `provider-types/list` 从注册的能力上限投影 `model_types`。新建部署与批量导入每一项都可传 `protocol`。省略时先过滤可用协议，再优先取 `openai_compatible`，否则取唯一匹配项。剩余多项时要求明确选择，避免按数组排列顺序路由。显式指定必须属于该供应商且匹配类型，不匹配时拒绝请求。
+- 编辑部署省略 `protocol` 会保留原值。修改类型或协议会重跑校验，重新启用及绑定 Alias 时也校验原协议。修改供应商协议顺序或新增协议不会迁移部署。移除仍被启用或停用部署引用的协议返回 `CodeConflict`，提示按代码列出受影响的部署。
+- 管理端编辑供应商与部署时提交读取到的 `revision`，版本冲突请刷新。服务在同一事务内锁定供应商后校验协议和写入部署，批量导入按供应商 ID 排序加锁，整批原子提交。发现和执行不会持有这些锁。
+- `providers/discover-models` 的可选 `protocol` 只在已选且支持发现的协议中按同一规则选择。管理端翻页和跳转补录保留发现协议。导入时优先使用与类型相符的发现协议，也可逐项选择其他匹配协议。发现结果仍按供应商和远端模型 ID 判重。
+- `providers/delete` 接收 `{"id":"供应商 ID"}`，要求 `ai.provider_delete` 权限，仅可删除已停用、模型目录为空的供应商。操作审计标记 `ai_provider`，风险为破坏性，凭据边界排除 AI 暴露。不会级联清理引用或历史台账。若历史库的外键仍保护调用记录或知识索引，保留旧行并核对引用。
+
+| 模型类型 | 可启用的内置协议 |
+| --- | --- |
+| chat | openai、anthropic、openai_compatible |
+| embedding | openai、openai_compatible |
+| image | openai、openai_compatible、openrouter_image |
+| video | ark_video、dashscope_video |
+
+Anthropic 可作为停用向量目录的候选。当前注册表和运行时没有 Anthropic 向量适配器，启用前必须改选支持向量的协议。图像模型的参考图仍遵循所选协议，OpenAI 官方适配器拒绝参考图，兼容适配器支持 generations 的 image 字段。OpenRouter 图像部署启用前须有 `limits.image_parameters`。
+
+## 升级与回退
+
+不新增环境变量。维护窗口暂停写入、排空在途任务，停旧 API 和 Worker，备份数据库与迁移账本。确认配置和安装状态文件指向同一目标库，手动执行 `ainp-migrate status`、`ainp-migrate up`、`ainp-migrate status`，确认 0114 已应用，再同步切换 API、Worker、管理端和自建客户端。旧版请求只含 `protocol` 时无法创建或更新供应商。
+
+`0114_provider_protocols.sql` 按租户和供应商 ID 将原协议写入所有部署，再将供应商协议转为单元素 JSON 数组并删除原列。供应商 ID、密文和 Alias 不变。新安装由 Host 建表并安装同样的检查与外键。没有自动合并重复行。合并配置时先给目标供应商增加协议，建立并验证新部署，逐一切换 Alias，核对旧引用后清空旧目录、停用并删除旧供应商。
+
+回退前停写并导出增量。在隔离副本用 `psql -X -v ON_ERROR_STOP=1 -1 -f platform/migrations/down/0114_provider_protocols.sql` 演练。脚本锁表检查每个供应商只有一个协议且全部部署匹配，任何歧义都会中止。多协议数据应先由管理员拆分并迁移引用。脚本只还原结构和协议，无法恢复已删除的供应商或凭证。生产退版使用升级前协调备份和经核对的增量，或发布前向修复。迁移账本只支持前向升级，禁止手改账本或将旧程序直接连接新版库。
 
 ## Provider 与加密凭证
 
@@ -33,7 +60,7 @@ Provider 按 AuthContext 的 `tenant_id` 隔离。管理员提交的供应商凭
 
 Deployment 是管理员确认后的本地模型资产。远端发现结果只是候选，不得自动创建或启用 Deployment；远端缺少类型/能力时 UI 必须要求管理员确认。手工模型同样必须声明类型、能力和限制。
 
-稳定 model type：`chat`、`embedding`、`rerank`、`image`、`speech`、`transcription`。`vision` 是 chat 输入能力，不是 model type。通用 modality/feature 的有效能力为：
+稳定 model type：`chat`、`embedding`、`rerank`、`image`、`video`、`speech`、`transcription`。`vision` 是 chat 输入能力，不是 model type。通用 modality/feature 的有效能力为：
 
 `Provider Adapter 已实现能力 ∩ Deployment 声明能力`
 

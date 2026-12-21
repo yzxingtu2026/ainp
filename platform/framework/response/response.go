@@ -80,7 +80,7 @@ func Fail(c *gin.Context, err error) {
 		key = "common.internal_error"
 	} else if key != "" {
 		// 优先用 i18n 解析 message_key
-		msg = i18n.T(l, key)
+		msg = ae.AppendPublicCodes(i18n.T(l, key))
 	} else {
 		// 兑底：使用 AppError.Message
 		msg = ae.Message

@@ -369,7 +369,7 @@ func TestModelCatalogAndEmbeddingRuntimePostgresInvocationAndTenantIsolation(t *
 	}
 	svc := ai.NewService(db, types, cipher)
 	ctx1 := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t1", PrincipalID: "u1", SessionID: "s1", Realm: auth.RealmTenant, RequestID: "req-1"})
-	createdProvider, err := svc.CreateProvider(ctx1, ai.ProviderCreateRequest{Code: "openai-local", Name: "OpenAI", Protocol: aimodel.ProtocolOpenAI, Credential: "sk-test", Status: "enabled"})
+	createdProvider, err := svc.CreateProvider(ctx1, ai.ProviderCreateRequest{Code: "openai-local", Name: "OpenAI", Protocols: []string{aimodel.ProtocolOpenAI}, Credential: "sk-test", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

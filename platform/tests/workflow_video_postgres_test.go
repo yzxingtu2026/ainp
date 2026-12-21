@@ -36,7 +36,7 @@ func videoWorkflow(t *testing.T) (*sandboxExecFixture, func(bool) string) {
 	a := f.platform.App
 	models := a.ModelResolver.(*modelruntime.Service)
 	provider, err := models.CreateProvider(f.ownerCtx, modelruntime.ProviderCreateRequest{Code: "fixture", Name: "Fixture",
-		Protocol: aimodel.ProtocolDashScopeVideo, BaseURL: "https://dashscope.aliyuncs.com", Credential: "fixture-only", Status: "enabled"})
+		Protocols: []string{aimodel.ProtocolDashScopeVideo}, BaseURL: "https://dashscope.aliyuncs.com", Credential: "fixture-only", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

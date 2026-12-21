@@ -10,7 +10,8 @@ type Provider struct {
 	TenantID             string          `gorm:"size:64;not null;uniqueIndex:ux_ai_providers_tenant_code" json:"-"`
 	Code                 string          `gorm:"size:64;not null;uniqueIndex:ux_ai_providers_tenant_code" json:"code" title:"编码"`
 	Name                 string          `gorm:"size:128;not null" json:"name" title:"名称"`
-	Protocol             string          `gorm:"size:64;not null" json:"protocol" title:"协议"`
+	Protocols            []string        `gorm:"column:protocols_json;type:jsonb;serializer:json;not null" json:"protocols" title:"协议"`
+	Revision             int64           `gorm:"not null;default:1" json:"revision" title:"修订号"`
 	BaseURL              string          `gorm:"size:512" json:"base_url" title:"服务地址"`
 	CredentialCiphertext string          `gorm:"type:text;not null" json:"-"`
 	CredentialConfigured bool            `gorm:"-" json:"credential_configured" title:"已配置凭据"`
@@ -23,6 +24,8 @@ type Provider struct {
 func (Provider) TableName() string { return "ai_providers" }
 
 type Deployment struct {
+	Protocol         string          `gorm:"size:64;not null" json:"protocol" title:"执行协议"`
+	Revision         int64           `gorm:"not null;default:1" json:"revision" title:"修订号"`
 	ID               string          `gorm:"primaryKey;size:64" json:"id" title:"标识"`
 	TenantID         string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_tenant_code" json:"-"`
 	ProviderID       string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_provider_remote;index" json:"provider_id" title:"供应商标识"`

@@ -27,25 +27,40 @@ const Button = defineComponent({
   emits: ['click'],
   template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>'
 });
+const Select = defineComponent({
+  name: 'AppSelect',
+  props: { value: String, options: Array },
+  emits: ['update:value'],
+  template: '<div />'
+});
 const mounted: Array<ReturnType<typeof mount>> = [];
 afterEach(() => {
   mounted.splice(0).forEach(wrapper => wrapper.unmount());
   vi.clearAllMocks();
 });
 
+const providerTypes: Api.AI.ProviderType[] = [
+  { protocol: 'openai', name: 'OpenAI', model_discovery: true, model_types: ['chat', 'image'], config_schema: null }
+];
+
 function openDialog(canImport = true) {
   const wrapper = mount(DiscoveryImportDialog, {
-    props: { show: false, providerId: 'provider-1', canImport },
+    props: { show: false, providerId: 'provider-1', providerTypes, canImport },
     global: {
       stubs: {
         NModal: Modal,
         NDataTable: Table,
         NButton: Button,
         NInput: true,
+        NFormItem: { template: '<div><slot /></div>' },
+        NCheckboxGroup: true,
+        NCheckbox: true,
+        NAlert: true,
+        NText: true,
         NCollapse: { template: '<div><slot /></div>' },
         NCollapseItem: { template: '<div />' },
         NSpace: { template: '<div><slot /></div>' },
-        AppSelect: true
+        AppSelect: Select
       }
     }
   });
@@ -73,7 +88,7 @@ describe('shared discovery import dialog', () => {
     const wrapper = openDialog();
     await wrapper.setProps({ show: true });
     await flushPromises();
-    expect(loadDiscoveredModels).toHaveBeenCalledWith('provider-1');
+    expect(loadDiscoveredModels).toHaveBeenCalledWith('provider-1', undefined, 'openai');
     expect(wrapper.getComponent(Table).props('data')).toEqual([candidate]);
     wrapper.getComponent(Table).vm.$emit('update:checked-row-keys', [candidate.id]);
     await nextTick();
@@ -85,6 +100,7 @@ describe('shared discovery import dialog', () => {
     expect(importAIDeployments).toHaveBeenCalledWith([
       expect.objectContaining({
         provider_id: 'provider-1',
+        protocol: 'openai',
         remote_model_id: candidate.id,
         model_type: 'chat',
         limits: candidate.suggested_limits,
@@ -116,7 +132,7 @@ describe('shared discovery import dialog', () => {
       .find(button => button.text() === '导入所选')
       ?.trigger('click');
     await flushPromises();
-    expect(wrapper.emitted('configure')).toEqual([[uncatalogued, []]]);
+    expect(wrapper.emitted('configure')).toEqual([[uncatalogued, [], 'openai']]);
     expect(importAIDeployments).not.toHaveBeenCalled();
   });
 
@@ -134,7 +150,7 @@ describe('shared discovery import dialog', () => {
       .find(button => button.text() === '导入所选')
       ?.trigger('click');
     await flushPromises();
-    expect(wrapper.emitted('configure')).toEqual([[first, [second.id]]]);
+    expect(wrapper.emitted('configure')).toEqual([[first, [second.id], 'openai']]);
   });
 
   it('opens route-provided manual models in order and continues the queue', async () => {
@@ -145,6 +161,7 @@ describe('shared discovery import dialog', () => {
       props: {
         show: true,
         providerId: 'provider-1',
+        providerTypes,
         configureModelIds: [first.id, second.id]
       },
       global: {
@@ -153,21 +170,71 @@ describe('shared discovery import dialog', () => {
           NDataTable: Table,
           NButton: Button,
           NInput: true,
+          NFormItem: { template: '<div><slot /></div>' },
+          NCheckboxGroup: true,
+          NCheckbox: true,
+          NAlert: true,
+          NText: true,
           NCollapse: { template: '<div><slot /></div>' },
           NCollapseItem: { template: '<div />' },
           NSpace: { template: '<div><slot /></div>' },
-          AppSelect: true
+          AppSelect: Select
         }
       }
     });
     mounted.push(wrapper);
     await flushPromises();
-    expect(wrapper.emitted('configure')).toEqual([[first, [second.id]]]);
+    expect(wrapper.emitted('configure')).toEqual([[first, [second.id], 'openai']]);
     wrapper.vm.configureNextManualModel();
     expect(wrapper.emitted('configure')).toEqual([
-      [first, [second.id]],
-      [second, []]
+      [first, [second.id], 'openai'],
+      [second, [], 'openai']
     ]);
+  });
+
+  it('prefers compatible, ignores video discovery and discards stale pages on a protocol switch', async () => {
+    let finishFirst!: (models: Api.AI.RemoteModel[]) => void;
+    vi.mocked(loadDiscoveredModels)
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            finishFirst = resolve;
+          })
+      )
+      .mockResolvedValueOnce([candidate]);
+    vi.mocked(importAIDeployments).mockResolvedValue({ error: null } as Awaited<
+      ReturnType<typeof importAIDeployments>
+    >);
+    const wrapper = openDialog();
+    await wrapper.setProps({
+      show: true,
+      providerTypes: [
+        ...providerTypes,
+        { ...providerTypes[0], protocol: 'ark_video', name: 'Video', model_discovery: false, model_types: ['video'] },
+        { ...providerTypes[0], protocol: 'openai_compatible', name: 'Compatible' }
+      ]
+    });
+    await flushPromises();
+    expect(loadDiscoveredModels).toHaveBeenCalledWith('provider-1', undefined, 'openai_compatible');
+    const selector = wrapper.getComponent(Select);
+    expect(selector.props('options')).toEqual([
+      { label: 'OpenAI', value: 'openai' },
+      { label: 'Compatible', value: 'openai_compatible' }
+    ]);
+    selector.vm.$emit('update:value', 'openai');
+    await flushPromises();
+    expect(loadDiscoveredModels).toHaveBeenLastCalledWith('provider-1', undefined, 'openai');
+    finishFirst([{ ...candidate, id: 'obsolete' }]);
+    await flushPromises();
+    expect(wrapper.getComponent(Table).props('data')).toEqual([candidate]);
+    wrapper.getComponent(Table).vm.$emit('update:checked-row-keys', [candidate.id]);
+    await nextTick();
+    await wrapper
+      .findAll('button')
+      .find(button => button.text() === '导入所选')!
+      .trigger('click');
+    await flushPromises();
+    expect(importAIDeployments).toHaveBeenCalledWith([expect.objectContaining({ protocol: 'openai' })]);
   });
 
   it('keeps import unavailable without deployment import permission', async () => {

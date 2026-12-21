@@ -221,3 +221,7 @@ AppError { Code, MessageKey, Message, Fields, Cause }
 ## 变更
 
 调整信封字段、HTTP 分工或码段时，同步更新本文档与 `.agents/rules/api-response.md`，并 `agent-rules sync`。
+
+### 在翻译后保留资源代码
+
+需要用户定位冲突资源时，可用 `errs.WithPublicCodes` 附加已授权可见的稳定业务代码。统一响应在翻译后保留代码列表，例如模型治理中阻止移除协议时列出当前租户的部署代码。禁止传入凭证、原始请求、上游诊断或未授权资源。内部错误仍只返回通用提示。

@@ -1835,6 +1835,17 @@ const local: App.I18n.Schema = {
     filterPlaceholder: 'Filter'
   },
   aiModel: {
+    protocol: 'Protocol',
+    protocols: 'Provider protocols',
+    selectProtocols: 'Select at least one protocol',
+    chooseProtocol: 'Select a protocol',
+    noProtocol: 'This provider has no matching protocol for this model type.',
+    deleteProviderConfirm: 'Delete the disabled provider “{name}” and its credential? This cannot be undone.',
+    discoveryProtocol: 'Discovery protocol',
+    discoveryUnsupported: 'This provider has no protocol that supports discovery.',
+    deploymentProtocol: 'Deployment protocol',
+    selectDeploymentProtocol: 'Choose a deployment protocol for each selected model. If none match, edit the provider protocols first.',
+    sharedEndpoint: 'All selected protocols share this endpoint and credential. Include the API version in the URL.',
     alias: 'Alias',
     bindAlias: 'Bind Alias',
     enabled: 'Enabled',

@@ -1793,6 +1793,17 @@ const local: App.I18n.Schema = {
     filterPlaceholder: '筛选'
   },
   aiModel: {
+    protocol: '协议',
+    protocols: '供应商协议',
+    selectProtocols: '请至少选择一个协议',
+    chooseProtocol: '请选择协议',
+    noProtocol: '该供应商没有与此模型类型匹配的协议',
+    deleteProviderConfirm: '确定删除已停用的供应商「{name}」及其凭证？删除后无法恢复。',
+    discoveryProtocol: '发现协议',
+    discoveryUnsupported: '该供应商没有支持模型发现的协议',
+    deploymentProtocol: '部署协议',
+    selectDeploymentProtocol: '请为所选模型选择可用的部署协议。如果没有匹配项，请先修改供应商协议。',
+    sharedEndpoint: '所选协议共用此地址和凭证。请填写带版本段的完整地址。',
     alias: '别名',
     bindAlias: '绑定别名',
     enabled: '启用',

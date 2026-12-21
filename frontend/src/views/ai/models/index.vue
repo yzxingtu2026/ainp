@@ -4,6 +4,8 @@ import { useRoute } from 'vue-router';
 import type { DataTableColumns } from 'naive-ui';
 import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
 import { $t } from '@/locales';
+import { useRevisionForm } from '@/hooks/common/useRevisionForm';
+import { executionTypes, preferredProtocol, protocolOptions, selectedTypes } from './protocols';
 import {
   AI_ACTIONS,
   MODEL_FEATURES,
@@ -18,6 +20,7 @@ import {
   fetchAIAliases,
   fetchAIDeployments,
   fetchAIProviders,
+  fetchProviderTypes,
   updateAIDeployment,
   updateAIDeploymentStatus,
   upsertAIAlias
@@ -31,6 +34,11 @@ const route = useRoute();
 const rows = ref<Api.AI.Deployment[]>([]);
 const aliases = ref<Api.AI.Alias[]>([]);
 const providers = ref<Api.AI.Provider[]>([]);
+const types = ref<Api.AI.ProviderType[]>([]);
+const { loadRevision, expectedRevision } = useRevisionForm<Api.AI.Deployment>();
+function providerTypes(id: string | null) {
+  return selectedTypes(types.value, providers.value.find(p => p.id === id)?.protocols);
+}
 const loading = ref(false);
 const query = reactive({ page: 1, page_size: 20, keyword: '', status: '' });
 const total = ref(0);
@@ -40,7 +48,8 @@ const aliasVisible = ref(false);
 const aliasDeployment = ref<Api.AI.Deployment | null>(null);
 const aliasCode = ref('');
 const form = reactive({
-  provider_id: '' as string | null,
+  provider_id: null as string | null,
+  protocol: null as string | null,
   code: '',
   remote_model_id: '',
   display_name: '',
@@ -55,14 +64,21 @@ const form = reactive({
   image_parameters_json: '',
   image_profile: ''
 });
-const isOpenRouterImage = computed(
-  () =>
-    form.model_type === 'image' &&
-    providers.value.find(provider => provider.id === form.provider_id)?.protocol === 'openrouter_image'
+const executionProtocols = computed(() => executionTypes(providerTypes(form.provider_id), form.model_type));
+watch(
+  [() => form.provider_id, () => form.model_type],
+  () => {
+    form.protocol = preferredProtocol(executionProtocols.value);
+  },
+  { flush: 'sync' }
 );
+const isOpenRouterImage = computed(() => form.model_type === 'image' && form.protocol === 'openrouter_image');
 const can = (p: string) => auth.userInfo.buttons.includes(p) || auth.userInfo.buttons.includes('*');
 const discoveryVisible = ref(false);
-const discoveryProvider = ref('');
+const discoveryProvider = ref<string | null>(null);
+const discoveryTypes = computed(() => providerTypes(discoveryProvider.value));
+const configureModelIDs = ref<string[]>([]);
+const initialProtocol = ref('');
 const discoveryDialog = ref<InstanceType<typeof DiscoveryImportDialog> | null>(null);
 const configuringDiscoveredModel = ref(false);
 const formContextBudget = computed(() =>
@@ -106,26 +122,39 @@ function invalidVisionConfig(input: string[], features: string[]) {
 function invalidStructuredOutputConfig(features: string[], strategies: string[]) {
   return features.includes('structured_output') !== strategies.length > 0;
 }
+async function loadProviders() {
+  const list: Api.AI.Provider[] = [];
+  for (let page = 1; ; page += 1) {
+    const { data } = await fetchAIProviders({ page, page_size: 100 });
+    if (!data?.items?.length) break;
+    list.push(...data.items);
+    if (!data.total || list.length >= data.total) break;
+  }
+  return list;
+}
 async function load() {
   loading.value = true;
   try {
-    const [d, a, p] = await Promise.all([
+    const [d, a, p, t] = await Promise.all([
       fetchAIDeployments(query),
       fetchAIAliases(),
-      fetchAIProviders({ page: 1, page_size: 100 })
+      loadProviders(),
+      fetchProviderTypes()
     ]);
     if (d.data) {
       rows.value = d.data.items;
       total.value = d.data.total;
     }
     aliases.value = a.data || [];
-    providers.value = p.data?.items || [];
+    providers.value = p;
+    types.value = t.data || [];
   } finally {
     loading.value = false;
   }
 }
 function openEditor(row?: Api.AI.Deployment) {
   editing.value = row || null;
+  loadRevision(row);
   Object.assign(
     form,
     row
@@ -143,10 +172,10 @@ function openEditor(row?: Api.AI.Deployment) {
           max_output_tokens: row.limits_json.max_output_tokens || null,
           max_input_images: row.limits_json.max_input_images || null,
           image_parameters_json: JSON.stringify(row.limits_json.image_parameters || {}, null, 2),
-          image_profile: typeof row.config_json.image_profile === 'string' ? row.config_json.image_profile : ''
+          image_profile: typeof row.config_json?.image_profile === 'string' ? row.config_json.image_profile : ''
         }
       : {
-          provider_id: '',
+          provider_id: null,
           code: '',
           remote_model_id: '',
           display_name: '',
@@ -162,9 +191,10 @@ function openEditor(row?: Api.AI.Deployment) {
           image_profile: ''
         }
   );
+  form.protocol = row?.protocol ?? preferredProtocol(executionProtocols.value);
   visible.value = true;
 }
-function configureDiscoveredModel(model: Api.AI.RemoteModel) {
+function configureDiscoveredModel(model: Api.AI.RemoteModel, _queued: string[], protocol: string) {
   configuringDiscoveredModel.value = true;
   editing.value = null;
   Object.assign(form, {
@@ -188,6 +218,7 @@ function configureDiscoveredModel(model: Api.AI.RemoteModel) {
     image_parameters_json: JSON.stringify(model.suggested_limits.image_parameters || {}, null, 2),
     image_profile: ''
   });
+  form.protocol = preferredProtocol(executionProtocols.value, protocol);
   discoveryVisible.value = false;
   visible.value = true;
 }
@@ -198,6 +229,10 @@ watch(visible, (opened, wasOpened) => {
   }
 });
 async function save() {
+  if (!form.protocol || !executionProtocols.value.some(type => type.protocol === form.protocol)) {
+    window.$message?.warning($t('aiModel.selectDeploymentProtocol'));
+    return;
+  }
   let imageParameters: Record<string, Api.AI.ImageParameter> | undefined;
   if (isOpenRouterImage.value) {
     try {
@@ -223,6 +258,7 @@ async function save() {
     return;
   }
   const common = {
+    protocol: form.protocol,
     display_name: form.display_name,
     model_type: form.model_type,
     capabilities: {
@@ -242,10 +278,10 @@ async function save() {
           }
         : {})
     },
-    config: { metadata_source: 'manual', ...(form.image_profile ? { image_profile: form.image_profile } : {}) }
+    config: { ...editing.value?.config_json, metadata_source: 'manual', image_profile: form.image_profile || undefined }
   };
   const result = editing.value
-    ? await updateAIDeployment({ id: editing.value.id, ...common })
+    ? await updateAIDeployment({ id: editing.value.id, revision: expectedRevision.value, ...common })
     : await createAIDeployment({
         provider_id: form.provider_id ?? '',
         code: form.code,
@@ -267,7 +303,12 @@ async function removeDeployment(r: Api.AI.Deployment) {
   if (!error) await load();
 }
 function openDiscovery() {
-  if (!discoveryProvider.value) discoveryProvider.value = providers.value.find(x => x.status === 'enabled')?.id || '';
+  initialProtocol.value = '';
+  configureModelIDs.value = [];
+  if (!discoveryProvider.value)
+    discoveryProvider.value =
+      providers.value.find(x => x.status === 'enabled' && providerTypes(x.id).some(type => type.model_discovery))?.id ||
+      null;
   if (!discoveryProvider.value) {
     window.$message?.warning('请先选择可用的模型供应商');
     return;
@@ -295,6 +336,7 @@ async function removeAlias(code: string) {
 const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
   { title: '代码', key: 'code', minWidth: 120 },
   { title: '远端模型', key: 'remote_model_id', minWidth: 180 },
+  { title: $t('aiModel.deploymentProtocol'), key: 'protocol', minWidth: 160 },
   { title: '类型', key: 'model_type', width: 110 },
   {
     title: '元数据来源',
@@ -312,7 +354,9 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
         { size: 4 },
         {
           default: () =>
-            r.capabilities_json.features.map(x => h(NTag, { size: 'small' }, { default: () => featureLabel(x) }))
+            (r.capabilities_json.features || []).map(x =>
+              h(NTag, { size: 'small' }, { default: () => featureLabel(x) })
+            )
         }
       )
   },
@@ -385,13 +429,13 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
       })
   }
 ]);
-const configureModelIDs = ref<string[]>([]);
 onMounted(load);
 watch(
-  () => [route.query.discovery_provider, route.query.configure_model],
-  ([provider, models]) => {
+  () => [route.query.discovery_provider, route.query.configure_model, route.query.discovery_protocol],
+  ([provider, models, protocol]) => {
     if (typeof provider !== 'string') return;
     discoveryProvider.value = provider;
+    initialProtocol.value = typeof protocol === 'string' ? protocol : '';
     discoveryVisible.value = true;
     configureModelIDs.value = Array.isArray(models)
       ? models.filter((model): model is string => typeof model === 'string')
@@ -422,7 +466,7 @@ watch(
       </NSpace>
     </NCard>
     <NCard :bordered="false">
-      <NDataTable :columns="columns" :data="rows" :loading="loading" :scroll-x="1200" />
+      <NDataTable :columns="columns" :data="rows" :loading="loading" :scroll-x="1400" />
       <NPagination
         v-model:page="query.page"
         class="mt-16px justify-end"
@@ -454,6 +498,15 @@ watch(
         <NFormItem label="显示名称"><NInput v-model:value="form.display_name" /></NFormItem>
         <NFormItem label="模型类型">
           <AppSelect v-model:value="form.model_type" :options="MODEL_TYPES.map(x => ({ label: x, value: x }))" />
+        </NFormItem>
+        <NFormItem :label="$t('aiModel.deploymentProtocol')" required>
+          <AppSelect
+            v-model:value="form.protocol"
+            :options="protocolOptions(executionProtocols)"
+            :placeholder="
+              form.provider_id && !executionProtocols.length ? $t('aiModel.noProtocol') : $t('aiModel.chooseProtocol')
+            "
+          />
         </NFormItem>
         <NFormItem :label="$t('aiModel.inputModalities')">
           <NCheckboxGroup v-model:value="form.input_modalities">
@@ -546,14 +599,16 @@ watch(
       <template #footer>
         <NSpace justify="end">
           <NButton @click="visible = false">取消</NButton>
-          <NButton type="primary" :disabled="!formContextBudget.valid" @click="save">保存</NButton>
+          <NButton type="primary" :disabled="!formContextBudget.valid || !form.protocol" @click="save">保存</NButton>
         </NSpace>
       </template>
     </NModal>
     <DiscoveryImportDialog
       ref="discoveryDialog"
       v-model:show="discoveryVisible"
-      :provider-id="discoveryProvider"
+      :provider-id="discoveryProvider || ''"
+      :provider-types="discoveryTypes"
+      :initial-protocol="initialProtocol"
       :initial-model-id="configureModelIDs[0] || ''"
       :configure-model-ids="configureModelIDs"
       :can-import="can(AI_ACTIONS.deploymentImport)"

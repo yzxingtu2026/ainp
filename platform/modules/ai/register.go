@@ -52,6 +52,7 @@ const (
 	ActionProviderGet                  = "ai.provider_get"
 	ActionProviderCreate               = "ai.provider_create"
 	ActionProviderUpdate               = "ai.provider_update"
+	ActionProviderDelete               = "ai.provider_delete"
 	ActionProviderStatus               = "ai.provider_status_update"
 	ActionProviderDiscover             = "ai.provider_discover_models"
 	ActionDeploymentList               = "ai.deployment_list"
@@ -444,6 +445,7 @@ func Register(a *app.App) error {
 	}
 	defs := []def{
 		{ActionProviderTypes, "/api/v1/ai/provider-types/list", "供应商协议列表", "ai.provider_management", "模型供应商", action.JSON(svc.ProviderTypes), readAIMeta("查询系统支持的模型供应商协议类型", "查询供应商协议类型", "查询系统支持的模型供应商协议类型", "已返回供应商协议类型", action.InputSchemaFor[struct{}](), action.SchemaFor[[]aimodel.ProviderType](), "AI", "模型供应商", "协议")},
+		{ActionProviderDelete, "/api/v1/ai/providers/delete", "删除供应商", "ai.provider_management", "模型供应商", action.JSON(svc.DeleteProvider), &action.AIMeta{ExclusionReason: action.AIExcludeSensitiveCredential, SideEffect: "destructive", Risk: "high", RequiresConfirmation: true}},
 		{ActionProviderList, "/api/v1/ai/providers/list", "供应商列表", "ai.provider_management", "模型供应商", action.JSON(svc.ListProviders), readAIMeta("查询已脱敏的模型供应商列表", "查询模型供应商", "查询已脱敏的模型供应商列表", "已返回模型供应商", action.InputSchemaFor[ListRequest](), action.SchemaFor[pagination.Result[modelruntime.Provider]](), "AI", "模型供应商", "列表")}, {ActionProviderGet, "/api/v1/ai/providers/get", "供应商详情", "ai.provider_management", "模型供应商", action.JSON(svc.GetProvider), readAIMeta("查询已脱敏的模型供应商详情", "查询模型供应商详情", "查询已脱敏的模型供应商详情", "已返回模型供应商详情", action.InputSchemaFor[IDRequest](), action.SchemaFor[modelruntime.Provider](), "AI", "模型供应商", "详情")}, {ActionProviderCreate, "/api/v1/ai/providers/create", "创建供应商", "ai.provider_management", "模型供应商", action.JSON(svc.CreateProvider), action.ExcludeFromAI(action.AIExcludeSensitiveCredential)}, {ActionProviderUpdate, "/api/v1/ai/providers/update", "更新供应商", "ai.provider_management", "模型供应商", action.JSON(svc.UpdateProvider), action.ExcludeFromAI(action.AIExcludeSensitiveCredential)}, {ActionProviderStatus, "/api/v1/ai/providers/status/update", "更新供应商状态", "ai.provider_management", "模型供应商", action.JSON(svc.UpdateProviderStatus), mutationAIMeta("启用或停用已配置的模型供应商，不接触凭证", "更新模型供应商状态", "启用或停用已配置的模型供应商，不接触凭证", "模型供应商状态已更新", "high", "write", action.InputSchemaFor[StatusRequest](), action.SchemaFor[modelruntime.Provider](), "AI", "模型供应商", "状态")}, {ActionProviderDiscover, "/api/v1/ai/providers/discover-models", "发现远端模型", "ai.provider_management", "模型供应商", action.JSON(svc.Discover), mutationAIMeta("使用已保存凭证向供应商发现远端模型，不接收或回显凭证", "发现供应商远端模型", "使用已保存凭证向供应商发现远端模型，不接收或回显凭证", "已返回远端模型发现结果", "high", "external", action.InputSchemaFor[DiscoverRequest](), action.SchemaFor[aimodel.RemoteModelPage](), "AI", "模型供应商", "模型发现")},
 		{ActionDeploymentList, "/api/v1/ai/deployments/list", "模型目录", "ai.model_catalog", "模型目录", action.JSON(svc.ListDeployments), readAIMeta("查询模型部署目录", "查询模型目录", "查询模型部署目录", "已返回模型目录", action.InputSchemaFor[ListRequest](), action.SchemaFor[pagination.Result[modelruntime.Deployment]](), "AI", "模型", "目录")}, {ActionDeploymentGet, "/api/v1/ai/deployments/get", "模型详情", "ai.model_catalog", "模型目录", action.JSON(svc.GetDeployment), readAIMeta("按 ID 查询模型部署详情", "查询模型详情", "按 ID 查询模型部署详情", "已返回模型详情", action.InputSchemaFor[IDRequest](), action.SchemaFor[modelruntime.Deployment](), "AI", "模型", "详情")}, {ActionDeploymentCreate, "/api/v1/ai/deployments/create", "创建模型", "ai.model_catalog", "模型目录", action.JSON(svc.CreateDeployment), mutationAIMeta("在已配置供应商下创建模型部署", "创建模型部署", "在已配置供应商下创建模型部署", "模型部署已创建", "high", "write", action.InputSchemaFor[DeploymentCreateRequest](), action.SchemaFor[modelruntime.Deployment](), "AI", "模型", "创建")}, {ActionDeploymentImport, "/api/v1/ai/deployments/import", "导入模型", "ai.model_catalog", "模型目录", action.JSON(svc.ImportDeployments), mutationAIMeta("批量导入已发现的模型部署", "导入模型部署", "批量导入已发现的模型部署", "模型部署已导入", "high", "write", action.InputSchemaFor[ImportRequest](), action.SchemaFor[[]modelruntime.Deployment](), "AI", "模型", "导入")}, {ActionDeploymentUpdate, "/api/v1/ai/deployments/update", "更新模型", "ai.model_catalog", "模型目录", action.JSON(svc.UpdateDeployment), mutationAIMeta("更新模型部署的能力与限制配置", "更新模型部署", "更新模型部署的能力与限制配置", "模型部署已更新", "high", "write", action.InputSchemaFor[DeploymentUpdateRequest](), action.SchemaFor[modelruntime.Deployment](), "AI", "模型", "更新")}, {ActionDeploymentStatus, "/api/v1/ai/deployments/status/update", "更新模型状态", "ai.model_catalog", "模型目录", action.JSON(svc.UpdateDeploymentStatus), mutationAIMeta("启用或停用模型部署", "更新模型状态", "启用或停用模型部署", "模型状态已更新", "high", "write", action.InputSchemaFor[StatusRequest](), action.SchemaFor[modelruntime.Deployment](), "AI", "模型", "状态")}, {ActionDeploymentDelete, "/api/v1/ai/deployments/delete", "删除模型", "ai.model_catalog", "模型目录", action.JSON(svc.DeleteDeployment), mutationAIMeta("删除未被 Alias 引用的模型部署", "删除模型部署", "删除未被 Alias 引用的模型部署", "模型部署已删除", "high", "destructive", action.InputSchemaFor[IDRequest](), action.SchemaFor[actionmeta.DeletedResult](), "AI", "模型", "删除")},
 		{ActionAliasList, "/api/v1/ai/aliases/list", "Alias 列表", "ai.model_catalog", "模型目录", action.JSON(svc.ListAliases), readAIMeta("查询模型 Alias 绑定", "查询模型 Alias", "查询模型 Alias 绑定", "已返回模型 Alias", action.InputSchemaFor[struct{}](), action.SchemaFor[[]modelruntime.Alias](), "AI", "模型", "Alias")}, {ActionAliasUpsert, "/api/v1/ai/aliases/upsert", "绑定 Alias", "ai.model_catalog", "模型目录", action.JSON(svc.UpsertAlias), mutationAIMeta("创建或更新模型 Alias 绑定", "绑定模型 Alias", "创建或更新模型 Alias 绑定", "模型 Alias 已绑定", "high", "write", action.InputSchemaFor[AliasUpsertRequest](), action.SchemaFor[modelruntime.Alias](), "AI", "模型", "Alias", "绑定")}, {ActionAliasDelete, "/api/v1/ai/aliases/delete", "删除 Alias", "ai.model_catalog", "模型目录", action.JSON(svc.DeleteAlias), mutationAIMeta("删除模型 Alias 绑定", "删除模型 Alias", "删除模型 Alias 绑定", "模型 Alias 已删除", "high", "destructive", action.InputSchemaFor[AliasDeleteRequest](), action.SchemaFor[actionmeta.DeletedResult](), "AI", "模型", "Alias", "删除")},
@@ -536,6 +538,7 @@ func Register(a *app.App) error {
 		return err
 	}
 	completion := map[string]action.CompletionFields{
+		ActionProviderDelete:            {Output: []string{"deleted"}, Resource: true},
 		ActionProviderStatus:            {Input: []string{"status"}, Output: []string{"code", "status"}, Resource: true},
 		ActionDeploymentCreate:          {Input: []string{"code", "model_type"}, Output: []string{"code", "model_type", "status"}, Resource: true},
 		ActionDeploymentUpdate:          {Input: []string{"model_type"}, Output: []string{"code", "model_type", "status"}, Resource: true},
@@ -571,16 +574,20 @@ func Register(a *app.App) error {
 		if aiMeta == nil {
 			aiMeta = action.ExcludeFromAI(action.AIExcludeInternalRuntime)
 		}
-		// Management writes remain AI tools, but are not orchestration steps.
+		var idempotency *action.IdempotencyMeta
+		if d.id == ActionProviderDelete {
+			idempotency = &action.IdempotencyMeta{Mode: "optional"}
+		}
+		// Management writes are not orchestration steps.
 		workflowExcluded := false
 		switch d.id {
-		case ActionAgentCreate, ActionAgentUpdate, ActionAgentDuplicate, ActionAgentStatus,
+		case ActionProviderDelete, ActionAgentCreate, ActionAgentUpdate, ActionAgentDuplicate, ActionAgentStatus,
 			ActionAgentVersionCreate, ActionAgentVersionPublish, ActionAgentToolBind, ActionAgentToolUnbind,
 			ActionAgentSlotUpdate, ActionAgentSlotReset, ActionAgentSlotPreferenceUpdate, ActionAgentSlotPreferenceReset,
 			ActionConversationUpdate, ActionConversationArchive, ActionConversationRestore:
 			workflowExcluded = true
 		}
-		if err := a.RegisterAction(action.Action{ID: d.id, Handler: d.handler, Meta: action.Metadata{Capability: "ai", Access: access, Name: d.name, NameKey: "action." + d.id + ".name", Description: d.name, DescriptionKey: "action." + d.id + ".description", PermissionGroup: d.group, PermissionGroupName: d.groupName, PermissionGroupNameKey: "permission_group." + d.group, Audit: &auditOn, AI: aiMeta, CompletionFields: completion[d.id], WorkflowExcluded: workflowExcluded, HTTP: &action.HTTPMeta{Method: "POST", Path: d.path}}}); err != nil {
+		if err := a.RegisterAction(action.Action{ID: d.id, Handler: d.handler, Meta: action.Metadata{Capability: "ai", Access: access, Name: d.name, NameKey: "action." + d.id + ".name", Description: d.name, DescriptionKey: "action." + d.id + ".description", PermissionGroup: d.group, PermissionGroupName: d.groupName, PermissionGroupNameKey: "permission_group." + d.group, Audit: &auditOn, AI: aiMeta, Idempotency: idempotency, CompletionFields: completion[d.id], WorkflowExcluded: workflowExcluded, HTTP: &action.HTTPMeta{Method: "POST", Path: d.path}}}); err != nil {
 			return err
 		}
 	}

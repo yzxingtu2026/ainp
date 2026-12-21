@@ -44,7 +44,7 @@ func TestArkVideoAliasInvocationAndFailureSummaryPostgres(t *testing.T) {
 	}
 	catalog := ai.NewService(db, types, cipher)
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "video-tenant", PrincipalID: "video-user", Realm: auth.RealmTenant})
-	created, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark-video", Name: "Ark video", Protocol: aimodel.ProtocolArkVideo, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
+	created, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark-video", Name: "Ark video", Protocols: []string{aimodel.ProtocolArkVideo}, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

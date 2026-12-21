@@ -66,13 +66,13 @@ func TestVideoFailureSummarySeparatesProtocolFromCapability(t *testing.T) {
 
 func TestProviderAndDeploymentCodeConflictMessagesPostgres(t *testing.T) {
 	catalog, ctx := catalogConflictFixture(t)
-	if _, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark", Name: "兼容协议", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"}); err != nil {
+	if _, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark", Name: "兼容协议", Protocols: []string{aimodel.ProtocolOpenAICompatible}, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"}); err != nil {
 		t.Fatal(err)
 	}
-	_, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark", Name: "重复代码", Protocol: aimodel.ProtocolArkVideo, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
+	_, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark", Name: "重复代码", Protocols: []string{aimodel.ProtocolArkVideo}, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
 	assertAppError(t, err, errs.CodeConflict, "ai.provider.code_conflict", "供应商代码")
 
-	created, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark-video", Name: "Ark video", Protocol: aimodel.ProtocolArkVideo, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
+	created, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "ark-video", Name: "Ark video", Protocols: []string{aimodel.ProtocolArkVideo}, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestVideoDeploymentRejectsCompatibleProtocolPostgres(t *testing.T) {
 	}
 
 	catalog, ctx := catalogConflictFixture(t)
-	created, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "compat", Name: "兼容协议", Protocol: aimodel.ProtocolOpenAICompatible, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
+	created, err := catalog.CreateProvider(ctx, ai.ProviderCreateRequest{Code: "compat", Name: "兼容协议", Protocols: []string{aimodel.ProtocolOpenAICompatible}, BaseURL: "https://ark.cn-beijing.volces.com/api/v3", Credential: "fixture-secret", Status: "enabled"})
 	if err != nil {
 		t.Fatal(err)
 	}

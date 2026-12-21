@@ -2,6 +2,7 @@ export const AI_ACTIONS = {
   providerList: 'ai.provider_list',
   providerCreate: 'ai.provider_create',
   providerUpdate: 'ai.provider_update',
+  providerDelete: 'ai.provider_delete',
   providerStatus: 'ai.provider_status_update',
   providerDiscover: 'ai.provider_discover_models',
   deploymentList: 'ai.deployment_list',
