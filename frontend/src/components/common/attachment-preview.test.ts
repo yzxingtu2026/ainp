@@ -275,6 +275,23 @@ describe('AttachmentPreview unified dispatch', () => {
     expect(wrapper.find('[data-test="alert"]').text()).toContain('page.attachment.previewTooLarge');
   });
 
+  it('plays authorized audio with native controls and file details', async () => {
+    setPreview({
+      state: 'ready',
+      previewKind: 'audio',
+      objectUrl: 'blob:audio',
+      previewName: 'song.wav',
+      previewSize: 512
+    });
+    const wrapper = mountPreview();
+    await flushPromises();
+    const player = wrapper.get('audio');
+    expect(player.attributes('src')).toBe('blob:audio');
+    expect(player.attributes()).toHaveProperty('controls');
+    expect(wrapper.text()).toContain('song.wav');
+    expect(wrapper.text()).toContain('512 B');
+  });
+
   it('keeps native image and video branches unchanged', async () => {
     setPreview({ state: 'ready', previewKind: 'image', objectUrl: 'blob:img', previewName: 'photo.png' });
     const imageWrapper = mountPreview();

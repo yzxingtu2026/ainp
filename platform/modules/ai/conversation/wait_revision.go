@@ -46,15 +46,16 @@ func (s *AgentRuntimeService) waitRevisionMatches(ctx context.Context, run *Agen
 			  AND EXISTS (
 				SELECT 1 FROM ai_background_tasks t
 				WHERE t.tenant_id=m.tenant_id AND t.conversation_id=m.conversation_id AND t.run_id=m.run_id
-				  AND t.status=? AND t.task_type IN (?,?)
+				  AND t.status=? AND t.task_type IN (?,?,?,?)
 				  AND ((t.delivery_mode=? AND m.role='assistant' AND m.idempotency_key='background-task:' || t.id)
 				    OR (t.delivery_mode=? AND (
 					(m.role='tool' AND m.idempotency_key='run:' || t.run_id || ':tool-result:' || t.tool_call_id)
-					OR (m.role='assistant' AND m.idempotency_key=(CASE WHEN t.task_type=? THEN 'generated-image:' ELSE 'generated-video:' END) || t.id)
+					OR (m.role='assistant' AND m.idempotency_key=(CASE WHEN t.task_type=? THEN 'generated-image:' WHEN t.task_type=? THEN 'generated-video:' ELSE 'generated-audio:' END) || t.id)
 				    )))
 			  )
 		) END AS matches FROM current_conversation c`, run.ConversationID, run.ConversationRevision, run.ConversationRevision,
 		run.ID, run.ConversationRevision, TaskCompleted, aimodelruntime.ImageGenerationTaskType, aimodelruntime.VideoGenerationTaskType,
-		TaskDeliveryDetached, TaskDeliveryWait, aimodelruntime.ImageGenerationTaskType)
+		aimodelruntime.SpeechGenerationTaskType, aimodelruntime.AudioGenerationTaskType,
+		TaskDeliveryDetached, TaskDeliveryWait, aimodelruntime.ImageGenerationTaskType, aimodelruntime.VideoGenerationTaskType)
 	return len(rows) == 1 && rows[0].Matches, err
 }

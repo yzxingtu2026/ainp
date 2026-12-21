@@ -311,10 +311,16 @@ func (s *AgentRuntimeService) SetGeneratedVideoLookup(lookup aimodelruntime.Vide
 	s.videoLookup = lookup
 }
 
+func (s *AgentRuntimeService) SetGeneratedAudioLookup(lookup aimodelruntime.AudioAttachmentLookup) {
+	s.audioLookup = lookup
+}
+
 func generatedMediaKind(taskType string) string {
 	switch taskType {
 	case aimodelruntime.ImageGenerationTaskType:
 		return "image"
+	case aimodelruntime.AudioGenerationTaskType, aimodelruntime.SpeechGenerationTaskType:
+		return "audio"
 	case aimodelruntime.VideoGenerationTaskType:
 		return "video"
 	default:
@@ -327,11 +333,33 @@ func (s *AgentRuntimeService) appendTaskOutputMedia(ctx context.Context, run *Ag
 		return err
 	}
 	text := "生成的图片已作为附件保存。"
+	if part.Type == aimodelruntime.PartOutputAudio {
+		text = audioTaskText(task)
+	}
 	if part.Type == aimodelruntime.PartOutputVideo {
 		text = "生成的视频已作为附件保存。"
 	}
 	_, err = s.conversations.AppendRuntimeMessage(ctx, run.ConversationID, run.ID, "assistant", "generated-"+generatedMediaKind(task.TaskType)+":"+task.ID, []aimodelruntime.ContentPart{{Type: aimodelruntime.PartOutputText, Text: text}, part})
 	return err
+}
+
+func audioTaskText(task *BackgroundTask) string {
+	label := "音频"
+	if task.TaskType == aimodelruntime.SpeechGenerationTaskType {
+		label = "语音"
+	}
+	switch task.Status {
+	case TaskCompleted:
+		return label + "已生成，请在会话中播放附件。"
+	case TaskTimedOut:
+		return label + "生成超时，请核对结果后再试。"
+	case TaskCancelled:
+		return label + "生成已取消。"
+	}
+	if task.SafeSummary != "" {
+		return task.SafeSummary
+	}
+	return label + "生成未完成，请核对结果。"
 }
 
 // detachedTaskUserText keeps the conversation notice human-readable Chinese;
@@ -350,6 +378,9 @@ func detachedTaskUserText(task *BackgroundTask) string {
 		default:
 			return "沙箱命令执行失败，未自动重试。"
 		}
+	}
+	if generatedMediaKind(task.TaskType) == "audio" {
+		return audioTaskText(task)
 	}
 	label := "后台任务"
 	if task.TaskType == aimodelruntime.VideoGenerationTaskType {
@@ -443,6 +474,38 @@ func terminalToolResult(task *BackgroundTask, status, ref, summary, category str
 
 func (s *AgentRuntimeService) taskOutputMedia(ctx context.Context, task *BackgroundTask) (aimodelruntime.ContentPart, error) {
 	id := strings.TrimPrefix(task.ResultRef, "attachment:")
+	if generatedMediaKind(task.TaskType) == "audio" {
+		unavailable := errs.New(errs.CodeNotFound, "generated audio unavailable")
+		if s.audioLookup == nil || task.ResultRef != "attachment:"+aimodelruntime.AudioAttachmentID(task.TaskType, task.ID) {
+			return aimodelruntime.ContentPart{}, unavailable
+		}
+		part, err := s.audioLookup(ctx, id)
+		if err != nil {
+			return aimodelruntime.ContentPart{}, err
+		}
+		if part == nil || part.AudioAttachmentID != id {
+			return aimodelruntime.ContentPart{}, unavailable
+		}
+		if _, err := part.ProjectOutputAudio(); err != nil {
+			return aimodelruntime.ContentPart{}, unavailable
+		}
+		output := *part
+		metadata := *part.Audio
+		metadata.FileName = aimodelruntime.GeneratedAudioName(task.TaskType, metadata.MediaType)
+		output.Audio = &metadata
+		// Duration belongs to the provider result, not the attachment's video columns.
+		var facts struct {
+			Data struct {
+				ID         string `json:"attachment_id"`
+				Revision   string `json:"revision"`
+				DurationMS int64  `json:"duration_ms"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(task.ResultJSON, &facts) == nil && facts.Data.ID == id && facts.Data.Revision == part.AttachmentRevision && facts.Data.DurationMS > 0 {
+			metadata.DurationMS = facts.Data.DurationMS
+		}
+		return output, nil
+	}
 	if task.TaskType == aimodelruntime.VideoGenerationTaskType {
 		if id != "" && id != task.ResultRef && s.videoLookup != nil {
 			part, err := s.videoLookup(ctx, id)
@@ -593,8 +656,14 @@ func (s *AgentRuntimeService) DeliverDetachedTask(ctx context.Context, taskID st
 			return err
 		}
 		if existing == 0 {
+			definition := "ai.background_task_finished"
+			variables := map[string]any{"task_id": task.ID, "status": task.Status}
+			if task.Status == TaskCompleted && generatedMediaKind(task.TaskType) == "audio" {
+				definition = "ai.audio_generated"
+				variables = map[string]any{"message": text}
+			}
 			_, err := s.writer.Append(ctx, tx, outbox.AppendInput{EventType: "notification.requested.v1", AggregateType: "ai_background_task", AggregateID: task.ID, AggregateVersion: 1,
-				Payload: map[string]any{"definition_key": "ai.background_task_finished", "recipients": []map[string]any{{"type": "user", "id": task.PrincipalID}}, "variables": map[string]any{"task_id": task.ID, "status": task.Status}, "locale": "zh-CN", "idempotency_key": "background-task:" + task.ID}})
+				Payload: map[string]any{"definition_key": definition, "recipients": []map[string]any{{"type": "user", "id": task.PrincipalID}}, "variables": variables, "locale": "zh-CN", "idempotency_key": "background-task:" + task.ID}})
 			return err
 		}
 		return nil
@@ -674,8 +743,8 @@ func (s *AgentRuntimeService) startDetachedTaskFollowup(ctx context.Context, tas
 			event["task_id"] = task.ID
 			event["tool_result"] = terminalToolResult(task, task.Status, task.ResultRef, summary, task.ErrorCategory)
 		}
-		if task.TaskType == aimodelruntime.VideoGenerationTaskType && task.Status == TaskCompleted {
-			event["tool_result"] = taskToolResult(task, task.Status, task.ResultRef, summary, task.ErrorCategory)
+		if (task.TaskType == aimodelruntime.VideoGenerationTaskType || generatedMediaKind(task.TaskType) == "audio") && task.Status == TaskCompleted {
+			event["tool_result"] = terminalToolResult(task, task.Status, task.ResultRef, summary, task.ErrorCategory)
 		}
 		facts, err := json.Marshal(event)
 		if err != nil {

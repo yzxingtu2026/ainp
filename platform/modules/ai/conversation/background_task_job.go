@@ -32,6 +32,17 @@ func registerBackgroundTaskRuntime(a *app.App, runtime *AgentRuntimeService) err
 	}); err != nil {
 		return err
 	}
+	if err := a.RegisterNotification(notification.Definition{Key: "ai.audio_generated", Category: "ai", Surface: notification.SurfaceTenant,
+		NameKey: "notification.ai.audio_generated.name", DescriptionKey: "notification.ai.audio_generated.description", Priority: notification.PriorityNormal,
+		AllowedChannels: []notification.Channel{notification.ChannelInApp}, DefaultChannels: []notification.Channel{notification.ChannelInApp},
+		Variables: notification.VariableSchema{Fields: []notification.VariableField{{Name: "message", Type: "string", Required: true}}},
+		Templates: &notification.TemplateDefinition{Version: 1, Variants: map[string]notification.ChannelTemplate{
+			"in_app:zh-CN": {Channel: notification.ChannelInApp, Locale: "zh-CN", InApp: &notification.InAppTemplate{Title: "助手音频", Body: "{{.message}}", Icon: "mdi:music-note"}},
+			"in_app:en":    {Channel: notification.ChannelInApp, Locale: "en", InApp: &notification.InAppTemplate{Title: "Assistant audio", Body: "Audio is ready to play in the conversation.", Icon: "mdi:music-note"}},
+		}},
+	}); err != nil {
+		return err
+	}
 	if a.Outbox != nil {
 		if err := a.Outbox.RegisterDefinition(outbox.Definition{EventType: backgroundTaskRequestedEvent, SchemaVersion: 1, Description: "Background task requested"}); err != nil {
 			return err

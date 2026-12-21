@@ -71,3 +71,31 @@ Run 完成、失败或用户停止时，只取剩余队列（无论是否标记�
 自动标题只处理非临时 Workspace 会话的首轮 Run。用户更新标题会清除自动标题状态，正在执行的标题任务不会覆盖手动修改。设置默认关闭，标题任务使用统一 Model Runtime，调用计入模型用量；标题写回使用会话 revision，工作台在任务期间短轮询会话列表以同步结果。
 
 标题任务在调用模型前记录有时限的 claim。Worker 在重试时只回收已过期的 claim，避免进程异常后会话长期停留在生成中，也不会让仍在执行的任务被重复调用。
+
+## 运营助手语音与音频（#331）
+
+`system.operations` 在租户控制台按模型配置直接投影两个付费工具，均为 medium 风险、禁止手工绑定，每个工具每轮 Run 最多调用 4 次。沿用 Run 确认策略，ask 逐次确认，auto 和 full 沿用付费自动授权。默认等待，指定 `async=true` 时后台执行。两种任务的截止时间取 `ai.audio_request_timeout_seconds`（30–1800 秒，默认 300 秒）。
+
+| 工具 | 租户设置中的 model_alias | 参数 |
+| --- | --- | --- |
+| `builtin:speech.synthesize` | `ai.default_speech_model` | 必填 text（1–600 字符）、voice。按协议选填 language、output_format（wav/mp3，百炼只用 wav） |
+| `builtin:audio.generate` | `ai.default_audio_model` | 必填 prompt（1–10000 字符）。可选 voice、sample_rate 和 output_format（wav/mp3/ogg_opus，Opus 仅 48000 Hz） |
+
+语音使用[百炼音色名](https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u)或[方舟豆包 TTS 2.0 裸 ID](https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1)。音频生成仅接受方舟 `speaker://ID`，不接受文件、任意 URL 或裸 PCM 输出。音色错误通过适配器的受控说明纠正。
+
+任务由 Worker 重新鉴权，用公共 GenerateSpeech / GenerateAudio 生成，CreateGeneratedAudio 保存。附件 ID 为 URL 命名空间内 `task_type:task_id` 的 UUIDv5。恢复先查当前租户及原主体可读的 ready 音频，已有则复用。上次付费结果未知且未找到附件时提示核对，禁止自动重发。等待完成用 `generated-audio:<task_id>` 追加 assistant 消息。后台模式沿用 `background-task:<task_id>` 去重，成功时通过 Outbox 请求站内通知并沿用续跑机制。时长只取与附件 ID 和 revision 一致的任务结果。模型只接收有界文字说明及引用清单，音频字节、下载地址和凭据均不进入上下文。
+
+### 下游租户 HTTP 调用
+
+后端升级到包含本功能的 Tag 后，给调用账号授予对应 Action 权限。POST 请求使用租户登录凭据、JSON 和客户端生成的 `Idempotency-Key`。两个端点同步返回，必须显式传 `waive_confirmation=true` 授权付费，不接受 async、模型凭据或租户字段。只向助手投影上述内置工具。
+
+| 权限和 Action ID | 路径 | 示例请求体 |
+| --- | --- | --- |
+| `ai.speech_synthesize` | `/api/v1/ai/speech/synthesize` | `{"text":"欢迎参加演示","voice":"Cherry","waive_confirmation":true}` |
+| `ai.audio_generate` | `/api/v1/ai/audio/generate` | `{"prompt":"五秒钟的海浪声","output_format":"mp3","waive_confirmation":true}` |
+
+成功信封 data 包含 `attachment_id`、`revision`、`media_type`、`size_bytes` 和供应商提供的 `duration_ms` 或 `characters`。同一次请求重试复用幂等键。使用本人凭据 POST `/api/v1/system/attachments/download/prepare`，传 `{"id":"<attachment_id>","variant":"original"}`，核对摘要后按附件协议下载。不得记录传输令牌。
+
+### 发布与回退
+
+沿用 #330 的 0115 迁移，无新增环境变量、表或索引。API、Worker 和前端配套发布。回退时先撤回两个 Action 权限、停用新生成入口并等在途任务与通知收尾。可通过清空两个默认模型配置停止新工具投影。已存在 `output_audio` 的会话需要保留本版读取和投影逻辑，旧版无法解析该消息类型，不能直接降级这些会话的服务。保留原消息、附件、计量和 0115，不删除历史数据。

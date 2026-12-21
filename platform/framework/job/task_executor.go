@@ -20,3 +20,15 @@ func TaskIDFromContext(ctx context.Context) string {
 	id, _ := ctx.Value(taskIDContextKey{}).(string)
 	return id
 }
+
+type taskAttemptContextKey struct{}
+
+// WithTaskAttempt conveys the durable claim count, independent of queue retries.
+func WithTaskAttempt(ctx context.Context, attempt int) context.Context {
+	return context.WithValue(ctx, taskAttemptContextKey{}, attempt)
+}
+
+func TaskAttemptFromContext(ctx context.Context) int {
+	attempt, _ := ctx.Value(taskAttemptContextKey{}).(int)
+	return attempt
+}

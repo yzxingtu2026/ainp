@@ -90,6 +90,8 @@ const (
 type ContentPart struct {
 	Type               PartType                 `json:"type"`
 	Text               string                   `json:"text,omitempty"`
+	AudioAttachmentID  string                   `json:"audio_attachment_id,omitempty"`
+	Audio              *AudioMetadata           `json:"audio,omitempty"`
 	VideoAttachmentID  string                   `json:"video_attachment_id,omitempty"`
 	Video              *VideoMetadata           `json:"video,omitempty"`
 	ImageAttachmentID  string                   `json:"image_attachment_id,omitempty"`
@@ -112,7 +114,7 @@ func (p *ContentPart) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return err
 	}
-	allowed := map[string]bool{"type": true, "text": true, "video_attachment_id": true, "video": true, "image_attachment_id": true, "file_attachment_id": true, "attachment_revision": true, "detail": true, "tool_call_id": true, "retry_of_tool_call_id": true, "tool_name": true, "presentation": true, "arguments": true, "result": true, "derived_source": true}
+	allowed := map[string]bool{"type": true, "text": true, "audio_attachment_id": true, "audio": true, "video_attachment_id": true, "video": true, "image_attachment_id": true, "file_attachment_id": true, "attachment_revision": true, "detail": true, "tool_call_id": true, "retry_of_tool_call_id": true, "tool_name": true, "presentation": true, "arguments": true, "result": true, "derived_source": true}
 	for key := range fields {
 		if !allowed[key] {
 			return fmt.Errorf("unsupported content part field: %s", key)
@@ -120,7 +122,7 @@ func (p *ContentPart) UnmarshalJSON(data []byte) error {
 	}
 	var value alias
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	if _, ok := fields["video"]; ok {
+	if fields["video"] != nil || fields["audio"] != nil {
 		decoder.DisallowUnknownFields()
 	}
 	if err := decoder.Decode(&value); err != nil {
@@ -341,6 +343,9 @@ func (r GenerateRequest) Validate(context.Context) error {
 			return fmt.Errorf("invalid role: %s", m.Role)
 		}
 		for _, p := range m.Content {
+			if p.Type == PartOutputAudio {
+				return fmt.Errorf("output_audio must be projected before model invocation")
+			}
 			if p.Type == PartOutputVideo {
 				return fmt.Errorf("output_video must be projected before model invocation")
 			}
@@ -397,10 +402,15 @@ func ValidateMessage(m Message) error {
 	return nil
 }
 func validatePart(role Role, p ContentPart) error {
+	if p.Type != PartOutputAudio && (p.Audio != nil || p.AudioAttachmentID != "") {
+		return fmt.Errorf("audio fields require output_audio")
+	}
 	if p.Type != PartOutputVideo && (p.Video != nil || p.VideoAttachmentID != "") {
 		return fmt.Errorf("video fields require output_video")
 	}
 	switch p.Type {
+	case PartOutputAudio:
+		return p.validateOutputAudio(role)
 	case PartOutputVideo:
 		return p.validateOutputVideo(role)
 	case PartInputText:
@@ -462,7 +472,7 @@ func validatePart(role Role, p ContentPart) error {
 		if role != RoleUser || p.Text == "" || p.DerivedSource == nil || !p.DerivedSource.Untrusted || p.DerivedSource.AttachmentID == "" || p.DerivedSource.Revision == "" {
 			return fmt.Errorf("invalid derived_text")
 		}
-	case PartInputAudio, PartOutputAudio:
+	case PartInputAudio:
 		return fmt.Errorf("content part is not implemented: %s", p.Type)
 	default:
 		return fmt.Errorf("unsupported input part: %s", p.Type)

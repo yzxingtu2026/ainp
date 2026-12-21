@@ -53,7 +53,7 @@ const attachmentKey = computed(() => {
   const item = props.attachment;
   if (isAttachmentUrlSource(item)) return 'url:' + item.url;
   if (isAttachmentPreviewDescriptor(item))
-    return ['descriptor', item.id, item.name, item.contentType, item.size].join(':');
+    return ['descriptor', item.id, item.name, item.contentType, item.size, item.revision].join(':');
   return [item.id, item.status, item.content_type, item.size, item.updated_at].join(':');
 });
 const attachmentId = computed(() =>
@@ -227,7 +227,11 @@ async function download() {
       triggerBrowserDownload(preview.previewBlob.value, preview.previewName.value);
       return;
     }
-    const result = await downloadAttachmentById(attachmentId.value);
+    const target = props.attachment;
+    const revision = target && isAttachmentPreviewDescriptor(target) ? target.revision : undefined;
+    const result = revision
+      ? await downloadAttachmentById(attachmentId.value, { revision })
+      : await downloadAttachmentById(attachmentId.value);
     triggerBrowserDownload(result.blob, result.name);
   } catch (err) {
     window.$message?.error(getStandaloneErrorMessage(err, $t('page.attachment.downloadFailed')));
@@ -292,6 +296,20 @@ async function download() {
         @pointercancel="stopImagePan"
         @dblclick="resetImageTransform"
       />
+      <div
+        v-else-if="preview.state.value === 'ready' && preview.previewKind.value === 'audio'"
+        class="w-full max-w-480px flex-col-center gap-12px"
+      >
+        <span class="max-w-full truncate font-medium">{{ preview.previewName.value }}</span>
+        <span class="text-13px opacity-70">{{ formatFileSize(preview.previewSize.value) }}</span>
+        <audio
+          :src="preview.objectUrl.value || undefined"
+          :aria-label="preview.previewName.value"
+          class="w-full"
+          controls
+          preload="metadata"
+        />
+      </div>
       <video
         v-else-if="preview.state.value === 'ready' && preview.previewKind.value === 'video'"
         :src="preview.objectUrl.value || ''"

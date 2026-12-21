@@ -12,6 +12,7 @@ func TestAIRegistrationTranslationKeysExist(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := []string{
+		"permission_group.ai.audio_generation", "ai.audio.model_unavailable", "ai.audio.check_result", "notification.ai.audio_generated.name", "notification.ai.audio_generated.description",
 		"capability.ai.name", "capability.ai.description",
 		"permission_group.ai.provider_management", "permission_group.ai.model_catalog", "permission_group.ai.agent_management",
 		"permission_group.ai.agent_slot_management", "permission_group.ai.agent_slot_preferences",
@@ -52,6 +53,7 @@ func TestAIRegistrationTranslationKeysExist(t *testing.T) {
 		"ai.provider_discovery.rejected", "ai.provider_discovery.failed",
 	}
 	actions := []string{
+		"speech_synthesize", "audio_generate",
 		"provider_type_list", "provider_list", "provider_get", "provider_create", "provider_update",
 		"provider_delete", "provider_status_update", "provider_discover_models", "deployment_list", "deployment_get",
 		"deployment_create", "deployment_import", "deployment_update", "deployment_status_update",

@@ -1322,6 +1322,7 @@ declare namespace App {
           scrollToBottom: string;
           scrollToBottomStreaming: string;
           shortcutHint: string;
+          audioUnavailable: string;
           videoUnavailable: string;
           imageUnavailable: string;
           previewAttachment: string;
@@ -2000,6 +2001,7 @@ declare namespace App {
         thinkingPageCapture: string;
         thinkingFinalize: string;
         thinkingSlow: string;
+        playAudio: string;
         videoAttachment: string;
         imageAttachment: string;
         documentAttachment: string;

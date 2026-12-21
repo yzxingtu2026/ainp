@@ -17,6 +17,7 @@ export function findAttachmentPreviewViolations(root = DEFAULT_ROOT) {
 
   for (const [mime, tag] of [
     ['image', '<img'],
+    ['audio', '<audio'],
     ['video', '<video']
   ]) {
     if (!component.includes(tag)) violations.push(`AttachmentPreview 缺少 ${mime} 渲染分支`);
@@ -47,7 +48,7 @@ export function findAttachmentPreviewViolations(root = DEFAULT_ROOT) {
     if (!source.includes('<AttachmentPreview')) violations.push(`${relativePath} 未复用 AttachmentPreview`);
     if (source.includes('useAttachmentPreview'))
       violations.push(`${relativePath} 绕过 AttachmentPreview 直接使用 Hook`);
-    for (const tag of ['<img', '<iframe', '<video']) {
+    for (const tag of ['<img', '<iframe', '<video', '<audio']) {
       if (source.includes(tag)) violations.push(`${relativePath} 保留了局部 ${tag} 预览分支`);
     }
   }

@@ -21,13 +21,13 @@ type VideoMetadata struct {
 // returns (nil, nil), while authorization and storage failures return errors.
 type VideoAttachmentLookup func(context.Context, string) (*ContentPart, error)
 
-var videoReferenceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var mediaReferenceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func (p ContentPart) validateOutputVideo(role Role) error {
-	if p.Type != PartOutputVideo || role != RoleAssistant || !videoReferenceID.MatchString(p.VideoAttachmentID) || !videoReferenceID.MatchString(p.AttachmentRevision) {
+	if p.Type != PartOutputVideo || role != RoleAssistant || !mediaReferenceID.MatchString(p.VideoAttachmentID) || !mediaReferenceID.MatchString(p.AttachmentRevision) {
 		return fmt.Errorf("output_video requires a bounded assistant attachment reference")
 	}
-	if p.Text != "" || p.ImageAttachmentID != "" || p.ImageDetail != "" || p.FileAttachmentID != "" || p.ToolCallID != "" || p.RetryOfToolCallID != "" || p.ToolName != "" || p.Presentation != nil || len(p.Arguments) != 0 || len(p.Result) != 0 || p.ResolvedImage != nil || p.DerivedSource != nil {
+	if p.Audio != nil || p.AudioAttachmentID != "" || p.Text != "" || p.ImageAttachmentID != "" || p.ImageDetail != "" || p.FileAttachmentID != "" || p.ToolCallID != "" || p.RetryOfToolCallID != "" || p.ToolName != "" || p.Presentation != nil || len(p.Arguments) != 0 || len(p.Result) != 0 || p.ResolvedImage != nil || p.DerivedSource != nil {
 		return fmt.Errorf("output_video only accepts a video reference and metadata")
 	}
 	v := p.Video

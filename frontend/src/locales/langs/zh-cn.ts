@@ -1244,6 +1244,7 @@ const local: App.I18n.Schema = {
       scrollToBottom: '回到底部',
       scrollToBottomStreaming: '回到最新输出',
       shortcutHint: 'Enter 发送 · Shift + Enter 换行',
+      audioUnavailable: '音频附件不可用或已发生变化',
       videoUnavailable: '视频附件不可用或已发生变化',
       imageUnavailable: '图片附件不可用或已发生变化',
       previewAttachment: '预览附件'
@@ -1893,6 +1894,7 @@ const local: App.I18n.Schema = {
     thinkingPageCapture: 'AI 正在查看当前页面',
     thinkingFinalize: '正在组织最终回复',
     thinkingSlow: '耗时比预期稍久，请稍候…',
+    playAudio: '播放音频',
     videoAttachment: '视频附件',
     imageAttachment: '图片附件',
     documentAttachment: '文档附件',

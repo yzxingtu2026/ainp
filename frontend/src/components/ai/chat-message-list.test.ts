@@ -21,10 +21,12 @@ const thumbUrls: Record<string, string> = {
 };
 
 vi.mock('@/hooks/business/attachment', () => ({
+  attachmentPreviewKind: (type: string) => type.split('/')[0],
   attachmentTypeIcon: () => 'mdi:file-outline',
   canPreviewAttachment: (item: Pick<Api.Attachment.Item, 'content_type' | 'status'>) =>
     item.status === 'ready' &&
     (item.content_type.startsWith('image/') ||
+      item.content_type.startsWith('audio/') ||
       item.content_type.startsWith('video/') ||
       item.content_type === 'application/pdf'),
   formatFileSize: (size: number) => `${size} B`,
@@ -153,6 +155,13 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
         content: [
           { type: 'output_text', text: '审阅完成，一切正常。' },
           { type: 'output_image', image_attachment_id: 'att-img-ready', attachment_revision: 'rev-img-1' },
+          {
+            type: 'output_audio',
+            audio_attachment_id: 'att-audio',
+            attachment_revision: 'audio-rev',
+            audio: { file_name: 'generated-audio.mp3', media_type: 'audio/mpeg', size_bytes: 100, duration_ms: 62000 }
+          },
+          { type: 'output_audio', audio_attachment_id: 'hidden-audio-id', attachment_revision: 'stale' },
           { type: 'output_video', video_attachment_id: 'att-video', attachment_revision: 'video-rev' }
         ]
       }
@@ -194,6 +203,14 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(videoCard.get('img').attributes('src')).toBe('blob:video-poster');
     await videoCard.trigger('click');
     expect(wrapper.get('[data-test="preview-modal"]').attributes('data-id')).toBe('att-video');
+    const audioCard = wrapper.get('.assistant-panel button[title="generated-audio.mp3"]');
+    expect(audioCard.text()).toContain('1:02');
+    expect(audioCard.text()).toContain('chat.playAudio');
+    expect(wrapper.text()).toContain('page.aiWorkspace.audioUnavailable');
+    expect(wrapper.html()).not.toContain('hidden-audio-id');
+    expect(fetchAttachment).not.toHaveBeenCalledWith('att-audio', expect.anything());
+    await audioCard.trigger('click');
+    expect(wrapper.get('[data-test="preview-modal"]').attributes('data-id')).toBe('att-audio');
     expect(wrapper.text()).toContain('contract.pdf');
     expect(wrapper.text()).toContain('page.aiWorkspace.imageUnavailable');
     expect(wrapper.text()).toContain('page.aiWorkspace.documentUnavailable');

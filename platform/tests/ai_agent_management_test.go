@@ -318,6 +318,11 @@ func TestSystemOperationsContractUsesProgressiveActionScope(t *testing.T) {
 	if !slices.Equal(contract.AllowedToolSources, []string{"action"}) || !slices.Equal(contract.AllowedToolCapabilities, []string{"system", "operations", "ai", "workflow"}) {
 		t.Fatalf("unexpected progressive tool scope: %#v", contract)
 	}
+	for _, id := range []string{"builtin:speech.synthesize", "builtin:audio.generate"} {
+		if !slices.Contains(contract.RequiredToolSelectors, id) {
+			t.Fatal("missing direct paid tool", id)
+		}
+	}
 	if !slices.Contains(contract.RequiredToolSelectors, "builtin:navigation.search") {
 		t.Fatalf("default system agent must receive direct navigation search: %#v", contract.RequiredToolSelectors)
 	}
