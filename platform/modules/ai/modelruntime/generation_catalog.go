@@ -10,9 +10,14 @@ import (
 // GenerationModels loads the tenant catalog in batches. Reuse Resolve's checks
 // once per deployment without returning provider or deployment details.
 func (s *Service) GenerationModels(ctx context.Context) ([]aimodelruntime.GenerationModel, error) {
-	return modelCatalog(ctx, s, []aimodel.ModelType{aimodel.ModelTypeImage, aimodel.ModelTypeVideo}, func(d Deployment, p Provider, tid string) (aimodelruntime.GenerationModel, bool) {
+	return modelCatalog(ctx, s, []aimodel.ModelType{aimodel.ModelTypeImage, aimodel.ModelTypeVideo, aimodel.ModelTypeSpeech, aimodel.ModelTypeAudio}, func(d Deployment, p Provider, tid string) (aimodelruntime.GenerationModel, bool) {
 		req := aimodel.ImageRequirements(false)
-		if d.ModelType == string(aimodel.ModelTypeVideo) {
+		switch aimodel.ModelType(d.ModelType) {
+		case aimodel.ModelTypeSpeech:
+			req = aimodel.SpeechRequirements()
+		case aimodel.ModelTypeAudio:
+			req = aimodel.AudioRequirements()
+		case aimodel.ModelTypeVideo:
 			req = aimodel.VideoRequirements(false)
 		}
 		resolved, err := s.resolveDeployment(ctx, tid, d, p, req)

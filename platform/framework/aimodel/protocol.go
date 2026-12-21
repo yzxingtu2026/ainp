@@ -12,16 +12,23 @@ var (
 
 // The same projection drives the management UI and deployment validation.
 // This describes the adapter ceiling, never the actual model's capabilities.
-func deploymentTypes(c Capabilities) []ModelType {
+func deploymentTypes(pt ProviderType) []ModelType {
+	c := pt.Capabilities
 	types := []ModelType{}
 	if slices.Contains(c.OutputModalities, ModalityText) {
 		// Preserve the existing catalog-only types on general-purpose protocols.
-		types = append(types, ModelTypeChat, ModelTypeRerank, ModelTypeSpeech, ModelTypeTranscription)
+		types = append(types, ModelTypeChat, ModelTypeRerank, ModelTypeTranscription)
 	}
 	for _, req := range []CapabilityRequirements{EmbeddingRequirements(), ImageRequirements(false), VideoRequirements(false)} {
 		if Satisfies(c, req) {
 			types = append(types, req.ModelType)
 		}
+	}
+	if (pt.Protocol == ProtocolBailianTTS || pt.Protocol == ProtocolArkAudio) && Satisfies(c, SpeechRequirements()) {
+		types = append(types, ModelTypeSpeech)
+	}
+	if pt.Protocol == ProtocolArkAudio && Satisfies(c, AudioRequirements()) {
+		types = append(types, ModelTypeAudio)
 	}
 	return types
 }

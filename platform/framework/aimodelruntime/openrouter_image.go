@@ -128,7 +128,7 @@ func (a *OpenRouterImageAdapter) Generate(ctx context.Context, in ImageAdapterRe
 		}
 		payload["input_references"] = refs
 	}
-	resp, err := postImageJSON(ctx, a.Client, endpoint(base, "/images"), in.Model.Credential, payload)
+	resp, err := postMediaJSON(ctx, a.Client, endpoint(base, "/images"), in.Model.Credential, payload)
 	if err != nil {
 		return nil, err
 	}

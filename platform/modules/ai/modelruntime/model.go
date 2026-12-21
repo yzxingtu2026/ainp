@@ -32,7 +32,7 @@ type Deployment struct {
 	Code             string          `gorm:"size:64;not null;uniqueIndex:ux_ai_deployments_tenant_code" json:"code" title:"编码"`
 	RemoteModelID    string          `gorm:"size:255;not null;uniqueIndex:ux_ai_deployments_provider_remote" json:"remote_model_id" title:"远端模型标识"`
 	DisplayName      string          `gorm:"size:128;not null" json:"display_name" title:"显示名称"`
-	ModelType        string          `gorm:"size:32;not null" json:"model_type" title:"模型类型"`
+	ModelType        string          `gorm:"size:32;not null;check:ai_model_deployments_model_type_check,model_type IN ('chat','embedding','rerank','image','video','speech','audio','transcription')" json:"model_type" title:"模型类型"`
 	CapabilitiesJSON json.RawMessage `gorm:"type:jsonb;not null" json:"capabilities_json" title:"能力配置"`
 	LimitsJSON       json.RawMessage `gorm:"type:jsonb;not null" json:"limits_json" title:"模型限制"`
 	Status           string          `gorm:"size:32;not null;default:enabled" json:"status" title:"状态"`
@@ -66,7 +66,7 @@ type ModelInvocation struct {
 	ProviderID               string          `gorm:"size:64;not null" json:"provider_id"`
 	DeploymentID             string          `gorm:"size:64;not null" json:"deployment_id"`
 	RemoteModelID            string          `gorm:"size:255;not null" json:"remote_model_id"`
-	Mode                     string          `gorm:"size:16;not null" json:"mode"`
+	Mode                     string          `gorm:"size:16;not null;check:ai_model_invocations_mode_check,mode IN ('generate','stream','embedding','image','video','speech','audio')" json:"mode"`
 	StructuredOutputStrategy string          `gorm:"size:32" json:"structured_output_strategy,omitempty"`
 	Status                   string          `gorm:"size:16;not null;index" json:"status"`
 	StartedAt                time.Time       `gorm:"not null" json:"started_at"`
@@ -80,6 +80,8 @@ type ModelInvocation struct {
 	CachedInputTokens        *int64          `json:"cached_input_tokens,omitempty"`
 	ReasoningTokens          *int64          `json:"reasoning_tokens,omitempty"`
 	CostUSD                  *string         `gorm:"type:numeric" json:"cost_usd,omitempty"`
+	AudioDurationMS          *int64          `gorm:"check:ai_model_invocations_audio_duration_ms_check,audio_duration_ms >= 0" json:"audio_duration_ms,omitempty"`
+	InputCharacters          *int64          `gorm:"check:ai_model_invocations_input_characters_check,input_characters >= 0" json:"input_characters,omitempty"`
 	VideoSeconds             *int64          `json:"video_seconds,omitempty"`
 	UsageReported            bool            `gorm:"not null;default:false" json:"usage_reported"`
 	FinishReason             string          `gorm:"size:32" json:"finish_reason,omitempty"`

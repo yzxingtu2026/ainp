@@ -6,7 +6,7 @@
 
 `Alias -> ModelResolver -> Deployment -> Provider -> ProviderTypeRegistry / CredentialCipher`
 
-聊天、向量、图像和视频均按部署固定的单一协议执行。供应商的 `protocols` 描述可选传输协议、认证和请求/响应格式，模型实际能力仍由部署声明并与所选协议取交集。
+聊天、向量、图像、视频、语音和音频均按部署固定的单一协议执行。供应商的 `protocols` 描述可选传输协议、认证和请求/响应格式，模型实际能力仍由部署声明并与所选协议取交集。
 
 ## Provider Type
 
@@ -35,6 +35,8 @@ Provider Type 由代码注册，`protocol` 是稳定契约。注册项包含配�
 | embedding | openai、openai_compatible |
 | image | openai、openai_compatible、openrouter_image |
 | video | ark_video、dashscope_video |
+| speech | bailian_tts、ark_audio |
+| audio | ark_audio |
 
 Anthropic 可作为停用向量目录的候选。当前注册表和运行时没有 Anthropic 向量适配器，启用前必须改选支持向量的协议。图像模型的参考图仍遵循所选协议，OpenAI 官方适配器拒绝参考图，兼容适配器支持 generations 的 image 字段。OpenRouter 图像部署启用前须有 `limits.image_parameters`。
 
@@ -60,7 +62,7 @@ Provider 按 AuthContext 的 `tenant_id` 隔离。管理员提交的供应商凭
 
 Deployment 是管理员确认后的本地模型资产。远端发现结果只是候选，不得自动创建或启用 Deployment；远端缺少类型/能力时 UI 必须要求管理员确认。手工模型同样必须声明类型、能力和限制。
 
-稳定 model type：`chat`、`embedding`、`rerank`、`image`、`video`、`speech`、`transcription`。`vision` 是 chat 输入能力，不是 model type。通用 modality/feature 的有效能力为：
+稳定 model type：`chat`、`embedding`、`rerank`、`image`、`video`、`speech`、`audio`、`transcription`。`vision` 是 chat 输入能力，不是 model type。通用 modality/feature 的有效能力为：
 
 `Provider Adapter 已实现能力 ∩ Deployment 声明能力`
 
@@ -115,3 +117,44 @@ Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`s
 ## 工作流生成模型目录
 
 `GenerationModels` 在当前租户内批量读取启用的 Deployment、Provider 与 Alias，复用 Resolver 的能力交集和配置校验。工作流通过 `workflow.node_catalog` 返回 [业务参数矩阵](./workflow.md#工作流生成参数矩阵)，显式别名选择沿用 `ai.alias_list` 权限。目录只供编辑和发布校验使用。执行时重新解析 Alias，调用前用进程内的 `GenerationTarget` 比对实际 Deployment、Provider、协议、端点、远端模型和有效参数。变更时在创建 Invocation 前失败，要求刷新模型。该对象不序列化，也不参与助手工具参数。
+
+## 语音合成与音频生成（#330）
+
+供应商可同时勾选多个协议。两种新协议都不支持自动发现，也不需要额外配置字段。LiteLLM 快照可能缺少语音元数据，可直接调用模型目录的手动创建或批量导入接口。管理员填写远端 ID、部署代码、名称、协议、类型和下表能力，再启用并绑定 Alias。两种语音协议同时可用时须显式选择。旧的通用协议语音占位部署需改选兼容的协议和能力，升级不会自动迁移凭证或改绑 Alias。
+
+| 类型 | 协议 | 必需输入和输出 | 必需特性 | 计量 |
+| --- | --- | --- | --- | --- |
+| speech | bailian_tts | text → audio | speech_synthesis | input_characters |
+| speech | ark_audio | text → audio | speech_synthesis | audio_duration_ms |
+| audio | ark_audio | text → audio | audio_generation | audio_duration_ms |
+
+示例部署可作为批量导入的单个 `items` 元素。保留供应商内远端 ID 唯一约束。如果同一方舟模型同时用于两种类型，可分别在两个供应商记录下建部署，或选用不同的实际推理接入点 ID。
+
+```json
+{
+  "provider_id": "<已保存的供应商 ID>",
+  "code": "qwen-voice",
+  "display_name": "百炼语音",
+  "remote_model_id": "qwen3-tts-flash",
+  "protocol": "bailian_tts",
+  "model_type": "speech",
+  "capabilities": {
+    "input_modalities": ["text"],
+    "output_modalities": ["audio"],
+    "features": ["speech_synthesis"]
+  },
+  "limits": {},
+  "status": "enabled"
+}
+```
+
+- 百炼使用 HTTPS 域名根，兼容地址的路径会被替换为原生多模态生成路径。单次最多 600 个字符，默认音色 Cherry、语言 Auto，返回 WAV。[百炼系统音色](https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u)按名称传入。
+- 方舟使用含 `/api/v3` 的 HTTPS 地址，同步调用 `/contents/generations`。单次文本最多 10000 个字符，音频最长 6 分钟。语音合成必填[方舟豆包 TTS 2.0 音色 ID](https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1)，只传 ID，由适配器添加 `speaker://`。文生音频只传提示词。协议可接收音频模态，本期不开放用户参考音频、音色注册或实时合成。
+- 方舟默认 WAV，可选 mp3、pcm、ogg_opus。省略采样率时使用供应商默认值，前三种默认 44100 Hz，ogg_opus 仅支持 48000 Hz。语速、响度取 -50 至 100，音调取 -12 至 12。
+- 租户设置 `ai.default_speech_model`、`ai.default_audio_model` 分别保存两种 Alias。公共方法要求调用方明确传入 Alias。`ai.audio_request_timeout_seconds` 统一控制生成和下载，默认 300 秒，范围 30–1800 秒。详见[设置系统](settings-system.md)和[调用示例](ai-model-runtime.md#同步音频生成)。
+
+### 0115 升级和保护性回退
+
+不新增环境变量。沿用上方维护窗口和协调备份流程，在 0114 基础上手动执行 `ainp-migrate status`、`ainp-migrate up`、`ainp-migrate status`，核实 0115 已应用再启动新版本。脚本替换 0013 的模型类型检查或补齐缺失的检查，允许既有 video 和新增 audio，放开两种调用模式并增加两个可空非负计量字段。旧记录不回填。新装库由 GORM 建立相同约束。
+
+先停写并核对新增数据。仅在隔离副本执行 `psql -X -v ON_ERROR_STOP=1 -f platform/migrations/down/0115_audio_generation.sql` 演练。须先经设置管理清除新覆盖值和相关引用，移除新部署及供应商音频协议。出现新调用历史或计量值时脚本拒绝丢弃，保留视频类型修复。生产回退采用升级前应用与数据库协调备份并核对增量，或前向修复，禁止手工修改迁移账本。

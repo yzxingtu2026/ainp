@@ -1,6 +1,7 @@
 package attachments
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,10 +22,26 @@ import (
 	"gorm.io/gorm"
 )
 
+// CreateGeneratedAudio accepts only supported, self-describing audio containers.
+func (s *AttachmentService) CreateGeneratedAudio(ctx context.Context, id, name, contentType string, data []byte) (AttachmentView, error) {
+	if _, _, err := tenantIdentity(ctx); err != nil {
+		return AttachmentView{}, err
+	}
+	if len(data) == 0 || len(data) > attachment.DefaultAudioSizeBytes || contentType == "" || attachment.GeneratedAudioMIME(data) != contentType {
+		return AttachmentView{}, errors.New("invalid generated audio")
+	}
+	return s.CreateGenerated(ctx, id, name, contentType, bytes.NewReader(data), int64(len(data)))
+}
+
 // CreateGenerated stores server-produced bytes as a normal tenant attachment.
 // The caller owns the reader and must supply its known byte size.
 func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, contentType string, body io.Reader, size int64) (AttachmentView, error) {
 	actor := auth.MustFromContext(ctx)
+	isAudio := strings.HasPrefix(contentType, "audio/")
+	uploader := actor.Principal.Kind
+	if isAudio {
+		uploader = attachmentPrincipal(ctx).Kind
+	}
 	if id == "" {
 		id = uuid.NewString()
 	}
@@ -33,8 +50,8 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 		return AttachmentView{}, err
 	}
 	if existing, err := repos.attachments.GetByID(id); err == nil {
-		if attachment.IsVideoMIME(contentType) && (existing.UploaderID != actor.PrincipalID || existing.UploaderKind != string(actor.Principal.Kind) || existing.Status != status.AttachmentReady || existing.ContentType != contentType) {
-			return AttachmentView{}, errors.New("generated video unavailable")
+		if (attachment.IsVideoMIME(contentType) || isAudio) && (existing.UploaderID != actor.PrincipalID || existing.UploaderKind != string(uploader) || existing.Status != status.AttachmentReady || existing.ContentType != contentType) {
+			return AttachmentView{}, errors.New("generated media unavailable")
 		}
 		return toAttachmentView(existing), nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -42,8 +59,10 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 	}
 	objectID := id
 	var video aimodelruntime.VideoMetadata
+	if isAudio || strings.HasPrefix(contentType, "video/") {
+		objectID = "" // Concurrent media saves stage independent objects.
+	}
 	if strings.HasPrefix(contentType, "video/") {
-		objectID = "" // Concurrent video saves stage independent objects.
 		body, video, err = generatedVideoMetadata(body, size, contentType)
 		if err != nil {
 			return AttachmentView{}, err
@@ -72,7 +91,7 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 		VideoDurationMS: video.DurationMS, VideoWidth: video.Width, VideoHeight: video.Height,
 		OriginalName: name, ContentType: contentType, Size: info.Size,
 		SHA256: hex.EncodeToString(hasher.Sum(nil)), Status: status.AttachmentReady,
-		UploaderID: actor.PrincipalID, UploaderKind: string(actor.Principal.Kind),
+		UploaderID: actor.PrincipalID, UploaderKind: string(uploader),
 		ClientSurface: actor.ClientSurface, Audience: actor.Audience,
 		ThumbStatus: &thumb, ThumbUpdatedAt: &now, PreviewStatus: &preview, PreviewUpdatedAt: &now,
 	}
@@ -92,7 +111,7 @@ func (s *AttachmentService) CreateGenerated(ctx context.Context, id, name, conte
 		err = repos.attachments.Create(&row)
 	}
 	if err != nil {
-		if video.MediaType != "" {
+		if isAudio || video.MediaType != "" {
 			existing, lookupErr := repos.attachments.GetByID(id)
 			if lookupErr == nil && existing.UploaderID == row.UploaderID && existing.UploaderKind == row.UploaderKind && existing.ContentType == contentType && existing.Status == status.AttachmentReady {
 				if existing.ObjectKey != key {

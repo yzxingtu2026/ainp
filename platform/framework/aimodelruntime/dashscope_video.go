@@ -106,9 +106,9 @@ func (a *DashScopeVideoAdapter) Submit(ctx context.Context, in VideoAdapterReque
 	return raw.Output.TaskID, nil
 }
 
-func dashScopeVideoEndpoint(model *aimodel.ResolvedModel, path string) (string, error) {
+func dashScopeEndpoint(model *aimodel.ResolvedModel, path string) (string, error) {
 	if model == nil {
-		return "", videoWireError("resolve", "视频模型配置缺失")
+		return "", videoWireError("resolve", "百炼模型配置缺失")
 	}
 	if strings.TrimSpace(model.Credential) == "" {
 		return "", &RuntimeError{Category: ErrorAuthenticationFailed, Stage: "resolve", Message: "请配置百炼 API Key，并确认与模型和 Endpoint 位于同一地域"}
@@ -124,7 +124,7 @@ func dashScopeVideoEndpoint(model *aimodel.ResolvedModel, path string) (string, 
 // call intentionally bypasses raw provider-body debugging: video_url and media
 // are short-lived secrets and must not enter diagnostics or invocation records.
 func (a *DashScopeVideoAdapter) call(ctx context.Context, method, path string, model *aimodel.ResolvedModel, payload any) (*dashScopeVideoResponse, error) {
-	address, err := dashScopeVideoEndpoint(model, path)
+	address, err := dashScopeEndpoint(model, path)
 	if err != nil {
 		return nil, err
 	}

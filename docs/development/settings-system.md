@@ -128,3 +128,7 @@ Navigation 语义检索 Alias 注册为 `ai.navigation_search.embedding_model_al
 - [ ] 变更同步本文档与 `.agents/rules/settings-system.md`，并 `agent-rules sync`
 
 助手视频使用租户设置 `ai.default_video_model` 选择视频 Alias，使用 `ai.video_task_timeout_seconds` 固定已确认任务的截止时间。字段范围和附件策略见[视频生成运行时](ai-video-runtime.md#助手后台生成视频)。
+
+### 语音与音频
+
+租户 AI 的 AIGC 生成组提供 `ai.default_speech_model` 和 `ai.default_audio_model`，默认均为空。字段 `model_alias` 通过别名列表分别过滤 speech、audio。共享的 `ai.audio_request_timeout_seconds` 使用 `timeout_seconds` 整数秒，范围 30–1800，默认 300。调用未指定 `TimeoutMS` 时由 `aimodelruntime.AudioTimeoutMS` 读取，缺失或异常时采用默认值。受信调用方可显式指定 1000–1800000 毫秒。模型配置见[模型治理](ai-model-providers.md#语音合成与音频生成330)。

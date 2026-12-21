@@ -8,6 +8,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/attachment"
@@ -56,6 +57,9 @@ func RegisterExampleSettings(a *app.App) error {
 		return err
 	}
 	if err := registerVideoTaskTimeoutSetting(a); err != nil {
+		return err
+	}
+	if err := registerAudioSettings(a); err != nil {
 		return err
 	}
 	if err := registerToolResultSetting(a); err != nil {
@@ -161,6 +165,27 @@ func registerDefaultVideoModelSetting(a *app.App) error {
 func registerVideoTaskTimeoutSetting(a *app.App) error {
 	minSeconds, maxSeconds, step := float64(60), float64(3600), float64(1)
 	return a.RegisterSettingDefinition(setting.Definition{Key: "ai.video_task_timeout_seconds", CategoryKey: "ai", GroupKey: "aigc", Title: "视频任务超时", Description: "文生视频和图生视频后台任务的最长运行时间（秒）", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 24, SchemaVersion: 1, Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "视频任务超时（秒）", Default: float64(900), Min: &minSeconds, Max: &maxSeconds, Step: &step}}})
+}
+
+func registerAudioSettings(a *app.App) error {
+	for _, model := range []struct{ key, kind, title, label string }{
+		{aimodelruntime.DefaultSpeechModelSettingKey, "speech", "默认语音合成模型", "语音合成模型别名"},
+		{aimodelruntime.DefaultAudioModelSettingKey, "audio", "默认音频生成模型", "音频生成模型别名"},
+	} {
+		if err := a.RegisterSettingDefinition(setting.Definition{
+			Key: model.key, CategoryKey: "ai", GroupKey: "aigc", Title: model.title, TitleKey: "setting.definition.ai." + model.kind + ".title",
+			Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 25, SchemaVersion: 1,
+			Fields: []setting.Field{{Key: "model_alias", Type: setting.FieldRemoteSelect, Label: model.label, LabelKey: "setting.field.ai." + model.kind + ".alias", Default: "", RemoteSource: aliasRemoteSource(model.kind)}},
+		}); err != nil {
+			return err
+		}
+	}
+	low, high, step := float64(aimodelruntime.MinAudioTimeoutSeconds), float64(aimodelruntime.MaxAudioTimeoutSeconds), 1.0
+	return a.RegisterSettingDefinition(setting.Definition{
+		Key: aimodelruntime.AudioTimeoutSettingKey, CategoryKey: "ai", GroupKey: "aigc", Title: "语音合成与音频生成请求超时", TitleKey: "setting.definition.ai.audio_timeout.title",
+		Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, Order: 26, SchemaVersion: 1,
+		Fields: []setting.Field{{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "请求超时（秒）", LabelKey: "setting.field.ai.audio_timeout.seconds", Default: float64(aimodelruntime.DefaultAudioTimeoutMS / 1000), Min: &low, Max: &high, Step: &step}},
+	})
 }
 
 func registerToolResultSetting(a *app.App) error {

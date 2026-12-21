@@ -41,6 +41,9 @@ func TestAIRegistrationTranslationKeysExist(t *testing.T) {
 		"ai.deployment.embedding_protocol_required",
 		"ai.deployment.image_protocol_required",
 		"ai.deployment.video_protocol_required",
+		"ai.deployment.speech_protocol_required", "ai.deployment.audio_protocol_required", "ai.deployment.audio_capabilities_required",
+		"setting.definition.ai.speech.title", "setting.field.ai.speech.alias", "setting.definition.ai.audio.title", "setting.field.ai.audio.alias",
+		"setting.definition.ai.audio_timeout.title", "setting.field.ai.audio_timeout.seconds",
 		"ai.deployment.image_parameters_required",
 
 		"ai.provider_discovery.credential_rejected", "ai.provider_discovery.endpoint_not_found",

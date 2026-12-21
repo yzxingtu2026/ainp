@@ -13,6 +13,8 @@ const (
 	ProtocolAnthropic        = "anthropic"
 	ProtocolOpenAICompatible = "openai_compatible"
 	ProtocolOpenRouterImage  = "openrouter_image"
+	ProtocolBailianTTS       = "bailian_tts"
+	ProtocolArkAudio         = "ark_audio"
 	ProtocolArkVideo         = "ark_video"
 	ProtocolDashScopeVideo   = "dashscope_video"
 )
@@ -61,7 +63,7 @@ func (r *ProviderTypeRegistry) Register(v ProviderType) error {
 	if _, ok := r.values[v.Protocol]; ok {
 		return fmt.Errorf("provider type already registered: %s", v.Protocol)
 	}
-	v.ModelTypes = deploymentTypes(v.Capabilities)
+	v.ModelTypes = deploymentTypes(v)
 	r.values[v.Protocol] = v
 	return nil
 }
@@ -95,6 +97,8 @@ func RegisterBuiltinProviderTypes(r *ProviderTypeRegistry) error {
 		{Protocol: ProtocolOpenRouterImage, Name: "OpenRouter Image API", ModelDiscovery: true, Capabilities: image},
 		{Protocol: ProtocolDashScopeVideo, Name: "DashScope Video (wan2.7)", Capabilities: video},
 		arkVideo,
+		{Protocol: ProtocolBailianTTS, Name: "百炼 Qwen-TTS", Capabilities: Capabilities{InputModalities: []Modality{ModalityText}, OutputModalities: []Modality{ModalityAudio}, Features: []Feature{FeatureSpeechSynthesis}}},
+		{Protocol: ProtocolArkAudio, Name: "Ark Seed-Audio", Capabilities: Capabilities{InputModalities: []Modality{ModalityText, ModalityAudio}, OutputModalities: []Modality{ModalityAudio}, Features: []Feature{FeatureSpeechSynthesis, FeatureAudioGeneration}}},
 	} {
 		if err := r.Register(v); err != nil {
 			return err

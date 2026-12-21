@@ -262,7 +262,10 @@ func baseCapabilities(t ModelType) Capabilities {
 		addFeature(&c.Features, FeatureVideoGeneration)
 	case ModelTypeSpeech:
 		c.OutputModalities = []Modality{ModalityAudio}
-		addFeature(&c.Features, FeatureAudioOutput)
+		addFeature(&c.Features, FeatureSpeechSynthesis)
+	case ModelTypeAudio:
+		c.OutputModalities = []Modality{ModalityAudio}
+		addFeature(&c.Features, FeatureAudioGeneration)
 	case ModelTypeTranscription:
 		c.InputModalities = []Modality{ModalityAudio}
 		addFeature(&c.Features, FeatureAudioInput)

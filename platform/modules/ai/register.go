@@ -203,6 +203,20 @@ func Register(a *app.App) error {
 		return err
 	}
 	invocations.SetVideoAdapters(videoAdapters)
+	speechAdapters := aimodelruntime.NewSpeechAdapterRegistry()
+	if err := speechAdapters.Register(aimodel.ProtocolBailianTTS, aimodelruntime.NewBailianTTSAdapter(nil)); err != nil {
+		return err
+	}
+	if err := speechAdapters.Register(aimodel.ProtocolArkAudio, aimodelruntime.NewArkSpeechAdapter(nil)); err != nil {
+		return err
+	}
+	audioAdapters := aimodelruntime.NewAudioAdapterRegistry()
+	if err := audioAdapters.Register(aimodel.ProtocolArkAudio, aimodelruntime.NewArkAudioAdapter(nil)); err != nil {
+		return err
+	}
+	invocations.SetAudioAdapters(speechAdapters, audioAdapters, a.SettingValues)
+	a.SpeechRuntime = invocations
+	a.AudioRuntime = invocations
 	invocations.SetAssetResolver(a.AIAssetResolver)
 	a.AIModelRuntime = invocations
 	personalization := NewPersonalizationService(a.DB, a.SettingValues, writer, invocations)
