@@ -383,25 +383,12 @@ func discoveryError(err error) error {
 }
 
 func (s *Service) validateDeployment(provider Provider, r *DeploymentCreateRequest) error {
-	if !codePattern.MatchString(r.Code) || !r.ModelType.Valid() {
-		return errs.Validation("invalid deployment code or model type")
-	}
-	if err := r.Capabilities.Validate(); err != nil {
-		return errs.Validation(err.Error())
-	}
-	hasStructuredOutput := containsFeature(r.Capabilities.Features, aimodel.FeatureStructuredOutput)
-	if hasStructuredOutput != (len(r.Capabilities.StructuredOutputStrategies) > 0) {
-		return errs.Validation("structured_output feature and structured_output_strategies must be declared together")
+	if err := s.validateDeploymentShape(r); err != nil {
+		return err
 	}
 	status := r.Status
 	if status == "" {
 		status = enabled
-	}
-	if err := aimodel.ValidateDeploymentLimits(r.ModelType, status, r.Limits); err != nil {
-		return deploymentLimitsError(err)
-	}
-	if !statusOK(status) {
-		return errs.Validation("invalid status")
 	}
 	pt, err := s.types.DeploymentProtocol(provider.Protocols, r.ModelType, r.Protocol, status == enabled)
 	if errors.Is(err, aimodel.ErrProtocolAmbiguous) {
@@ -430,6 +417,32 @@ func (s *Service) validateDeployment(provider Provider, r *DeploymentCreateReque
 		if !aimodel.Satisfies(aimodel.Intersect(pt.Capabilities, r.Capabilities), aimodel.VideoRequirements(false)) {
 			return errs.Validation("video deployment requires an available video generation protocol and capabilities")
 		}
+	}
+	return nil
+}
+
+// validateDeploymentShape checks the request contract before any provider row is
+// locked, so invalid payloads fail fast without touching persistence.
+func (s *Service) validateDeploymentShape(r *DeploymentCreateRequest) error {
+	if !codePattern.MatchString(r.Code) || !r.ModelType.Valid() {
+		return errs.Validation("invalid deployment code or model type")
+	}
+	if err := r.Capabilities.Validate(); err != nil {
+		return errs.Validation(err.Error())
+	}
+	hasStructuredOutput := containsFeature(r.Capabilities.Features, aimodel.FeatureStructuredOutput)
+	if hasStructuredOutput != (len(r.Capabilities.StructuredOutputStrategies) > 0) {
+		return errs.Validation("structured_output feature and structured_output_strategies must be declared together")
+	}
+	status := r.Status
+	if status == "" {
+		status = enabled
+	}
+	if err := aimodel.ValidateDeploymentLimits(r.ModelType, status, r.Limits); err != nil {
+		return deploymentLimitsError(err)
+	}
+	if !statusOK(status) {
+		return errs.Validation("invalid status")
 	}
 	return nil
 }
@@ -493,6 +506,9 @@ func (s *Service) createDeployment(ctx context.Context, tid string, provider Pro
 func (s *Service) CreateDeployment(ctx context.Context, r DeploymentCreateRequest) (any, error) {
 	tid, e := tenant(ctx)
 	if e != nil {
+		return nil, e
+	}
+	if e := s.validateDeploymentShape(&r); e != nil {
 		return nil, e
 	}
 	var deployment Deployment

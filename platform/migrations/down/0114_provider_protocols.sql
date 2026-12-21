@@ -1,4 +1,5 @@
 -- Run in one transaction during a maintenance window. Never choose a lossy default.
+BEGIN;
 LOCK TABLE ai_providers, ai_model_deployments IN ACCESS EXCLUSIVE MODE;
 DO $$
 BEGIN
@@ -13,3 +14,4 @@ ALTER TABLE ai_providers ADD COLUMN protocol varchar(64);
 UPDATE ai_providers SET protocol = protocols_json ->> 0;
 ALTER TABLE ai_providers ALTER COLUMN protocol SET NOT NULL, DROP COLUMN protocols_json, DROP COLUMN revision;
 ALTER TABLE ai_model_deployments DROP COLUMN protocol, DROP COLUMN revision;
+COMMIT;

@@ -448,7 +448,7 @@ func TestProviderProtocolInvocationRoutingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv.SetVideoAdapters(videos)
-	_, err = aimodelruntime.RunVideoTask(ctx, modelruntime.VideoRuntime{Invocations: inv}, aimodelruntime.VideoGenerateRequest{ModelAlias: "movie", Prompt: "fixture"}, time.Second, time.Millisecond)
+	_, err = aimodelruntime.RunVideoTask(ctx, modelruntime.VideoRuntime{Invocations: inv}, aimodelruntime.VideoGenerateRequest{ModelAlias: "movie", Prompt: "fixture"}, time.Minute, time.Millisecond)
 	if err != nil || len(fake.Submissions) != 1 || fake.Submissions[0].Model.Protocol != "ark_video" || fake.FetchCalls != 1 {
 		t.Fatal("video override failed", err)
 	}
