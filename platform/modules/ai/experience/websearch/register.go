@@ -45,7 +45,7 @@ func Register(a *app.App, service search.Service) error {
 		result, err := service.Search(ctx, req)
 		if err != nil {
 			key, msg := message(err)
-			return nil, errs.ValidationKey(key, msg)
+			return nil, errs.ValidationKey(key, msg+providerSuffix(err))
 		}
 		return result, nil
 	})}); err != nil {

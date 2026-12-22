@@ -163,8 +163,9 @@ func TestWebSearchFailureBoundaries(t *testing.T) {
 		name, body string
 		status     int
 		want       error
+		detail     string
 	}{
-		{"redirect", "", 302, websearch.ErrProvider}, {"quota", "upstream-private", 429, websearch.ErrRate}, {"status", "upstream-private", 500, websearch.ErrProvider}, {"business", `{"code":401,"message":"upstream-private"}`, 200, websearch.ErrProvider}, {"malformed", `{"code":200}`, 200, websearch.ErrProvider}, {"overflow", strings.Repeat(" ", 2<<20) + `{"code":200,"data":{"webPages":{"value":[]}}}`, 200, websearch.ErrProvider},
+		{"redirect", "", 302, websearch.ErrProvider, ""}, {"quota", "upstream-private", 429, websearch.ErrRate, ""}, {"status", "upstream-private", 500, websearch.ErrProvider, ""}, {"business", `{"code":401,"message":"invalid api key","extra":"upstream-private"}`, 200, websearch.ErrProvider, "invalid api key"}, {"redacted", `{"code":403,"message":"quota exhausted for bocha-fixture"}`, 200, websearch.ErrProvider, "[redacted]"}, {"malformed", `{"code":200}`, 200, websearch.ErrProvider, ""}, {"overflow", strings.Repeat(" ", 2<<20) + `{"code":200,"data":{"webPages":{"value":[]}}}`, 200, websearch.ErrProvider, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -175,8 +176,21 @@ func TestWebSearchFailureBoundaries(t *testing.T) {
 				res.Header.Set("Location", "https://other.test")
 				return res, nil
 			}), nil)
-			if _, err := e.Search(webActor(), req); err != tc.want || calls != 1 {
+			_, err := e.Search(webActor(), req)
+			if !errors.Is(err, tc.want) || calls != 1 {
 				t.Fatalf("expected bounded safe failure, %v, calls=%d", err, calls)
+			}
+			var pe *websearch.ProviderError
+			if errors.As(err, &pe) {
+				detail := pe.Detail()
+				if strings.Contains(detail, "upstream-private") || strings.Contains(detail, "bocha-fixture") || len(detail) > 300 {
+					t.Fatalf("vendor detail leak: %s", detail)
+				}
+				if tc.detail != "" && !strings.Contains(detail, tc.detail) {
+					t.Fatalf("vendor detail %q missing %q", detail, tc.detail)
+				}
+			} else if tc.detail != "" {
+				t.Fatal("expected provider detail")
 			}
 		})
 	}
@@ -257,6 +271,16 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 		if err != nil || got.Status != "failed" || got.ErrorCategory != category || category == "not_configured" && !strings.Contains(got.Summary, "系统设置-联网搜索") {
 			t.Fatalf("slot failure: %+v %v", got, err)
 		}
+	}
+	fresh, _ := searchSettings(t)
+	failing := websearch.NewWithTransport(fresh, webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		res := webResponse(r, "application/json", `{"code":"403","message":"You do not have enough money or package quota"}`)
+		res.StatusCode = http.StatusForbidden
+		return res, nil
+	}), nil)
+	got, err := slot.New(failing).Execute(ctx, aitool.LoadedTool{}, json.RawMessage(`{"query":"测试"}`))
+	if err != nil || got.Status != "failed" || got.ErrorCategory != "provider_failed" || !strings.Contains(got.Summary, "You do not have enough money or package quota") {
+		t.Fatalf("vendor error passthrough: %+v %v", got, err)
 	}
 	if err := prompt.LoadDir("../prompts"); err != nil {
 		t.Fatal(err)

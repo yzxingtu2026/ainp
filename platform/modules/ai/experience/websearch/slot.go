@@ -81,7 +81,16 @@ func failure(ctx context.Context, err error) *aitool.Result {
 	if summary == key {
 		summary = fallback
 	}
+	summary += providerSuffix(err)
 	return &aitool.Result{Status: aitool.ResultStatusFailed, Summary: summary, ErrorCategory: category}
+}
+
+func providerSuffix(err error) string {
+	var pe *search.ProviderError
+	if errors.As(err, &pe) {
+		return " 供应商原始错误：" + pe.Detail()
+	}
+	return ""
 }
 
 func message(err error) (string, string) {

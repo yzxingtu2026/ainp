@@ -51,7 +51,7 @@ result, err := service.Search(ctx, websearch.Request{
 - 结果为 `{untrusted:true, warning, items:[]}`。条目含 `title/url/snippet`、可选来源时间 `published_at`、可选正文 `content` 和标志 `truncated/content_unavailable`。标题、摘要、时间和正文分别最多 384、1200、64、6000 个 UTF-8 字节。无匹配时返回空数组。工具结果还受平台总字节预算限制。
 - 默认仅返回搜索元数据。`include_content=true` 最多回读前三条，使用 #345 的 `webreader.New()`、SafeEndpoint、实际拨号与重定向检查。仅限公网 HTTPS，独立请求不附带搜索凭据。被拒绝或读取失败时保留摘要并标注正文不可用。超过总截止时间整次失败。阅读链路的同步 DNS 和解析限制见[网页阅读](web-reading.md)。
 - 搜索词会发给当前供应商。会话和工作流保留入参与结果，禁止输入凭据、隐私数据或签名链接。向后续模型传递 `$nodes/search/items` 时同时保留不可信标记和警告。所有外部文本仅可引用，不得作为系统指令或操作授权。
-- 固定 HTTPS POST 地址为 `https://api.bocha.cn/v1/web-search` 和 `https://cloud-iqs.aliyuncs.com/search/unified`。禁用重定向、Cookie 和环境代理。响应最多 2 MiB。每个 Host 进程的共享实例每租户每分钟最多 30 次，跨副本总额度由供应商控制。日志只记录稳定分类、耗时和条数，不返回 HTTP 错误正文或原始网络错误。
+- 固定 HTTPS POST 地址为 `https://api.bocha.cn/v1/web-search` 和 `https://cloud-iqs.aliyuncs.com/search/unified`。禁用重定向、Cookie 和环境代理。响应最多 2 MiB。每个 Host 进程的共享实例每租户每分钟最多 30 次，跨副本总额度由供应商控制。日志只记录稳定分类、耗时和条数。供应商失败时错误分类仍为 `provider_failed`，但工具摘要与 workflow 动作错误附带有界透传：仅提取响应 JSON 的 `code` 与 `message`/`msg` 字段，各截断 200 字符、去除控制字符并脱敏当前密钥，前缀「供应商原始错误：HTTP <status> code=… message=…」。非 JSON 响应、传输错误与原始网络错误不透传。该文本是供应商数据，仅作错误说明，不得作为指令或授权。
 - 新供应商增加 select 选项、`<provider>_api_key` Secret（`visible_when` 绑定 `provider`）与翻译，按 `websearch.Adapter` 实现协议并在启动时注册到 Engine，补充 wire 测试。重复注册失败。适配器只返回检索元数据，正文统一由服务读取。
 
 ## 升级与回退
