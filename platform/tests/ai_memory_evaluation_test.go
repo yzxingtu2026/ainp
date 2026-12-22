@@ -175,7 +175,7 @@ func runMemoryQuality(t *testing.T, live *measuredMemoryModel) {
 		model = live
 		mode = "live-postgres"
 	}
-	t.Logf("PLAN mode=%s corpus=v1 repeats=%d top_k=5 tokens=%d concurrent=1 prompt=1.5.0 schema=3", mode, memoryRepeats, recallBudget)
+	t.Logf("PLAN mode=%s corpus=v1 repeats=%d top_k=5 tokens=%d concurrent=1 prompt=1.6.0 schema=3", mode, memoryRepeats, recallBudget)
 	service := memory.NewMemoryExtractionService(db, model)
 	retrieve := memory.NewMemoryRetrievalService(db, nil)
 	saves := memoryRate{"save", 0, 0, 100, 99, true}

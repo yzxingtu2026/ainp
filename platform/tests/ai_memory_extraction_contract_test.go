@@ -67,7 +67,7 @@ func TestMemoryExtractionMigrationAndReliableChainContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"version: 1.5.0", "active_attributes", "IANA timezone", "输出空字符串", "UTC+8", "occurred_at 为空", "delegated_summary"} {
+	for _, expected := range []string{"version: 1.6.0", "active_attributes", "IANA timezone", "输出空字符串", "UTC+8", "occurred_at 为空", "delegated_summary"} {
 		if !strings.Contains(string(promptBody), expected) {
 			t.Fatalf("memory extraction prompt missing %q", expected)
 		}
