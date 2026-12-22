@@ -1,4 +1,4 @@
-// Package webreader provides the embedded, static-only public web reading contract.
+// Package webreader provides the embedded public web reading contract.
 package webreader
 
 import (
@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -56,7 +57,10 @@ type Error struct{ Category string }
 func (e *Error) Error() string      { return "web reading failed: " + e.Category }
 func failure(category string) error { return &Error{Category: category} }
 
-type Reader struct{ client *http.Client }
+type Reader struct {
+	client   *http.Client
+	chromium string
+}
 
 func New() *Reader {
 	transport := &http.Transport{
@@ -90,7 +94,14 @@ func NewWithClient(client *http.Client) *Reader {
 		req.Header = requestHeaders()
 		return nil
 	}
-	return &Reader{client: &copy}
+	r := &Reader{client: &copy}
+	if os.Getenv("AINP_WEB_READER_RENDER") == "1" {
+		r.chromium = os.Getenv("AINP_WEB_READER_CHROMIUM_PATH")
+		if r.chromium == "" {
+			r.chromium = "/usr/bin/chromium"
+		}
+	}
+	return r
 }
 
 func requestHeaders() http.Header {
@@ -118,7 +129,7 @@ func validateURL(ctx context.Context, address string) error {
 	if ctx.Err() != nil {
 		return failure("fetch_failed")
 	}
-	if _, err := aimodel.SafeEndpoint(address); err != nil {
+	if _, err := aimodel.SafeEndpointContext(ctx, address); err != nil {
 		return failure("unsafe_url")
 	}
 	return nil
@@ -235,7 +246,11 @@ func (r *Reader) Read(ctx context.Context, input Request) (result Result, err er
 	if ctx.Err() != nil {
 		return result, failure("fetch_failed")
 	}
-	result, err = Extract(body, resp.Header.Get("Content-Type"), finalURL, input.Mode)
+	if r.chromium == "" {
+		result, err = Extract(body, resp.Header.Get("Content-Type"), finalURL, input.Mode)
+	} else {
+		result, err = r.readWithFallback(ctx, finalURL, body, resp.Header, input.Mode)
+	}
 	if ctx.Err() != nil {
 		return Result{}, failure("fetch_failed")
 	}

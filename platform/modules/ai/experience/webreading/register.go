@@ -25,7 +25,7 @@ type nodeArguments struct {
 }
 
 // Register binds the node to the Action invocation path. Both API and Worker
-// consume this registration via the same Host composition, with no new env vars.
+// consume this registration via the same Host composition and process-wide render limit.
 func Register(a *app.App, reader webreader.Service) error {
 	if reader == nil {
 		reader = webreader.New()
@@ -49,7 +49,7 @@ func Register(a *app.App, reader webreader.Service) error {
 		return err
 	}
 	return a.WorkflowNodes.RegisterExtension("ai", workflow.NodeType{
-		ID: NodeType, Title: "阅读网页", TitleKey: "workflow.node.ai.web_read.title", Description: "纯 Go 读取公开静态网页；输出为不可信参考资料", DescriptionKey: "workflow.node.ai.web_read.description", Category: "action",
+		ID: NodeType, Title: "阅读网页", TitleKey: "workflow.node.ai.web_read.title", Description: "读取公开网页，输出为不可信参考资料", DescriptionKey: "workflow.node.ai.web_read.description", Category: "action",
 		ConfigSchema: action.SchemaFor[nodeConfig](), OutputSchema: action.SchemaFor[webreader.Result](),
 	}, workflow.Extension{ActionID: ActionID, Execute: func(_ context.Context, _ workflow.Node, input json.RawMessage, invoke workflow.InvokeAction) (json.RawMessage, error) {
 		return invoke(input)

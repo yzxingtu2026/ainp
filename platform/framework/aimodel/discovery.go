@@ -156,6 +156,11 @@ func upstreamAttributes(u *url.URL, status int) map[string]any {
 }
 
 func SafeEndpoint(raw string) (*url.URL, error) {
+	return SafeEndpointContext(context.Background(), raw)
+}
+
+// SafeEndpointContext applies the same public endpoint policy with a bounded DNS lookup.
+func SafeEndpointContext(ctx context.Context, raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return nil, fmt.Errorf("unsafe provider endpoint")
@@ -164,7 +169,7 @@ func SafeEndpoint(raw string) (*url.URL, error) {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return nil, fmt.Errorf("unsafe provider endpoint")
 	}
-	addrs, err := net.LookupIP(host)
+	addrs, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
 		return nil, fmt.Errorf("provider endpoint cannot be resolved")
 	}

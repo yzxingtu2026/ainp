@@ -1,6 +1,6 @@
 # 下游业务模块装配与版本消费
 
-内置网页阅读工具和工作流节点由公开 Host 同时装配到 API/Worker，无新增部署变量。下游独立读取可使用 `framework/webreader.Service`，抓取、安全、不可信内容及回退契约见 [web-reading.md](web-reading.md)。
+内置网页阅读工具和工作流节点由公开 Host 同时装配到 API/Worker，默认静态读取，无新增必需变量。启用可选渲染时需为两进程提供沙箱 Chromium 并统一配置。下游独立读取可使用 `framework/webreader.Service`，抓取、安全、不可信内容及回退契约见 [web-reading.md](web-reading.md)。
 
 公开 Host 在 API 和 Worker 中同时注册联网搜索、租户设置及付费工作流节点。下游复用 `framework/websearch.Service`，密钥、限额、授权和升级步骤见 [联网搜索](web-search.md)。
 

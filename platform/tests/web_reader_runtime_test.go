@@ -144,6 +144,9 @@ func registerWebReaderWorkflowFixture(t *testing.T, a *app.App) {
 		t.Fatal(err)
 	}
 	r := webFixture(func(req *http.Request) (*http.Response, error) {
+		if os.Getenv("AINP_WEB_READER_WORKER_SPA") == "1" {
+			return spaResponse(req), nil
+		}
 		return webResponse(req, "text/html; charset=utf-8", articleHTML()), nil
 	})
 	registerSearchWorker(t, a)
@@ -153,6 +156,18 @@ func registerWebReaderWorkflowFixture(t *testing.T, a *app.App) {
 }
 
 func TestWebReaderWorkflowWorker(t *testing.T) {
+	t.Setenv("AINP_WEB_READER_WORKER_SPA", "0")
+	testWebReaderWorkflowWorker(t, "中文语义")
+}
+
+func TestWebReaderBrowserWorkflowWorker(t *testing.T) {
+	requireWebBrowser(t)
+	t.Setenv("AINP_WEB_READER_WORKER_SPA", "1")
+	testWebReaderWorkflowWorker(t, "动态单元格")
+}
+
+func testWebReaderWorkflowWorker(t *testing.T, expected string) {
+	t.Helper()
 	t.Setenv("AINP_WEB_READER_WORKER_FIXTURE", "1")
 	a, _, schema := newWorkflowWorkerFixture(t)
 	ctx := workflowActor("tenant-a", "*")
@@ -188,8 +203,11 @@ func TestWebReaderWorkflowWorker(t *testing.T) {
 			for _, row := range rows.Items {
 				if row.NodeID == "read" {
 					var page webreader.Result
-					if json.Unmarshal(row.OutputJSON, &page) != nil || !page.Untrusted || page.Mode != "full" || !strings.Contains(page.Markdown, "中文语义") {
+					if json.Unmarshal(row.OutputJSON, &page) != nil || !page.Untrusted || page.Mode != "full" || !strings.Contains(page.Markdown, expected) {
 						t.Fatalf("worker output: %s", row.OutputJSON)
+					}
+					if os.Getenv("AINP_WEB_READER_WORKER_SPA") == "1" && (!page.Fallback || !page.Truncated || !strings.Contains(page.Warning, "JavaScript rendered")) {
+						t.Fatal("worker did not use bounded rendering fallback")
 					}
 					return
 				}
