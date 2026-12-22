@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 )
@@ -61,6 +62,7 @@ func (k MediaKind) ConfigSchema() json.RawMessage {
 	if k.MaxCharacters > 0 {
 		fields[k.InputField].(map[string]any)["maxLength"] = k.MaxCharacters
 	}
+	k.decorateAudioInput(fields)
 	if k.ReferenceRules.Max == 0 {
 		raw, _ := json.Marshal(root)
 		return raw
@@ -81,6 +83,31 @@ func (k MediaKind) ConfigSchema() json.RawMessage {
 	}
 	raw, _ := json.Marshal(root)
 	return raw
+}
+
+// decorateAudioInput attaches provider emotion-tag hints to the text/prompt
+// field for speech and audio nodes only. Image and video prompt schemas stay
+// unchanged: inline TTS tags are not a generic prompt feature.
+func (k MediaKind) decorateAudioInput(fields map[string]any) {
+	if k.ID != aimodel.ModelTypeSpeech && k.ID != aimodel.ModelTypeAudio {
+		return
+	}
+	field, ok := fields[k.InputField].(map[string]any)
+	if !ok {
+		return
+	}
+	links := []map[string]string{}
+	if k.ID == aimodel.ModelTypeSpeech {
+		field["description"] = "可内联供应商情绪/富语言标签（如 [excited]、[sad]、[laughing]），随 text 原样透传、平台不解析不校验，用错或不支持的标签供应商可能忽略或原样朗读。"
+		links = append(links,
+			map[string]string{"label": "百炼情感与富语言标签", "url": aimodelruntime.BailianSpeechTagDoc},
+			map[string]string{"label": "方舟豆包语音标签", "url": aimodelruntime.ArkSpeechTagDoc},
+		)
+	} else {
+		field["description"] = "可内联方舟豆包语音标签（如 [excited]、[sad]、[laughing]），随 prompt 原样透传、平台不解析不校验，用错或不支持的标签供应商可能忽略或原样朗读。"
+		links = append(links, map[string]string{"label": "方舟豆包语音标签", "url": aimodelruntime.ArkSpeechTagDoc})
+	}
+	field["x-ainp-doc-link"] = links
 }
 
 var sha256Value = regexp.MustCompile("^[0-9a-f]{64}$")

@@ -61,7 +61,7 @@ func cleanCopilot(value any, depth int, schema bool, properties ...bool) any {
 	case string:
 		v = copilotURL.ReplaceAllStringFunc(v, func(link string) string {
 			// Only exact public documentation URLs survive in schemas, never signed variants.
-			if schema && (link == aimodelruntime.BailianVoiceList || link == aimodelruntime.ArkVoiceList) {
+			if schema && (link == aimodelruntime.BailianVoiceList || link == aimodelruntime.ArkVoiceList || link == aimodelruntime.BailianSpeechTagDoc || link == aimodelruntime.ArkSpeechTagDoc) {
 				return link
 			}
 			return "[REDACTED]"

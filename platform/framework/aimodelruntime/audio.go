@@ -15,6 +15,8 @@ const (
 	BailianVoiceList             = "https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u"
 	BailianQwenAudioVoiceList    = "https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list"
 	ArkVoiceList                 = "https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1"
+	BailianSpeechTagDoc          = "https://docs.bailian.console.aliyun.com/zh/model-studio/realtime-tts-user-guide.md"
+	ArkSpeechTagDoc              = "https://docs.volcengine.com/docs/zh/doubao-voice/audio-emotion-tag-inline-best-practices.md"
 	DefaultSpeechModelSettingKey = "ai.default_speech_model"
 	DefaultAudioModelSettingKey  = "ai.default_audio_model"
 	AudioTimeoutSettingKey       = "ai.audio_request_timeout_seconds"
@@ -160,6 +162,15 @@ func audioInstructionParameter() GenerationParameter {
 	return GenerationParameter{Title: "情感、语速、风格或方言指令（平台最多 600 个 Unicode 字符）", Type: "string", MaxLength: MaxAudioInstructionCharacters}
 }
 
+// Inline emotion/language tags are provider-specific lexical hints. The
+// platform never parses or validates them; they travel inside text/prompt.
+func speechTagParameter(doc string) GenerationParameter {
+	return GenerationParameter{Type: "string", Title: "朗读文本，可在 text 内联供应商情绪/富语言标签（如 [excited]、[sad]、[laughing]），标签随 text 原样透传、平台不解析不校验，用错或不支持的标签供应商可能忽略或原样朗读；标签表 " + doc}
+}
+func audioTagParameter(doc string) GenerationParameter {
+	return GenerationParameter{Type: "string", Title: "生成提示词，可在 prompt 内联方舟豆包语音标签（如 [excited]、[sad]、[laughing]），标签随 prompt 原样透传、平台不解析不校验，用错或不支持的标签供应商可能忽略或原样朗读；标签表 " + doc}
+}
+
 // AudioSpeakerParameter describes the optional preset reference for workflows.
 func AudioSpeakerParameter() GenerationParameter {
 	return GenerationParameter{Title: "方舟预置音色", Type: "string", Pattern: speakerURI.String()}
@@ -181,6 +192,7 @@ func (g *GenerationModel) audio(m *aimodel.ResolvedModel) bool {
 			}
 			p["language"] = GenerationParameter{Title: "语言", Type: "string", Pattern: presetName.String(), Default: "Auto"}
 			p["output_format"] = choice("输出格式", "wav")
+			p["text"] = speechTagParameter(BailianSpeechTagDoc)
 			return true
 		}
 		p["voice"] = GenerationParameter{Title: "方舟音色 ID " + ArkVoiceList, Type: "string", Pattern: speakerID.String()}
@@ -192,6 +204,11 @@ func (g *GenerationModel) audio(m *aimodel.ResolvedModel) bool {
 	}
 	if m.Protocol != aimodel.ProtocolArkAudio {
 		return false
+	}
+	if m.ModelType == aimodel.ModelTypeSpeech {
+		p["text"] = speechTagParameter(ArkSpeechTagDoc)
+	} else {
+		p["prompt"] = audioTagParameter(ArkSpeechTagDoc)
 	}
 	p["instruction"] = audioInstructionParameter()
 	p["output_format"] = choice("输出格式", "wav", "mp3", "pcm", "ogg_opus")
