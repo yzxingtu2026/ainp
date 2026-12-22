@@ -29,17 +29,15 @@ func memoryClass(c memoryCandidate) aimemory.Class {
 	}
 }
 
-func grounded(c memoryCandidate, user string) bool {
-	if UnsafeMemoryText(strings.Join([]string{c.Summary, c.Content, c.AttributeValue}, "\n")) {
-		return false
-	}
-	if !strings.Contains(user, strings.TrimSpace(c.Content)) {
-		return false
-	}
+// grounded keeps only structural attribute governance. Content may be the
+// model's faithful induction, not a verbatim user fragment; source message
+// references are validated separately, and sensitive material is governed by
+// the extraction prompt rather than mechanical detection.
+func grounded(c memoryCandidate) bool {
 	if c.AttributeKey == "" {
 		return c.AttributeValue == "" && c.Kind != aimemory.TypePreference
 	}
-	return attributeName.MatchString(c.AttributeKey) && strings.TrimSpace(c.AttributeValue) != "" && strings.Contains(c.Content, c.AttributeValue)
+	return attributeName.MatchString(c.AttributeKey) && strings.TrimSpace(c.AttributeValue) != ""
 }
 
 func (s *MemoryExtractionService) changed(ctx context.Context, tx *gorm.DB, item MemoryItem, action string) error {
@@ -52,7 +50,7 @@ func (s *MemoryExtractionService) changed(ctx context.Context, tx *gorm.DB, item
 
 // form runs under the owner lock and the evaluation attempt fence. Evidence
 // is appended to the surviving item, never copied into a second active fact.
-func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *MemoryItem, run AgentRun, version agentVersionProjection, invocationID, hash, reason string) error {
+func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *MemoryItem, run AgentRun, version agentVersionProjection, invocationID, hash, reason string, delegated bool) error {
 	now := item.RecordedAt
 	if item.ValidTo != nil && !item.ValidTo.After(now) {
 		return nil
@@ -148,7 +146,11 @@ func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *M
 			}
 		}
 	}
-	evidence := MemoryEvidence{ID: uuid.NewString(), UserID: item.UserID, ItemID: item.ID, SourceKind: aimemory.SourceUserStatement, ConversationID: &run.ConversationID, MessageID: &run.TriggerMessageID, RunID: &run.ID, AgentID: &version.AgentID, AgentVersionID: &version.ID, ActorUserID: &run.UserID, ExtractionInvocationID: nullable(invocationID), Citation: reason, ContentHash: hash, SourceRevision: 1, CreatedAt: now}
+	sourceKind, citation := aimemory.SourceUserStatement, reason
+	if delegated {
+		sourceKind, citation = aimemory.SourceAssistant, "user_delegated_summary"
+	}
+	evidence := MemoryEvidence{ID: uuid.NewString(), UserID: item.UserID, ItemID: item.ID, SourceKind: sourceKind, ConversationID: &run.ConversationID, MessageID: &run.TriggerMessageID, RunID: &run.ID, AgentID: &version.AgentID, AgentVersionID: &version.ID, ActorUserID: &run.UserID, ExtractionInvocationID: nullable(invocationID), Citation: citation, ContentHash: hash, SourceRevision: 1, CreatedAt: now}
 	if err := tx.Create(&evidence).Error; err != nil {
 		return err
 	}

@@ -68,7 +68,7 @@ type preferenceQuote struct {
 func preferenceBatch(id string, quotes []preferenceQuote) string {
 	var candidates []string
 	for _, q := range quotes {
-		candidates = append(candidates, fmt.Sprintf(`{"kind":"preference","summary":%q,"content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}`, q.content, q.content, id, q.key, q.value))
+		candidates = append(candidates, fmt.Sprintf(`{"kind":"preference","summary":%q,"content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"delegated_summary":false,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}`, q.content, q.content, id, q.key, q.value))
 	}
 	return `{"candidates":[` + strings.Join(candidates, ",") + `]}`
 }
@@ -113,7 +113,7 @@ func (f *lifecycleExtractor) Generate(_ context.Context, r aimodelruntime.Genera
 	if key == "" {
 		key = "report_format"
 	}
-	body := fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"展示偏好","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":%t,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}]}`, args.User.Text, f.explicit, args.User.ID, key, f.value)
+	body := fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"展示偏好","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":80,"explicit_user_intent":%t,"delegated_summary":false,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}]}`, args.User.Text, f.explicit, args.User.ID, key, f.value)
 	return aimodelruntime.GenerateResponse{FinishReason: aimodelruntime.FinishCompleted, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: body}}}, nil
 }
 
@@ -173,13 +173,19 @@ func exerciseAutonomousMemory(t *testing.T, db *gorm.DB, ctx context.Context) {
 	evaluate(seed(6, "c", "仅这次用列表", "completed"))
 	fake.empty = false
 	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-6'`)
+	// Sensitive content reaches the model; the prompt, not a mechanical gate,
+	// keeps it out of memory. A compliant extractor returns an empty batch.
+	fake.empty = true
 	evaluate(seed(7, "c", "密码是测试值", "completed"))
+	fake.empty = false
+	count(0, `SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-7'`)
+	count(0, `SELECT count(*) FROM ai_memory_evaluations WHERE run_id='life-7' AND error_category='ineligible_delta'`)
 	for i, status := range []string{"failed", "cancelled"} {
 		if service.EvaluateRun(ctx, seed(i+8, "c", "用列表展示", status)) == nil {
 			t.Fatalf("evaluated %s", status)
 		}
 	}
-	if fake.calls != 5 {
+	if fake.calls != 6 {
 		t.Fatalf("unexpected extraction count %d", fake.calls)
 	}
 	fake.invalid = true
@@ -384,7 +390,7 @@ func TestMemoryAttributeKeyShapeIsNotCredential(t *testing.T) {
 	db, ctx := memoryFixture0110(t)
 	applyTestMigration(t, db, "0111_memory_retirement.sql")
 	candidate := func(id, text, key, value string) string {
-		return fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"用户要求今后网站文档必须注明工具返回数据的来源","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":85,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}]}`, text, id, key, value)
+		return fmt.Sprintf(`{"candidates":[{"kind":"preference","summary":"用户要求今后网站文档必须注明工具返回数据的来源","content":%q,"occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.95,"sensitivity":"normal","importance":85,"explicit_user_intent":true,"delegated_summary":false,"source_message_ids":[%q],"reason":"preference","attribute_key":%q,"attribute_value":%q}]}`, text, id, key, value)
 	}
 	save := func(id, text, key, value string) {
 		t.Helper()
@@ -409,7 +415,75 @@ func TestMemoryAttributeKeyShapeIsNotCredential(t *testing.T) {
 	const longKey = "website_doc_data_source_requirement"
 	save("long-key", text, longKey, text)
 	count(1, longKey)
+	// Sensitive text is no longer mechanically vetoed before inference: the
+	// turn reaches the model and a compliant extractor returns an empty batch.
 	const secretKey = "report_format"
-	save("secret-value", "我的密码是测试值", secretKey, "密码是测试值")
+	project := "scope-secret-value"
+	evaluationExec(t, db, "INSERT INTO ai_memory_project_grants(tenant_id,user_id,project_id) VALUES('tenant-a','user-a',?)", project)
+	run := evaluationRun(t, db, ctx, "secret-value", project, "我的密码是测试值")
+	evaluationExec(t, db, `INSERT INTO ai_messages(id,tenant_id,conversation_id,role,status,sequence,run_id,content,idempotency_key,committed_at) VALUES('secret-value-reply','tenant-a','secret-value','assistant','committed',2,'secret-value','[{"type":"output_text","text":"好的"}]','secret-value-reply',clock_timestamp())`)
+	evaluationExec(t, db, "UPDATE ai_agent_runs SET status='completed',finished_at=clock_timestamp() WHERE id='secret-value'")
+	service := memory.NewMemoryExtractionService(db, fixedCandidateExtractor{body: `{"candidates":[]}`})
+	if err := service.EvaluateRun(run, "secret-value"); err != nil {
+		t.Fatal(err)
+	}
 	count(0, secretKey)
+	var category string
+	if err := db.Raw(`SELECT error_category FROM ai_memory_evaluations WHERE run_id='secret-value'`).Scan(&category).Error; err != nil || category != "" {
+		t.Fatalf("sensitive turn skipped mechanically: %q %v", category, err)
+	}
+}
+
+func TestMemoryDelegatedSavePostgres(t *testing.T) {
+	db, ctx := memoryFixture0110(t)
+	applyTestMigration(t, db, "0111_memory_retirement.sql")
+	evaluationExec(t, db, `INSERT INTO ai_memory_project_grants(tenant_id,user_id,project_id) VALUES('tenant-a','user-a','scope')`)
+	// The user delegates saving the assistant's own lesson; the content is
+	// model-authored, not a verbatim user fragment.
+	run := evaluationRun(t, db, ctx, "delegated", "scope", "你自己记住这个教训")
+	body := `{"candidates":[{"kind":"event","summary":"语音合成教训","content":"百炼语音合成仅支持 WAV 格式，音色须按官方列表选择","occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.75,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"delegated_summary":true,"source_message_ids":["delegated"],"reason":"procedure","attribute_key":"","attribute_value":""}]}`
+	writer := memory.NewMemoryExtractionService(db, fixedCandidateExtractor{body: body})
+	saved, err := writer.Immediate(run, "delegated")
+	if err != nil || !saved {
+		t.Fatalf("delegated save receipt: %t %v", saved, err)
+	}
+	var row struct {
+		Status     string
+		Inferred   bool
+		Explicit   bool
+		ExpiresAt  *time.Time
+		SourceKind string
+		Citation   string
+	}
+	if err := db.Raw(`SELECT i.status,i.inferred,i.explicit_user_intent AS explicit,i.expires_at,e.source_kind,e.citation
+ FROM ai_memory_items i JOIN ai_memory_evidence e ON (e.tenant_id,e.user_id,e.item_id)=(i.tenant_id,i.user_id,i.id)
+ WHERE i.evaluation_id=(SELECT id FROM ai_memory_evaluations WHERE run_id='delegated')`).Scan(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Status != "observing" || !row.Inferred || row.Explicit || row.ExpiresAt == nil || row.SourceKind != "assistant_inference" || row.Citation != "user_delegated_summary" {
+		t.Fatalf("delegated summary not stored as derived observation: %+v", row)
+	}
+	if ttl := time.Until(*row.ExpiresAt); ttl < 13*24*time.Hour || ttl > 15*24*time.Hour {
+		t.Fatalf("delegated summary expiry: %v", ttl)
+	}
+}
+
+func TestMemoryReasoningTurnEligiblePostgres(t *testing.T) {
+	db, ctx := memoryFixture0110(t)
+	applyTestMigration(t, db, "0111_memory_retirement.sql")
+	// A deep-thinking terminal reply carries reasoning_text beside output_text.
+	evaluationExec(t, db, `UPDATE ai_messages SET content='[{"type":"reasoning_text","text":"内部思考过程"},{"type":"output_text","text":"好的，老板"}]' WHERE id='m2'`)
+	fake := &fakeMemoryExtractor{outputs: []string{`{"candidates":[{"kind":"preference","summary":"称呼偏好","content":"以后请称呼我为老板","occurred_at":null,"occurred_end_at":null,"occurred_timezone":"","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.98,"sensitivity":"normal","importance":90,"explicit_user_intent":true,"delegated_summary":false,"source_message_ids":["m1"],"reason":"preference","attribute_key":"preferred_address","attribute_value":"老板"}]}`}}
+	service := memory.NewMemoryExtractionService(db, fake)
+	if err := service.EvaluateRun(ctx, "run-a"); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := db.Raw(`SELECT count(*) FROM ai_memory_items WHERE status='active' AND attribute_key='preferred_address'`).Scan(&count).Error; err != nil || count != 1 {
+		t.Fatalf("reasoning turn not extracted: %d %v", count, err)
+	}
+	var category string
+	if err := db.Raw(`SELECT error_category FROM ai_memory_evaluations WHERE run_id='run-a'`).Scan(&category).Error; err != nil || category == "ineligible_delta" {
+		t.Fatalf("reasoning_text disqualified the turn: %q %v", category, err)
+	}
 }

@@ -17,10 +17,11 @@ import (
 // A task trace is the complete execution trajectory of one completed Run:
 // every tool call, its arguments, durable result, failure, retry, correction
 // and the final observable state. The loader never selects by tool type,
-// keyword, outcome or importance. A credential-shaped trace is excluded whole
-// (fail-closed). An oversized trace keeps its failure/retry/correction
-// skeleton: result bodies become hash markers and long texts are capped; only
-// a trace still oversized after trimming is excluded whole.
+// keyword, outcome or importance, and never filters content: sensitive
+// material is governed by the consolidation prompt, not by mechanical
+// detection. An oversized trace keeps its failure/retry/correction skeleton:
+// result bodies become hash markers and long texts are capped; only a trace
+// still oversized after trimming is excluded whole.
 const (
 	maxTaskTraceBytes       = 256 * 1024
 	maxTrimmedTextRunes     = 2048
@@ -53,7 +54,6 @@ type dreamTrace struct {
 	CursorHash     string
 	Source         DreamSource
 	Payload        map[string]any
-	unsafe         bool
 }
 
 func (t dreamTrace) namespace() aimemory.Namespace {
@@ -113,7 +113,7 @@ func loadDreamTraces(ctx context.Context, db *gorm.DB, user, mode string, ids []
 	traces := make([]dreamTrace, 0, len(rows))
 	for _, row := range rows {
 		var p aimemory.Policy
-		if strictJSON(row.PolicyJSON, &p) != nil || !p.Enabled || p.DisableExperience || p.Validate() != nil {
+		if frozenPolicy(row.PolicyJSON, &p) != nil || !p.Enabled || p.DisableExperience || p.Validate() != nil {
 			continue
 		}
 		trace, err := buildTaskTrace(ctx, tdb, row)
@@ -134,10 +134,6 @@ func loadDreamTraces(ctx context.Context, db *gorm.DB, user, mode string, ids []
 				continue
 			}
 			logging.Info(ctx, "task trace trimmed to skeleton", "run_id", row.RunID, "trace_bytes", original, "trimmed_bytes", len(body))
-		}
-		if trace.unsafe {
-			logging.Warn(ctx, "task trace excluded whole: unsafe text", "run_id", row.RunID)
-			continue
 		}
 		trace.Source.Hash = sha256Hex(body)
 		traces = append(traces, trace)
@@ -219,9 +215,6 @@ func buildTaskTrace(ctx context.Context, db tenantdata.TenantDatabase, row dream
 	}
 	steps := make([]map[string]any, 0, len(messages)+len(invocations))
 	seen := map[string]bool{}
-	// Credential shapes are checked on the evidence text only. Structural
-	// identifiers (Run/message/invocation UUIDs) are not secret material.
-	var safety strings.Builder
 	for _, message := range messages {
 		var parts []aimodelruntime.ContentPart
 		if json.Unmarshal(message.Content, &parts) != nil {
@@ -231,18 +224,12 @@ func buildTaskTrace(ctx context.Context, db tenantdata.TenantDatabase, row dream
 			switch {
 			case part.Type == aimodelruntime.PartInputText && message.Role == "user":
 				steps = append(steps, map[string]any{"kind": "user_message", "message_id": message.ID, "sequence": message.Sequence, "text": part.Text})
-				safety.WriteString(part.Text)
-				safety.WriteByte('\n')
 			case part.Type == aimodelruntime.PartOutputText:
 				steps = append(steps, map[string]any{"kind": "assistant_text", "message_id": message.ID, "sequence": message.Sequence, "text": part.Text})
-				safety.WriteString(part.Text)
-				safety.WriteByte('\n')
 			case part.Type == aimodelruntime.PartToolCall:
 				step := map[string]any{"kind": "tool_call", "message_id": message.ID, "sequence": message.Sequence, "tool_call_id": part.ToolCallID, "tool_name": part.ToolName}
 				if len(part.Arguments) > 0 {
 					step["arguments"] = json.RawMessage(part.Arguments)
-					safety.Write(part.Arguments)
-					safety.WriteByte('\n')
 				}
 				if part.RetryOfToolCallID != "" {
 					step["retry_of_tool_call_id"] = part.RetryOfToolCallID
@@ -252,8 +239,6 @@ func buildTaskTrace(ctx context.Context, db tenantdata.TenantDatabase, row dream
 					if _, has := step["arguments"]; !has {
 						if args := arguments[inv.ID]; len(args) > 0 {
 							step["arguments"] = json.RawMessage(args)
-							safety.Write(args)
-							safety.WriteByte('\n')
 						}
 					}
 					mergeInvocation(step, inv)
@@ -263,8 +248,6 @@ func buildTaskTrace(ctx context.Context, db tenantdata.TenantDatabase, row dream
 				step := map[string]any{"kind": "tool_result", "message_id": message.ID, "sequence": message.Sequence, "tool_call_id": part.ToolCallID}
 				if len(part.Result) > 0 {
 					step["result"] = json.RawMessage(part.Result)
-					safety.Write(part.Result)
-					safety.WriteByte('\n')
 				}
 				steps = append(steps, step)
 			}
@@ -279,20 +262,10 @@ func buildTaskTrace(ctx context.Context, db tenantdata.TenantDatabase, row dream
 		step := map[string]any{"kind": "tool_call", "tool_call_id": inv.ToolCallID, "tool_name": inv.ToolID}
 		if args := arguments[inv.ID]; len(args) > 0 {
 			step["arguments"] = json.RawMessage(args)
-			safety.Write(args)
-			safety.WriteByte('\n')
 		}
 		mergeInvocation(step, inv)
 		steps = append(steps, step)
 	}
-	for _, inv := range invocations {
-		safety.Write(inv.ResultJSON)
-		safety.WriteByte('\n')
-	}
-	if summary, ok := finalState["safe_summary"].(string); ok {
-		safety.WriteString(summary)
-	}
-	trace.unsafe = UnsafeMemoryText(safety.String())
 	trace.Payload = map[string]any{
 		"run_id": row.RunID, "conversation_id": row.ConversationID, "agent_version_id": row.AgentVersionID,
 		"triggered_at": row.TriggeredAt.UTC().Format(time.RFC3339), "final_state": finalState, "steps": steps,

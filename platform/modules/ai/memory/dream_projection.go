@@ -177,20 +177,30 @@ func (b dreamBatch) apply(ctx context.Context, tx *gorm.DB, plan dreamPlan, invo
 	}
 	seen := map[string]bool{}
 	for _, op := range plan.Operations {
-		if op.Operation != "summary" {
-			a, c := b.facts[op.Sources[0]-1], b.facts[op.Sources[1]-1]
-			if err := recordRelation(tx, a, c, op.Operation); err != nil {
+		// Lenient apply: each operation stands on its own. Unresolvable
+		// sources, unknown kinds/operations and duplicate/conflict pairs
+		// without two fact sources skip the operation, keeping the rest.
+		facts, traces := b.resolveOpSources(op.Sources)
+		switch op.Operation {
+		case "summary":
+			if len(facts)+len(traces) == 0 || strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || !validDreamKind(op.Kind) {
+				continue
+			}
+			note := b.note(op, facts, traces, invocation, now)
+			if seen[note.ID] {
+				continue
+			}
+			seen[note.ID] = true
+			if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "id"}}, DoNothing: true}).Create(&note).Error; err != nil {
 				return err
 			}
-			continue
-		}
-		note := b.note(op, invocation, now)
-		if seen[note.ID] {
-			continue
-		}
-		seen[note.ID] = true
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: "id"}}, DoNothing: true}).Create(&note).Error; err != nil {
-			return err
+		case "duplicate", "conflict":
+			if len(facts) < 2 {
+				continue
+			}
+			if err := recordRelation(tx, facts[0], facts[1], op.Operation); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

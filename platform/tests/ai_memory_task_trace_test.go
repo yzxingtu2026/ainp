@@ -340,17 +340,31 @@ func TestMemoryTaskTraceOnlyPostgres(t *testing.T) {
 	if !rows[0].Sources[0].Trace || len(rows[0].Sources[0].Calls) != 3 {
 		t.Fatalf("trace-only provenance: %+v", rows[0].Sources[0])
 	}
-	for _, bad := range []string{
-		`{"operations":[{"operation":"summary","kind":"topic","title":"主题","summary":"仅轨迹的主题","sources":[1]}]}`,
-		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"preference","title":"偏好","summary":"偏好","sources":[1]}]}`,
-		`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"duplicate","kind":"topic","title":"重复","summary":"重复","sources":[1,1]}]}`,
-		`{"operations":[]}`,
+	// Lenient apply: semantic plan problems no longer reject the whole batch.
+	// Unappliable operations skip individually; the rest still commits.
+	for _, tc := range []struct {
+		plan      string
+		wantNotes int
+	}{
+		{`{"operations":[{"operation":"summary","kind":"topic","title":"主题","summary":"仅轨迹的主题","sources":[1]}]}`, 1},
+		{`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"summary","kind":"preference","title":"偏好","summary":"偏好","sources":[1]}]}`, 2},
+		{`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[1]},{"operation":"duplicate","kind":"topic","title":"重复","summary":"重复","sources":[1,1]}]}`, 1},
+		{`{"operations":[{"operation":"summary","kind":"stage","title":"阶段","summary":"阶段","sources":[99]}]}`, 0},
+		{`{"operations":[]}`, 0},
 	} {
 		fresh, freshCtx, _ := dreamSchema(t)
 		insertImportTrajectory(t, fresh, "run-task", "conv-task", false)
-		badService := memory.NewMemoryConsolidationService(fresh, &traceGenerator{output: bad})
-		if err := badService.Consolidate(freshCtx, "u"); err == nil {
-			t.Fatalf("invalid trace plan accepted: %s", bad)
+		svc := memory.NewMemoryConsolidationService(fresh, &traceGenerator{output: tc.plan})
+		if err := svc.Consolidate(freshCtx, "u"); err != nil {
+			t.Fatalf("lenient plan rejected: %s: %v", tc.plan, err)
+		}
+		var notes int64
+		if err := fresh.Raw(`SELECT count(*) FROM ai_memory_dream_notes`).Scan(&notes).Error; err != nil || int(notes) != tc.wantNotes {
+			t.Fatalf("plan %s notes=%d want %d (%v)", tc.plan, notes, tc.wantNotes, err)
+		}
+		var cursors int64
+		if err := fresh.Raw(`SELECT count(*) FROM ai_memory_dream_run_cursors`).Scan(&cursors).Error; err != nil || cursors != 1 {
+			t.Fatalf("plan %s did not acknowledge the trace: %d %v", tc.plan, cursors, err)
 		}
 	}
 	// Observable trajectory evidence grounds self-reflection lessons without
@@ -387,12 +401,17 @@ func TestMemoryTaskTraceOnlyPostgres(t *testing.T) {
 	}
 }
 
-func TestMemoryTaskTraceExclusionsPostgres(t *testing.T) {
+// Content filtering is gone: credential shapes and structural UUIDs in tool
+// results no longer exclude a trace. Sensitive material is governed by the
+// consolidation prompt, so the full trajectory must reach the model.
+func TestMemoryTaskTraceNoContentExclusionPostgres(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		result string
+		marker string
 	}{
-		{"credential", `{"api_key":"sk-test-abc123"}`},
+		{"credential_shape", `{"api_key":"sk-test-abc123"}`, "sk-test-abc123"},
+		{"uuid", `{"task_id":"67c8a0c1-9c80-4070-825b-dcc21011591b"}`, "67c8a0c1-9c80-4070-825b-dcc21011591b"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, ctx, _ := dreamSchema(t)
@@ -406,8 +425,11 @@ func TestMemoryTaskTraceExclusionsPostgres(t *testing.T) {
 			exec(`INSERT INTO ai_tool_invocations(tenant_id,id,principal_id,agent_run_id,tool_call_id,tool_id,source,status,started_at,result_json,risk,side_effect) VALUES('t','inv-x','u','run-x','call-x','demo.tool','builtin','completed',now(),?,'low','none')`, tc.result)
 			g := &traceGenerator{output: `{"operations":[{"operation":"summary","kind":"stage","title":"x","summary":"x","sources":[1]}]}`}
 			service := memory.NewMemoryConsolidationService(db, g)
-			if err := service.Consolidate(ctx, "u"); err != nil || g.calls != 0 {
-				t.Fatalf("excluded trace reached model: calls=%d err=%v", g.calls, err)
+			if err := service.Consolidate(ctx, "u"); err != nil || g.calls != 1 {
+				t.Fatalf("trace excluded from model: calls=%d err=%v", g.calls, err)
+			}
+			if !strings.Contains(g.inputs[0], tc.marker) {
+				t.Fatalf("trajectory content filtered before model: %s", g.inputs[0])
 			}
 		})
 	}

@@ -169,12 +169,6 @@ func TestMemoryDreamPostgres(t *testing.T) {
 	}
 	query(0, "SELECT count(*) FROM ai_memory_dream_cursors")
 	g.before = nil
-	g.output = strings.Replace(string(body), "[1,2]", "[0,2]", 1)
-	if err := service.Consolidate(ctx, n.UserID); err == nil {
-		t.Fatal("invalid source accepted")
-	}
-	query(0, "SELECT count(*) FROM ai_memory_dream_notes")
-	g.output = string(body)
 	g.before = func() error {
 		other := memory.NewMemoryConsolidationService(db, g)
 		if !errors.Is(other.Consolidate(ctx, n.UserID), aimemory.ErrLeaseUnavailable) {
@@ -187,7 +181,7 @@ func TestMemoryDreamPostgres(t *testing.T) {
 	}
 	g.before = nil
 	restarted := memory.NewMemoryConsolidationService(db, g)
-	if err := restarted.Consolidate(ctx, n.UserID); err != nil || g.calls != 3 {
+	if err := restarted.Consolidate(ctx, n.UserID); err != nil || g.calls != 2 {
 		t.Fatalf("replay: %v, calls=%d", err, g.calls)
 	}
 	query(3, "SELECT count(*) FROM ai_memory_dream_cursors")
@@ -363,7 +357,7 @@ func TestMemoryDreamSchedule(t *testing.T) {
 			t.Fatal("unexpected scheduled payload or replay key")
 		}
 	}
-	if q.jobs[0].ProcessIn != 0 || q.jobs[1].ProcessIn < 5*time.Minute || q.jobs[2].ProcessIn <= 0 || q.jobs[2].ProcessIn > 24*time.Hour {
+	if q.jobs[0].ProcessIn != 0 || q.jobs[1].ProcessIn < 30*time.Second || q.jobs[1].ProcessIn > 5*time.Minute || q.jobs[2].ProcessIn <= 0 || q.jobs[2].ProcessIn > 24*time.Hour {
 		t.Fatal("unbounded dream window")
 	}
 	e.ActorID = "wrong"
@@ -388,20 +382,19 @@ func TestMemoryDreamJobPostgres(t *testing.T) {
 		raw, _ := json.Marshal(q.jobs[i].Payload)
 		return worker.Handle(ctx, job.Envelope{}, raw, testTaskReporter{})
 	}
-	if run(0) != nil || run(1) != nil || g.calls != 0 {
-		t.Fatal("below threshold and not idle")
-	}
-	if err := db.Exec("UPDATE ai_memory_evidence SET created_at=created_at-interval '10 minutes'").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := run(1); err != nil || g.calls != 1 {
-		t.Fatalf("idle trigger calls=%d err=%v", g.calls, err)
+	// The event-driven wake consolidates any pending change immediately;
+	// idle finds nothing left, deep keeps its own acknowledged stream.
+	if run(0) != nil || g.calls != 1 {
+		t.Fatalf("event trigger calls=%d", g.calls)
 	}
 	if run(1) != nil || g.calls != 1 {
-		t.Fatal("idle redelivery")
+		t.Fatal("idle redelivery reprocessed")
 	}
-	if run(2) != nil || run(2) != nil || g.calls != 2 {
-		t.Fatalf("deep redelivery calls=%d", g.calls)
+	if run(2) != nil || g.calls != 2 {
+		t.Fatalf("deep first pass calls=%d", g.calls)
+	}
+	if run(2) != nil || g.calls != 2 {
+		t.Fatal("deep redelivery reprocessed")
 	}
 	// Both cursors must be invalidated on evidence reinforcement without a
 	// change to the item revision.
@@ -416,11 +409,11 @@ func TestMemoryDreamJobPostgres(t *testing.T) {
 	g.before = func() error {
 		return db.Exec("UPDATE ai_memory_coordination SET expires_at=now()-interval '1 second' WHERE key='lease:dream'").Error
 	}
-	if err := run(1); err == nil {
+	if err := run(0); err == nil {
 		t.Fatal("expired lease committed")
 	}
 	g.before = nil
-	if err := run(1); err != nil || g.calls != 4 {
+	if err := run(0); err != nil || g.calls != 4 {
 		t.Fatalf("lease recovery calls=%d err=%v", g.calls, err)
 	}
 	svc := memory.NewMemoryConsolidationService(db, g)
@@ -529,27 +522,34 @@ func TestMemoryDreamPreferenceCorrectionPostgres(t *testing.T) {
 	if err := svc.Consolidate(ctx, n.UserID); err != nil || g.calls != calls {
 		t.Fatalf("unchanged replay: %v calls=%d", err, g.calls)
 	}
-	// An empty plan must not silently acknowledge the correction.
+	// An empty plan is accepted: the model judged nothing worth noting, and
+	// the correction cursor is acknowledged without a note.
 	exec("UPDATE ai_memory_items SET revision=revision+1 WHERE id='item-3'")
 	g.output = `{"operations":[]}`
-	if err := svc.Consolidate(ctx, n.UserID); err == nil {
-		t.Fatal("empty plan acknowledged a correction")
+	if err := svc.Consolidate(ctx, n.UserID); err != nil {
+		t.Fatalf("empty plan rejected: %v", err)
 	}
-	// Mixed batches keep the topic+stage contract.
+	var acked int
+	if err := db.Raw("SELECT count(*) FROM ai_memory_dream_cursors WHERE item_id='item-3' AND item_revision=3").Scan(&acked).Error; err != nil || acked != 1 {
+		t.Fatalf("empty plan cursor not acknowledged: %d %v", acked, err)
+	}
+	// Topic/stage coverage is prompt guidance now, not a hard plan contract.
 	exec("UPDATE ai_memory_items SET revision=revision+1 WHERE id='item-1'")
 	g.output = `{"operations":[{"operation":"summary","kind":"stage","title":"导入","summary":"整批导入超时。","sources":[1]}]}`
-	if err := svc.Consolidate(ctx, n.UserID); err == nil {
-		t.Fatal("stage-only plan accepted for a mixed batch")
+	if err := svc.Consolidate(ctx, n.UserID); err != nil {
+		t.Fatalf("stage-only plan rejected: %v", err)
 	}
-	// Invalid plans are permanent: temperature 0 reproduces them deterministically.
+	// Plan parse failures are retryable, never a permanent queue block.
+	exec("UPDATE ai_memory_items SET revision=revision+1 WHERE id='item-1'")
 	exec("UPDATE ai_memory_evidence SET created_at=created_at-interval '10 minutes'")
+	g.output = `{"operations":[`
 	_, worker, _ := dreamRuntime(t, db, g)
 	raw, _ := json.Marshal(map[string]string{"user_id": n.UserID, "trigger": "idle"})
 	err = worker.Handle(ctx, job.Envelope{}, raw, testTaskReporter{})
-	if err == nil || job.IsRetryable(err) {
-		t.Fatalf("invalid plan must fail permanently: %v", err)
+	if err == nil || !job.IsRetryable(err) {
+		t.Fatalf("malformed plan must be retryable: %v", err)
 	}
-	if category, _, _ := job.ErrorFacts(err); category != "dream_invalid_plan" {
+	if category, _, _ := job.ErrorFacts(err); category != "dream_plan" {
 		t.Fatalf("category %q", category)
 	}
 }
@@ -573,5 +573,99 @@ func TestMemoryDreamDayProfilePostgres(t *testing.T) {
 	var count int
 	if err := db.Raw(`SELECT count(*) FROM ai_memory_current_profiles WHERE tenant_id='t' AND user_id='u' AND profile_json->'preferences'->>'progress_display'='看板' AND jsonb_array_length(source_items_json)=3`).Scan(&count).Error; err != nil || count != 1 {
 		t.Fatal("profile not grounded")
+	}
+}
+
+type scriptedDreamGenerator struct {
+	outputs []string
+	calls   int
+}
+
+func (g *scriptedDreamGenerator) Generate(_ context.Context, _ aimodelruntime.GenerateRequest) (any, error) {
+	text := g.outputs[min(g.calls, len(g.outputs)-1)]
+	g.calls++
+	return aimodelruntime.GenerateResponse{FinishReason: aimodelruntime.FinishCompleted, Output: []aimodelruntime.OutputItem{{Type: aimodelruntime.PartOutputText, Text: text}}}, nil
+}
+
+// Hallucinated ordinals, unknown kinds and under-grounded duplicate pairs
+// skip individually; the remaining operations still commit.
+func TestMemoryDreamLenientApplyPostgres(t *testing.T) {
+	db, ctx, n := dreamDB(t)
+	g := &dreamGenerator{output: `{"operations":[
+		{"operation":"summary","kind":"topic","title":"库存导入","summary":"先校验表头，再分批导入。","sources":[1,2]},
+		{"operation":"summary","kind":"stage","title":"幻觉来源","summary":"编号越界。","sources":[0,99]},
+		{"operation":"summary","kind":"bogus","title":"非法类型","summary":"非法类型。","sources":[1]},
+		{"operation":"duplicate","kind":"topic","title":"重复","summary":"缺少两份事实。","sources":[1,99]},
+		{"operation":"summary","kind":"stage","title":"试运行","summary":"全量导入失败后分批校验。","sources":[1]}]}`}
+	svc := memory.NewMemoryConsolidationService(db, g)
+	if err := svc.Consolidate(ctx, n.UserID); err != nil {
+		t.Fatalf("lenient apply rejected the plan: %v", err)
+	}
+	var notes int64
+	if err := db.Raw(`SELECT count(*) FROM ai_memory_dream_notes`).Scan(&notes).Error; err != nil || notes != 2 {
+		t.Fatalf("skipped operations leaked or good operations lost: %d %v", notes, err)
+	}
+	rows, err := svc.Results(ctx, n)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("results=%d err=%v", len(rows), err)
+	}
+}
+
+// A malformed plan at the queue head skips its batch only; later groups
+// still commit, and the failed batch stays unacknowledged for the next wake.
+func TestMemoryDreamQueueFaultTolerancePostgres(t *testing.T) {
+	db, ctx, n := dreamDB(t)
+	if err := db.Exec(`UPDATE ai_memory_items SET policy_json=policy_json||'{"experience_ttl_days":7}'::jsonb WHERE id='item-1'`).Error; err != nil {
+		t.Fatal(err)
+	}
+	g := &scriptedDreamGenerator{outputs: []string{
+		`{"operations":[`,
+		`{"operations":[{"operation":"summary","kind":"topic","title":"导入","summary":"分批导入。","sources":[1,2]},{"operation":"summary","kind":"stage","title":"过程","summary":"过程。","sources":[1]}]}`,
+	}}
+	svc := memory.NewMemoryConsolidationService(db, g)
+	err := svc.Consolidate(ctx, n.UserID)
+	if err == nil || g.calls != 2 {
+		t.Fatalf("queue head blocked the tail: calls=%d err=%v", g.calls, err)
+	}
+	var notes, headCursors, tailCursors int64
+	db.Raw(`SELECT count(*) FROM ai_memory_dream_notes`).Scan(&notes)
+	db.Raw(`SELECT count(*) FROM ai_memory_dream_cursors WHERE item_id='item-1'`).Scan(&headCursors)
+	db.Raw(`SELECT count(*) FROM ai_memory_dream_cursors WHERE item_id IN ('item-2','item-3')`).Scan(&tailCursors)
+	if notes != 2 || headCursors != 0 || tailCursors != 2 {
+		t.Fatalf("notes=%d head=%d tail=%d", notes, headCursors, tailCursors)
+	}
+	// The failed batch retries on the next wake and then acknowledges.
+	retry := memory.NewMemoryConsolidationService(db, &dreamGenerator{output: `{"operations":[{"operation":"summary","kind":"stage","title":"超时","summary":"整批导入超时。","sources":[1]}]}`})
+	if err := retry.Consolidate(ctx, n.UserID); err != nil {
+		t.Fatalf("failed batch did not recover: %v", err)
+	}
+	db.Raw(`SELECT count(*) FROM ai_memory_dream_cursors WHERE item_id='item-1'`).Scan(&headCursors)
+	if headCursors != 1 {
+		t.Fatalf("recovered batch cursor=%d", headCursors)
+	}
+}
+
+// Frozen snapshots carrying fields removed by later policy versions must
+// still load their traces and facts instead of silently dropping them.
+func TestMemoryLegacySnapshotLoadsPostgres(t *testing.T) {
+	db, ctx, _ := dreamSchema(t)
+	insertImportTrajectory(t, db, "run-task", "conv-task", false)
+	insertFeedbackFact(t, db, "fb-1", "run-fb", "conv-fb", "这次分批导入顺利完成")
+	exec := traceExec(t, db)
+	legacy := `{"write_approval_mode":"always","auto_save_low_sensitive":false,"retired_review_flag":true}`
+	exec(`UPDATE ai_agent_versions SET memory_policy=memory_policy||?::jsonb WHERE id='v'`, legacy)
+	exec(`UPDATE ai_memory_items SET policy_json=policy_json||?::jsonb WHERE id='fb-1'`, legacy)
+	n := aimemory.Namespace{TenantID: "t", UserID: "u", AgentID: tracePtr("a")}
+	g := &traceGenerator{output: `{"operations":[
+		{"operation":"summary","kind":"topic","title":"库存导入","summary":"跨会话关注分批导入","sources":[1]},
+		{"operation":"summary","kind":"stage","title":"导入过程","summary":"超时后分批完成","sources":[2]},
+		{"operation":"summary","kind":"success","title":"分批导入","summary":"用户确认分批导入顺利完成","sources":[1,2]}]}`}
+	svc := memory.NewMemoryConsolidationService(db, g)
+	if err := svc.Consolidate(ctx, "u"); err != nil || g.calls != 1 {
+		t.Fatalf("legacy snapshot dropped sources: calls=%d err=%v", g.calls, err)
+	}
+	rows, err := svc.Results(ctx, n)
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("legacy snapshot results=%d err=%v", len(rows), err)
 	}
 }

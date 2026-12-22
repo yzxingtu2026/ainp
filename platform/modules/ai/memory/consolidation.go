@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/outbox"
 	"github.com/yzxingtu2026/ainp/platform/framework/revision"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
@@ -18,8 +19,9 @@ const (
 	MemoryConsolidationJobType = "ai.memory.consolidate"
 	dreamIncremental           = "incremental"
 	dreamDeep                  = "deep"
-	dreamIdle                  = 5 * time.Minute
-	dreamThreshold             = 5
+	// Idle is only a debounce tail after events stop; any pending change is
+	// consolidated on the event-driven wake without a minimum batch size.
+	dreamIdle = 30 * time.Second
 )
 
 type MemoryConsolidationService struct {
@@ -96,6 +98,7 @@ func (s *MemoryConsolidationService) consolidate(ctx context.Context, user, trig
 		g := group(key)
 		g.traces = append(g.traces, t)
 	}
+	var batchErrs []error
 	for _, key := range keys {
 		g := groups[key]
 		var pending []dreamFact
@@ -117,7 +120,7 @@ func (s *MemoryConsolidationService) consolidate(ctx context.Context, user, trig
 		if len(g.traces) > 0 && g.traces[len(g.traces)-1].Latest.After(lastChange) {
 			lastChange = g.traces[len(g.traces)-1].Latest
 		}
-		if len(pending)+len(pendingTraces) == 0 || trigger == "threshold" && len(pending)+len(pendingTraces) < dreamThreshold || trigger == "idle" && time.Since(lastChange) < dreamIdle {
+		if len(pending)+len(pendingTraces) == 0 || trigger == "idle" && time.Since(lastChange) < dreamIdle {
 			continue
 		}
 		var policy aimemory.Policy
@@ -127,8 +130,9 @@ func (s *MemoryConsolidationService) consolidate(ctx context.Context, user, trig
 		} else {
 			policyJSON = g.traces[0].PolicyJSON
 		}
-		if err := strictJSON(policyJSON, &policy); err != nil {
-			return err
+		if err := frozenPolicy(policyJSON, &policy); err != nil {
+			logging.Warn(ctx, "dream group skipped: invalid frozen policy", "user", user, "mode", mode, "reason", err.Error())
+			continue
 		}
 		limit := min(24, policy.MaxConsolidationItems)
 		if mode == dreamDeep {
@@ -146,20 +150,24 @@ func (s *MemoryConsolidationService) consolidate(ctx context.Context, user, trig
 			}
 			batch := dreamBatch{namespace: namespace, policy: policy, policyJSON: policyJSON, mode: mode, epoch: ctrl.Epoch,
 				facts: append([]dreamFact(nil), pending[:count]...), traces: append([]dreamTrace(nil), pendingTraces[:traceCount]...)}
-			if err := batch.addContext(ctx, db, limit); err != nil {
-				return err
+			err := batch.addContext(ctx, db, limit)
+			if err == nil {
+				err = batch.addTraceContext(ctx, db, traceLimit)
 			}
-			if err := batch.addTraceContext(ctx, db, traceLimit); err != nil {
-				return err
+			if err == nil {
+				err = s.runBatch(ctx, batch)
 			}
-			if err := s.runBatch(ctx, batch); err != nil {
-				return err
+			if err != nil {
+				// A failed batch never blocks the rest of the queue; its
+				// sources stay unacknowledged and the next wake retries them.
+				logging.Warn(ctx, "dream batch skipped", "user", user, "mode", mode, "facts", count, "traces", traceCount, "reason", err.Error())
+				batchErrs = append(batchErrs, err)
 			}
 			pending = pending[count:]
 			pendingTraces = pendingTraces[traceCount:]
 		}
 	}
-	return nil
+	return errors.Join(batchErrs...)
 }
 
 func (s *MemoryConsolidationService) runBatch(ctx context.Context, b dreamBatch) error {
