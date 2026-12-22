@@ -229,6 +229,62 @@ func TestAudioInvocationPostgres(t *testing.T) {
 	}
 }
 
+func TestBailianQwenAudioTTSRoutingPostgres(t *testing.T) {
+	db, svc, _, ctx := protocolFixture(t)
+	if err := ai.AutoMigrate(db); err != nil {
+		t.Fatal(err)
+	}
+	defs := outbox.NewDefinitionRegistry()
+	if err := defs.Register(outbox.Definition{EventType: modelruntime.InvocationFinishedEvent, SchemaVersion: 1}); err != nil {
+		t.Fatal(err)
+	}
+	inv := modelruntime.NewInvocationService(db, svc, outbox.NewWriter(defs))
+	created, err := svc.CreateProvider(ctx, modelruntime.ProviderCreateRequest{Code: "qwen-audio", Name: "Qwen Audio", BaseURL: "https://8.8.8.8/api/v1", Protocols: []string{"bailian_qwen_audio_tts", "bailian_tts"}, Credential: "private-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := created.(modelruntime.Provider).ID
+	addAudioAlias(t, ctx, svc, pid, "bailian_qwen_audio_tts", "qa-tts", "qwen-audio-3.1-tts-plus", aimodel.SpeechRequirements())
+	addAudioAlias(t, ctx, svc, pid, "bailian_tts", "qa-legacy", "qwen-audio-3.1-tts-flash", aimodel.SpeechRequirements())
+	var models []string
+	client := imageHTTPClient(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "GET" {
+			resp := discoveryResponse(200, wavFixture)
+			resp.Header.Set("Content-Type", "audio/wav")
+			return resp, nil
+		}
+		var body struct {
+			Model string         `json:"model"`
+			Input map[string]any `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Fatal(err)
+		}
+		if r.URL.Path != "/api/v1/services/audio/tts/SpeechSynthesizer" || body.Input["format"] != "wav" || body.Input["sample_rate"] != float64(24000) || body.Input["voice"] != "longanhuan_v3.1" {
+			t.Errorf("wrong qwen-audio contract: path=%s input=%v", r.URL.Path, body.Input)
+		}
+		models = append(models, body.Model)
+		return discoveryResponse(200, bailianAudioResult), nil
+	})
+	speech, audio := rt.NewSpeechAdapterRegistry(), rt.NewAudioAdapterRegistry()
+	if err := speech.Register("bailian_qwen_audio_tts", rt.NewBailianQwenAudioTTSAdapter(client)); err != nil {
+		t.Fatal(err)
+	}
+	if err := speech.Register("bailian_tts", rt.NewBailianTTSAdapter(client)); err != nil {
+		t.Fatal(err)
+	}
+	inv.SetAudioAdapters(speech, audio, nil)
+	for _, alias := range []string{"qa-tts", "qa-legacy"} {
+		result, err := inv.GenerateSpeech(ctx, rt.SpeechGenerateRequest{ModelAlias: alias, Text: "你好"})
+		if err != nil || result.InvocationID == "" || result.Characters != 2 {
+			t.Fatal("qwen-audio speech routing", alias, err)
+		}
+	}
+	if len(models) != 2 || models[0] != "qwen-audio-3.1-tts-plus" || models[1] != "qwen-audio-3.1-tts-flash" {
+		t.Fatalf("prefix routing missed: %v", models)
+	}
+}
+
 func audioTestHost(t *testing.T) (*app.App, context.Context) {
 	t.Helper()
 	h := openRegisteredTestHost(t)

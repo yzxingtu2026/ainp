@@ -16,6 +16,10 @@ func NewBailianTTSAdapter(client HTTPClient) *BailianTTSAdapter {
 }
 
 func (a *BailianTTSAdapter) Generate(ctx context.Context, in SpeechAdapterRequest) (*SpeechGenerateResponse, error) {
+	// 暂时按 qwen-audio- 前缀分流：旧协议下部署的 Qwen-Audio-TTS 模型也走新契约。
+	if strings.HasPrefix(strings.TrimSpace(in.Model.RemoteModelID), "qwen-audio-") {
+		return (&BailianQwenAudioTTSAdapter{client: a.client}).Generate(ctx, in)
+	}
 	address, err := dashScopeEndpoint(in.Model, "/api/v1/services/aigc/multimodal-generation/generation")
 	if err != nil {
 		return nil, err

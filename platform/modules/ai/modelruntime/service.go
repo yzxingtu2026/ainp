@@ -466,7 +466,7 @@ func deploymentProtocolError(kind aimodel.ModelType, protocols []string, explici
 	if explicit == "" || kind == aimodel.ModelTypeAudio || kind == aimodel.ModelTypeSpeech {
 		switch kind {
 		case aimodel.ModelTypeSpeech:
-			key, fallback = "ai.deployment.speech_protocol_required", "speech requires bailian_tts or ark_audio"
+			key, fallback = "ai.deployment.speech_protocol_required", "speech requires bailian_qwen_audio_tts (recommended), bailian_tts or ark_audio"
 		case aimodel.ModelTypeAudio:
 			key, fallback = "ai.deployment.audio_protocol_required", "audio requires ark_audio"
 		case aimodel.ModelTypeChat:

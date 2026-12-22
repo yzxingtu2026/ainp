@@ -160,7 +160,7 @@ inspect 确认已有 `start → promo_video` 时保留两节点，跳过对应 a
 
 ## 语音合成与音频生成
 
-`speech.synthesize` 朗读 `text`（≤600 字符），使用 speech 部署（`bailian_tts` 或 `ark_audio`）。`audio.generate` 按 `prompt`（≤10000 字符）生成音频，使用 audio 部署（`ark_audio`）。两者用租户默认模型或已授权的 `arguments.model_alias`。仅在用户明确同意付费后，才可在 `operations` 中加入以下节点并开启 `waive_confirmation`。
+`speech.synthesize` 朗读 `text`（≤600 字符），使用 speech 部署（`bailian_qwen_audio_tts`、`bailian_tts` 或 `ark_audio`）。`audio.generate` 按 `prompt`（≤10000 字符）生成音频，使用 audio 部署（`ark_audio`）。两者用租户默认模型或已授权的 `arguments.model_alias`。仅在用户明确同意付费后，才可在 `operations` 中加入以下节点并开启 `waive_confirmation`。
 
 ```json
 [

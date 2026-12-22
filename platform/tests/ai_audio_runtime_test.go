@@ -25,14 +25,16 @@ const arkAudioResult = `{"id":"audio-1234","content":{"audios":[{"url":"https://
 
 func TestAudioProtocolsAndProjection(t *testing.T) {
 	registry := protocolRegistry(t)
-	protocols := []string{aimodel.ProtocolOpenAICompatible, aimodel.ProtocolBailianTTS, aimodel.ProtocolArkAudio}
+	protocols := []string{aimodel.ProtocolOpenAICompatible, aimodel.ProtocolBailianTTS, aimodel.ProtocolBailianQwenAudioTTS, aimodel.ProtocolArkAudio}
 	for _, tc := range []struct {
 		kind      aimodel.ModelType
 		pin, want string
 		problem   error
 	}{
 		{"speech", "", "", aimodel.ErrProtocolAmbiguous}, {"speech", "ark_audio", "ark_audio", nil}, {"speech", "bailian_tts", "bailian_tts", nil},
+		{"speech", "bailian_qwen_audio_tts", "bailian_qwen_audio_tts", nil},
 		{"speech", "openai_compatible", "", aimodel.ErrProtocolUnavailable}, {"audio", "", "ark_audio", nil}, {"audio", "bailian_tts", "", aimodel.ErrProtocolUnavailable},
+		{"audio", "bailian_qwen_audio_tts", "", aimodel.ErrProtocolUnavailable},
 	} {
 		pt, err := registry.DeploymentProtocol(protocols, tc.kind, tc.pin, true)
 		if !errors.Is(err, tc.problem) || pt.Protocol != tc.want {
@@ -61,7 +63,7 @@ func TestAudioProtocolsAndProjection(t *testing.T) {
 		}
 	}
 	f, _ := reflect.TypeOf(rt.SpeechGenerateRequest{}).FieldByName("Voice")
-	for _, url := range []string{rt.BailianVoiceList, rt.ArkVoiceList} {
+	for _, url := range []string{rt.BailianVoiceList, rt.BailianQwenAudioVoiceList, rt.ArkVoiceList} {
 		if !strings.Contains(f.Tag.Get("description"), url) {
 			t.Fatal("voice documentation missing")
 		}
@@ -71,6 +73,8 @@ func TestAudioProtocolsAndProjection(t *testing.T) {
 func TestAudioProviderWireAndDownload(t *testing.T) {
 	for _, tc := range []struct{ mode, path, body, reply, mime, data string }{
 		{"bailian", "/api/v1/services/aigc/multimodal-generation/generation", `{"model":"remote","input":{"text":"你好","voice":"Cherry","language_type":"Chinese"}}`, bailianAudioResult, "audio/wav", wavFixture},
+		{"qwen-audio", "/api/v1/services/audio/tts/SpeechSynthesizer", `{"model":"remote","input":{"text":"你好","voice":"longanhuan_v3.1","format":"wav","sample_rate":24000,"language_hints":["zh"]}}`, bailianAudioResult, "audio/wav", wavFixture},
+		{"qwen-audio-prefix", "/api/v1/services/audio/tts/SpeechSynthesizer", `{"model":"qwen-audio-3.1-tts-plus","input":{"text":"你好","voice":"longanhuan_v3.1","format":"wav","sample_rate":24000}}`, bailianAudioResult, "audio/wav", wavFixture},
 		{"speaker", "/api/v3/contents/generations", `{"model":"remote","output_format":"mp3","content":[{"type":"text","text":"你好"},{"type":"audio_url","audio_url":{"url":"speaker://zh_female_1"},"role":"reference_audio"}],"audio_config":{"sample_rate":44100,"speech_rate":-50,"pitch_rate":12,"loudness_rate":100}}`, arkAudioResult, "audio/mpeg", "ID3\x04\x00\x00\x00\x00\x00\x00"},
 		{"audio-preset", "/api/v3/contents/generations", `{"model":"remote","output_format":"wav","content":[{"type":"text","text":"wind"},{"type":"audio_url","audio_url":{"url":"speaker://preset_1"},"role":"reference_audio"}]}`, arkAudioResult, "audio/wav", wavFixture},
 		{"audio", "/api/v3/contents/generations", `{"model":"remote","output_format":"wav","content":[{"type":"text","text":"wind"}]}`, arkAudioResult, "audio/wav", wavFixture},
@@ -115,6 +119,13 @@ func TestAudioProviderWireAndDownload(t *testing.T) {
 			case "bailian":
 				model.BaseURL = server.URL + "/compatible-mode/v1/"
 				out, err = rt.NewBailianTTSAdapter(client).Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: "你好", Voice: "Cherry", Language: "Chinese"}})
+			case "qwen-audio":
+				model.BaseURL = server.URL + "/compatible-mode/v1/"
+				out, err = rt.NewBailianQwenAudioTTSAdapter(client).Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: "你好", Language: "Chinese"}})
+			case "qwen-audio-prefix":
+				model.BaseURL = server.URL + "/compatible-mode/v1/"
+				model.RemoteModelID = "qwen-audio-3.1-tts-plus"
+				out, err = rt.NewBailianTTSAdapter(client).Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: "你好"}})
 			case "speaker":
 				out, err = rt.NewArkSpeechAdapter(client).Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: "你好", Voice: "zh_female_1", OutputFormat: "mp3", SampleRate: 44100, SpeechRate: -50, LoudnessRate: 100, PitchRate: 12}})
 			case "audio-preset":
@@ -125,7 +136,7 @@ func TestAudioProviderWireAndDownload(t *testing.T) {
 			if err != nil || out == nil || out.MediaType != tc.mime || string(out.Data) != tc.data || !out.Usage.Reported {
 				t.Fatal("invalid artifact", err)
 			}
-			if tc.mode == "bailian" {
+			if tc.mode == "bailian" || tc.mode == "qwen-audio" || tc.mode == "qwen-audio-prefix" {
 				if out.Characters != 2 || out.ProviderRequestID != "request-1234" || out.Usage.AudioDurationMS != nil || out.Usage.TotalTokens != nil {
 					t.Fatal("incorrect character billing")
 				}
@@ -145,12 +156,14 @@ func TestAudioRejectionsAndLimits(t *testing.T) {
 		return discoveryResponse(status, `{"error":{"message":"private diagnostic","code":"InvalidParameter"}}`), nil
 	})
 	b, ark := rt.NewBailianTTSAdapter(client), rt.NewArkSpeechAdapter(client)
+	q := rt.NewBailianQwenAudioTTSAdapter(client)
 	for _, tc := range []struct {
 		adapter    rt.SpeechAdapter
 		voice, url string
 		wantCalls  int
 	}{
 		{ark, "", rt.ArkVoiceList, 0}, {ark, "file://id", rt.ArkVoiceList, 0}, {ark, "invalid", rt.ArkVoiceList, 1}, {b, "invalid", rt.BailianVoiceList, 2},
+		{q, "invalid", rt.BailianQwenAudioVoiceList, 3},
 	} {
 		_, err := tc.adapter.Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: "你好", Voice: tc.voice}})
 		var failure *rt.RuntimeError
@@ -161,7 +174,7 @@ func TestAudioRejectionsAndLimits(t *testing.T) {
 	status = 401
 	_, err := b.Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: strings.Repeat("音", 600)}})
 	var failure *rt.RuntimeError
-	if !errors.As(err, &failure) || failure.Category != rt.ErrorAuthenticationFailed || failure.Stage != "provider" || failure.Retryable || calls != 3 {
+	if !errors.As(err, &failure) || failure.Category != rt.ErrorAuthenticationFailed || failure.Stage != "provider" || failure.Retryable || calls != 4 {
 		t.Fatal("provider credential classification", err)
 	}
 	if _, err = b.Generate(t.Context(), rt.SpeechAdapterRequest{Model: model, Request: rt.SpeechGenerateRequest{Text: strings.Repeat("音", 601)}}); err == nil {
@@ -172,7 +185,7 @@ func TestAudioRejectionsAndLimits(t *testing.T) {
 			t.Fatal("invalid parameters accepted")
 		}
 	}
-	if calls != 3 {
+	if calls != 4 {
 		t.Fatal("invalid requests reached provider")
 	}
 }

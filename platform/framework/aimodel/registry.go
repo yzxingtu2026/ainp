@@ -9,14 +9,15 @@ import (
 )
 
 const (
-	ProtocolOpenAI           = "openai"
-	ProtocolAnthropic        = "anthropic"
-	ProtocolOpenAICompatible = "openai_compatible"
-	ProtocolOpenRouterImage  = "openrouter_image"
-	ProtocolBailianTTS       = "bailian_tts"
-	ProtocolArkAudio         = "ark_audio"
-	ProtocolArkVideo         = "ark_video"
-	ProtocolDashScopeVideo   = "dashscope_video"
+	ProtocolOpenAI              = "openai"
+	ProtocolAnthropic           = "anthropic"
+	ProtocolOpenAICompatible    = "openai_compatible"
+	ProtocolOpenRouterImage     = "openrouter_image"
+	ProtocolBailianTTS          = "bailian_tts"
+	ProtocolBailianQwenAudioTTS = "bailian_qwen_audio_tts"
+	ProtocolArkAudio            = "ark_audio"
+	ProtocolArkVideo            = "ark_video"
+	ProtocolDashScopeVideo      = "dashscope_video"
 )
 
 var protocolPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
@@ -98,6 +99,8 @@ func RegisterBuiltinProviderTypes(r *ProviderTypeRegistry) error {
 		{Protocol: ProtocolDashScopeVideo, Name: "DashScope Video (wan2.7)", Capabilities: video},
 		arkVideo,
 		{Protocol: ProtocolBailianTTS, Name: "百炼 Qwen-TTS", Capabilities: Capabilities{InputModalities: []Modality{ModalityText}, OutputModalities: []Modality{ModalityAudio}, Features: []Feature{FeatureSpeechSynthesis}}},
+		// 百炼官方推荐的新一代语音合成契约（SpeechSynthesizer 端点），与 Qwen-TTS 的 multimodal-generation 端点互不兼容。
+		{Protocol: ProtocolBailianQwenAudioTTS, Name: "百炼 Qwen-Audio-TTS（推荐）", Capabilities: Capabilities{InputModalities: []Modality{ModalityText}, OutputModalities: []Modality{ModalityAudio}, Features: []Feature{FeatureSpeechSynthesis}}},
 		{Protocol: ProtocolArkAudio, Name: "Ark Seed-Audio", Capabilities: Capabilities{InputModalities: []Modality{ModalityText, ModalityAudio}, OutputModalities: []Modality{ModalityAudio}, Features: []Feature{FeatureSpeechSynthesis, FeatureAudioGeneration}}},
 	} {
 		if err := r.Register(v); err != nil {
