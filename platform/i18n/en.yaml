@@ -1222,3 +1222,8 @@ ai.audio.model_unavailable: "Check the tenant's default speech or audio model se
 ai.audio.check_result: "Generation or storage was not confirmed. Check the result before retrying."
 notification.ai.audio_generated.name: "Assistant audio ready"
 notification.ai.audio_generated.description: "Notify users when generated audio is ready to play in the conversation."
+action.ai.web_read.name: "Read public web page"
+action.ai.web_read.description: "Read static public HTML as untrusted Markdown reference data."
+ai.web_read.failed: "Could not read this page. Check its public HTTPS address, content type and size."
+workflow.node.ai.web_read.title: "Read web page"
+workflow.node.ai.web_read.description: "Read static public HTML as untrusted reference data."

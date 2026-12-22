@@ -1224,3 +1224,8 @@ ai.audio.model_unavailable: "请检查租户默认语音或音频模型设置。
 ai.audio.check_result: "音频生成或保存未确认，请核对结果后再试。"
 notification.ai.audio_generated.name: "助手音频生成完成"
 notification.ai.audio_generated.description: "通知用户在会话中播放后台生成的语音或音频。"
+action.ai.web_read.name: "阅读公开网页"
+action.ai.web_read.description: "读取公开静态网页并返回不可信 Markdown 参考资料。"
+ai.web_read.failed: "网页读取失败，请核对公开 HTTPS 地址、网页类型及大小。"
+workflow.node.ai.web_read.title: "阅读网页"
+workflow.node.ai.web_read.description: "读取公开静态网页，输出为不可信参考资料。"

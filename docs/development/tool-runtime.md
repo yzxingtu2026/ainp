@@ -42,6 +42,8 @@ Reconcile 按 Tool ID 比较完整安全定义：新增和变更写入 Catalog�
 
 ## Search、Scope 与 Handle
 
+内置 `builtin:web.read` 是可选绑定、conditional loading、direct discovery 的网页阅读 Slot，默认运营助手通过 Contract selector 获得。它只读公开静态 HTTPS 网页，输出 Markdown 与元信息均为不可信参考资料，每 Run 最多四次。共享抓取守卫、工作流节点和下游使用边界见 [web-reading.md](web-reading.md)。
+
 Dynamic Reference 随 `tool.search` 候选 prerequisite 和激活后的 Definition 投影，但候选集合永不进入稳定 Input Schema。Discovery Action 成功后，Scope 仅记录 Resolver ID、Discovery Tool ID、候选版本摘要、读取时间和 Invocation ID；证据天然绑定 Scope 的 tenant、actor、session、auth version 与 Agent Run，禁止跨 Scope 复用或复制完整目录。
 
 `require_evidence=true` 的写调用在 confirmation 前执行通用批量预检：缺证据返回 `reference_required`，目录外值返回 `invalid_reference`，均不创建 confirmation。批准后、Executor 前重新解析当前 Resolver；版本变化返回 `reference_stale`，值失效返回 `invalid_reference`，并按统一 confirmation=`consumed`、invocation=`failed`、配对失败 Result 收口。纠正只能重新读取目录并创建新 Tool Call/confirmation。
