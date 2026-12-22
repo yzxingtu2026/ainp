@@ -24,11 +24,12 @@ import (
 	"github.com/gabriel-vasile/mimetype"
 	"github.com/gen2brain/go-fitz"
 	"github.com/xuri/excelize/v2"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 )
 
 const (
 	ParserVersion        = "safe-parser-v7"
-	ChunkingVersion      = "fixed-tokens-v1"
+	ChunkingVersion      = "fixed-tokens-v2"
 	PreprocessingVersion = "normalize-text-v2"
 
 	ExtractStatusOK         = "ok"
@@ -926,29 +927,105 @@ func (c *FixedTokenChunker) Chunk(ctx context.Context, input ChunkInput) ([]Chun
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		tokens := tokenize(normalizeText(section.Text))
+		tokens := splitOversizedTokens(tokenize(normalizeText(section.Text)), aimodelruntime.MaxEmbeddingItemBytes)
 		if len(tokens) == 0 {
 			continue
 		}
-		step := cfg.ChunkSize - cfg.ChunkOverlap
-		for start := 0; start < len(tokens); start += step {
-			end := start + cfg.ChunkSize
-			if end > len(tokens) {
-				end = len(tokens)
+		for start := 0; start < len(tokens); {
+			end, textBytes := start, 0
+			for end < len(tokens) && end-start < cfg.ChunkSize {
+				add := len(tokens[end])
+				if end > start && chunkTokenNeedsSpace(tokens[end-1], tokens[end]) {
+					add++
+				}
+				if textBytes+add > aimodelruntime.MaxEmbeddingItemBytes {
+					break
+				}
+				textBytes += add
+				end++
 			}
-			text := strings.Join(tokens[start:end], " ")
+			text := joinChunkTokens(tokens[start:end])
 			sum := sha256.Sum256([]byte(text))
 			ps, pe := start, end
 			out = append(out, Chunk{Ordinal: len(out), Text: text, SourceRevision: input.Document.SourceRevision, PageNumber: section.PageNumber, PositionStart: &ps, PositionEnd: &pe, HeadingPath: section.HeadingPath, TokenCount: end - start, ContentHash: hex.EncodeToString(sum[:]), ParserVersion: section.ParserVersion, ChunkingVersion: ChunkingVersion, PreprocessingVersion: PreprocessingVersion})
 			if end == len(tokens) {
 				break
 			}
+			next := end - cfg.ChunkOverlap
+			if next <= start {
+				next = start + 1
+			}
+			start = next
 		}
 	}
 	return out, nil
 }
 func tokenize(text string) []string {
-	return strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) })
+	words := strings.FieldsFunc(text, func(r rune) bool { return unicode.IsSpace(r) })
+	var tokens []string
+	for _, word := range words {
+		var buf strings.Builder
+		for _, r := range word {
+			if isCJKRune(r) {
+				if buf.Len() > 0 {
+					tokens = append(tokens, buf.String())
+					buf.Reset()
+				}
+				tokens = append(tokens, string(r))
+				continue
+			}
+			buf.WriteRune(r)
+		}
+		if buf.Len() > 0 {
+			tokens = append(tokens, buf.String())
+		}
+	}
+	return tokens
+}
+
+// CJK 文本没有空格分词，必须逐字计 token，否则整段会被当成单个 token 导致分块字节失控。
+func isCJKRune(r rune) bool {
+	return unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r) ||
+		(r >= 0x3000 && r <= 0x303F) || (r >= 0xFF01 && r <= 0xFF60)
+}
+
+func chunkTokenNeedsSpace(prev, next string) bool {
+	pr, _ := utf8.DecodeLastRuneInString(prev)
+	nr, _ := utf8.DecodeRuneInString(next)
+	return !(isCJKRune(pr) && isCJKRune(nr))
+}
+
+func joinChunkTokens(tokens []string) string {
+	var b strings.Builder
+	for i, token := range tokens {
+		if i > 0 && chunkTokenNeedsSpace(tokens[i-1], token) {
+			b.WriteByte(' ')
+		}
+		b.WriteString(token)
+	}
+	return b.String()
+}
+
+func splitOversizedTokens(tokens []string, maxBytes int) []string {
+	var out []string
+	for _, token := range tokens {
+		if len(token) <= maxBytes {
+			out = append(out, token)
+			continue
+		}
+		var buf strings.Builder
+		for _, r := range token {
+			if buf.Len()+utf8.RuneLen(r) > maxBytes {
+				out = append(out, buf.String())
+				buf.Reset()
+			}
+			buf.WriteRune(r)
+		}
+		if buf.Len() > 0 {
+			out = append(out, buf.String())
+		}
+	}
+	return out
 }
 
 type Processor struct {
