@@ -239,6 +239,13 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM ai_memory_items WHERE user_id='user-b' AND status='active' AND content='上海会议他人'").Scan(&residue).Error; err != nil || residue != 1 {
 		t.Fatal("clear affected another owner")
 	}
+	emptied, err := management.List(ctx, ai.MemoryListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptied.(ai.MemoryListResult).Total != 0 {
+		t.Fatalf("erased tombstones remained listed: %#v", emptied)
+	}
 	ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", RunID: "run-a", AutoMemoryEnabled: true, Time: snap})
 	afterClear, err := retriever.Retrieve(ctx, ai.MemoryRecallRequest{Query: "上海会议", AgentID: "agent-a", Limit: 10, MaxTokens: 1000, NormalOnly: true})
 	if err != nil {

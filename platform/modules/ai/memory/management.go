@@ -179,7 +179,8 @@ func (s *MemoryManagementService) List(ctx context.Context, r MemoryListRequest)
 		}
 		var err error
 		r.Normalize()
-		q := tx.Where("user_id=?", ac.PrincipalID)
+		// Erased tombstones stay in the database for audit but leave the list.
+		q := tx.Where("user_id=? AND forgotten_at IS NULL", ac.PrincipalID)
 		if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
 			q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
 		}
@@ -238,7 +239,7 @@ func (s *MemoryManagementService) Get(ctx context.Context, r MemoryGetRequest) (
 		return nil, err
 	}
 	var item MemoryItem
-	q := s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID)
+	q := s.db.WithContext(ctx).Where("id=? AND user_id=? AND forgotten_at IS NULL", r.ID, ac.PrincipalID)
 	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
 		q = q.Where(runtimeErasablePredicate, erasableStatuses, t.AgentID, t.MemoryProjectID)
 	}
@@ -294,7 +295,7 @@ func (s *MemoryManagementService) Decision(ctx context.Context, r MemoryMutation
 		return nil, err
 	}
 	var item MemoryItem
-	q := s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID)
+	q := s.db.WithContext(ctx).Where("id=? AND user_id=? AND forgotten_at IS NULL", r.ID, ac.PrincipalID)
 	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
 		q = q.Where(runtimeErasablePredicate, erasableStatuses, t.AgentID, t.MemoryProjectID)
 	}
