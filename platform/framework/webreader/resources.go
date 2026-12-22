@@ -3,7 +3,9 @@ package webreader
 import (
 	"context"
 	"io"
+	"mime"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -101,7 +103,8 @@ func (r *Reader) resource(ctx context.Context, address string, total *atomic.Int
 		return nil, nil
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxResourceBytes || resp.Header.Get("Content-Disposition") != "" {
+	disposition, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Disposition"))
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxResourceBytes || strings.EqualFold(disposition, "attachment") {
 		return nil, nil
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResourceBytes+1))

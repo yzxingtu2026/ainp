@@ -147,6 +147,18 @@ func TestWebReaderRenderProcessLimitAndCancellation(t *testing.T) {
 	assertNoBrowserFiles(t, tmp)
 }
 
+func browserTempDir(t *testing.T) string {
+	t.Helper()
+	// Chromium creates its process singleton socket under TMPDIR and Unix
+	// socket paths are capped at 107 bytes, so keep the test TMPDIR short.
+	dir, err := os.MkdirTemp("/tmp", "ainp-b-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func requireWebBrowser(t *testing.T) {
 	t.Helper()
 	if os.Getenv("AINP_TEST_WEB_READER_BROWSER") != "1" {
@@ -177,7 +189,7 @@ func spaResponse(req *http.Request) *http.Response {
 
 func TestWebReaderBrowserSPA(t *testing.T) {
 	requireWebBrowser(t)
-	tmp := t.TempDir()
+	tmp := browserTempDir(t)
 	t.Setenv("TMPDIR", tmp)
 	var requests atomic.Int32
 	reader := webFixture(func(req *http.Request) (*http.Response, error) {
@@ -203,7 +215,7 @@ func TestWebReaderBrowserSPA(t *testing.T) {
 
 func TestWebReaderBrowserIsolation(t *testing.T) {
 	requireWebBrowser(t)
-	tmp := t.TempDir()
+	tmp := browserTempDir(t)
 	t.Setenv("TMPDIR", tmp)
 	const doc = `<main id="app">Loading</main><script>
 	(async () => {
@@ -247,7 +259,7 @@ func TestWebReaderBrowserIsolation(t *testing.T) {
 
 func TestWebReaderBrowserTimeout(t *testing.T) {
 	requireWebBrowser(t)
-	tmp := t.TempDir()
+	tmp := browserTempDir(t)
 	t.Setenv("TMPDIR", tmp)
 	r := shellReader("<p>Waiting</p><script>while(true){}</script>")
 	started := time.Now()
