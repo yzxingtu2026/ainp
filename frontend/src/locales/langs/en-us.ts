@@ -1877,6 +1877,9 @@ const local: App.I18n.Schema = {
     codeInvalid:
       'Code must start with a lowercase letter and contain only lowercase letters, digits, hyphens or underscores (2-64 characters); replace dots in version numbers with hyphens',
     codePlaceholder: 'e.g. qwen3-tts-flash; lowercase letter first, then letters, digits, - or _',
+    aliasCodeInvalid:
+      'Alias must start with a letter and contain only letters, digits, dots, underscores or hyphens (1-64 characters)',
+    aliasCodePlaceholder: 'e.g. general-chat or Doubao-Seed-Audio-1.5',
     deleteConfirm: 'Delete this model? This action cannot be undone.',
     aliasReferenced: 'Remove all Alias bindings before deleting this model',
     inputModalities: 'Input modalities',

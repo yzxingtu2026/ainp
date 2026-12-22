@@ -342,6 +342,10 @@ function openAlias(r: Api.AI.Deployment) {
 async function bindAlias() {
   const code = aliasCode.value.trim();
   if (!aliasDeployment.value || !code) return;
+  if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/.test(code)) {
+    window.$message?.warning($t('aiModel.aliasCodeInvalid'));
+    return;
+  }
   const { error } = await upsertAIAlias(code, aliasDeployment.value.id);
   if (!error) {
     aliasVisible.value = false;
@@ -641,7 +645,7 @@ watch(
       @configure="configureDiscoveredModel"
     />
     <NModal v-model:show="aliasVisible" preset="card" :title="$t('aiModel.bindAlias')" class="w-460px max-w-90vw">
-      <NInput v-model:value="aliasCode" maxlength="64" placeholder="general-chat" @keyup.enter="bindAlias" />
+      <NInput v-model:value="aliasCode" maxlength="64" :placeholder="$t('aiModel.aliasCodePlaceholder')" @keyup.enter="bindAlias" />
       <template #footer>
         <NButton type="primary" :disabled="!aliasCode.trim()" @click="bindAlias">绑定</NButton>
       </template>

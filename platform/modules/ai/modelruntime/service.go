@@ -24,7 +24,7 @@ import (
 const enabled = "enabled"
 
 var codePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
-var aliasCodePattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+var aliasCodePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]{0,63}$`)
 
 func credentialAAD(tenantID, providerID string) []byte {
 	return []byte("ai-provider:" + tenantID + ":" + providerID)
@@ -763,7 +763,7 @@ func (s *Service) UpsertAlias(ctx context.Context, r AliasUpsertRequest) (any, e
 		return nil, e
 	}
 	if !aliasCodePattern.MatchString(r.Code) {
-		return nil, errs.ValidationKey("common.validation_failed", "invalid alias code", errs.FieldError{Field: "code", Message: "must start with a lowercase letter and contain only lowercase letters, digits, dot, underscore or hyphen (1–64 characters)", MessageKey: "validation.alias_code_format"})
+		return nil, errs.ValidationKey("validation.alias_code_format", "must start with a letter and contain only letters, digits, dots, underscores or hyphens (1–64 characters)", errs.FieldError{Field: "code", Message: "must start with a letter and contain only letters, digits, dots, underscores or hyphens (1–64 characters)", MessageKey: "validation.alias_code_format"})
 	}
 	var deployment Deployment
 	if e = s.db.WithContext(ctx).Where("id=? AND status=?", r.DeploymentID, enabled).First(&deployment).Error; e != nil && e != gorm.ErrRecordNotFound {

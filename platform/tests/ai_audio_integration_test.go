@@ -149,6 +149,13 @@ func TestAudioInvocationPostgres(t *testing.T) {
 	if models, err := svc.GenerationModels(ctx); err != nil || len(models) != 3 {
 		t.Fatal("generation catalog", err)
 	}
+	resolved, err := svc.Resolve(ctx, "tts", aimodel.SpeechRequirements())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.UpsertAlias(ctx, modelruntime.AliasUpsertRequest{Code: "Doubao-Seed-Audio-1.5", DeploymentID: resolved.DeploymentID}); err != nil {
+		t.Fatalf("uppercase alias with dot rejected: %v", err)
+	}
 	if _, err := svc.Resolve(ctx, "tts", aimodel.AudioRequirements()); err == nil {
 		t.Fatal("wrong model type accepted")
 	}
