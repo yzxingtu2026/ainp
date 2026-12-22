@@ -28,12 +28,12 @@ func (r topicReader) files(ctx context.Context, n aimemory.Namespace, path strin
  UNION ALL
  SELECT d.path,d.item_id,d.revision,d.content_hash,d.updated_at,d.tenant_id,d.user_id FROM ai_memory_dream_topics d
  WHERE d.tenant_id=(SELECT tenant_id FROM trusted) AND d.user_id=? AND (d.scope_key=? OR d.scope_key=?)
- ) SELECT h.path,h.item_id,i.revision AS item_revision,h.revision,h.content_hash,h.updated_at,
+ ) SELECT h.path,h.item_id,i.revision AS item_revision,h.revision,h.content_hash,h.updated_at,i.status,
  CASE WHEN ?='' THEN left(i.summary||' '||i.content,128) ELSE i.content END AS content
  FROM heads h JOIN ai_memory_items i ON i.tenant_id=h.tenant_id AND i.user_id=h.user_id AND i.id=h.item_id
  WHERE (?='' OR h.path=?)
  AND (i.agent_id IS NULL OR i.agent_id=?) AND i.project_id IS NOT DISTINCT FROM ?
- AND i.status='active' AND i.sensitivity='normal' AND i.forgotten_at IS NULL
+ AND i.sensitivity='normal' AND i.forgotten_at IS NULL
  AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now())
  ORDER BY h.path LIMIT 200`, n.UserID, key, n.UserID, key, scopeKey(aimemory.Namespace{TenantID: n.TenantID, UserID: n.UserID}), path, path, path, n.AgentID, n.ProjectID)
 	if err != nil {
@@ -79,6 +79,41 @@ func (r topicReader) files(ctx context.Context, n aimemory.Namespace, path strin
 			files = append(files, f)
 		}
 	}
+	// The index covers every unexpired memory, not only topic-backed ones;
+	// status is annotated, never used to exclude.
+	tdb, err := tenantdata.TenantDB(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	items, err := tenantdata.TenantRaw[nativeTopicRow](tdb, `SELECT i.id AS item_id, i.revision, i.revision AS item_revision, i.status, i.summary||chr(10)||i.content AS content, i.updated_at
+ FROM ai_memory_items i
+ WHERE i.tenant_id=? AND i.user_id=? AND i.forgotten_at IS NULL AND i.sensitivity='normal'
+ AND (i.agent_id IS NULL OR i.agent_id=?) AND i.project_id IS NOT DISTINCT FROM ?
+ AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now())
+ ORDER BY i.updated_at DESC LIMIT 200`, n.UserID, n.AgentID, n.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	covered := map[string]bool{}
+	for _, f := range files {
+		covered[f.ItemID] = true
+	}
+	for _, row := range items {
+		if covered[row.ItemID] {
+			continue
+		}
+		covered[row.ItemID] = true
+		f := aimemory.File{
+			Path:    "memory/" + row.ItemID + ".md",
+			Content: row.Content, Revision: row.Revision,
+			ContentHash: aimemory.ContentHash(row.Content), Status: row.Status, ModifiedAt: row.UpdatedAt,
+			ItemID: row.ItemID, ItemRevision: row.ItemRevision,
+		}
+		if aimemory.ValidateTopicPath(f.Path) != nil || path != "" && f.Path != path {
+			continue
+		}
+		files = append(files, f)
+	}
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }
@@ -100,6 +135,10 @@ func (r topicReader) Read(ctx context.Context, n aimemory.Namespace, path string
 		}
 		var index strings.Builder
 		for _, f := range files {
+			if f.Status != "" && f.Status != "active" {
+				fmt.Fprintf(&index, "- [%s](%s) (revision %d, status=%s)\n", f.Path, f.Path, f.Revision, f.Status)
+				continue
+			}
 			fmt.Fprintf(&index, "- [%s](%s) (revision %d)\n", f.Path, f.Path, f.Revision)
 		}
 		return aimemory.File{Path: path, Content: index.String(), Index: true, ContentHash: aimemory.ContentHash(index.String())}, nil

@@ -27,12 +27,13 @@ func (p recallPlan) args(extra ...any) []any {
 }
 
 func planRecall(r MemoryRecallRequest, n aimemory.Namespace, snapshot runtimecontext.TimeSnapshot) recallPlan {
-	now := snapshot.EvaluatedAtUTC
+	// No status or expiry gate: every non-forgotten, normal-sensitivity memory
+	// is recallable and carries status/expired metadata for the model to weigh.
+	// User deletion/clear (forgotten_at) and privacy (sensitivity) still apply.
 	p := recallPlan{n: n, sql: `WITH visible AS (SELECT i.* FROM ai_memory_items i
- WHERE i.tenant_id=? AND i.user_id=? AND i.status='active' AND i.forgotten_at IS NULL AND i.sensitivity='normal'
- AND (i.agent_id IS NULL OR i.agent_id=?) AND i.project_id IS NOT DISTINCT FROM ?
- AND (i.expires_at IS NULL OR i.expires_at>?) AND (i.valid_from IS NULL OR i.valid_from<=?) AND (i.valid_to IS NULL OR i.valid_to>?)`,
-		filters: []any{n.UserID, n.AgentID, n.ProjectID, now, now, now}}
+ WHERE i.tenant_id=? AND i.user_id=? AND i.forgotten_at IS NULL AND i.sensitivity='normal'
+ AND (i.agent_id IS NULL OR i.agent_id=?) AND i.project_id IS NOT DISTINCT FROM ?`,
+		filters: []any{n.UserID, n.AgentID, n.ProjectID}}
 	if n.ProjectID != nil {
 		p.sql += ` AND EXISTS (SELECT 1 FROM ai_memory_project_grants g
         WHERE g.tenant_id=i.tenant_id AND g.user_id=i.user_id AND g.project_id=i.project_id AND g.revoked_at IS NULL)`

@@ -219,6 +219,47 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 			}
 		}
 	})
+	t.Run("DirectSave", func(t *testing.T) {
+		c := begin(70, "f", "查一下我的背景并记下来")
+		result := invoke(c, memory.SaveID, `{"items":[{"type":"fact","summary":"用户是 OpenClaw 中文社区创办者","content":"用户确认其为 OpenClaw 中文社区创办者，推动飞书插件并入主干"},{"type":"preference","summary":"称呼偏好","content":"称呼杨总","attribute_key":"preferred_address","attribute_value":"杨总"}]}`)
+		if result.Data.(map[string]any)["saved"] != true {
+			t.Fatalf("direct save receipt: %+v", result)
+		}
+		var status string
+		var inferred bool
+		if err := db.Raw(`SELECT status, inferred FROM ai_memory_items WHERE summary='用户是 OpenClaw 中文社区创办者'`).Row().Scan(&status, &inferred); err != nil || status != "observing" || !inferred {
+			t.Fatalf("direct item governance: %s %t %v", status, inferred, err)
+		}
+		var kind, citation string
+		if err := db.Raw(`SELECT e.source_kind, e.citation FROM ai_memory_evidence e JOIN ai_memory_items i ON i.id=e.item_id WHERE i.summary='用户是 OpenClaw 中文社区创办者'`).Row().Scan(&kind, &citation); err != nil || kind != "assistant_inference" || citation != "assistant_direct_save" {
+			t.Fatalf("direct evidence provenance: %s %s %v", kind, citation, err)
+		}
+		recalled, err := retriever.Retrieve(c, memory.MemoryRecallRequest{Query: "OpenClaw 创办者", AgentID: "agent-a", Limit: 5, MaxTokens: 1000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, item := range recalled.Items {
+			if item.Summary == "用户是 OpenClaw 中文社区创办者" && item.Status == "observing" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("direct observation not perceivable: %+v", recalled.Items)
+		}
+		badLoaded, err := svc.Load(c, tooling.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{memory.SaveID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		badRes, err := svc.Execute(c, tooling.ToolExecuteRequest{Handle: badLoaded.(tooling.ToolLoadResponse).Tools[0].Handle, ToolCallID: "memory-direct-bad", Arguments: json.RawMessage(`{"items":[{"type":"bogus","summary":"x","content":"y"}]}`)})
+		if err == nil && badRes.(*aitool.Result).ErrorCategory != "invalid_request" {
+			t.Fatalf("invalid direct type accepted: %+v %v", badRes, err)
+		}
+		var bogus int64
+		if err := db.Raw(`SELECT count(*) FROM ai_memory_items WHERE summary='x'`).Scan(&bogus).Error; err != nil || bogus != 0 {
+			t.Fatalf("invalid direct type persisted: %d %v", bogus, err)
+		}
+	})
 	t.Run("ClearAuthorizedProject", func(t *testing.T) {
 		for _, project := range []string{"project-a", "project-b"} {
 			exec("INSERT INTO ai_memory_project_grants(tenant_id,user_id,project_id) VALUES('tenant-a','user-a',?)", project)

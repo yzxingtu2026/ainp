@@ -100,7 +100,7 @@ type MemoryListResult struct {
 	RevisionToken string           `json:"revision_token" title:"修订令牌"`
 }
 
-var erasableStatuses = []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving, aimemory.StatusExpired, aimemory.StatusSuperseded}
+var erasableStatuses = []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving, aimemory.StatusExpired, aimemory.StatusSuperseded, aimemory.StatusRevoked}
 
 func memoryRevisionToken(tx *gorm.DB, userID string) (string, error) {
 	var rows []struct {

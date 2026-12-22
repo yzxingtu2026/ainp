@@ -173,6 +173,15 @@ func RenderMemoryView(items []MemoryRecallItem, prior []MemoryProvenanceRef, bud
 			continue
 		}
 		entry := map[string]any{"id": ref.ItemID, "revision": ref.ItemRevision, "type": item.Type, "inferred": item.Inferred, "memory_class": item.MemoryClass, "content": item.Content}
+		if item.Status != "" {
+			entry["status"] = item.Status
+		}
+		if item.Expired {
+			entry["expired"] = true
+		}
+		if item.ValidFrom != nil {
+			entry["valid_from"] = item.ValidFrom
+		}
 		if item.Summary != item.Content {
 			entry["summary"] = item.Summary
 		}

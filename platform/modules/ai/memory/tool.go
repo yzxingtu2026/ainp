@@ -12,6 +12,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/validation"
 )
 
 func parseMemoryDate(value string, snapshot runtimecontext.TimeSnapshot, end bool) (*time.Time, error) {
@@ -130,7 +131,26 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 	}
 	trusted, _ := runtimecontext.FromContext(ctx)
 	if write {
-		if t.writer == nil || strictJSON(args, &struct{}{}) != nil || strings.TrimSpace(string(args)) == "null" {
+		if t.writer == nil {
+			return invalidTool("invalid_request"), nil
+		}
+		if id == SaveID {
+			var input aitool.MemorySaveInput
+			if strictJSON(args, &input) != nil || validation.Struct(&input) != nil {
+				return invalidTool("invalid_request"), nil
+			}
+			if len(input.Items) > 0 {
+				direct := make([]DirectItem, 0, len(input.Items))
+				for _, it := range input.Items {
+					direct = append(direct, DirectItem{Type: aimemory.ItemType(it.Type), Summary: it.Summary, Content: it.Content, AttributeKey: it.AttributeKey, AttributeValue: it.AttributeValue})
+				}
+				saved, err := t.writer.SaveDirect(ctx, trusted.RunID, direct)
+				if err != nil {
+					return invalidTool("write_unavailable"), nil
+				}
+				return &aitool.Result{Status: "completed", Summary: "memory save checked", Data: map[string]bool{"saved": saved}}, nil
+			}
+		} else if strictJSON(args, &struct{}{}) != nil || strings.TrimSpace(string(args)) == "null" {
 			return invalidTool("invalid_request"), nil
 		}
 		if id == ForgetID {

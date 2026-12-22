@@ -79,6 +79,7 @@ type nativeTopicRow struct {
 	Revision     uint64
 	ContentHash  string
 	Content      string
+	Status       string
 	UpdatedAt    time.Time
 }
 
@@ -96,7 +97,7 @@ func topicRow(db tenantdata.TenantDatabase, n aimemory.Namespace, key, name stri
 }
 
 func toFile(row nativeTopicRow) aimemory.File {
-	return aimemory.File{Path: row.Path, Content: row.Content, Revision: row.Revision, ContentHash: row.ContentHash, ModifiedAt: row.UpdatedAt}
+	return aimemory.File{Path: row.Path, Content: row.Content, Revision: row.Revision, ContentHash: row.ContentHash, Status: row.Status, ModifiedAt: row.UpdatedAt}
 }
 
 func (b *NativeBackend) Read(ctx context.Context, n aimemory.Namespace, name string) (aimemory.File, error) {

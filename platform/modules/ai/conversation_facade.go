@@ -108,7 +108,7 @@ func memoryRecallAdapter(service *MemoryRetrievalService) conversation.MemoryRec
 		}
 		out := conversation.MemoryRecallResponse{Items: make([]conversation.MemoryRecallItem, len(response.Items))}
 		for i, item := range response.Items {
-			out.Items[i] = conversation.MemoryRecallItem{Type: item.Type, Inferred: item.Inferred, MemoryClass: item.MemoryClass, Summary: item.Summary, Content: item.Content, Confidence: item.Confidence, Score: item.Score, OccurredAt: item.OccurredAt, OccurredEndAt: item.OccurredEndAt, OccurredTimezone: item.OccurredTimezone, LocalDate: item.LocalDate, DatePrecision: item.DatePrecision, Provenance: conversation.MemoryProvenanceRef{ItemID: item.Provenance.ItemID, ItemRevision: item.Provenance.ItemRevision, EvidenceIDs: item.Provenance.EvidenceIDs}}
+			out.Items[i] = conversation.MemoryRecallItem{Type: item.Type, Inferred: item.Inferred, MemoryClass: item.MemoryClass, Status: item.Status, Expired: item.Expired, Summary: item.Summary, Content: item.Content, Confidence: item.Confidence, Score: item.Score, OccurredAt: item.OccurredAt, OccurredEndAt: item.OccurredEndAt, OccurredTimezone: item.OccurredTimezone, ValidFrom: item.ValidFrom, LocalDate: item.LocalDate, DatePrecision: item.DatePrecision, Provenance: conversation.MemoryProvenanceRef{ItemID: item.Provenance.ItemID, ItemRevision: item.Provenance.ItemRevision, EvidenceIDs: item.Provenance.EvidenceIDs}}
 		}
 		return out, nil
 	}

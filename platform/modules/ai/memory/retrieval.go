@@ -61,6 +61,8 @@ type MemoryRecallItem struct {
 	MemoryClass      string                 `json:"memory_class"`
 	ID               string                 `json:"id"`
 	Type             aimemory.ItemType      `json:"type"`
+	Status           string                 `json:"status,omitempty"`
+	Expired          bool                   `json:"expired,omitempty"`
 	Summary          string                 `json:"summary"`
 	Content          string                 `json:"content"`
 	Confidence       string                 `json:"confidence,omitempty"`
@@ -242,7 +244,19 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 		}
 		age := max(0, now.Sub(row.ObservedAt).Hours()/24)
 		sc := scores[key{row.ID, row.Revision}] + 0.04/(1+age/365) + .03*clampScore(row.Confidence) + .02*clampScore(float64(row.Importance)/100)
-		entries = append(entries, entry{score: sc, item: MemoryRecallItem{ID: row.ID, Inferred: row.Inferred, MemoryClass: row.MemoryClass, Type: row.Type, Summary: row.Summary, Content: row.Content, Score: sc, OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: true, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}}})
+		expired := row.ExpiresAt != nil && !row.ExpiresAt.After(now) || row.ValidTo != nil && !row.ValidTo.After(now)
+		// Stale or unconfirmed records stay perceivable but rank below current
+		// active ones; ordering is guidance, never exclusion.
+		if expired {
+			sc -= 0.3
+		}
+		switch row.Status {
+		case aimemory.StatusObserving:
+			sc -= 0.1
+		case aimemory.StatusSuperseded:
+			sc -= 0.2
+		}
+		entries = append(entries, entry{score: sc, item: MemoryRecallItem{ID: row.ID, Inferred: row.Inferred, MemoryClass: row.MemoryClass, Type: row.Type, Status: string(row.Status), Expired: expired, Summary: row.Summary, Content: row.Content, Score: sc, OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: !expired && row.Status == aimemory.StatusActive, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}}})
 	}
 	if len(dreamIDs) > 0 {
 		dreamItems, dreamErr := hydrateDreamItems(ctx, s.db.WithContext(ctx), n, dreamIDs)
