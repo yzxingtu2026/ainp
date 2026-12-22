@@ -177,3 +177,13 @@ Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`s
 2026-12-22 核对：[百炼 Qwen-Audio-TTS HTTP API](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api) 明确 `input.instruction`；[指令控制指南](https://help.aliyun.com/zh/model-studio/qwen-tts#指令控制) 明确 Qwen-Audio 系列支持。指南中的 CosyVoice 100 字符及汉字加权规则不适用于本协议；Qwen-Audio 参数未声明限长。[旧 Qwen-TTS HTTP API](https://help.aliyun.com/zh/model-studio/qwen-tts-api) 未声明指令字段，依 Issue 决定忽略。[方舟指定文档](https://docs.volcengine.com/docs/82379/2862272) 当前正文及其官方 Markdown `https://docs.volcengine.com/docs/zh/ark/generate-audio-api.md` 未列 `instructions` 或其限长；此映射遵循 Issue #342 的明确方案，真实端点是否接受并生效必须由审查实测，wire 测试不能证明供应商支持。
 
 指令与 text/prompt 一样属于用户内容，禁止写入 Invocation、finished Outbox、审计或运行日志；持久化任务载荷和工作流配置沿用现有用户内容保护，不增加账本字段。无新增环境变量、迁移或索引。发布时 API/Worker 一起升级；回退前停新任务并排空带 instruction 的在途任务，移除工作流 arguments/mapping 中的 instruction，再回退应用，保留已有附件和计量历史。验收及复现见 `platform/tests/audio-instruction-342.md`。
+
+### 语音情绪标签（#343）
+
+百炼 Qwen-Audio-TTS 与方舟豆包 TTS 都支持在 `text` 内联情绪/富语言标签（如 `[excited]`、`[laughing]`），但两家标签集不统一。平台只做轻量提示：**不解析、不校验、不映射、不建统一枚举**，`text`/`prompt` 原样透传到供应商；标签随文本透传，用错或不支持的标签由供应商忽略或原样朗读。情感/风格优先走 `instruction` 通用通道（见上节）。
+
+- 参数投影 `GenerationModel.Parameters` 按当前协议在 `text`（语音合成）或 `prompt`（文生音频）标题内挂供应商标签文档链接与高频示例；copilot 安全边界仅放行下列公开文档 URL。
+- 内置助手工具（`builtin:speech.synthesize` / `builtin:audio.generate`）与工作流 `MediaArguments` 的 `text`/`prompt` 描述同样给出透传说明、示例和 `x-ainp-doc-link`。
+- 供应商标签表：[百炼情感与富语言标签](https://docs.bailian.console.aliyun.com/zh/model-studio/realtime-tts-user-guide.md)（`bailian_qwen_audio_tts` / `bailian_tts`）；[方舟豆包语音标签](https://docs.volcengine.com/docs/zh/doubao-voice/audio-emotion-tag-inline-best-practices.md)（`ark_audio`）。
+
+无新增环境变量、迁移或索引。`wire` 测试断言含标签的 `text`/`prompt` 与输入逐字节一致，平台不改写。验收见 `platform/tests/audio-emotion-tag-343.md`。
