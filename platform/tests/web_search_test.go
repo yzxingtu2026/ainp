@@ -257,9 +257,12 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 	if !ok || err != nil || d.SideEffect != aitool.SideEffectPaid || !strings.Contains(string(d.InputSchema), "include_content") || strings.Contains(string(d.InputSchema), "api_key") {
 		t.Fatal("search projection")
 	}
-	for _, mode := range []aitool.PermissionMode{aitool.PermissionAsk, aitool.PermissionAuto, aitool.PermissionFull} {
-		if ask, auto := mode.Confirmation(d); !ask || auto {
-			t.Fatal("paid request bypassed confirmation")
+	if ask, auto := aitool.PermissionAsk.Confirmation(d); !ask || auto {
+		t.Fatal("ask mode must confirm paid search")
+	}
+	for _, mode := range []aitool.PermissionMode{aitool.PermissionAuto, aitool.PermissionFull} {
+		if ask, auto := mode.Confirmation(d); ask || !auto {
+			t.Fatal("paid search must follow permission mode like other paid tools")
 		}
 	}
 	scope.TenantID = "other"

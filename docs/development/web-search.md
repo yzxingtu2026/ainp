@@ -18,7 +18,7 @@
 
 ## 助手与工作流
 
-`builtin:web.search` 由 `experience/websearch` 注册，使用可选绑定、条件加载和直接发现。运营助手 `system.operations@1.0.0` 必选此工具。升级后新建会话获取已协调的版本，自定义智能体需显式绑定并发布。模型名为 `builtin__web_search`。每个 Run 最多四次，按付费操作逐次确认。已知网址可直接用 [网页阅读](web-reading.md)。
+`builtin:web.search` 由 `experience/websearch` 注册，使用可选绑定、条件加载和直接发现。运营助手 `system.operations@1.0.0` 必选此工具。升级后新建会话获取已协调的版本，自定义智能体需显式绑定并发布。模型名为 `builtin__web_search`。每个 Run 最多四次；ask 模式下按付费操作逐次确认，auto/完全访问自动放行，与其他付费工具口径一致。已知网址可直接用 [网页阅读](web-reading.md)。
 
 工作流使用专用节点 `ai.web_search`。确认搜索词可以外发并同意付费后，才可勾选节点的付费授权。示例从手动触发器的字符串输入 `query` 取值。
 

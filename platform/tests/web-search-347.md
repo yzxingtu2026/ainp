@@ -16,7 +16,7 @@ corepack pnpm typecheck
 corepack pnpm exec vitest run src/views/system/settings/secret-state.test.ts
 ```
 
-TLS 夹具校验原始 Host、请求路径、认证头、中文搜索词、站点与时间过滤、条数限制和双向切换。回读测试只给公网 URL 注入离线响应，断言 localhost、元数据地址均未拨号。其他用例涵盖限流、超时、响应预算、重定向、错误脱敏、注册扩展、运营助手选择器、逐次确认策略、编辑器目录和空态。
+TLS 夹具校验原始 Host、请求路径、认证头、中文搜索词、站点与时间过滤、条数限制和双向切换。回读测试只给公网 URL 注入离线响应，断言 localhost、元数据地址均未拨号。其他用例涵盖限流、超时、响应预算、重定向、错误脱敏、注册扩展、运营助手选择器、权限模式确认策略、编辑器目录和空态。
 
 ## 审查环境
 
