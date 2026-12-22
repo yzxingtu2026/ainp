@@ -29,13 +29,18 @@
 VisibleWhen: &setting.VisibleWhen{Field: "dark_mode", Eq: true}
 // 或
 VisibleWhen: &setting.VisibleWhen{Field: "mode", In: []any{"a", "b"}}
+// 任一满足
+VisibleWhen: &setting.VisibleWhen{AnyOf: []setting.VisibilityCondition{
+    {Field: "provider", Eq: "aliyun"},
+    {Field: "read_provider", Eq: "aliyun"},
+}}
 ```
 
 约束：
 
 - 仅引用**同一 Definition** 内其他字段；禁止自引用；依赖图无环
-- `eq` 与 `in` **恰好其一**
-- 若依赖字段自身不可见，则当前字段也不可见（传递）
+- 单条件用 `field` 与 `eq` 或非空 `in`。OR 使用非空 `any_of` 数组，元素均为单条件，禁止嵌套或与同级单条件混用。注册时检查每条依赖边。
+- 每个分支的依赖字段须自身可见且值匹配。隐藏的分支不影响其余分支，缺值按字段默认值求值。
 - 隐藏字段：前端保留表单值；保存校验跳过必填与类型；提交值可原样写入（不强制清默认）
 - 前端按 `visible_when` 动态渲染；后端 `ValidateValues` 以服务端求值为准
 - Secret 字段可依赖普通兄弟字段；其他字段禁止依赖 Secret，因为管理端永远不接收 Secret 明文
@@ -96,7 +101,7 @@ VisibleWhen: &setting.VisibleWhen{Field: "mode", In: []any{"a", "b"}}
 
 Tool Runtime 语义检索 Alias 注册为 `ai.tool_search.embedding_model_alias`。空值明确表示词法降级；修改 Alias 后调用 `ai.tool_catalog_rebuild` 生成新 revision 并重建向量，禁止直接修改 Search Document provenance。
 
-独立分组 `web_search` 的 `ai.web_search` 在同一租户保存博查和阿里云的两把可选 Secret。普通值与密钥统一通过 Secret 更新接口保存。切换、清除与实时读取契约见 [联网搜索](web-search.md)。
+独立分组 `web_search` 的 `ai.web_search` 在同一租户保存博查和阿里云的两把可选 Secret。搜索和网页读取共用阿里云密钥，任一选择阿里云时显示。风险投影使用 `Provider.FreshSelect` 读取已提交的租户 select 选项，无需解密密钥，旧记录缺项使用注册默认值。普通值与密钥统一通过 Secret 更新接口保存。切换、清除与实时读取契约见 [联网搜索](web-search.md)。
 
 Navigation 语义检索 Alias 注册为 `ai.navigation_search.embedding_model_alias`。保存或重置后由 Change Hook 立即 reconcile，并经 Outbox → Job 异步更新；设置页面展示 disabled/not_indexed/pending/ready/failed/degraded，允许具有 `system.setting_update` 权限的用户立即重建。
 
@@ -124,7 +129,7 @@ Navigation 语义检索 Alias 注册为 `ai.navigation_search.embedding_model_al
 
 - [ ] 新设置组由代码注册并补齐全部语言 i18n key
 - [ ] 管理页使用统一动态表单，未手写第二套设置表
-- [ ] `visible_when` 仅声明式 `eq`/`in`，无表达式 DSL
+- [ ] `visible_when` 仅声明式 `eq`/`in` 和 `any_of`，无表达式 DSL
 - [ ] 写操作审计含 setting key / revision，无敏感明文
 - [ ] Secret Definition 使用专用非 AI Action，数据库/API/日志/审计/Hook/前端存储均无明文或密文泄漏
 - [ ] 变更同步本文档与 `.agents/rules/settings-system.md`，并 `agent-rules sync`

@@ -190,7 +190,7 @@ func (s *Service) checkAction(ctx context.Context, n workflow.Node) (action.Acti
 		if !paidExtensionAllowed(a.Meta) {
 			return a, admissionCheck(ctx, "policy", "action_unavailable", nil)
 		}
-		if n.Config["waive_confirmation"] != true {
+		if !e.HasRequiredConsent(ctx, n) {
 			return a, admissionCheck(ctx, "policy", "paid_extension", nil)
 		}
 		return a, nil

@@ -115,6 +115,9 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 					continue
 				}
 				effect = "paid"
+				if e.RequiresPayment != nil && !e.RequiresPayment(ctx) {
+					effect = "read"
+				}
 			} else if s.allowNodeAction(ctx, a.Meta) != nil {
 				continue
 			}

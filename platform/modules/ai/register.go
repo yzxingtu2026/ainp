@@ -26,6 +26,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/webreader"
 	"github.com/yzxingtu2026/ainp/platform/framework/websearch"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
@@ -637,14 +638,15 @@ func Register(a *app.App) error {
 	if err := toolRegistry.RegisterProvider(&aitool.ActionProvider{Actions: a.Actions}, &aitool.ActionExecutor{Actions: a.Actions}); err != nil {
 		return err
 	}
-	if err := webreading.Register(a, nil); err != nil {
+	reader := webreader.NewRouter(a.SettingValues, nil)
+	if err := webreading.Register(a, reader); err != nil {
 		return err
 	}
-	searchEngine := websearch.New(a.SettingValues)
+	searchEngine := websearch.NewWithTransport(a.SettingValues, nil, reader)
 	if err := searchslot.Register(a, searchEngine); err != nil {
 		return err
 	}
-	runtimeSlots := []aitool.RuntimeSlot{webreading.New(nil), searchslot.New(searchEngine), knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, speechSlot, audioSlot, sandboxSlot, imagegeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)}
+	runtimeSlots := []aitool.RuntimeSlot{webreading.New(reader), searchslot.New(searchEngine), knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, speechSlot, audioSlot, sandboxSlot, imagegeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)}
 	runtimeSlots = append(runtimeSlots, memorypkg.AdditionalSlots(memoryRuntimeTool)...)
 	if err := tooling.RegisterBuiltins(toolRegistry, runtimeSlots...); err != nil {
 		return err

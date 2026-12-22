@@ -338,7 +338,12 @@ func (x *nodeRunner) attempt(ctx context.Context, ac *auth.Context, n workflow.N
 			return nil, fmt.Errorf("节点未绑定业务动作")
 		}
 		invokeCtx := auth.WithContext(ctx, ac)
-		if extension.Paid && extension.ActionID == target.ID && n.Config["waive_confirmation"] == true {
+		if extension.Paid && extension.ActionID == target.ID {
+			if n.Config["waive_confirmation"] == true {
+				invokeCtx = workflow.WithPaymentAuthorization(invokeCtx, target.ID)
+			} else if !extension.HasRequiredConsent(invokeCtx, n) {
+				return nil, admissionCheck(invokeCtx, "policy", "paid_extension", nil)
+			}
 			invokeCtx = context.WithValue(invokeCtx, paidExtensionGrant{}, target.ID)
 		}
 		result, err := x.service.app.Actions.InvokeWorkflowNode(invokeCtx, target.ID, args)

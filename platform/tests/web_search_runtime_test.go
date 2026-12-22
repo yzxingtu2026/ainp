@@ -28,7 +28,7 @@ func checkSearchSecrets(t *testing.T, svc *settings.SettingService, ctx, other c
 		t.Fatal("plain update allowed")
 	}
 	for i, change := range []string{
-		`{"key":"ai.web_search","revision":0,"secrets":{"bocha_api_key":"bocha-fixture","aliyun_api_key":"aliyun-fixture"}}`,
+		`{"key":"ai.web_search","revision":0,"values":{"read_provider":"aliyun"},"secrets":{"bocha_api_key":"bocha-fixture","aliyun_api_key":"aliyun-fixture"}}`,
 		`{"key":"ai.web_search","revision":1,"values":{"provider":"aliyun"}}`,
 		`{"key":"ai.web_search","revision":2,"clear_secret_fields":["aliyun_api_key"]}`,
 		`{"key":"ai.web_search","revision":3,"values":{"provider":"bocha"},"clear_secret_fields":["bocha_api_key"]}`,
@@ -47,7 +47,7 @@ func checkSearchSecrets(t *testing.T, svc *settings.SettingService, ctx, other c
 			t.Fatal("unsafe setting persistence or projection")
 		}
 		eff, err := svc.Provider().GetFresh(ctx, "tenant-a", websearch.SettingKey)
-		if err != nil || (eff.Values["bocha_api_key"] == "bocha-fixture") != (i < 3) || (eff.Values["aliyun_api_key"] == "aliyun-fixture") != (i < 2) || (eff.Values["provider"] == "aliyun") != (i == 1 || i == 2) {
+		if err != nil || eff.Values["read_provider"] != "aliyun" || (eff.Values["bocha_api_key"] == "bocha-fixture") != (i < 3) || (eff.Values["aliyun_api_key"] == "aliyun-fixture") != (i < 2) || (eff.Values["provider"] == "aliyun") != (i == 1 || i == 2) {
 			t.Fatal("switch, retention or clear failed")
 		}
 		if i == 2 {
@@ -57,7 +57,7 @@ func checkSearchSecrets(t *testing.T, svc *settings.SettingService, ctx, other c
 		}
 	}
 	eff, err := svc.Provider().GetFresh(other, "tenant-b", websearch.SettingKey)
-	if err != nil || eff.Revision != 0 || len(eff.Values) != 3 {
+	if err != nil || eff.Revision != 0 || len(eff.Values) != 4 || eff.Values["read_provider"] != "builtin" {
 		t.Fatal("tenant isolation")
 	}
 }

@@ -7,7 +7,8 @@ import (
 	"io"
 	"net/http"
 	"strconv"
-	"strings"
+
+	"github.com/yzxingtu2026/ainp/platform/framework/internal/webvendor"
 )
 
 type bochaAdapter struct{ client *http.Client }
@@ -42,51 +43,13 @@ func post(ctx context.Context, client *http.Client, endpoint, key string, payloa
 		return ErrProvider
 	}
 	if res.StatusCode != http.StatusOK {
-		code, message := vendorMessage(raw, key)
+		code, message := webvendor.Message(raw, key)
 		return &ProviderError{Status: res.StatusCode, Code: code, Message: message}
 	}
 	if json.Unmarshal(raw, output) != nil {
 		return ErrProvider
 	}
 	return nil
-}
-
-// vendorMessage extracts only the vendor's own code/message fields, never the
-// raw body, so downstream summaries stay bounded and credential-free.
-func vendorMessage(raw []byte, key string) (string, string) {
-	var body struct {
-		Code    any    `json:"code"`
-		Message string `json:"message"`
-		Msg     string `json:"msg"`
-	}
-	if json.Unmarshal(raw, &body) != nil {
-		return "", ""
-	}
-	code := ""
-	switch v := body.Code.(type) {
-	case string:
-		code = v
-	case float64:
-		code = strconv.FormatInt(int64(v), 10)
-	}
-	message := body.Message
-	if message == "" {
-		message = body.Msg
-	}
-	return sanitizeDetail(code, key), sanitizeDetail(message, key)
-}
-
-func sanitizeDetail(text, key string) string {
-	if key != "" {
-		text = strings.ReplaceAll(text, key, "[redacted]")
-	}
-	text = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return -1
-		}
-		return r
-	}, text)
-	return clip(text, 200)
 }
 
 func (a bochaAdapter) Search(ctx context.Context, r Request, key string) ([]Item, error) {
@@ -110,7 +73,7 @@ func (a bochaAdapter) Search(ctx context.Context, r Request, key string) ([]Item
 		return nil, err
 	}
 	if reply.Code != 200 {
-		return nil, &ProviderError{Status: http.StatusOK, Code: strconv.Itoa(reply.Code), Message: sanitizeDetail(reply.Message, key)}
+		return nil, &ProviderError{Status: http.StatusOK, Code: strconv.Itoa(reply.Code), Message: webvendor.Sanitize(reply.Message, key)}
 	}
 	if reply.Data.WebPages.Value == nil {
 		return nil, ErrProvider

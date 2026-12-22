@@ -50,7 +50,7 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 		t.Fatal(err)
 	}
 	def, ok := a.Settings.GetDefinition(websearch.SettingKey)
-	if !ok || def.Scope != setting.ScopeTenant || def.GroupKey != "web_search" || len(def.Fields) != 5 {
+	if !ok || def.Scope != setting.ScopeTenant || def.GroupKey != "web_search" || len(def.Fields) != 6 {
 		t.Fatal("missing tenant web search definition")
 	}
 	for _, field := range def.Fields {
@@ -58,12 +58,18 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 			continue
 		}
 		when := field.VisibleWhen
-		if when == nil || when.Field != "provider" || when.Eq != strings.TrimSuffix(field.Key, "_api_key") {
+		if field.Key == "aliyun_api_key" {
+			if when == nil || len(when.AnyOf) != 2 || when.AnyOf[0].Field != "provider" || when.AnyOf[1].Field != "read_provider" || when.AnyOf[0].Eq != "aliyun" || when.AnyOf[1].Eq != "aliyun" {
+				t.Fatal("both selectors must reveal the shared secret")
+			}
+			continue
+		}
+		if field.Key != "bocha_api_key" || when == nil || when.Field != "provider" || when.Eq != strings.TrimSuffix(field.Key, "_api_key") {
 			t.Fatalf("secret %s must cascade on provider", field.Key)
 		}
 	}
 	values := setting.DefaultValues(def)
-	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 3 {
+	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 4 || values["read_provider"] != "builtin" {
 		t.Fatal("unsafe or missing defaults")
 	}
 	cipher, err := credential.NewAESGCMCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
@@ -207,7 +213,7 @@ func TestWebSearchFailureBoundaries(t *testing.T) {
 	if _, err := e.Search(context.Background(), req); err != websearch.ErrUnauthorized {
 		t.Fatal("no actor accepted")
 	}
-	for k, bad := range map[string]any{"max_results": 1.1, "timeout_seconds": 61, "provider": "other", "bocha_api_key": v["aliyun_api_key"]} {
+	for k, bad := range map[string]any{"max_results": 1.1, "timeout_seconds": 61, "provider": "other", "read_provider": "bocha", "bocha_api_key": v["aliyun_api_key"]} {
 		before := v[k]
 		v[k] = bad
 		if _, err := e.Search(webActor(), req); err != websearch.ErrSettings {

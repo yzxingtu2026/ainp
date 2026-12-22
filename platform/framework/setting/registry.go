@@ -2,6 +2,7 @@ package setting
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 
@@ -138,6 +139,15 @@ func cloneDefinition(def Definition) Definition {
 			opts := make([]FieldOption, len(fields[i].Options))
 			copy(opts, fields[i].Options)
 			fields[i].Options = opts
+		}
+		if fields[i].VisibleWhen != nil {
+			w := *fields[i].VisibleWhen
+			w.In = slices.Clone(w.In)
+			w.AnyOf = slices.Clone(w.AnyOf)
+			for j := range w.AnyOf {
+				w.AnyOf[j].In = slices.Clone(w.AnyOf[j].In)
+			}
+			fields[i].VisibleWhen = &w
 		}
 		if fields[i].Default != nil {
 			fields[i].Default = cloneJSONValue(fields[i].Default)

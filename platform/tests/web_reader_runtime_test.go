@@ -3,6 +3,7 @@ package tests
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -20,6 +21,8 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/webreader"
 	ai "github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/webreading"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
+	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 	"gorm.io/gorm"
 )
@@ -150,23 +153,35 @@ func registerWebReaderWorkflowFixture(t *testing.T, a *app.App) {
 		return webResponse(req, "text/html; charset=utf-8", articleHTML()), nil
 	})
 	registerSearchWorker(t, a)
-	if err := webreading.Register(a, r); err != nil {
+	provider := settings.NewSettingService(a.DB, a.Settings, a.CredentialCipher).Provider()
+	remote := webreader.NewAliyunReader(webRoundTrip(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/readpage/scrape" || req.Header.Get("X-API-Key") != "worker-fixture" {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return webResponse(req, "application/json", readPageReply), nil
+	}))
+	if err := webreading.Register(a, webreader.NewRouterWithAliyun(provider, r, remote)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestWebReaderWorkflowWorker(t *testing.T) {
 	t.Setenv("AINP_WEB_READER_WORKER_SPA", "0")
-	testWebReaderWorkflowWorker(t, "中文语义")
+	testWebReaderWorkflowWorker(t, "中文语义", false)
 }
 
 func TestWebReaderBrowserWorkflowWorker(t *testing.T) {
 	requireWebBrowser(t)
 	t.Setenv("AINP_WEB_READER_WORKER_SPA", "1")
-	testWebReaderWorkflowWorker(t, "动态单元格")
+	testWebReaderWorkflowWorker(t, "动态单元格", false)
 }
 
-func testWebReaderWorkflowWorker(t *testing.T, expected string) {
+func TestWebReaderAliyunWorkflowWorker(t *testing.T) {
+	t.Setenv("AINP_WEB_READER_WORKER_SPA", "0")
+	testWebReaderWorkflowWorker(t, "阿里云正文", true)
+}
+
+func testWebReaderWorkflowWorker(t *testing.T, expected string, paid bool) {
 	t.Helper()
 	t.Setenv("AINP_WEB_READER_WORKER_FIXTURE", "1")
 	a, _, schema := newWorkflowWorkerFixture(t)
@@ -185,6 +200,17 @@ func testWebReaderWorkflowWorker(t *testing.T, expected string) {
 		return v
 	}
 	graph := json.RawMessage(`{"schema_version":1,"nodes":[{"id":"start","type":"trigger.manual","config":{"input_schema":{"type":"object","properties":{"url":{"type":"string","title":"网页地址"}},"required":["url"]}},"position":{"x":0,"y":0}},{"id":"read","type":"ai.web_read","config":{"arguments":{"mode":"full"},"mapping":{"url":"$input/url"}},"position":{"x":400,"y":0}}],"edges":[{"source":"start","target":"read"}]}`)
+	if paid {
+		svc := settings.NewSettingService(a.DB, a.Settings, a.CredentialCipher)
+		if _, err := svc.UpdateSecret(ctx, json.RawMessage(`{"key":"ai.web_search","revision":0,"values":{"read_provider":"aliyun"},"secrets":{"aliyun_api_key":"worker-fixture"}}`)); err != nil {
+			t.Fatal(err)
+		}
+		call("create", map[string]any{"code": "read-denied", "name": "未授权读取", "enabled": true, "graph_json": graph})
+		if _, err := a.Actions.Invoke(ctx, "workflow.publish", json.RawMessage(`{"code":"read-denied","revision":1}`)); err == nil {
+			t.Fatal("paid reader published without authorization")
+		}
+		graph = json.RawMessage(strings.Replace(string(graph), `"arguments":`, `"waive_confirmation":true,"arguments":`, 1))
+	}
 	call("create", map[string]any{"code": "web-read", "name": "网页阅读", "enabled": true, "graph_json": graph})
 	call("publish", map[string]any{"code": "web-read", "revision": 1})
 	startWorkflowWorker(t, schema, "no")
@@ -204,7 +230,10 @@ func testWebReaderWorkflowWorker(t *testing.T, expected string) {
 				if row.NodeID == "read" {
 					var page webreader.Result
 					if json.Unmarshal(row.OutputJSON, &page) != nil || !page.Untrusted || page.Mode != "full" || !strings.Contains(page.Markdown, expected) {
-						t.Fatalf("worker output: %s", row.OutputJSON)
+						t.Fatal("unexpected worker output")
+					}
+					if paid && (page.Fallback || strings.Contains(string(row.OutputJSON), "worker-fixture")) {
+						t.Fatal("paid provider missing or secret leaked")
 					}
 					if os.Getenv("AINP_WEB_READER_WORKER_SPA") == "1" && (!page.Fallback || !page.Truncated || !strings.Contains(page.Warning, "JavaScript rendered")) {
 						t.Fatal("worker did not use bounded rendering fallback")
@@ -217,4 +246,54 @@ func testWebReaderWorkflowWorker(t *testing.T, expected string) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("independent worker did not finish web reading")
+}
+
+// A pre-existing handle must re-project the current tenant policy at execution.
+func TestWebReaderProviderSwitchPostgres(t *testing.T) {
+	p, v := searchSettings(t)
+	calls := 0
+	builtin := webFixture(func(r *http.Request) (*http.Response, error) {
+		return webResponse(r, "text/html; charset=utf-8", articleHTML()), nil
+	})
+	remote := webreader.NewAliyunReader(webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return webResponse(r, "application/json", readPageReply), nil
+	}))
+	db, svc, handle := webToolFixture(t, webreading.New(webreader.NewRouterWithAliyun(p, builtin, remote)), "builtin__web_read")
+	ctx := webActor()
+	execute := func(id string) *aitool.Result {
+		t.Helper()
+		out, err := svc.Execute(ctx, tooling.ToolExecuteRequest{Handle: handle, ToolCallID: id, Arguments: json.RawMessage(`{"url":"` + webTestURL + `"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(*aitool.Result)
+	}
+	if execute("local").Status != "completed" || calls != 0 {
+		t.Fatal("local read charged")
+	}
+	v["read_provider"] = "aliyun"
+	pending := execute("external")
+	if pending.Status != "confirmation_required" || calls != 0 {
+		t.Fatal("missing confirmation")
+	}
+	confirmation := pending.Data.(tooling.ToolConfirmation)
+	got, err := svc.Approve(ctx, tooling.ToolConfirmationRequest{ID: confirmation.ID})
+	if err != nil || got.(*aitool.Result).Status != "completed" || calls != 1 {
+		t.Fatal("approved call failed", err)
+	}
+	v["read_provider"] = "builtin"
+	if execute("local-again").Status != "completed" || calls != 1 {
+		t.Fatal("stale paid projection")
+	}
+	var events []outbox.Event
+	if err := db.Where("event_type=?", "ai.tool_invocation.finished.v1").Find(&events).Error; err != nil || len(events) != 3 {
+		t.Fatal("missing events", err)
+	}
+	raw, _ := json.Marshal(events)
+	for _, forbidden := range []string{"阿里云正文", "aliyun-fixture", "X-API-Key", webTestURL} {
+		if strings.Contains(string(raw), forbidden) {
+			t.Fatal("unsafe web reading event")
+		}
+	}
 }

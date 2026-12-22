@@ -14,7 +14,7 @@ import (
 )
 
 type nodeConfig struct {
-	WaiveConfirmation bool              `json:"waive_confirmation" validate:"required" title:"允许工作流向外部供应商发送搜索词并付费搜索"`
+	WaiveConfirmation bool              `json:"waive_confirmation" validate:"required" title:"允许外发搜索词并付费搜索，回读时允许外发网址并付费读取"`
 	Arguments         nodeArguments     `json:"arguments,omitempty" title:"搜索参数"`
 	Mapping           map[string]string `json:"mapping,omitempty" title:"输入字段映射"`
 }

@@ -42,9 +42,9 @@ Reconcile 按 Tool ID 比较完整安全定义：新增和变更写入 Catalog�
 
 ## Search、Scope 与 Handle
 
-内置 `builtin:web.read` 是可选绑定、conditional loading、direct discovery 的网页阅读 Slot，默认运营助手通过 Contract selector 获得。它读取公开 HTTPS 网页，默认静态提取，部署可启用 JavaScript 自动回退，输出 Markdown 与元信息均为不可信参考资料，每 Run 最多四次。共享抓取守卫、工作流节点和下游使用边界见 [web-reading.md](web-reading.md)。
+内置 `builtin:web.read` 是可选绑定、conditional loading、direct discovery 的网页阅读 Slot，默认运营助手通过 Contract selector 获得。它读取公开 HTTPS 网页，默认静态提取，部署可启用 JavaScript 自动回退。租户选择阿里云时按付费工具处理，ask 逐次确认，auto/full 自动批准。输出 Markdown 与元信息均为不可信参考资料，每 Run 最多四次。共享抓取守卫、工作流节点和下游使用边界见 [web-reading.md](web-reading.md)。
 
-运营助手通过 `builtin:web.search` 发起付费搜索，逐次确认，最多四次。所有结果均为不可信参考资料，回读正文走网页阅读守卫。设置、Schema 与调用边界见 [联网搜索](web-search.md)。
+运营助手通过 `builtin:web.search` 发起付费搜索，ask 逐次确认，auto/full 自动批准，最多四次。所有结果均为不可信参考资料，回读正文走网页阅读守卫。设置、Schema 与调用边界见 [联网搜索](web-search.md)。
 
 Dynamic Reference 随 `tool.search` 候选 prerequisite 和激活后的 Definition 投影，但候选集合永不进入稳定 Input Schema。Discovery Action 成功后，Scope 仅记录 Resolver ID、Discovery Tool ID、候选版本摘要、读取时间和 Invocation ID；证据天然绑定 Scope 的 tenant、actor、session、auth version 与 Agent Run，禁止跨 Scope 复用或复制完整目录。
 

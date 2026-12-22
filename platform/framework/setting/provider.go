@@ -94,16 +94,56 @@ func (p *Provider) GetFresh(ctx context.Context, tenantID, settingKey string) (*
 	return p.get(ctx, tenantID, settingKey, false)
 }
 
-func (p *Provider) get(ctx context.Context, tenantID, settingKey string, useCache bool) (*Effective, error) {
+// FreshSelect reads a single registered selector for policy projection without
+// decrypting any secrets. Older overrides inherit an absent selector's default.
+func (p *Provider) FreshSelect(ctx context.Context, tenantID, settingKey, fieldKey string) (string, error) {
+	def, err := p.tenantDefinition(tenantID, settingKey)
+	if err != nil {
+		return "", err
+	}
+	for _, field := range def.Fields {
+		if field.Key != fieldKey || field.Type != FieldSelect {
+			continue
+		}
+		stored, err := p.store.Get(ctx, tenantID, settingKey)
+		if err != nil {
+			return "", err
+		}
+		value := field.Default
+		if stored != nil {
+			if stored.SchemaVersion != def.SchemaVersion {
+				return "", ErrSchemaVersionMismatch
+			}
+			if v, ok := stored.Values[fieldKey]; ok {
+				value = v
+			}
+		}
+		if str, ok := value.(string); ok && optionAllowed(field.Options, str) {
+			return str, nil
+		}
+		break
+	}
+	return "", fmt.Errorf("invalid setting selector: %s.%s", settingKey, fieldKey)
+}
+
+func (p *Provider) tenantDefinition(tenantID, settingKey string) (Definition, error) {
 	if tenantID == "" {
-		return nil, fmt.Errorf("tenant id required")
+		return Definition{}, fmt.Errorf("tenant id required")
 	}
 	def, ok := p.registry.GetDefinition(settingKey)
 	if !ok {
-		return nil, fmt.Errorf("setting not found: %s", settingKey)
+		return Definition{}, fmt.Errorf("setting not found: %s", settingKey)
 	}
 	if def.Scope != ScopeTenant {
-		return nil, fmt.Errorf("setting scope %q is not supported by tenant provider: %s", def.Scope, settingKey)
+		return Definition{}, fmt.Errorf("setting scope %q is not supported by tenant provider: %s", def.Scope, settingKey)
+	}
+	return def, nil
+}
+
+func (p *Provider) get(ctx context.Context, tenantID, settingKey string, useCache bool) (*Effective, error) {
+	def, err := p.tenantDefinition(tenantID, settingKey)
+	if err != nil {
+		return nil, err
 	}
 	if !useCache {
 		return p.load(ctx, tenantID, def)

@@ -20,6 +20,7 @@ import {
 } from '@/service/api';
 import { useAuthStore } from '@/store/modules/auth';
 import { useBrandStore, BRAND_SETTING_KEY } from '@/store/modules/brand';
+import { fieldVisible, normalizeValue } from './visibility';
 import { buildSettingUpdatePayload } from './secret-state';
 
 defineOptions({ name: 'SettingPanel' });
@@ -134,46 +135,15 @@ const formRules = computed<FormRules>(() => {
   return rules;
 });
 
-function valuesEqual(left: unknown, right: unknown) {
-  return JSON.stringify(normalizeValue(left)) === JSON.stringify(normalizeValue(right));
-}
-
-function resolveFieldValue(fieldKey: string) {
-  if (Object.prototype.hasOwnProperty.call(formModel, fieldKey)) {
-    return formModel[fieldKey];
-  }
-  const field = props.definition.fields.find(item => item.key === fieldKey);
-  return field?.default ?? null;
-}
-
 const memoryControls = new Set(['enabled', 'disable_auto_learning', 'agent_specific_scope', 'disable_experience', 'disable_history_reference', 'extraction_model_alias', 'consolidation_model_alias']);
 
-function isFieldVisible(fieldKey: string, visiting: Set<string> = new Set()): boolean {
-  const field = props.definition.fields.find(item => item.key === fieldKey);
-  if (!field) return false;
-  if (props.definition.key === 'ai.memory_policy' && !memoryControls.has(fieldKey)) return false;
-  const when = field.visible_when;
-  if (!when) return true;
-  if (visiting.has(fieldKey)) return false;
-  visiting.add(fieldKey);
-  if (!isFieldVisible(when.field, visiting)) return false;
-  const actual = resolveFieldValue(when.field);
-  if (when.eq !== undefined) {
-    return valuesEqual(actual, when.eq);
-  }
-  if (Array.isArray(when.in) && when.in.length > 0) {
-    return when.in.some(candidate => valuesEqual(actual, candidate));
-  }
-  return false;
+function isFieldVisible(fieldKey: string): boolean {
+  const allowed = props.definition.key === 'ai.memory_policy' ? memoryControls : undefined;
+  return fieldVisible(props.definition.fields, formModel, fieldKey, allowed);
 }
 
 function isSameValue(left: unknown, right: unknown) {
   return JSON.stringify(normalizeValue(left)) === JSON.stringify(normalizeValue(right));
-}
-
-function normalizeValue(value: unknown) {
-  if (Array.isArray(value)) return [...value].map(String).sort();
-  return value ?? null;
 }
 
 function cloneValues(values: Record<string, unknown>) {

@@ -51,8 +51,11 @@ type Service interface {
 	Read(context.Context, Request) (Result, error)
 }
 
-// Error carries only a stable category: transport errors and remote bodies never escape.
-type Error struct{ Category string }
+// Error logs only the stable category. Detail is a bounded, redacted vendor diagnostic.
+type Error struct {
+	Category string
+	Detail   string `json:"-"`
+}
 
 func (e *Error) Error() string      { return "web reading failed: " + e.Category }
 func failure(category string) error { return &Error{Category: category} }
@@ -120,9 +123,18 @@ func validateURL(ctx context.Context, address string) error {
 		return failure("unsafe_url")
 	}
 	// Reject credential-bearing query parameters before any network request.
-	for key := range u.Query() {
-		k := strings.ToLower(key)
-		if strings.Contains(k, "token") || strings.Contains(k, "secret") || strings.Contains(k, "signature") || strings.Contains(k, "credential") || strings.Contains(k, "password") || k == "key" || k == "api_key" || k == "authorization" {
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return failure("unsafe_url")
+	}
+	for key := range query {
+		k := strings.ToLower(strings.TrimSpace(key))
+		if strings.Contains(k, "token") || strings.Contains(k, "secret") || strings.Contains(k, "signature") ||
+			strings.Contains(k, "credential") || strings.Contains(k, "password") {
+			return failure("unsafe_url")
+		}
+		switch k {
+		case "key", "api_key", "authorization", "sig", "sign", "apikey", "api-key", "auth_key", "ossaccesskeyid", "awsaccesskeyid":
 			return failure("unsafe_url")
 		}
 	}
@@ -166,14 +178,9 @@ func publicDial(ctx context.Context, network, address string) (net.Conn, error) 
 	if err != nil || port != "443" {
 		return nil, failure("unsafe_url")
 	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(ips) == 0 {
-		return nil, failure("fetch_failed")
-	}
-	for _, ip := range ips {
-		if !publicIP(ip.IP) {
-			return nil, failure("unsafe_url")
-		}
+	ips, err := publicAddresses(ctx, host)
+	if err != nil {
+		return nil, err
 	}
 	var dialer net.Dialer
 	dialer.Timeout = 5 * time.Second
@@ -255,4 +262,17 @@ func (r *Reader) Read(ctx context.Context, input Request) (result Result, err er
 		return Result{}, failure("fetch_failed")
 	}
 	return result, err
+}
+
+func publicAddresses(ctx context.Context, host string) ([]net.IPAddr, error) {
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return nil, failure("fetch_failed")
+	}
+	for _, ip := range ips {
+		if !publicIP(ip.IP) {
+			return nil, failure("unsafe_url")
+		}
+	}
+	return ips, nil
 }

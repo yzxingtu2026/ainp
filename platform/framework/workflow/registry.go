@@ -122,7 +122,7 @@ func (r *Registry) RegisterExtension(owner string, n NodeType, e Extension) erro
 	if !namespaceID.MatchString(owner) || !namespaceID.MatchString(n.ID) || !strings.HasPrefix(n.ID, owner+".") || strings.HasPrefix(n.ID, "trigger.") {
 		return fmt.Errorf("节点 %q 必须使用模块命名空间 %q", n.ID, owner)
 	}
-	if e.Execute == nil || (e.Paid && e.ActionID == "") || (e.ActionID != "" && !logicalID.MatchString(e.ActionID)) {
+	if e.Execute == nil || (e.RequiresPayment != nil && !e.Paid) || (e.Paid && e.ActionID == "") || (e.ActionID != "" && !logicalID.MatchString(e.ActionID)) {
 		return fmt.Errorf("节点 %s 的执行器或绑定动作无效", n.ID)
 	}
 	n.ExecutorRef = n.ID
