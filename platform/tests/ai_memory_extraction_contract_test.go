@@ -58,7 +58,7 @@ func TestMemoryExtractionMigrationAndReliableChainContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"MemoryExtractionPromptVersion = \"2\"", "MemoryExtractionSchemaVersion = \"2\"", "IANA timezone", "invalid_candidate_timezone", "diagnostic.UpstreamInvalidResponse"} {
+	for _, expected := range []string{"MemoryExtractionPromptVersion = \"2\"", "MemoryExtractionSchemaVersion = \"3\"", "IANA timezone", "invalid_candidate_timezone", "diagnostic.UpstreamInvalidResponse"} {
 		if !strings.Contains(string(extraction), expected) {
 			t.Fatalf("timezone contract missing %q", expected)
 		}
@@ -67,7 +67,7 @@ func TestMemoryExtractionMigrationAndReliableChainContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"version: 1.4.0", "active_attributes", "IANA timezone", "输出空字符串", "UTC+8", "occurred_at 为空"} {
+	for _, expected := range []string{"version: 1.5.0", "active_attributes", "IANA timezone", "输出空字符串", "UTC+8", "occurred_at 为空", "delegated_summary"} {
 		if !strings.Contains(string(promptBody), expected) {
 			t.Fatalf("memory extraction prompt missing %q", expected)
 		}
@@ -182,7 +182,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	var err error
 	var count int64
 	fake := &fakeMemoryExtractor{outputs: []string{
-		`{"candidates":[{"kind":"preference","summary":"称呼偏好","content":"以后请称呼我为老板","occurred_at":"2026-07-18T16:30:00Z","occurred_end_at":null,"occurred_timezone":"","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.98,"sensitivity":"normal","importance":90,"explicit_user_intent":true,"source_message_ids":["m1"],"reason":"preference","attribute_key":"preferred_address","attribute_value":"老板"}]}`,
+		`{"candidates":[{"kind":"preference","summary":"称呼偏好","content":"以后请称呼我为老板","occurred_at":"2026-07-18T16:30:00Z","occurred_end_at":null,"occurred_timezone":"","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.98,"sensitivity":"normal","importance":90,"explicit_user_intent":true,"delegated_summary":false,"source_message_ids":["m1"],"reason":"preference","attribute_key":"preferred_address","attribute_value":"老板"}]}`,
 	}}
 	service := ai.NewMemoryExtractionService(db, fake)
 	if err = service.EvaluateRun(ctx, "run-a"); err != nil {
@@ -230,7 +230,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 		if err = db.Exec(`INSERT INTO ai_messages(id,tenant_id,conversation_id,role,status,sequence,run_id,content,idempotency_key,committed_at) VALUES(?,'tenant-a','conversation-a','assistant','committed',?,?, '[{"type":"output_text","text":"已记录"}]',?,now())`, assistantMessageID, sequence+1, runID, assistantMessageID).Error; err != nil {
 			t.Fatal(err)
 		}
-		fake.outputs = append(fake.outputs, fmt.Sprintf(`{"candidates":[{"kind":"event","summary":"敏感候选正文不得泄露","content":"不可记录的候选内容","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":%q,"date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":[%q],"reason":"event","attribute_key":"","attribute_value":""}]}`, timezone, userMessageID))
+		fake.outputs = append(fake.outputs, fmt.Sprintf(`{"candidates":[{"kind":"event","summary":"敏感候选正文不得泄露","content":"不可记录的候选内容","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":%q,"date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"delegated_summary":false,"source_message_ids":[%q],"reason":"event","attribute_key":"","attribute_value":""}]}`, timezone, userMessageID))
 		if err = service.EvaluateRun(ctx, runID); err == nil {
 			t.Fatalf("expected invalid candidate timezone failure for %q", timezone)
 		} else {
@@ -256,7 +256,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 			t.Fatalf("invalid timezone %q created %d memory items, want 0", timezone, count)
 		}
 	}
-	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"恢复后的合法候选","content":"记录一个事件","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":"Asia/Shanghai","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":["m3"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
+	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"恢复后的合法候选","content":"记录一个事件","occurred_at":"2026-07-19T09:00:00+08:00","occurred_end_at":null,"occurred_timezone":"Asia/Shanghai","date_precision":"exact_time","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"delegated_summary":false,"source_message_ids":["m3"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
 	if err = service.EvaluateRun(ctx, "run-b"); err != nil {
 		t.Fatalf("recover failed evaluation: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestMemoryExtractionMigrationPostgres(t *testing.T) {
 	if err = db.Exec(`INSERT INTO ai_messages(id,tenant_id,conversation_id,role,status,sequence,run_id,content,idempotency_key,committed_at) VALUES('m12','tenant-a','conversation-a','assistant','committed',12,'run-f','[{"type":"output_text","text":"已记录"}]','m12',now())`).Error; err != nil {
 		t.Fatal(err)
 	}
-	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"未知时间事件","content":"未知时间事件","occurred_at":null,"occurred_end_at":null,"occurred_timezone":"UTC+8","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"source_message_ids":["m11"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
+	fake.outputs = append(fake.outputs, `{"candidates":[{"kind":"event","summary":"未知时间事件","content":"未知时间事件","occurred_at":null,"occurred_end_at":null,"occurred_timezone":"UTC+8","date_precision":"unknown","valid_from":null,"valid_to":null,"confidence":0.9,"sensitivity":"normal","importance":80,"explicit_user_intent":true,"delegated_summary":false,"source_message_ids":["m11"],"reason":"event","attribute_key":"","attribute_value":""}]}`)
 	if err = service.EvaluateRun(ctx, "run-f"); err != nil {
 		t.Fatalf("unknown occurred time should not validate candidate timezone: %v", err)
 	}

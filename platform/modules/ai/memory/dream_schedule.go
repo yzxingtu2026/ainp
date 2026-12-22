@@ -120,10 +120,9 @@ func (s *MemoryConsolidationService) handle(ctx context.Context, payload json.Ra
 		case errors.Is(err, aimemory.ErrRevisionConflict):
 			category = "dream_changed"
 		case errors.Is(err, errInvalidPlan):
-			// Temperature 0 with an unchanged batch reproduces the same invalid
-			// plan on every attempt; retrying in-job only burns tokens. The next
-			// scheduled wake (event-driven or daily deep) retries fresh.
-			return job.ClassifiedPermanent("dream_invalid_plan", "consolidation", "memory dream did not commit: "+err.Error(), err)
+			// Plan problems are no longer permanent: semantic validation is
+			// gone, and a parse or completion failure may not reproduce.
+			category = "dream_plan"
 		}
 		return job.ClassifiedRetryable(category, "consolidation", "memory dream did not commit", nil)
 	}

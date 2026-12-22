@@ -84,7 +84,7 @@ func (s *MemoryGovernanceService) Decide(ctx context.Context, r MemoryDecisionRe
 		}
 		policyVersion := ""
 		var policy aimemory.Policy
-		if strictJSON(item.PolicyJSON, &policy) == nil {
+		if frozenPolicy(item.PolicyJSON, &policy) == nil {
 			policyVersion = policy.PolicyVersion
 		}
 		decision := MemoryGovernanceDecision{ID: uuid.NewString(), UserID: item.UserID, ItemID: item.ID, ItemRevision: r.Revision, Action: action, Reason: "user_decision", PolicyVersion: policyVersion, IdempotencyKey: r.IdempotencyKey, CreatedAt: now}
@@ -273,7 +273,7 @@ func sourceRefs(items []MemoryItem) ([]memorySourceRef, uint64, string) {
 		refs = append(refs, memorySourceRef{item.ID, item.Revision})
 		revision += item.Revision
 		var p aimemory.Policy
-		if strictJSON(item.PolicyJSON, &p) == nil && p.PolicyVersion > policy {
+		if frozenPolicy(item.PolicyJSON, &p) == nil && p.PolicyVersion > policy {
 			policy = p.PolicyVersion
 		}
 	}

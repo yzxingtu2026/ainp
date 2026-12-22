@@ -241,8 +241,8 @@ func (t *MemoryTool) write(ctx context.Context, trusted *runtimecontext.TrustedR
 	// commit time without using it to change the Run's relative-date window.
 	rows, err := tenantdata.TenantRaw[struct{ Updated bool }](db, `SELECT i.supersedes_item_id IS NOT NULL AS updated
  FROM ai_memory_items i JOIN ai_memory_evidence e ON e.tenant_id=i.tenant_id AND e.user_id=i.user_id AND e.item_id=i.id
- WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.explicit_user_intent
- AND i.status='active' AND i.sensitivity='normal' AND i.forgotten_at IS NULL AND i.project_id IS NOT DISTINCT FROM ? AND (i.agent_id IS NULL OR i.agent_id=?)
+ WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL
+ AND i.status IN ('active','observing') AND i.sensitivity='normal' AND i.forgotten_at IS NULL AND i.project_id IS NOT DISTINCT FROM ? AND (i.agent_id IS NULL OR i.agent_id=?)
  AND (i.expires_at IS NULL OR i.expires_at>now()) AND (i.valid_from IS NULL OR i.valid_from<=now()) AND (i.valid_to IS NULL OR i.valid_to>now())
  ORDER BY updated DESC LIMIT 1`, n.UserID, trusted.RunID, n.ProjectID, n.AgentID)
 	if err != nil {

@@ -40,7 +40,7 @@ type agentVersionProjection struct {
 const (
 	MemoryExtractionJobType       = "ai.memory.evaluate_run"
 	MemoryExtractionPromptVersion = "2"
-	MemoryExtractionSchemaVersion = "2"
+	MemoryExtractionSchemaVersion = "3"
 
 	memoryExtractionInvalidCandidateTimezone = "invalid_candidate_timezone"
 	memoryExtractionInvalidRuntimeTimezone   = "invalid_runtime_timezone"
@@ -90,6 +90,7 @@ type memoryCandidate struct {
 	Sensitivity        aimemory.Sensitivity   `json:"sensitivity"`
 	Importance         int                    `json:"importance"`
 	ExplicitUserIntent bool                   `json:"explicit_user_intent"`
+	DelegatedSummary   bool                   `json:"delegated_summary"`
 	SourceMessageIDs   []string               `json:"source_message_ids"`
 	Reason             string                 `json:"reason"`
 	AttributeKey       string                 `json:"attribute_key"`
@@ -114,8 +115,11 @@ func (s *MemoryExtractionService) immediate(ctx context.Context, runID string, f
 	if err != nil {
 		return false, err
 	}
+	// A running Run has only immediate-mode evidence: background evaluation
+	// requires a completed Run. A delegated summary commits an observing item,
+	// so the receipt accepts both active and observing commits.
 	rows, err := tenantdata.TenantRaw[struct{ ID string }](db, `SELECT i.id FROM ai_memory_items i JOIN ai_memory_evidence e ON e.tenant_id=i.tenant_id AND e.user_id=i.user_id AND e.item_id=i.id
- WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.status='active' AND i.explicit_user_intent LIMIT 1`, ac.PrincipalID, runID)
+ WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.status IN ('active','observing') LIMIT 1`, ac.PrincipalID, runID)
 	return len(rows) == 1, err
 }
 func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, immediate, fromTool bool) error {
@@ -167,7 +171,7 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	if string(version.MemoryPolicy) == "{}" || len(version.MemoryPolicy) == 0 {
 		return s.recordSkipped(ctx, run, "policy_disabled")
 	}
-	if err := strictJSON(version.MemoryPolicy, &policy); err != nil || policy.Validate() != nil {
+	if err := frozenPolicy(version.MemoryPolicy, &policy); err != nil || policy.Validate() != nil {
 		return jobPermanent(fmt.Errorf("invalid frozen memory policy"))
 	}
 	if !policy.Enabled {
@@ -178,7 +182,7 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 		return jobPermanent(fmt.Errorf("eligible trigger message missing"))
 	}
 	userText, ok := eligibleText(trigger, aimodelruntime.PartInputText)
-	if !ok || trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID || UnsafeMemoryText(userText) {
+	if !ok || trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID {
 		return s.recordSkipped(ctx, run, "ineligible_delta")
 	}
 	source := trigger.CreatedAt
@@ -296,13 +300,13 @@ func (s *MemoryExtractionService) evaluate(ctx context.Context, runID string, im
 	if immediate {
 		explicit := output.Candidates[:0]
 		for _, c := range output.Candidates {
-			if c.ExplicitUserIntent {
+			if c.ExplicitUserIntent || c.DelegatedSummary {
 				explicit = append(explicit, c)
 			}
 		}
 		output.Candidates = explicit
 	}
-	if err = s.persistCandidates(ctx, run, version, policy, evaluation, response.InvocationID, hash, allowed, output.Candidates, n, ctrl, source, userText); err != nil {
+	if err = s.persistCandidates(ctx, run, version, policy, evaluation, response.InvocationID, hash, allowed, output.Candidates, n, ctrl, source); err != nil {
 		category := "persistence_error"
 		var validationErr memoryExtractionValidationError
 		if errors.As(err, &validationErr) {
@@ -337,6 +341,9 @@ func (s *MemoryExtractionService) Backlog(ctx context.Context) (MemoryExtraction
 	return out, nil
 }
 
+// eligibleText reads the canonical body of a message. Reasoning parts are
+// model scratch space, not dialogue: they neither disqualify a turn nor
+// supply evidence.
 func eligibleText(message ConversationMessage, expected aimodelruntime.PartType) (string, bool) {
 	var parts []aimodelruntime.ContentPart
 	if json.Unmarshal(message.Content, &parts) != nil || len(parts) == 0 {
@@ -344,6 +351,9 @@ func eligibleText(message ConversationMessage, expected aimodelruntime.PartType)
 	}
 	texts := []string{}
 	for _, p := range parts {
+		if p.Type == aimodelruntime.PartReasoningText {
+			continue
+		}
 		if p.Type != expected || p.DerivedSource != nil {
 			return "", false
 		}
@@ -365,6 +375,19 @@ func strictJSON(body []byte, out any) error {
 	}
 	return nil
 }
+
+// Frozen policy snapshots are immutable history. Fields removed by later
+// versions must not silently discard the traces and facts they govern, so
+// snapshot reads tolerate unknown fields; live policy input stays strict.
+func frozenPolicy(body []byte, out *aimemory.Policy) error {
+	type snapshot aimemory.Policy
+	var p snapshot
+	if err := json.Unmarshal(body, &p); err != nil {
+		return err
+	}
+	*out = aimemory.Policy(p)
+	return nil
+}
 func sha256Hex(v []byte) string { sum := sha256.Sum256(v); return hex.EncodeToString(sum[:]) }
 func mapKeys(v map[string]bool) []string {
 	out := make([]string, 0, len(v))
@@ -383,7 +406,7 @@ func (s *MemoryExtractionService) markFailed(ctx context.Context, e MemoryEvalua
 	return s.db.WithContext(ctx).Model(&MemoryEvaluation{}).Where("id=? AND status='running' AND attempts=?", e.ID, e.Attempts).Updates(map[string]any{"status": "failed", "error_category": category}).Error
 }
 
-func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run AgentRun, version agentVersionProjection, policy aimemory.Policy, evaluation MemoryEvaluation, invocationID, argsHash string, allowed map[string]bool, candidates []memoryCandidate, n aimemory.Namespace, ctrl aimemory.Control, source time.Time, userText string) error {
+func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run AgentRun, version agentVersionProjection, policy aimemory.Policy, evaluation MemoryEvaluation, invocationID, argsHash string, allowed map[string]bool, candidates []memoryCandidate, n aimemory.Namespace, ctrl aimemory.Control, source time.Time) error {
 	now := time.Now().UTC()
 	policyJSON, _ := json.Marshal(policy)
 	db := s.db.WithContext(ctx)
@@ -416,6 +439,12 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 			c := candidates[i]
 			if err := validateCandidate(c, allowed); err != nil {
 				return jobPermanent(err)
+			}
+			// A delegated summary is model-authored text the user asked to
+			// keep: it never becomes a strong user statement, only a derived
+			// observation with an expiry the user can review or delete.
+			if c.DelegatedSummary {
+				c.ExplicitUserIntent = false
 			}
 			occurred, err := parseOptionalTime(c.OccurredAt)
 			if err != nil {
@@ -452,11 +481,11 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 			verID := version.ID
 			contentHash := sha256Hex([]byte(c.Summary + "\x00" + c.Content))
 			item := MemoryItem{ID: id, UserID: run.UserID, AgentID: agentID, ProjectID: n.ProjectID, MemoryClass: string(memoryClass(c)), Inferred: !c.ExplicitUserIntent, Type: c.Kind, Status: aimemory.StatusActive, Summary: c.Summary, Content: c.Content, Confidence: c.Confidence, Sensitivity: c.Sensitivity, Importance: c.Importance, Revision: 1, OccurredAt: occurred, OccurredEndAt: end, OccurredTimezone: occurredTimezone, LocalDate: localDate, DatePrecision: c.DatePrecision, ObservedAt: source, RecordedAt: now, ValidFrom: validFrom, ValidTo: validTo, EvaluationID: &evalID, AgentVersionID: &verID, PolicyJSON: policyJSON, PromptVersion: policy.PromptVersion, SchemaVersion: policy.SchemaVersion, ArgumentsHash: argsHash, ExplicitUserIntent: c.ExplicitUserIntent, AttributeKey: strings.TrimSpace(c.AttributeKey), AttributeValue: strings.TrimSpace(c.AttributeValue)}
-			if !grounded(c, userText) || c.Sensitivity != aimemory.SensitivityNormal || c.Confidence < 0.65 || !memoryClass(c).Durable() {
+			if !grounded(c) || c.Sensitivity != aimemory.SensitivityNormal || c.Confidence < 0.65 || !memoryClass(c).Durable() {
 				continue
 			}
 			accepted++
-			if err = s.form(ctx, tx, &item, run, version, invocationID, contentHash, c.Reason); err != nil {
+			if err = s.form(ctx, tx, &item, run, version, invocationID, contentHash, c.Reason, c.DelegatedSummary); err != nil {
 				return err
 			}
 		}
@@ -519,7 +548,7 @@ func candidateLocalDate(occurred *time.Time, candidateTimezone, runtimeTimezone 
 	return &date, timezone, nil
 }
 func memoryCandidateSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["candidates"],"properties":{"candidates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","summary","content","occurred_at","occurred_end_at","occurred_timezone","date_precision","valid_from","valid_to","confidence","sensitivity","importance","explicit_user_intent","source_message_ids","reason","attribute_key","attribute_value"],"properties":{"kind":{"type":"string","enum":["preference","fact","context","event"]},"summary":{"type":"string"},"content":{"type":"string"},"occurred_at":{"type":["string","null"]},"occurred_end_at":{"type":["string","null"]},"occurred_timezone":{"type":"string","description":"IANA timezone name such as Asia/Shanghai for occurred_at; use an empty string when the timezone cannot be determined. Do not emit abbreviations, UTC offsets, or localized names."},"date_precision":{"type":"string","enum":["exact_time","exact_day","range","approximate","unknown"]},"valid_from":{"type":["string","null"]},"valid_to":{"type":["string","null"]},"confidence":{"type":"number","minimum":0,"maximum":1},"sensitivity":{"type":"string","enum":["normal","sensitive","restricted"]},"importance":{"type":"integer","minimum":0,"maximum":100},"explicit_user_intent":{"type":"boolean"},"source_message_ids":{"type":"array","items":{"type":"string"}},"reason":{"type":"string","enum":["preference","stable_fact","context","event","procedure"]},"attribute_key":{"type":"string"},"attribute_value":{"type":"string"}}}}}}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["candidates"],"properties":{"candidates":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["kind","summary","content","occurred_at","occurred_end_at","occurred_timezone","date_precision","valid_from","valid_to","confidence","sensitivity","importance","explicit_user_intent","delegated_summary","source_message_ids","reason","attribute_key","attribute_value"],"properties":{"kind":{"type":"string","enum":["preference","fact","context","event"]},"summary":{"type":"string"},"content":{"type":"string"},"occurred_at":{"type":["string","null"]},"occurred_end_at":{"type":["string","null"]},"occurred_timezone":{"type":"string","description":"IANA timezone name such as Asia/Shanghai for occurred_at; use an empty string when the timezone cannot be determined. Do not emit abbreviations, UTC offsets, or localized names."},"date_precision":{"type":"string","enum":["exact_time","exact_day","range","approximate","unknown"]},"valid_from":{"type":["string","null"]},"valid_to":{"type":["string","null"]},"confidence":{"type":"number","minimum":0,"maximum":1},"sensitivity":{"type":"string","enum":["normal","sensitive","restricted"]},"importance":{"type":"integer","minimum":0,"maximum":100},"explicit_user_intent":{"type":"boolean"},"delegated_summary":{"type":"boolean","description":"True only when the user explicitly delegates saving the assistant's own summary or lesson; the content is then model-authored and stored as a derived, expiring observation."},"source_message_ids":{"type":"array","items":{"type":"string"}},"reason":{"type":"string","enum":["preference","stable_fact","context","event","procedure"]},"attribute_key":{"type":"string"},"attribute_value":{"type":"string"}}}}}}`)
 }
 
 func (s *MemoryExtractionService) FlushBeforeCompaction(ctx context.Context, conversationID string, from, to uint64) error {

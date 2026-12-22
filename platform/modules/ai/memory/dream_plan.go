@@ -36,107 +36,55 @@ var errInvalidPlan = errors.New("invalid dream plan")
 
 func invalidPlan(reason string) error { return fmt.Errorf("%w: %s", errInvalidPlan, reason) }
 
-func validateDreamPlan(plan dreamPlan, facts []dreamFact, traces []dreamTrace) error {
+// clampDreamPlan applies resource soft caps only, guarding against oversized
+// model output. Semantic constraints (real changed sources, legal kinds,
+// correct ordinals, topic/stage coverage) live in the consolidation prompt;
+// operations the apply layer cannot safely resolve are skipped individually,
+// never rejected as a whole plan.
+func clampDreamPlan(plan dreamPlan) dreamPlan {
 	if len(plan.Operations) > 100 {
-		return invalidPlan("too many operations")
+		plan.Operations = plan.Operations[:100]
 	}
-	total := len(facts) + len(traces)
-	// A batch whose only changes are preference facts (e.g. a freshly
-	// corrected preference awaiting acknowledgement) cannot ground a
-	// meaningful topic or stage; requiring them made such plans invalid.
-	preferenceOnly := false
-	for _, f := range facts {
-		if f.Source.Hash != f.CursorHash {
-			preferenceOnly = true
-			if f.Type != aimemory.TypePreference {
-				preferenceOnly = false
-				break
-			}
+	for i := range plan.Operations {
+		op := &plan.Operations[i]
+		if utf8.RuneCountInString(op.Title) > 128 {
+			op.Title = string([]rune(op.Title)[:128])
+		}
+		if utf8.RuneCountInString(op.Summary) > 1024 {
+			op.Summary = string([]rune(op.Summary)[:1024])
 		}
 	}
-	if preferenceOnly {
-		for _, t := range traces {
-			if t.Source.Hash != t.CursorHash {
-				preferenceOnly = false
-				break
-			}
+	return plan
+}
+
+func validDreamKind(kind string) bool {
+	switch kind {
+	case "topic", "stage", "progress", "decision", "profile", "preference", "success", "failure":
+		return true
+	}
+	return false
+}
+
+// resolveOpSources keeps only in-range, distinct source ordinals. Hallucinated
+// or duplicated references drop out per operation; they never panic and never
+// reject the rest of the plan.
+func (b dreamBatch) resolveOpSources(sources []int) ([]dreamFact, []dreamTrace) {
+	total := len(b.facts) + len(b.traces)
+	seen := map[int]bool{}
+	var facts []dreamFact
+	var traces []dreamTrace
+	for _, idx := range sources {
+		if idx < 1 || idx > total || seen[idx] {
+			continue
+		}
+		seen[idx] = true
+		if idx > len(b.facts) {
+			traces = append(traces, b.traces[idx-len(b.facts)-1])
+		} else {
+			facts = append(facts, b.facts[idx-1])
 		}
 	}
-	var stage, topic, personal bool
-	for _, op := range plan.Operations {
-		if strings.TrimSpace(op.Title) == "" || strings.TrimSpace(op.Summary) == "" || utf8.RuneCountInString(op.Title) > 128 || utf8.RuneCountInString(op.Summary) > 1024 || UnsafeMemoryText(op.Title+"\n"+op.Summary) || len(op.Sources) == 0 || len(op.Sources) > total {
-			return invalidPlan("operation fields or source count invalid")
-		}
-		seen := map[int]bool{}
-		changed := false
-		factRefs := 0
-		for _, idx := range op.Sources {
-			if idx < 1 || idx > total || seen[idx] {
-				return invalidPlan("source reference out of range or duplicated")
-			}
-			seen[idx] = true
-			if idx > len(facts) {
-				t := traces[idx-len(facts)-1]
-				changed = changed || t.Source.Hash != t.CursorHash
-				switch op.Kind {
-				case "success", "failure", "stage", "topic", "progress", "decision":
-				default:
-					// Personal preferences and profile traits require the
-					// user's own statements, never a trajectory alone.
-					return invalidPlan("personal kind grounded only in a trajectory")
-				}
-				continue
-			}
-			factRefs++
-			f := facts[idx-1]
-			changed = changed || f.Source.Hash != f.CursorHash
-			switch op.Kind {
-			case "success", "failure":
-			case "preference", "profile":
-				if f.Type != aimemory.TypePreference && f.SupersedesItemID == nil {
-					return invalidPlan("personal kind without a user statement")
-				}
-			case "stage", "topic", "progress", "decision":
-			default:
-				return invalidPlan("unsupported kind for a fact source")
-			}
-		}
-		if !changed {
-			return invalidPlan("operation references no changed source")
-		}
-		switch op.Operation {
-		case "summary":
-			// A topic summarizes cross-session facts and stays anchored to
-			// at least one of them; a lone trajectory is a stage, not a topic.
-			if op.Kind == "topic" && factRefs == 0 {
-				return invalidPlan("topic without a fact anchor")
-			}
-			topic = topic || op.Kind == "topic"
-			stage = stage || op.Kind == "stage"
-			personal = personal || op.Kind == "preference" || op.Kind == "profile"
-		case "duplicate", "conflict":
-			if len(op.Sources) != 2 || op.Kind != "topic" || factRefs != 2 {
-				return invalidPlan("duplicate/conflict requires two fact sources")
-			}
-		default:
-			return invalidPlan("unsupported operation")
-		}
-	}
-	if preferenceOnly {
-		if !personal {
-			return invalidPlan("preference-correction batch requires a personal summary")
-		}
-	} else if len(facts) == 0 {
-		// Trace-only batches may conclude with reusable lessons (success or
-		// failure) grounded in observable trajectory evidence, not just a
-		// stage description. Personal kinds and topics still need facts.
-		if len(plan.Operations) == 0 {
-			return invalidPlan("empty plan")
-		}
-	} else if !stage || !topic {
-		return invalidPlan("missing required topic or stage summary")
-	}
-	return nil
+	return facts, traces
 }
 
 func dreamInput(facts []dreamFact, traces []dreamTrace, mode string, now time.Time) string {
@@ -198,8 +146,8 @@ func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dr
 		err = invalidPlan("plan exceeds size budget")
 	} else if strictJSON([]byte(body), &plan) != nil {
 		err = invalidPlan("plan is not strict schema JSON")
-	} else if validationErr := validateDreamPlan(plan, b.facts, b.traces); validationErr != nil {
-		err = validationErr
+	} else {
+		plan = clampDreamPlan(plan)
 	}
 	usage, _ := json.Marshal(response.Usage)
 	attrs := []any{"mode", b.mode, "items", len(b.facts), "traces", len(b.traces), "elapsed_ms", time.Since(started).Milliseconds(), "failed", err != nil, "invocation_id", response.InvocationID, "usage", string(usage)}
@@ -210,25 +158,21 @@ func (s *MemoryConsolidationService) plan(ctx context.Context, b dreamBatch) (dr
 	return plan, response.InvocationID, err
 }
 
-func (b dreamBatch) note(op dreamOperation, invocation string, now time.Time) MemoryDreamNote {
-	refs := make([]DreamSource, 0, len(op.Sources))
+func (b dreamBatch) note(op dreamOperation, facts []dreamFact, traces []dreamTrace, invocation string, now time.Time) MemoryDreamNote {
+	refs := make([]DreamSource, 0, len(facts)+len(traces))
 	corroborated := true
-	hasFact := false
+	hasFact := len(facts) > 0
 	last := time.Time{}
-	for _, idx := range op.Sources {
-		if idx > len(b.facts) {
-			t := b.traces[idx-len(b.facts)-1]
-			refs = append(refs, t.Source)
-			if t.Latest.After(last) {
-				last = t.Latest
-			}
-			// A trajectory is process evidence, not an independent user
-			// session; it neither adds nor removes corroboration.
-			continue
+	for _, t := range traces {
+		refs = append(refs, t.Source)
+		if t.Latest.After(last) {
+			last = t.Latest
 		}
-		f := b.facts[idx-1]
+		// A trajectory is process evidence, not an independent user
+		// session; it neither adds nor removes corroboration.
+	}
+	for _, f := range facts {
 		refs = append(refs, f.Source)
-		hasFact = true
 		if f.Latest.After(last) {
 			last = f.Latest
 		}

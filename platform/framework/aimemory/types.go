@@ -32,7 +32,7 @@ type Policy struct {
 }
 
 func SystemDefaultPolicy() Policy {
-	return Policy{Enabled: false, ExtractionModelAlias: "default", MaxCandidatesPerTurn: 8, MaxConsolidationItems: 50, MaxRecallItems: 10, MaxRecallTokens: 2000, ExperienceTTLDays: 14, PolicyVersion: "1", PromptVersion: "2", SchemaVersion: "2"}
+	return Policy{Enabled: false, ExtractionModelAlias: "default", MaxCandidatesPerTurn: 8, MaxConsolidationItems: 50, MaxRecallItems: 10, MaxRecallTokens: 2000, ExperienceTTLDays: 14, PolicyVersion: "1", PromptVersion: "2", SchemaVersion: "3"}
 }
 
 const DefaultExperienceTTLDays = 14
