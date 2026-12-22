@@ -544,10 +544,13 @@ func TestMemoryDirectSlotsWithoutRuntimeIDBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(slot)
-	for _, expected := range []string{`"builtin:memory.search"`, `"builtin:memory.read"`, `"builtin:memory.list"`, `"builtin:memory.history"`, `"builtin:memory.save"`, `"builtin:memory.update"`, `"builtin:memory.forget"`, `DiscoveryDirect`, `MaxCallsPerRun: 3`, `memory_retrieval`} {
+	for _, expected := range []string{`"builtin:memory.search"`, `"builtin:memory.read"`, `"builtin:memory.list"`, `"builtin:memory.history"`, `"builtin:memory.save"`, `"builtin:memory.update"`, `"builtin:memory.forget"`, `DiscoveryDirect`, `BudgetCategory: "memory"`, `memory_retrieval`} {
 		if !strings.Contains(src, expected) {
 			t.Fatalf("memory slot missing %q", expected)
 		}
+	}
+	if strings.Contains(src, "MaxCallsPerRun") {
+		t.Fatal("memory slots must not carry a per-run call budget")
 	}
 	register, err := os.ReadFile("../modules/ai/register.go")
 	if err != nil {

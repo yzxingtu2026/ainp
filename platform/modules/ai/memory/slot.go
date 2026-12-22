@@ -56,7 +56,7 @@ func slot(p Projector, e aitool.Executor, id, title, description string, schema 
 func (s *Slot) Definition() aitool.Definition     { return s.definition }
 func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 func (s *Slot) Metadata() aitool.RuntimeMetadata {
-	m := aitool.RuntimeMetadata{StepType: "tool_search", InvocationClass: "memory_retrieval", BudgetCategory: "memory", MaxCallsPerRun: 3, Observations: []aitool.RuntimeObservation{{Field: "candidate_count", Source: "result_data"}, {Field: "returned_count", Source: "result_data"}, {Field: "token_estimate", Source: "result_data"}, {Field: "elapsed_ms", Source: "result_data"}, {Field: "degraded", Source: "result_data"}}, FailureCategories: []string{"invalid_request", "memory_budget_exhausted", "runtime_context_missing", "retriever_failed", "write_unavailable"}}
+	m := aitool.RuntimeMetadata{StepType: "tool_search", InvocationClass: "memory_retrieval", BudgetCategory: "memory", Observations: []aitool.RuntimeObservation{{Field: "candidate_count", Source: "result_data"}, {Field: "returned_count", Source: "result_data"}, {Field: "token_estimate", Source: "result_data"}, {Field: "elapsed_ms", Source: "result_data"}, {Field: "degraded", Source: "result_data"}}, FailureCategories: []string{"invalid_request", "runtime_context_missing", "retriever_failed", "write_unavailable"}}
 	if s.definition.SideEffect == aitool.SideEffectWrite {
 		m.StepType = "tool_execute"
 		m.InvocationClass = "memory_write"
