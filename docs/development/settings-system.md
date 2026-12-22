@@ -96,6 +96,8 @@ VisibleWhen: &setting.VisibleWhen{Field: "mode", In: []any{"a", "b"}}
 
 Tool Runtime 语义检索 Alias 注册为 `ai.tool_search.embedding_model_alias`。空值明确表示词法降级；修改 Alias 后调用 `ai.tool_catalog_rebuild` 生成新 revision 并重建向量，禁止直接修改 Search Document provenance。
 
+独立分组 `web_search` 的 `ai.web_search` 在同一租户保存博查和阿里云的两把可选 Secret。普通值与密钥统一通过 Secret 更新接口保存。切换、清除与实时读取契约见 [联网搜索](web-search.md)。
+
 Navigation 语义检索 Alias 注册为 `ai.navigation_search.embedding_model_alias`。保存或重置后由 Change Hook 立即 reconcile，并经 Outbox → Job 异步更新；设置页面展示 disabled/not_indexed/pending/ready/failed/degraded，允许具有 `system.setting_update` 权限的用户立即重建。
 
 ### 业务侧（统一只读）

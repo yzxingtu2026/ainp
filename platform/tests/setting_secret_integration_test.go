@@ -79,6 +79,7 @@ func TestSettingSecretEncryptedPersistenceAndSafeViews(t *testing.T) {
 		t.Fatal(err)
 	}
 	inspectionDB := systemDB.WithContext(platformCtx)
+	t.Run("web_search", func(t *testing.T) { checkSearchSecrets(t, svc, ctxA, ctxB, inspectionDB) })
 
 	if _, err := svc.Update(ctxA, json.RawMessage(`{"key":"general.integration_secret","revision":0,"values":{"endpoint":"https://plain.test","api_key":"must-not-pass"}}`)); appErrorCode(err) != errs.CodeValidation {
 		t.Fatalf("ordinary update must reject secret definition: %v", err)

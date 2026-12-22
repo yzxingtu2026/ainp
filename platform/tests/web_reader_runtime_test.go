@@ -21,9 +21,11 @@ import (
 	ai "github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/webreading"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
+	"gorm.io/gorm"
 )
 
-func TestWebReaderToolRuntimePostgres(t *testing.T) {
+func webToolFixture(t *testing.T, slot aitool.RuntimeSlot, modelName string) (*gorm.DB, *ai.ToolService, string) {
+	t.Helper()
 	db := openConversationDocumentTestDB(t)
 	if err := db.AutoMigrate(&ai.ToolScope{}, &ai.ToolInvocation{}, &ai.ToolConfirmation{}); err != nil {
 		t.Fatal(err)
@@ -38,16 +40,8 @@ func TestWebReaderToolRuntimePostgres(t *testing.T) {
 	if err := rt.RegisterDefinition(outbox.Definition{EventType: "ai.tool_invocation.finished.v1", SchemaVersion: 1}); err != nil {
 		t.Fatal(err)
 	}
-	reader := webFixture(func(req *http.Request) (*http.Response, error) {
-		if req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
-			t.Fatal("credentials forwarded")
-		}
-		resp := webResponse(req, "text/html; charset=utf-8", articleHTML())
-		resp.Header.Set("Set-Cookie", "session=private-cookie-sentinel")
-		return resp, nil
-	})
 	registry := aitool.NewRegistry()
-	if err := registry.RegisterSlot(webreading.New(reader)); err != nil {
+	if err := registry.RegisterSlot(slot); err != nil {
 		t.Fatal(err)
 	}
 	if err := registry.Refresh(context.Background()); err != nil {
@@ -66,19 +60,36 @@ func TestWebReaderToolRuntimePostgres(t *testing.T) {
 	if err := store.Create(&run).Error; err != nil {
 		t.Fatal(err)
 	}
-	scope := ai.ToolScope{ID: "web-scope", TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, PrincipalKind: string(auth.PrincipalKindAccount), ClientSurface: ac.ClientSurface, Audience: ac.Audience, Realm: string(ac.Realm), SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, AgentRunID: &runID, AllowedToolsJSON: json.RawMessage(`["builtin:web.read"]`), ExpiresAt: time.Now().Add(time.Hour)}
+	allowed, _ := json.Marshal([]string{slot.Definition().ID})
+	scope := ai.ToolScope{ID: "web-scope", TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, PrincipalKind: string(auth.PrincipalKindAccount), ClientSurface: ac.ClientSurface, Audience: ac.Audience, Realm: string(ac.Realm), SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, AgentRunID: &runID, AllowedToolsJSON: allowed, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := store.Create(&scope).Error; err != nil {
 		t.Fatal(err)
 	}
 	_, tools, err := service.ProjectModelTools(ctx, scope.ID)
-	if err != nil || len(tools) != 1 || tools[0].Name != "builtin__web_read" {
+	if err != nil || len(tools) != 1 || tools[0].Name != modelName {
 		t.Fatalf("runtime projection: %+v %v", tools, err)
 	}
-	loaded, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{webreading.ToolID}})
+	loaded, err := service.Load(ctx, ai.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{slot.Definition().ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	handle := loaded.(ai.ToolLoadResponse).Tools[0].Handle
+	return db, service, handle
+}
+
+func TestWebReaderToolRuntimePostgres(t *testing.T) {
+	reader := webFixture(func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Authorization") != "" || req.Header.Get("Cookie") != "" {
+			t.Fatal("credentials forwarded")
+		}
+		resp := webResponse(req, "text/html; charset=utf-8", articleHTML())
+		resp.Header.Set("Set-Cookie", "session=private-cookie-sentinel")
+		return resp, nil
+	})
+	db, service, handle := webToolFixture(t, webreading.New(reader), "builtin__web_read")
+	ctx := webActor()
+	ac := auth.MustFromContext(ctx)
+	store := tenant.GuardedDB(db).WithContext(ctx)
 	for i := 0; i < 5; i++ {
 		value, err := service.Execute(ctx, ai.ToolExecuteRequest{Handle: handle, ToolCallID: time.Now().Format("150405.000000000"), Arguments: json.RawMessage(`{"url":"` + webTestURL + `"}`)})
 		if err != nil {
@@ -135,6 +146,7 @@ func registerWebReaderWorkflowFixture(t *testing.T, a *app.App) {
 	r := webFixture(func(req *http.Request) (*http.Response, error) {
 		return webResponse(req, "text/html; charset=utf-8", articleHTML()), nil
 	})
+	registerSearchWorker(t, a)
 	if err := webreading.Register(a, r); err != nil {
 		t.Fatal(err)
 	}

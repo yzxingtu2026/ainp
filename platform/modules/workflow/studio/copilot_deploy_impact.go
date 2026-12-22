@@ -66,6 +66,8 @@ func (s *Service) deploymentGraphImpact(tx tenant.TenantDatabase, online, target
 		if n.Type == "action" || id != "" && n.Type != "trigger.action_event" {
 			if a, ok := s.app.Actions.Get(id); ok && a.Meta.AI != nil {
 				switch a.Meta.AI.SideEffect {
+				case "external", "paid":
+					out.External = append(out.External, id)
 				case "write", "destructive":
 					out.Writes = append(out.Writes, id)
 				}

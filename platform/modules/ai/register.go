@@ -26,6 +26,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
+	"github.com/yzxingtu2026/ainp/platform/framework/websearch"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/agent"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/conversation"
@@ -37,6 +38,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/speechsynthesis"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/videogeneration"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/webreading"
+	searchslot "github.com/yzxingtu2026/ainp/platform/modules/ai/experience/websearch"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/workflowmedia"
 	aihelp "github.com/yzxingtu2026/ainp/platform/modules/ai/help"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/internal/actionmeta"
@@ -638,7 +640,11 @@ func Register(a *app.App) error {
 	if err := webreading.Register(a, nil); err != nil {
 		return err
 	}
-	runtimeSlots := []aitool.RuntimeSlot{webreading.New(nil), knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, speechSlot, audioSlot, sandboxSlot, imagegeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)}
+	searchEngine := websearch.New(a.SettingValues)
+	if err := searchslot.Register(a, searchEngine); err != nil {
+		return err
+	}
+	runtimeSlots := []aitool.RuntimeSlot{webreading.New(nil), searchslot.New(searchEngine), knowledgepkg.New(knowledgeTool.Project, knowledgeTool), memorypkg.New(memoryRuntimeTool.Project, memoryRuntimeTool), navigation.New(a.Menus), navigation.NewHelp(a.Menus, a.PageHelp), pagecapture.New(svc, agentRuntime.LookupRunModelAlias), videoSlot, speechSlot, audioSlot, sandboxSlot, imagegeneration.New(a.SettingValues, a.AIAssetResolver, agentRuntime.ValidateConversationImageReference)}
 	runtimeSlots = append(runtimeSlots, memorypkg.AdditionalSlots(memoryRuntimeTool)...)
 	if err := tooling.RegisterBuiltins(toolRegistry, runtimeSlots...); err != nil {
 		return err
@@ -699,7 +705,7 @@ func NewBuiltinAgentContractRegistry() (*aiagent.Registry, error) {
 		return nil, fmt.Errorf("agent contract system.operations@1.0.0 requires prompt %s@2.9.0", promptKey)
 	}
 	contracts := aiagent.NewRegistry()
-	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsPromptKey: promptKey, BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:action.call", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID, imagegeneration.ToolID, videogeneration.ToolID, speechsynthesis.ToolID, audiogeneration.ToolID, sandboxexec.ToolID, webreading.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai", "workflow"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
+	contract := aiagent.Contract{Key: "system.operations", Version: "1.0.0", Name: "系统运营助手", Description: "通过当前用户权限安全操作后台系统", BaseInstructions: prompt.MustGet(promptKey), BaseInstructionsPromptKey: promptKey, BaseInstructionsVersion: metadata.Version, RequiredModelCapabilities: []string{"chat", "tools"}, RequiredToolSelectors: []string{"meta:tool.search", "meta:action.call", navigation.ToolID, navigation.HelpToolID, pagecapture.ToolID, imagegeneration.ToolID, videogeneration.ToolID, speechsynthesis.ToolID, audiogeneration.ToolID, sandboxexec.ToolID, webreading.ToolID, searchslot.ToolID}, AllowedToolSources: []string{"action"}, AllowedToolCapabilities: []string{"system", "operations", "ai", "workflow"}, ConfigSchema: json.RawMessage(`{"type":"object","additionalProperties":false}`), SingletonScope: aiagent.SingletonTenant, ManagedFields: []string{"code", "source", "contract_key", "contract_version", "base_instructions", "visibility"}, UpgradePolicy: "managed-fields"}
 	if err := contracts.Register(contract); err != nil {
 		return nil, err
 	}

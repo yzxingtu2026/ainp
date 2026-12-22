@@ -164,6 +164,9 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 		}
 		a, err := s.checkAction(ctx, n)
 		if err != nil {
+			if e.Paid && n.Config["waive_confirmation"] != true {
+				return locatedError(n.ID, "config.waive_confirmation", err)
+			}
 			return locatedError(n.ID, "config.action_id", err)
 		}
 		if !action.AllowsActor(ac, a.Meta, a.ID) {
@@ -175,12 +178,22 @@ func (s *Service) validateExecutionActor(ctx context.Context, ac *auth.Context, 
 
 func (s *Service) checkAction(ctx context.Context, n workflow.Node) (action.Action, error) {
 	id, _ := n.Config["action_id"].(string)
-	if e, ok := s.nodes.Extension(n.Type); ok {
+	e, custom := s.nodes.Extension(n.Type)
+	if custom {
 		id = e.ActionID
 	}
 	a, ok := s.app.Actions.Get(id)
 	if !ok {
 		return a, admissionCheck(ctx, "policy", "action_unavailable", nil)
+	}
+	if e.Paid {
+		if !paidExtensionAllowed(a.Meta) {
+			return a, admissionCheck(ctx, "policy", "action_unavailable", nil)
+		}
+		if n.Config["waive_confirmation"] != true {
+			return a, admissionCheck(ctx, "policy", "paid_extension", nil)
+		}
+		return a, nil
 	}
 	if err := s.allowNodeAction(ctx, a.Meta); err != nil {
 		return a, fmt.Errorf("节点 %s：%w", n.ID, err)
@@ -188,7 +201,22 @@ func (s *Service) checkAction(ctx context.Context, n workflow.Node) (action.Acti
 	return a, nil
 }
 
+// A grant is installed only on the bound InvokeWorkflowNode callback after
+// checkAction verified the immutable node. Nested Invoke and generic action
+// nodes remain subject to their original, stricter delegation policies.
+type paidExtensionGrant struct{}
+
+func paidExtensionAllowed(meta action.Metadata) bool {
+	return meta.WorkflowRiskAllowed() && meta.AccessMode() != action.AccessPublic && meta.AI.SideEffect == "paid" && meta.AI.RequiresConfirmation
+}
+
 func (s *Service) allowNodeAction(ctx context.Context, meta action.Metadata) error {
+	if id, ok := ctx.Value(paidExtensionGrant{}).(string); ok && id != "" && paidExtensionAllowed(meta) {
+		ac := auth.MustFromContext(ctx)
+		if len(ac.ActionScope) == 1 && ac.ActionScope[0] == id {
+			return nil
+		}
+	}
 	var policy workflow.ExecutionPolicy
 	if meta.AI != nil && (meta.AI.SideEffect == "write" || meta.AI.SideEffect == "destructive") {
 		var err error

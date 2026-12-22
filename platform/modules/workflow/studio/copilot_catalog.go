@@ -104,16 +104,24 @@ func (s *Service) catalogEntries(ctx context.Context) ([]catalogEntry, error) {
 	nodeTypes := map[string]workflow.NodeType{}
 	for _, n := range c.NodeTypes {
 		nodeTypes[n.ID] = n
+		effect := "unknown"
 		if e, ok := s.nodes.Extension(n.ID); ok && e.ActionID != "" {
 			a, found := s.app.Actions.Get(e.ActionID)
-			if !found || !action.AllowsActor(ac, a.Meta, a.ID) || s.allowNodeAction(ctx, a.Meta) != nil {
+			if !found || !action.AllowsActor(ac, a.Meta, a.ID) {
+				continue
+			}
+			if e.Paid {
+				if !paidExtensionAllowed(a.Meta) {
+					continue
+				}
+				effect = "paid"
+			} else if s.allowNodeAction(ctx, a.Meta) != nil {
 				continue
 			}
 		}
 		if n.ID == "script" && !ac.HasPermission("workflow.script_execute") {
 			continue
 		}
-		effect := "unknown"
 		if _, ok := workflow.MediaKindForNode(n.ID); ok {
 			effect = "paid"
 		}

@@ -90,10 +90,6 @@ func (s *Service) executionImpact(ctx context.Context, db tenant.TenantDatabase,
 			if !ok || a.Meta.AI == nil {
 				return impact, copilotInvalid()
 			}
-			switch a.Meta.AI.SideEffect {
-			case "external", "paid":
-				impact.external = append(impact.external, id)
-			}
 		}
 	}
 	slices.Sort(impact.nodes)
