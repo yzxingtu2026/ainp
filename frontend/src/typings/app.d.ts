@@ -1965,6 +1965,8 @@ declare namespace App {
         disabled: string;
         editTitle: string;
         createTitle: string;
+        codeInvalid: string;
+        codePlaceholder: string;
         deleteConfirm: string;
         aliasReferenced: string;
         inputModalities: string;

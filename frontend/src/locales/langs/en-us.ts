@@ -1874,6 +1874,9 @@ const local: App.I18n.Schema = {
     disabled: 'Disabled',
     editTitle: 'Edit Model',
     createTitle: 'Create Model',
+    codeInvalid:
+      'Code must start with a lowercase letter and contain only lowercase letters, digits, hyphens or underscores (2-64 characters); replace dots in version numbers with hyphens',
+    codePlaceholder: 'e.g. qwen3-tts-flash; lowercase letter first, then letters, digits, - or _',
     deleteConfirm: 'Delete this model? This action cannot be undone.',
     aliasReferenced: 'Remove all Alias bindings before deleting this model',
     inputModalities: 'Input modalities',

@@ -141,6 +141,8 @@ func TestAudioInvocationPostgres(t *testing.T) {
 		_, err := svc.CreateDeployment(ctx, modelruntime.DeploymentCreateRequest{ProviderID: pid, Code: "bad", Protocol: tc.protocol, ModelType: tc.kind})
 		assertAppError(t, err, errs.CodeValidation, tc.key, "")
 	}
+	_, err = svc.CreateDeployment(ctx, modelruntime.DeploymentCreateRequest{ProviderID: pid, Code: "qwen-audio-3.1-tts-plus", RemoteModelID: "qwen-audio-3.1-tts-plus", Protocol: "bailian_tts", ModelType: aimodel.ModelTypeSpeech})
+	assertAppError(t, err, errs.CodeValidation, "ai.deployment.code_invalid", "")
 	addAudioAlias(t, ctx, svc, pid, "bailian_tts", "tts", "qwen", aimodel.SpeechRequirements())
 	addAudioAlias(t, ctx, svc, pid, "ark_audio", "speaker", "seed-speech", aimodel.SpeechRequirements())
 	addAudioAlias(t, ctx, svc, pid, "ark_audio", "audio", "seed-audio", aimodel.AudioRequirements())

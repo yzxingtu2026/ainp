@@ -1832,6 +1832,8 @@ const local: App.I18n.Schema = {
     disabled: '停用',
     editTitle: '编辑模型',
     createTitle: '新增模型',
+    codeInvalid: '代码须以小写字母开头，仅含小写字母、数字、连字符或下划线，长度 2-64；版本号中的点号请改用连字符',
+    codePlaceholder: '如 qwen3-tts-flash；小写字母开头，可含数字、-、_',
     deleteConfirm: '确定删除该模型？删除后无法恢复。',
     aliasReferenced: '请先解除该模型绑定的别名',
     inputModalities: '输入模态',

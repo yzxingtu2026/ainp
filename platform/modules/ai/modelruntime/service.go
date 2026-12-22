@@ -432,8 +432,14 @@ func (s *Service) validateDeployment(provider Provider, r *DeploymentCreateReque
 // validateDeploymentShape checks the request contract before any provider row is
 // locked, so invalid payloads fail fast without touching persistence.
 func (s *Service) validateDeploymentShape(r *DeploymentCreateRequest) error {
-	if !codePattern.MatchString(r.Code) || !r.ModelType.Valid() {
-		return errs.Validation("invalid deployment code or model type")
+	if !codePattern.MatchString(r.Code) {
+		return errs.ValidationKey("ai.deployment.code_invalid",
+			"code must start with a lowercase letter and contain only lowercase letters, digits, hyphens or underscores (2-64 characters)",
+			errs.FieldError{Field: "code", Message: "invalid deployment code", MessageKey: "ai.deployment.code_invalid"})
+	}
+	if !r.ModelType.Valid() {
+		return errs.ValidationKey("ai.deployment.model_type_invalid", "invalid model type",
+			errs.FieldError{Field: "model_type", Message: "invalid model type", MessageKey: "ai.deployment.model_type_invalid"})
 	}
 	if err := r.Capabilities.Validate(); err != nil {
 		return errs.Validation(err.Error())

@@ -218,6 +218,7 @@ function configureDiscoveredModel(model: Api.AI.RemoteModel, _queued: string[], 
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '-')
         .replace(/^-+|-+$/g, '')
+        .replace(/^[^a-z]+/, '')
         .slice(0, 64) || 'model',
     remote_model_id: model.id,
     display_name: model.display_name || model.id,
@@ -243,6 +244,10 @@ watch(visible, (opened, wasOpened) => {
   }
 });
 async function save() {
+  if (!/^[a-z][a-z0-9_-]{1,63}$/.test(form.code)) {
+    window.$message?.warning($t('aiModel.codeInvalid'));
+    return;
+  }
   if (!form.protocol || !executionProtocols.value.some(type => type.protocol === form.protocol)) {
     window.$message?.warning($t('aiModel.selectDeploymentProtocol'));
     return;
@@ -505,7 +510,9 @@ watch(
             placeholder="请选择供应商"
           />
         </NFormItem>
-        <NFormItem label="代码"><NInput v-model:value="form.code" :disabled="Boolean(editing)" /></NFormItem>
+        <NFormItem label="代码">
+          <NInput v-model:value="form.code" :disabled="Boolean(editing)" :placeholder="$t('aiModel.codePlaceholder')" />
+        </NFormItem>
         <NFormItem label="远端模型 ID">
           <NInput v-model:value="form.remote_model_id" :disabled="Boolean(editing)" />
         </NFormItem>
