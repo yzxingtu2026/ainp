@@ -221,7 +221,7 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 	})
 	t.Run("DirectSave", func(t *testing.T) {
 		c := begin(70, "f", "查一下我的背景并记下来")
-		result := invoke(c, memory.SaveID, `{"items":[{"type":"fact","summary":"用户是 OpenClaw 中文社区创办者","content":"用户确认其为 OpenClaw 中文社区创办者，推动飞书插件并入主干"},{"type":"preference","summary":"称呼偏好","content":"称呼杨总","attribute_key":"preferred_address","attribute_value":"杨总"}]}`)
+		result := invoke(c, memory.SaveID, `{"items":[{"type":"fact","summary":"用户是 OpenClaw 中文社区创办者","content":"用户确认其为 OpenClaw 中文社区创办者，推动飞书插件并入主干"},{"type":"preference","summary":"称呼方式","content":"称呼杨总","attribute_key":"address_form","attribute_value":"杨总"}]}`)
 		if result.Data.(map[string]any)["saved"] != true {
 			t.Fatalf("direct save receipt: %+v", result)
 		}
@@ -258,6 +258,56 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 		var bogus int64
 		if err := db.Raw(`SELECT count(*) FROM ai_memory_items WHERE summary='x'`).Scan(&bogus).Error; err != nil || bogus != 0 {
 			t.Fatalf("invalid direct type persisted: %d %v", bogus, err)
+		}
+	})
+	t.Run("ForgetDirect", func(t *testing.T) {
+		var addressID, factID string
+		if err := db.Raw(`SELECT id FROM ai_memory_items WHERE summary='称呼方式' AND forgotten_at IS NULL`).Scan(&addressID).Error; err != nil || addressID == "" {
+			t.Fatalf("address item missing: %v", err)
+		}
+		if err := db.Raw(`SELECT id FROM ai_memory_items WHERE summary='用户是 OpenClaw 中文社区创办者' AND forgotten_at IS NULL`).Scan(&factID).Error; err != nil || factID == "" {
+			t.Fatalf("fact item missing: %v", err)
+		}
+		c := begin(72, "f", "删掉称呼偏好那条记忆")
+		reply := invoke(c, memory.ForgetID, fmt.Sprintf(`{"ids":[%q]}`, addressID))
+		if reply.Data.(map[string]any)["forgotten"] != true || fmt.Sprint(reply.Data.(map[string]any)["deleted_count"]) != "1" {
+			t.Fatalf("direct forget receipt: %+v", reply.Data)
+		}
+		reply = invoke(c, memory.ForgetID, fmt.Sprintf(`{"ids":[%q]}`, addressID))
+		if reply.Data.(map[string]any)["forgotten"] != true || fmt.Sprint(reply.Data.(map[string]any)["deleted_count"]) != "1" {
+			t.Fatalf("repeat forget not idempotent: %+v", reply.Data)
+		}
+		var status, content string
+		if err := db.Raw(`SELECT status,content FROM ai_memory_items WHERE id=?`, addressID).Row().Scan(&status, &content); err != nil || status != "revoked" || content != "" {
+			t.Fatalf("direct forget erasure: %s %q %v", status, content, err)
+		}
+		var intact int64
+		if err := db.Raw(`SELECT count(*) FROM ai_memory_items WHERE id=? AND forgotten_at IS NULL AND content<>''`, factID).Scan(&intact).Error; err != nil || intact != 1 {
+			t.Fatalf("unrelated memory erased: %d %v", intact, err)
+		}
+		var decisions int64
+		if err := db.Raw(`SELECT count(*) FROM ai_memory_governance_decisions WHERE item_id=?`, addressID).Scan(&decisions).Error; err != nil || decisions != 1 {
+			t.Fatalf("duplicate governance decisions: %d %v", decisions, err)
+		}
+		c = begin(73, "f", "把背景那条也删了")
+		loaded, err := svc.Load(c, tooling.ToolLoadRequest{ScopeID: scope.ID, ToolIDs: []string{memory.ForgetID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		badRes, err := svc.Execute(c, tooling.ToolExecuteRequest{Handle: loaded.(tooling.ToolLoadResponse).Tools[0].Handle, ToolCallID: "memory-forget-bad", Arguments: json.RawMessage(fmt.Sprintf(`{"ids":[%q,"missing-id"]}`, factID))})
+		if err != nil || badRes.(*aitool.Result).ErrorCategory != "invalid_request" {
+			t.Fatalf("unknown id accepted: %+v %v", badRes, err)
+		}
+		if err := db.Raw(`SELECT count(*) FROM ai_memory_items WHERE id=? AND forgotten_at IS NULL`, factID).Scan(&intact).Error; err != nil || intact != 1 {
+			t.Fatalf("partial batch erased: %d %v", intact, err)
+		}
+		c = begin(74, "f", "确认删除背景那条")
+		if fmt.Sprint(invoke(c, memory.ForgetID, fmt.Sprintf(`{"ids":[%q,%q]}`, factID, factID)).Data.(map[string]any)["deleted_count"]) != "1" {
+			t.Fatal("duplicate ids not deduped")
+		}
+		var receipts int64
+		if err := db.Raw("SELECT count(*) FROM ai_memory_forget_receipts WHERE run_id='life-72' AND deleted_count=1").Scan(&receipts).Error; err != nil || receipts != 1 {
+			t.Fatalf("receipts=%d err=%v", receipts, err)
 		}
 	})
 	t.Run("ClearAuthorizedProject", func(t *testing.T) {

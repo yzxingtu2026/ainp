@@ -150,6 +150,14 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 				}
 				return &aitool.Result{Status: "completed", Summary: "memory save checked", Data: map[string]bool{"saved": saved}}, nil
 			}
+		} else if id == ForgetID {
+			var input aitool.MemoryForgetInput
+			if strictJSON(args, &input) != nil || validation.Struct(&input) != nil {
+				return invalidTool("invalid_request"), nil
+			}
+			if len(input.IDs) > 0 {
+				return t.forgetDirect(ctx, trusted, input.IDs)
+			}
 		} else if strictJSON(args, &struct{}{}) != nil || strings.TrimSpace(string(args)) == "null" {
 			return invalidTool("invalid_request"), nil
 		}

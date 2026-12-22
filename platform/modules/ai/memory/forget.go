@@ -2,12 +2,14 @@ package memory
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
@@ -105,7 +107,7 @@ func (t *MemoryTool) forget(ctx context.Context, trusted *runtimecontext.Trusted
 				return nil
 			}
 			var hits []MemoryItem
-			err := tx.Where("user_id=? AND "+runtimeItemPredicate, n.UserID, trusted.AgentID, n.ProjectID).
+			err := tx.Where("user_id=? AND "+runtimeErasablePredicate, n.UserID, erasableStatuses, trusted.AgentID, n.ProjectID).
 				Where("id=? OR strpos(lower(content),lower(?))>0 OR strpos(lower(summary),lower(?))>0", target, target, target).Limit(2).Find(&hits).Error
 			if err != nil {
 				return err
@@ -129,4 +131,79 @@ func (t *MemoryTool) forget(ctx context.Context, trusted *runtimecontext.Trusted
 
 func forgottenReceipt(count int64) *aitool.Result {
 	return &aitool.Result{Status: aitool.ResultStatusCompleted, Summary: "Memory deletion committed. The original chat is preserved.", Data: map[string]any{"forgotten": true, "deleted_count": count}}
+}
+
+// Direct ids come from the assistant's own memory views. The committed user
+// request stays the structural gate; governance still decides every erasure.
+func (t *MemoryTool) forgetDirect(ctx context.Context, trusted *runtimecontext.TrustedRuntimeContext, ids []string) (*aitool.Result, error) {
+	if t.management == nil {
+		return invalidTool("write_unavailable"), nil
+	}
+	result := &aitool.Result{Status: aitool.ResultStatusCompleted, Summary: "memory forget checked", Data: map[string]any{"forgotten": false}}
+	err := t.retriever.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOwner(ctx, tx, trusted.PrincipalID); err != nil {
+			return err
+		}
+		n, err := checkRuntime(ctx, tx)
+		if err != nil {
+			return err
+		}
+		receipt := MemoryForgetReceipt{}
+		found := tx.Where("user_id=? AND run_id=?", n.UserID, trusted.RunID).Limit(1).Find(&receipt)
+		if found.Error != nil {
+			return found.Error
+		}
+		if found.RowsAffected == 1 {
+			result = forgottenReceipt(receipt.DeletedCount)
+			return nil
+		}
+		var run AgentRun
+		if err := tx.Where("user_id=? AND id=? AND conversation_id=?", n.UserID, trusted.RunID, trusted.ConversationID).First(&run).Error; err != nil {
+			return err
+		}
+		if run.Status != "running" && !(run.Status == "waiting_confirmation" && auth.MustFromContext(ctx).ToolInvocationID != "") {
+			return errs.New(errs.CodeValidation, "run is not running")
+		}
+		var message ConversationMessage
+		if err := tx.Where("id=? AND conversation_id=? AND role='user' AND status='committed' AND (author_user_id IS NULL OR author_user_id=?)", run.TriggerMessageID, run.ConversationID, n.UserID).First(&message).Error; err != nil || message.CommittedAt == nil {
+			return errs.New(errs.CodeValidation, "eligible trigger message missing")
+		}
+		actor := *auth.MustFromContext(ctx)
+		service := *t.management
+		service.db = tenantdata.GuardedDB(tx)
+		gov := *service.governance
+		gov.db = service.db
+		service.governance = &gov
+		var count int64
+		seen := map[string]bool{}
+		for _, id := range ids {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			var item MemoryItem
+			if err := tx.Where("user_id=? AND forgotten_at IS NULL AND sensitivity='normal' AND (agent_id IS NULL OR agent_id=?) AND project_id IS NOT DISTINCT FROM ?", n.UserID, trusted.AgentID, n.ProjectID).Where("id=?", id).First(&item).Error; err != nil {
+				return errs.New(errs.CodeNotFound, "memory not found")
+			}
+			if item.UpdatedAt.After(*message.CommittedAt) {
+				return errs.New(errs.CodeValidation, "memory newer than the request")
+			}
+			actor.IdempotencyKey = "memory-forget:" + run.ID + ":" + item.ID
+			dctx := context.WithValue(auth.WithContext(ctx, &actor), forgetAuthority{}, true)
+			if _, err := service.Decision(dctx, MemoryMutationRequest{ID: item.ID, Revision: item.Revision}, "revoke"); err != nil {
+				return err
+			}
+			count++
+		}
+		result = forgottenReceipt(count)
+		return tx.Create(&MemoryForgetReceipt{UserID: n.UserID, RunID: run.ID, DeletedCount: count}).Error
+	})
+	if err != nil {
+		var app *errs.AppError
+		if errors.As(err, &app) && (app.Code == errs.CodeValidation || app.Code == errs.CodeNotFound || app.Code == errs.CodeConflict) {
+			return invalidTool("invalid_request"), nil
+		}
+		return invalidTool("write_unavailable"), nil
+	}
+	return result, nil
 }
