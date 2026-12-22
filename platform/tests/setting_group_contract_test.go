@@ -104,7 +104,7 @@ func TestSettingListProjectsGroupsPostgres(t *testing.T) {
 	if ai == nil {
 		t.Fatal("ai category missing")
 	}
-	wantGroups := []string{"aigc", "tools", "assistant"}
+	wantGroups := []string{"aigc", "tools", "assistant", "web_search"}
 	if len(ai.Groups) != len(wantGroups) {
 		t.Fatalf("ai groups=%#v", ai.Groups)
 	}
@@ -114,6 +114,7 @@ func TestSettingListProjectsGroupsPostgres(t *testing.T) {
 		}
 	}
 	wantDefinitionGroups := map[string]string{
+		"ai.web_search":                    "web_search",
 		"ai.default_speech_model":          "aigc",
 		"ai.default_audio_model":           "aigc",
 		"ai.audio_request_timeout_seconds": "aigc",

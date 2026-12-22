@@ -15,6 +15,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/framework/websearch"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
@@ -42,6 +43,9 @@ func RegisterExampleSettings(a *app.App) error {
 		return err
 	}
 	if err := registerMemoryPolicySetting(a); err != nil {
+		return err
+	}
+	if err := registerWebSearchSetting(a); err != nil {
 		return err
 	}
 	if err := registerToolSearchSetting(a); err != nil {
@@ -232,6 +236,7 @@ func registerMemoryPolicySetting(a *app.App) error {
 		{Key: "aigc", Title: "AIGC 生成", TitleKey: "setting.group.ai.aigc.title", Order: 10},
 		{Key: "tools", Title: "工具与检索", TitleKey: "setting.group.ai.tools.title", Order: 20},
 		{Key: "assistant", Title: "助手行为", TitleKey: "setting.group.ai.assistant.title", Order: 30},
+		{Key: "web_search", Title: "联网搜索", TitleKey: "setting.group.ai.web_search.title", Order: 40},
 	}}); err != nil {
 		return err
 	}
@@ -443,6 +448,24 @@ func registerVisibilityDemoSetting(a *app.App) error {
 				Default: "", MaxLength: intPtr(64),
 				VisibleWhen: &setting.VisibleWhen{Field: "feature_mode", Eq: "custom"},
 			},
+		},
+	})
+}
+
+func registerWebSearchSetting(a *app.App) error {
+	one, maxResults, maxTimeout := 1.0, float64(websearch.MaxResults), float64(websearch.MaxTimeoutSeconds)
+	return a.RegisterSettingDefinition(setting.Definition{
+		Key: websearch.SettingKey, CategoryKey: "ai", GroupKey: "web_search", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, SchemaVersion: 1,
+		Title: "联网搜索", TitleKey: "setting.definition.ai.web_search.title",
+		Description: "搜索词将发送给当前供应商并可能计费。切换供应商保留各自密钥。", DescriptionKey: "setting.definition.ai.web_search.description",
+		Fields: []setting.Field{
+			{Key: "provider", Type: setting.FieldSelect, Label: "搜索供应商", LabelKey: "setting.field.ai.web_search.provider.label", Required: true, Default: websearch.Bocha, Options: []setting.FieldOption{
+				{Value: websearch.Bocha, Label: "博查", LabelKey: "setting.option.ai.web_search.bocha"}, {Value: websearch.Aliyun, Label: "阿里云 CleverSee", LabelKey: "setting.option.ai.web_search.aliyun"},
+			}},
+			{Key: "bocha_api_key", Type: setting.FieldSecret, Label: "博查 API Key", LabelKey: "setting.field.ai.web_search.bocha_api_key.label", MaxLength: intPtr(1024), VisibleWhen: &setting.VisibleWhen{Field: "provider", Eq: websearch.Bocha}},
+			{Key: "aliyun_api_key", Type: setting.FieldSecret, Label: "阿里云 CleverSee API Key", LabelKey: "setting.field.ai.web_search.aliyun_api_key.label", MaxLength: intPtr(1024), VisibleWhen: &setting.VisibleWhen{Field: "provider", Eq: websearch.Aliyun}},
+			{Key: "max_results", Type: setting.FieldNumber, Label: "最大结果条数", LabelKey: "setting.field.ai.web_search.max_results.label", Required: true, Default: 5, Min: &one, Max: &maxResults, Step: &one},
+			{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "总超时（秒）", LabelKey: "setting.field.ai.web_search.timeout_seconds.label", Required: true, Default: 30, Min: &one, Max: &maxTimeout, Step: &one},
 		},
 	})
 }

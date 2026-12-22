@@ -2,6 +2,8 @@
 
 内置网页阅读工具和工作流节点由公开 Host 同时装配到 API/Worker，无新增部署变量。下游独立读取可使用 `framework/webreader.Service`，抓取、安全、不可信内容及回退契约见 [web-reading.md](web-reading.md)。
 
+公开 Host 在 API 和 Worker 中同时注册联网搜索、租户设置及付费工作流节点。下游复用 `framework/websearch.Service`，密钥、限额、授权和升级步骤见 [联网搜索](web-search.md)。
+
 AINP 下游业务仓库通过 `github.com/yzxingtu2026/ainp/platform/host` 公开契约组合 API、Worker 与迁移入口。下游业务保留在自己的 Go Module 中，不复制或导入 `platform/internal/*`，也不修改 AINP 内置模块。
 
 认证扩展应在同一 Host Module 的 `Prepare` 注册 Authenticator、Principal Provider 和 Client Surface，在 `Register` 注册带 Kind/Surface 约束的 Action。API、embedded Worker 与独立 Worker复用同一模块清单，Host 启动时封存并校验注册结果。禁止复制 JWT、中间件、session 或 system module，也禁止 Provider 自行签 Token。可运行示例见 `platform/examples/downstream/modules/orders/catalog`。

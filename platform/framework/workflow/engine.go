@@ -20,6 +20,9 @@ type InvokeAction func(json.RawMessage) (json.RawMessage, error)
 // Extension executes with resolved arguments and the portable node configuration.
 // Pure transformations leave ActionID empty. Business operations use invoke.
 type Extension struct {
+	// Paid opts a dedicated extension into explicit per-node authorization.
+	// A generic action node never inherits this grant.
+	Paid     bool
 	ActionID string
 	Execute  func(ctx context.Context, node Node, input json.RawMessage, invoke InvokeAction) (json.RawMessage, error)
 }

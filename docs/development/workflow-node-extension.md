@@ -42,6 +42,8 @@ return a.WorkflowNodes.RegisterExtension(owner, workflow.NodeType{
 
 配置需要让用户调整超时或重试时，将整数 `timeout_seconds`（1–600，默认 60）和 `retries`（0–5，默认 0）纳入配置 Schema。超时和普通执行错误走统一重试策略；取消、权限拒绝和已持久化的成功节点均沿用内置 Action 节点语义。
 
+付费扩展须在注册时声明 `Extension.Paid=true` 并绑定要求确认的 low/medium、非公开、`paid` Action。配置 Schema 须声明布尔字段 `waive_confirmation`，仅在用户显式授权后设为 true。授权只在绑定动作回调内生效，普通 action 节点和沙箱继续拒绝付费调用。付费扩展禁止自动重试和未知结果重放。示例见 [联网搜索](web-search.md)。
+
 ## 4. 装配 Vue 卡片与配置面板
 
 在包含 `workflow` 的应用入口将节点页面和 `workflowNodes` 一起交给 `defineAdminApp`。示例导出以下条目。
