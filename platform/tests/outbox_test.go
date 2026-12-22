@@ -513,15 +513,28 @@ func openOutboxTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
+	adminSQL, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
 	schema := "ainp_outbox_" + uuid.NewString()[:8]
 	if err := db.Exec(fmt.Sprintf(`CREATE SCHEMA %q`, schema)).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = db.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error })
+	// 先 drop schema 再关 admin 池；testDB 池的关闭注册更晚、LIFO 先执行，避免 drop 时 admin 已关。
+	t.Cleanup(func() {
+		_ = db.Exec(fmt.Sprintf(`DROP SCHEMA %q CASCADE`, schema)).Error
+		_ = adminSQL.Close()
+	})
 	testDB, err := database.Open(dsn + " search_path=" + schema)
 	if err != nil {
 		t.Fatal(err)
 	}
+	testSQL, err := testDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = testSQL.Close() })
 	if err := outbox.AutoMigrate(testDB); err != nil {
 		t.Fatal(err)
 	}
