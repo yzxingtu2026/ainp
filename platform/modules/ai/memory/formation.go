@@ -50,7 +50,7 @@ func (s *MemoryExtractionService) changed(ctx context.Context, tx *gorm.DB, item
 
 // form runs under the owner lock and the evaluation attempt fence. Evidence
 // is appended to the surviving item, never copied into a second active fact.
-func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *MemoryItem, run AgentRun, version agentVersionProjection, invocationID, hash, reason string, delegated bool) error {
+func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *MemoryItem, run AgentRun, version agentVersionProjection, invocationID, hash, reason, assistantCitation string) error {
 	now := item.RecordedAt
 	if item.ValidTo != nil && !item.ValidTo.After(now) {
 		return nil
@@ -147,8 +147,8 @@ func (s *MemoryExtractionService) form(ctx context.Context, tx *gorm.DB, item *M
 		}
 	}
 	sourceKind, citation := aimemory.SourceUserStatement, reason
-	if delegated {
-		sourceKind, citation = aimemory.SourceAssistant, "user_delegated_summary"
+	if assistantCitation != "" {
+		sourceKind, citation = aimemory.SourceAssistant, assistantCitation
 	}
 	evidence := MemoryEvidence{ID: uuid.NewString(), UserID: item.UserID, ItemID: item.ID, SourceKind: sourceKind, ConversationID: &run.ConversationID, MessageID: &run.TriggerMessageID, RunID: &run.ID, AgentID: &version.AgentID, AgentVersionID: &version.ID, ActorUserID: &run.UserID, ExtractionInvocationID: nullable(invocationID), Citation: citation, ContentHash: hash, SourceRevision: 1, CreatedAt: now}
 	if err := tx.Create(&evidence).Error; err != nil {

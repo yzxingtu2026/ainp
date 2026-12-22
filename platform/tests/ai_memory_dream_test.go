@@ -194,14 +194,24 @@ func TestMemoryDreamPostgres(t *testing.T) {
 	}
 	reader := backend.TopicReader()
 	files, err := reader.List(ctx, n, "")
-	if err != nil || len(files) != 2 {
+	if err != nil || len(files) != 6 {
 		t.Fatalf("native index count=%d err=%v", len(files), err)
 	}
+	experiences, plain := 0, 0
 	for _, file := range files {
+		if strings.HasPrefix(file.Path, "dream/experience-") {
+			experiences++
+		}
+		if strings.HasPrefix(file.Path, "memory/") {
+			plain++
+		}
 		full, err := reader.Read(ctx, n, file.Path)
 		if err != nil || full.ItemRevision != 1 || full.ItemID == "" || full.ContentHash != aimemory.ContentHash(full.Content) {
 			t.Fatalf("invalid topic source: %v", err)
 		}
+	}
+	if experiences != 2 || plain != 2 {
+		t.Fatalf("experience index entries=%d plain=%d", experiences, plain)
 	}
 
 	rows, err := restarted.Results(ctx, n)

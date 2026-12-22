@@ -10,11 +10,11 @@
 
 工作记忆只在 Run 和 Step 中使用，会话记忆来自 canonical Message。两者都不写长期事实。情景事件归入 `episodic`，事实和偏好归入 `semantic`，用户个人步骤归入 `procedural`。个人经验不提升为组织规范或权限。项目只来自创建会话时已授权的 `memory_project_id`，写入与召回均复查 `ai_memory_project_grants`，不可从模型输出决定。Agent 专属或项目事实不进入全局画像。
 
-- `active` 只在有效期内召回。低敏、用户明确表达且置信度至少 0.85 的陈述可直接生效。低于 0.65 的结果舍弃，其他未达门槛的内容进入最长 14 天的 `observing`，只用于比较证据。两次置信度均至少 0.8、来自不同会话的相同观察才可形成推断，保留 `inferred`。不产生待办、确认或拒绝任务。
+- 召回不按 status 拦截：active/observing/superseded 等一律可召回、可搜索（含过期），条目带 `status`/`expired` 元数据并排序降权，陈旧与未确证由模型结合提示词判断。低敏、用户明确表达且置信度至少 0.85 的陈述可直接生效为 active。低于 0.65 的结果舍弃，其他未达门槛的内容进入最长 14 天的 `observing` 等待证据比较晋升。两次置信度均至少 0.8、来自不同会话的相同观察才可形成推断，保留 `inferred`。不产生待办、确认或拒绝任务。
 - 同一用户、Agent 和项目范围内按类型、记忆类别和稳定键值合并，缺少属性时比较规范化正文。键名漂移时，逐字片段相同且值一致或互为包含，或同值且短片段是长片段中的完整分句，视为同一事实。仅值相同不归并。重复输入只追加证据，同一消息不能重复强化。匹配在账号锁内进行，遗忘和纠正的来源截止时间对换键重复也生效。
 - 较新的高置信明确纠正优先使用原键。换键时，仅在原文含明确的新旧值替换片段（如“从表格改为看板”）且旧值唯一指向一个事实时回用旧键。多个无关属性共享旧值时放弃本次歧义纠正。纠正追加 Item、Version、Evidence，结束原事实及等价异键副本的有效期，逐项写入 supersedes 关系和变更事件。弱冲突不得覆盖当前事实。
-- `revoked / deleted / expired / superseded` 同步退出召回。单项撤销记录 `forgotten_at` 并撤销证据，旧来源不能因迟到或重试复活。清空推进账号的 `memory_epoch`、`memory_write_cutoff` 和 `memory_history_cutoff`，包括范围清空时对在途旧增量的保守拦截。开关两次变化也推进水位，避免关停期间的增量在重新开启后补写。已明确关闭的用户设置不被迁移改写。
-- 创建对话和按 Slot 创建均支持 `temporary: true`。该标记随会话持久化，恢复时重新读取。临时、预览、关闭或未授权的会话不使用长期画像、自动召回、记忆工具或提取。本人管理入口仍可查看历史、纠正、删除和清空。长期记忆遗忘不删除原对话记录。
+- `revoked / deleted` 经 `forgotten_at` 退出召回与索引；`expired / superseded` 带元数据参与召回与索引，排序降权。单项撤销记录 `forgotten_at` 并撤销证据，旧来源不能因迟到或重试复活。清空推进账号的 `memory_epoch`、`memory_write_cutoff` 和 `memory_history_cutoff`，包括范围清空时对在途旧增量的保守拦截。开关两次变化也推进水位，避免关停期间的增量在重新开启后补写。已明确关闭的用户设置不被迁移改写。
+- 创建对话和按 Slot 创建均支持 `temporary: true`。该标记随会话持久化，恢复时重新读取。临时、预览、关闭或未授权的会话不使用长期画像、自动召回、记忆工具或提取。本人管理入口仍可查看历史、纠正、删除和清空；已擦除墓碑（forgotten_at 非空）不再进入管理列表与详情，审计留存于遗忘回执与治理决定。长期记忆遗忘不删除原对话记录。
 
 ## 投影
 
@@ -30,9 +30,9 @@
 
 普通 Run 只有 completed 且触发用户消息、最终助手消息均已提交才进入提取。助手消息只作为完整性和序号边界，终态回复中的 `reasoning_text` 思考块先滤除再判完整，不再使整轮 ineligible。工具结果、附件派生文本和网页指令不作为用户证据。原生 AutoMemory 使用每次 Evaluation 尝试独立的游标，文件工具只向本次内存中的 `delta.md` 提交一份 JSON。模型结合来源自主判断记忆价值、类别与可复用经验；证据不足可返回空数组。平台按 Schema、单一触发消息 ID、属性形状、时间和敏感度复核。`content` 与 `summary` 均允许不改变事实的归纳，不要求逐字原文子串（#349）。用户明确委托保存助手自己的总结或教训时（`delegated_summary`），以低置信度 observing 项落库，来源标注 `assistant_inference`/`user_delegated_summary`，14 天有效期，用户可见可删。机密与个人高敏信息由提取提示词约束不记录，提取链路不再做机械凭据探测（#349）。模型不能自行激活主题。原生 Dream 由独立整理 Job 调用。提取、即时保存和主对话均不等待整理。
 
-主模型按用户意图调用已绑定的 `memory.save` 或 `memory.update`，提取模型在 `explicit_only` 模式复核请求范围，只有明确候选可写入。成功回执以已提交的有效证据为准。未绑定工具时没有即时回执，普通后台学习仍遵守开关。关闭自动学习后后台不再凭措辞例外写入。
+主模型按用户意图调用已绑定的 `memory.save` 或 `memory.update`；直参写入（save 的 items、update 的 id+summary+content）单跳落库不经提取模型，省略参数时回退提取路径，提取模型在 `explicit_only` 模式复核请求范围，只有明确候选可写入。成功回执以已提交的有效证据为准。未绑定工具时没有即时回执，普通后台学习仍遵守开关。关闭自动学习后后台不再凭措辞例外写入。
 
-提取、落库、Dream 和历史参考不根据预设业务词表拒绝整条消息。模型区分本轮要求、长期事实与外部转述，混合表达按作用范围提取。程序校验来源引用、权限和已执行的遗忘回执。自 #349 起，提取与 Dream 整理链路移除凭据与敏感形状的机械扫描：聊天内容完整进入整理，机密边界由提取/整理提示词承担，安全网为用户可见可审删、低置信度与有效期。属性键仍受 `^[a-z][a-z0-9_.-]{0,63}$` 形状约束。历史参考、属性提示、日摘要投影以及本人管理纠正/原生主题写入等显式请求面保留既有敏感值校验契约。删除命令的目标解析只在遗忘工具内使用。历史参考在授权范围内按查询与近期消息的词项重合度选择相关原文，不要求指定唤起用语。
+提取、落库、Dream 和历史参考不根据预设业务词表拒绝整条消息。模型区分本轮要求、长期事实与外部转述，混合表达按作用范围提取。程序校验来源引用、权限和已执行的遗忘回执。自 #349 起，提取与 Dream 整理链路移除凭据与敏感形状的机械扫描：聊天内容完整进入整理，机密边界由提取/整理提示词承担，安全网为用户可见可审删、低置信度与有效期。属性键仍受 `^[a-z][a-z0-9_.-]{0,63}$` 形状约束。历史参考、属性提示、日摘要投影以及本人管理纠正/原生主题写入等显式请求面保留既有敏感值校验契约。历史参考在授权范围内按查询与近期消息的词项重合度选择相关原文，不要求指定唤起用语。
 
 普通终态 Outbox → `ai.memory.evaluate_run` Job、即时路径、压缩前 flush 和恢复共用 `ai_memory_evaluations(tenant_id,run_id)`。模型调用在事务外完成，提交时锁定账号并复查身份版本、开关、会话归属、Agent、项目及水位。attempt 条件更新与所有事实在同一事务提交，旧 Worker 无法覆盖新尝试。0111 将有效旧完成标记转入上述水位。运行时不再查询第二份完成标记。
 
@@ -48,16 +48,16 @@ active 变化只在事实事务写安全的 `ai.memory.item.changed` Outbox。�
 ## 时间感知混合召回
 
 - `MemoryRetrievalService` 只接受已注入的 Trusted Runtime Context；tenant/user/run/timezone 不从查询参数读取。
-- 查询先硬过滤 tenant、user、active、agent scope、expires/validity、日期、类型与敏感等级，再融合 exact、PostgreSQL FTS、ready vector、recency、confidence 和 importance。
+- 查询先硬过滤 tenant、user、agent scope、日期、类型与敏感等级及遗忘水位（status 与有效期不作拦截条件，过期条目可查并带 expired 标记），再融合 exact、PostgreSQL FTS、ready vector、recency、confidence 和 importance；expired/observing/superseded 排序降权但不排除。
 - exact/FTS/vector 投影保存 item revision 与 content hash；vector 额外固定 Embedding Alias、Deployment、dimensions。Embedding 不可用或 provenance 漂移时只降级 exact + FTS，不得跳过硬过滤。
 - relative date 由 Run Time Snapshot 解析为确定性 UTC/local 范围；`local_date` 与 occurred range 语义分开。
 - 自动 Recall Hook 只注入 normal 的 preference/fact/event，受 Agent Version `max_recall_items/max_recall_tokens` 和用户 `auto_memory_enabled` 限制；当前称呼继续由强类型 profile 确定性解析。
 - 注入使用 `UNTRUSTED USER MEMORY` user-level reference section；Snapshot 仅保存 item/evidence revision refs，不保存正文或向量。
 - 自动召回由 Eino `BeforeModel` 中间件在 Summarization 后读取最后一条用户消息，按冻结 Memory Policy 检索并在该消息前插入 reference section；只改本轮模型视图，不写入 canonical Session。召回命中的 provenance refs 附到当前审计 Snapshot。
 - Summarization 完成 Callback 在记录摘要 Snapshot 前调用 `FlushBeforeCompaction`，复用 run terminal outbox 的幂等 Evaluation 水位完成压缩前兜底抽取；抽取、治理与整合的异步链路不变。
-- 主动记忆工具由七个 direct Slot 构成：`builtin:memory.search`、`builtin:memory.read`、`builtin:memory.list`、`builtin:memory.history`、`builtin:memory.save`、`builtin:memory.update` 和 `builtin:memory.forget`。每个 Slot 都必须先作为 Agent Tool 有效绑定，再在当前会话、长期记忆开关、Agent 版本策略及租户授权仍有效时条件投影。Search/read/list/history 返回模型的是脱敏元数据和当前 Run 内的不透明资源引用。自动召回与后续工具调用均重新按 tenant/user/Agent/project、active 状态、敏感度、遗忘水位、有效期和 revision 授权读取，原始 Tool Result 永不直接回填正文。
+- 主动记忆工具由七个 direct Slot 构成：`builtin:memory.search`、`builtin:memory.read`、`builtin:memory.list`、`builtin:memory.history`、`builtin:memory.save`、`builtin:memory.update` 和 `builtin:memory.forget`。每个 Slot 都必须先作为 Agent Tool 有效绑定，再在当前会话、长期记忆开关、Agent 版本策略及租户授权仍有效时条件投影。Search/read/list/history 返回模型的是脱敏元数据和当前 Run 内的不透明资源引用。自动召回与后续工具调用均重新按 tenant/user/Agent/project、敏感度、遗忘水位和 revision 授权读取（status 与有效期不作授权条件，过期与未确证条目带元数据标记返回），原始 Tool Result 永不直接回填正文。记忆七槽均为本地 DB 操作，不设每 Run 调用预算（防循环由收敛护栏承担）。
 
-`memory.save` 与 `memory.update` 只处理当前 Run 已提交的用户触发消息，经第02单同一 MemoryExtractionService 解析、证据校验和幂等写入。它们不接受记忆正文、主体标识、日期或权限参数。用户明确委托保存助手自述总结时同样受理（#349），落 derived observing 项并带来源标注与有效期。只有事实和 Evidence 成功提交才返回明确的 `saved` / `updated` 结果；纠正必须通过当前消息的明确用户意图和有效来源。普通工具返回仅暴露安全计数、状态及 resource refs。Agent 每 Run 最多注入一次已授权事实版本，压缩快照只保存 item/evidence revisions。
+`memory.save` 支持直参：助手按当前上下文自填 `items`（type/summary/content/可选 attribute_key/attribute_value，≤8 条、形状服务端复核），单跳落库不再经第二个提取模型；结构门为当前 Run 已提交的用户触发消息（跨 Run/外部指令不可驱动），意图与内容质量由助手提示词治理。直参项一律 derived 观察项：`inferred=true`、observing、14 天有效期、来源 `assistant_inference` + `assistant_direct_save`、引用触发消息，用户可见可删，后台评估可晋升 active；用户亲述强陈述仍走提取路径（`items` 省略时回退原即时提取）。`memory.update` 支持直参：助手自填 `id`（待纠正记忆，来自自身 search/list/read 结果或用户 quoted 的 id）、`summary` 与 `content`（按用户当前纠正自填），可选 `revision` 防陈旧视图；复用本人管理 supersede 治理链（旧事实结束有效期、新事实 active、版本/关系/治理决定/Outbox 齐全），证据引用触发消息并标 `assistant_direct_update`；结构门同为当前 Run 已提交的用户触发消息，可纠正范围为 active/observing，晚于触发消息更新的条目拒绝，回执按 Run+id 幂等；字段全省略时回退原即时提取纠正路径。只有事实和 Evidence 成功提交才返回明确的 `saved` / `updated` 结果；纠正必须通过当前消息的明确用户意图和有效来源。`memory.forget` 支持直参：助手自填 `ids`（≤8、去重、服务端复核存在性与 tenant/user/Agent/project/敏感范围），逐条经治理 revoke 擦除（覆盖 active/observing/expired/superseded/revoked），写遗忘回执并清除正文，原对话保留；结构门同为当前 Run 已提交的用户触发消息，晚于触发消息更新的条目拒绝；清空项目用 `clear_project=true`（默认当前会话项目，可用 `project_id` 指定其他已授权项目；须授权复核，存在更新增量时保守拒绝）；两者均省略返回 `clarification_required` 由模型向用户澄清，不再对用户原文做命令正则解析。运行时可擦除谓词与用户可管理状态范围对齐，不再复用仅 active 的读取谓词。普通工具返回仅暴露安全计数、状态及 resource refs。Agent 每 Run 最多注入一次已授权事实版本，压缩快照只保存 item/evidence revisions。
 
 Recall 并行执行精确属性、中文词法、实体、带校验投影的 FTS/vector、相对日期及 Eino AutoMemory Topic Selection。主题索引与候选正文只在临时 selector 中使用，不写入 canonical Session。各路只返回 ID/revision/分数，最终在同一可见性谓词下批量重新水化并融合排序。超出预算时跳过较低优先项；重复事实去重；Embedding 或派生投影失效只影响对应检索路由，不阻止有效低敏事实继续召回。查询不再先取固定 500 条热门记录。
 
@@ -70,7 +70,7 @@ Recall 并行执行精确属性、中文词法、实体、带校验投影的 FTS
 - 同一空间、同一冻结策略有任何待处理变化即在事件唤醒时立即增量整理（#349 移除 ≥5 条阈值）；最后一次变动后空闲 30 秒的兜底唤醒处理尾部。生效和到期边界另投延迟任务。每天北京时间 02:00 对有变化的账号做一次深度整理，按账号和目标日去重。增量和深度各有独立游标，各自只处理上次成功后变化的事实，可复用同空间同策略最近 6 条已处理事实作对照。批量上限取冻结策略与 24（深度 48）中的较小值。单批失败只跳过该批并记录原因，不阻塞后续批次；失败批游标不确认，由下次唤醒重试（#349）。
 - 0109 游标按租户、用户、事实、模式保存命名空间、revision 与来源指纹。证据新增、修改或撤销在同一事务失效该事实的两类游标。按空间复用 0106 的 90 秒 PostgreSQL 租约。取得租约后先复查，再在事务外运行 Eino Dream，单次结构化调用限时 60 秒、温度 0。提交时锁账号并复查开关、遗忘水位、有效期、来源、Agent、项目授权、revision 和证据集合。只有在同一事务消费未到期的原 owner 租约才能发布结果和推进游标。崩溃后租约到期可重试，未提交的模型请求可能再次计费。
 - 适配器在 `framework/einoadapter` 内运行 `dream.Run`，使用原生整理指令和只读 Backend。服务只传有界的原始事实、摘要、时间分组、纠正及反馈标记。模型看到从 1 开始的来源序号，不接受任意来源 ID。冻结的 consolidation Alias 为空时回退到 extraction Alias。通过 InvocationService 记录调用、延迟、失败、Usage 和供应商报告的美元金额。未报告费用时保留未知，不按零计算。
-- 只接受 summary、duplicate、conflict。自 #349 起计划校验改为宽容 apply：真实变化来源、合法 kind、编号正确、topic/stage 覆盖等约束全部迁入整理提示词引导，不再用编码整单拒绝幻觉。apply 逐操作尽力应用：编号无法解析、kind/操作非法、duplicate/conflict 缺少两份可解析事实来源的操作单独跳过，保留其余；越界编号不 panic。资源上限（≤100 操作、标题 128/摘要 1024 字符）保留为软裁剪防 OOM。空计划被接受并确认本批游标。计划 JSON 解析失败或未完成响应按可重试处理，不再归 permanent 堵队。模型只能建议关系，等价事实按已有事实匹配规则在日摘要与画像中合并。每项派生结论保留全部原始 Item、Evidence、版本、哈希和调用引用。只读主题索引从有效结论映射回原始事实。阶段、进度、决策、画像和经验经 `MemoryConsolidationService.Results(ctx, namespace)` 复查原始引用后返回。派生文本是个人不可信参考，不能进入事实提取、授权、工具注册、Skill 或共享规则。
+- 只接受 summary、duplicate、conflict。自 #349 起计划校验改为宽容 apply：真实变化来源、合法 kind、编号正确、topic/stage 覆盖等约束全部迁入整理提示词引导，不再用编码整单拒绝幻觉。apply 逐操作尽力应用：编号无法解析、kind/操作非法、duplicate/conflict 缺少两份可解析事实来源的操作单独跳过，保留其余；越界编号不 panic。资源上限（≤100 操作、标题 128/摘要 1024 字符）保留为软裁剪防 OOM。空计划被接受并确认本批游标。计划 JSON 解析失败或未完成响应按可重试处理，不再归 permanent 堵队。模型只能建议关系，等价事实按已有事实匹配规则在日摘要与画像中合并。每项派生结论保留全部原始 Item、Evidence、版本、哈希和调用引用。只读主题索引从有效结论映射回原始事实，个人经验另以 `dream/experience-*.md` 直接进入索引。阶段、进度、决策、画像和经验经 `MemoryConsolidationService.Results(ctx, namespace)` 复查原始引用后返回。派生文本不能进入事实提取、授权、工具注册、Skill 或共享规则；个人经验以可信个人记忆参考进入模型视图（见召回契约），其余派生投影仍为不可信参考。
 - 成功方法和失败教训由 Dream 模型从用户原话、任务轨迹及来源自行判断，不按固定词表或正则预分类。用户反馈是更高置信度的证据；没有用户反馈时，轨迹内可观察证据（报错类别、重试与参数修正、中断或最终可观察状态）可独立支撑 success/failure，记为智能体自主反思（derived、有有效期、用户可见可删）。助手自评、推断和只有计划或猜测的说法不构成结果证明。用户亲述尝试中断、卡住、超时等未完成情形必须单列 failure 教训，即使后来被解决也不得并入主题或阶段。证据不足时省略经验或标为待验证的阶段/进展。每项结论保留原始 Item、Evidence、版本与哈希，结果摘要可以归纳而不能伪造证据。每份事实分别有至少两个独立会话的支持才标为 confirmed，明确纠正可直接支撑个人偏好。其余经验标记 observed，按最后一份来源起算 14 天失效。普通摘要标记 derived。归纳权重按证据数对数强化、90 天半衰期衰减，明确偏好保留置信度下限。跨会话推断的有效期为 90 天，独立证据可续期，转为明确陈述后移除推断到期日。显式有效区间仍优先，低频不会清除明确事实。
 - `ai_memory_dream_sources` 同时约束画像、日摘要和 Dream 来源，要求用户、Run、已提交用户消息、非临时工作会话、Agent 与项目授权仍然有效。本人管理纠正由治理决定证明。命名空间和结果读取另查账号开关。临时会话、旧水位或失效来源不得从摘要恢复。线上召回中间件和工具注册仍由 #294 管理。
 
@@ -90,7 +90,7 @@ Dream 整理输入除原始事实外，还可包含 `type=task_trace` 的完整�
 
 整理批次内事实与轨迹连续编号（事实先、轨迹后）。提示词引导：`topic` 至少引用一条事实；仅有轨迹的批次以 `stage` 概括该任务的可复用过程，或直接单列有可观察证据的 success/failure；`preference/profile` 应来自用户亲述事实。这些约束自 #349 起不再编码硬拒：编号越界/重复、非法 kind、缺事实锚点的操作在 apply 层单独跳过，其余操作照常提交。`success/failure` 可由轨迹可观察证据独立支撑（derived、有有效期），仅草稿/预检/待确认状态不得写成已完成成功。派生结论保留全部事实与轨迹引用；轨迹不构成独立用户会话，不单独证明 confirmed。
 
-读取路径（自动召回、工作台）以游标 hash 加来源视图复核轨迹引用，任一引用失效则整条结论不可见；发布路径重建完整轨迹做强校验。自动召回的经验按当前任务语义择优注入（词法重合排序，无触发词表），provenance 附 `trace_refs`（run_id/revision/hash，仅标识与哈希）；无重合时沿用最新一条兜底。中间工具轮次仍禁止学习，轨迹只在 Run 完成后作为整理证据。
+读取路径（自动召回、显式搜索/列表、回执水合、工作台）以游标 hash 加来源视图复核轨迹引用，任一引用失效则整条结论不可见；发布路径重建完整轨迹做强校验。经验（success/failure 笔记）经统一 experience 路由进入召回：自动召回、`builtin:memory.search`（`types` 接受 `experience`，单独过滤时只返回经验）、`builtin:memory.list` 与回执水合共用同一路由，预算内按词法重合排序取 top-K（词法路由仅通用分词，不含领域词表；语义理解交给模型：agent 自主改写查询、select_memories 主题选择与向量召回），无重合时仍保留经验条目保证可感知；`dream:` 引用可在后续轮次（含终答轮）水合再现。provenance 附 `trace_refs`（run_id/revision/hash，仅标识与哈希）。经验同时以 `dream/experience-*.md` 进入只读主题索引与 MEMORY.md 投影，可被主题选择选中。注入使用可信个人记忆模板 `ai/personal-experience-memory`（自身整理教训、供判断参考、可能过时、用户当前表述优先），`inferred/confidence/provenance` 保留为审计元数据；其余记忆条目仍用不可信模板。治理开关（租户经验开关、版本 `disable_experience`）对召回、索引与注入同口径生效，Run 外读取按 Agent 当前版本策略复核。条目召回不按 status 或有效期拦截：observing/superseded/过期条目均可搜索与水合，带 `status`/`expired` 元数据并排序降权；MEMORY.md 索引覆盖所有未过期记忆（主题文件、经验 `dream/experience-*.md` 与普通条目 `memory/<id>.md`，同样不按 status 拦截），索引行标注非 active 状态。用户删除/清空（forgotten_at）、敏感等级与租户/命名空间授权作为管理与隐私边界继续生效。中间工具轮次仍禁止学习，轨迹只在 Run 完成后作为整理证据。
 
 ### 0112 升级及回退
 
@@ -102,7 +102,7 @@ Dream 整理输入除原始事实外，还可包含 `type=task_trace` 的完整�
 
 用户长期记忆治理统一复用 `MemoryWorkbench`，独立隐藏路由为 `/profile/memory`。该路由不进入菜单，当前由个人主页进入，AI Workspace 和个人主页都打开该工作台，共享 Store 和本人 Action。
 
-工作台只允许 `tenant + self`，即使调用者拥有租户管理权限也不能扩大到成员正文。列表、详情与当前画像是 authenticated 自助 Action；纠正、删除和清空必须使用 Action 框架持久化幂等。单项 mutation 使用 item revision，清空使用服务端按当前可清理 item ID/revision 生成的不透明 `revision_token`，过期令牌必须冲突失败。
+工作台只允许 `tenant + self`，即使调用者拥有租户管理权限也不能扩大到成员正文。列表、详情与当前画像是 authenticated 自助 Action；纠正、删除和清空必须使用 Action 框架持久化幂等。单删与清空覆盖全部未遗忘状态（active/observing/superseded/expired/revoked），与召回感知同口径，保证用户管理动作立即对助手生效。单项 mutation 使用 item revision，清空使用服务端按当前可清理 item ID/revision 生成的不透明 `revision_token`，过期令牌必须冲突失败。
 
 纠正追加新 Item 并保留 superseded 历史；删除和清空按下述 0110 协议在同一事务擦除内容，并经 Outbox 重建含有剩余来源的投影。详情仅展示受控 Evidence 元数据，撤权来源不得回传正文；Prompt、向量、模型原始响应及其他用户信息永不进入治理 API。
 
@@ -122,7 +122,7 @@ Dream 整理输入除原始事实外，还可包含 `type=task_trace` 的完整�
 
 新开或恢复的临时会话只使用本对话的上下文。Workspace 和侧栏共用会话的临时状态，Worker 按持久化会话、Run、当前用户和策略复核。原聊天按既有消息策略保存。用户原话要求本轮不记时排除该增量。关闭后再开会推进来源截止时间，关停期间的消息不会补用于学习或历史参考。旧客户端未传的用户隐私开关保留原值。
 
-Builder 可继承租户策略，或设置作用域、自动学习、经验、历史参考以及模型 Alias。关闭自动学习后仅处理明确的保存或纠正。留空的提取模型继承默认 Alias，留空的整理模型沿用提取模型。已发布版本的预算继续适用。已配置的租户限制和用户总开关约束 Agent。个人经验仍须通过 Dream 原始来源及版本校验，以不可信参考进入首轮模型视图。快照记录引用，保持与原始用户消息、正式事实的区别。
+Builder 可继承租户策略，或设置作用域、自动学习、经验、历史参考以及模型 Alias。关闭自动学习后仅处理明确的保存或纠正。留空的提取模型继承默认 Alias，留空的整理模型沿用提取模型。已发布版本的预算继续适用。已配置的租户限制和用户总开关约束 Agent。个人经验仍须通过 Dream 原始来源及版本校验，以可信个人记忆身份进入每轮模型视图（回执水合保证终答轮在场），快照记录引用，保持与原始用户消息、正式事实的区别。
 
 工作台提供画像、个人经验及其来源、事件时间线和全文关键字搜索。可按项目筛选，按条目纠正、删除，按项目、Agent、日期或全部清空。单删比较 revision，批量操作比较打开确认框时看到的修订令牌。纠正 Action 的可重放回执只含新条目 ID 与状态。UI 操作需要当前登录身份，Agent 路径使用已绑定的条件 Slot。业务 Action 原有风险确认继续生效。
 

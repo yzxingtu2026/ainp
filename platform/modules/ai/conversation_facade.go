@@ -102,13 +102,13 @@ func NewPageCaptureAttachmentPolicy(db *gorm.DB) attachment.AccessPolicy {
 
 func memoryRecallAdapter(service *MemoryRetrievalService) conversation.MemoryRecallFunc {
 	return func(ctx context.Context, request conversation.MemoryRecallRequest) (conversation.MemoryRecallResponse, error) {
-		response, err := service.Retrieve(ctx, MemoryRecallRequest{Automatic: request.Automatic, ToolCallIDs: request.ToolCallIDs, Revisions: request.Revisions, SelectTopics: request.SelectTopics, Query: request.Query, AgentID: request.AgentID, Types: request.Types, DateFrom: request.DateFrom, DateTo: request.DateTo, Limit: request.Limit, MaxTokens: request.MaxTokens, NormalOnly: request.NormalOnly})
+		response, err := service.Retrieve(ctx, MemoryRecallRequest{Automatic: request.Automatic, IncludeExperience: request.IncludeExperience, ExperienceOnly: request.ExperienceOnly, ToolCallIDs: request.ToolCallIDs, Revisions: request.Revisions, SelectTopics: request.SelectTopics, Query: request.Query, AgentID: request.AgentID, Types: request.Types, DateFrom: request.DateFrom, DateTo: request.DateTo, Limit: request.Limit, MaxTokens: request.MaxTokens, NormalOnly: request.NormalOnly})
 		if err != nil {
 			return conversation.MemoryRecallResponse{}, err
 		}
 		out := conversation.MemoryRecallResponse{Items: make([]conversation.MemoryRecallItem, len(response.Items))}
 		for i, item := range response.Items {
-			out.Items[i] = conversation.MemoryRecallItem{Type: item.Type, Inferred: item.Inferred, MemoryClass: item.MemoryClass, Summary: item.Summary, Content: item.Content, Score: item.Score, OccurredAt: item.OccurredAt, OccurredEndAt: item.OccurredEndAt, OccurredTimezone: item.OccurredTimezone, LocalDate: item.LocalDate, DatePrecision: item.DatePrecision, Provenance: conversation.MemoryProvenanceRef{ItemID: item.Provenance.ItemID, ItemRevision: item.Provenance.ItemRevision, EvidenceIDs: item.Provenance.EvidenceIDs}}
+			out.Items[i] = conversation.MemoryRecallItem{Type: item.Type, Inferred: item.Inferred, MemoryClass: item.MemoryClass, Status: item.Status, Expired: item.Expired, Summary: item.Summary, Content: item.Content, Confidence: item.Confidence, Score: item.Score, OccurredAt: item.OccurredAt, OccurredEndAt: item.OccurredEndAt, OccurredTimezone: item.OccurredTimezone, ValidFrom: item.ValidFrom, LocalDate: item.LocalDate, DatePrecision: item.DatePrecision, Provenance: conversation.MemoryProvenanceRef{ItemID: item.Provenance.ItemID, ItemRevision: item.Provenance.ItemRevision, EvidenceIDs: item.Provenance.EvidenceIDs}}
 		}
 		return out, nil
 	}

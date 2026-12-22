@@ -106,6 +106,132 @@ func (s *MemoryExtractionService) EvaluateRun(ctx context.Context, runID string)
 func (s *MemoryExtractionService) Immediate(ctx context.Context, runID string) (bool, error) {
 	return s.immediate(ctx, runID, false)
 }
+func delegatedCitation(delegated bool) string {
+	if delegated {
+		return "user_delegated_summary"
+	}
+	return ""
+}
+
+// DirectItem is assistant-authored memory content submitted through
+// builtin:memory.save. The structural gate is the current Run's committed user
+// trigger; intent and content quality are governed by the assistant prompt and
+// by derived-observation governance (observing, expiry, user-manageable).
+type DirectItem struct {
+	Type           aimemory.ItemType
+	Summary        string
+	Content        string
+	AttributeKey   string
+	AttributeValue string
+}
+
+func directReason(kind aimemory.ItemType) string {
+	switch kind {
+	case aimemory.TypePreference:
+		return "preference"
+	case aimemory.TypeEvent:
+		return "event"
+	case aimemory.TypeContext:
+		return "context"
+	default:
+		return "stable_fact"
+	}
+}
+
+// SaveDirect commits assistant-authored items as derived observations without
+// a second extraction model hop. Receipt requires committed evidence for the
+// Run, exactly like the immediate extraction path.
+func (s *MemoryExtractionService) SaveDirect(ctx context.Context, runID string, items []DirectItem) (bool, error) {
+	if len(items) == 0 || len(items) > 8 {
+		return false, errs.New(errs.CodeValidation, "invalid save items")
+	}
+	db := s.db.WithContext(ctx)
+	var run AgentRun
+	if err := db.Where("id=?", runID).First(&run).Error; err != nil {
+		return false, err
+	}
+	if run.WorkflowRunID != nil {
+		return false, nil
+	}
+	ac := auth.MustFromContext(ctx)
+	if ac.PrincipalID != run.UserID {
+		return false, aimemory.ErrUnauthorized
+	}
+	approved := run.Status == "waiting_confirmation" && ac.ToolInvocationID != ""
+	if run.Status != "running" && !approved {
+		return false, errs.New(errs.CodeValidation, "run is not running")
+	}
+	var trigger ConversationMessage
+	if err := db.Where("id=? AND conversation_id=? AND status='committed' AND role='user'", run.TriggerMessageID, run.ConversationID).First(&trigger).Error; err != nil {
+		return false, errs.New(errs.CodeValidation, "eligible trigger message missing")
+	}
+	if trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID {
+		return false, aimemory.ErrUnauthorized
+	}
+	tdb, err := s.db.Tenant(ctx)
+	if err != nil {
+		return false, err
+	}
+	versions, err := tenantdata.TenantRaw[agentVersionProjection](tdb, `SELECT id,agent_id,memory_policy FROM ai_agent_versions WHERE tenant_id=? AND id=? LIMIT 1`, run.AgentVersionID)
+	if err != nil || len(versions) != 1 {
+		return false, errs.New(errs.CodeValidation, "agent version missing")
+	}
+	version := versions[0]
+	var policy aimemory.Policy
+	if err := frozenPolicy(version.MemoryPolicy, &policy); err != nil || policy.Validate() != nil || !policy.Enabled {
+		return false, nil
+	}
+	source := trigger.CreatedAt
+	if trigger.CommittedAt != nil {
+		source = *trigger.CommittedAt
+	}
+	n, _, err := checkRun(ctx, db, run, version.AgentID, source)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now().UTC()
+	body, _ := json.Marshal(items)
+	hash := sha256Hex(body)
+	accepted := 0
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOwner(ctx, tx, run.UserID); err != nil {
+			return err
+		}
+		var existing MemoryEvaluation
+		if err := tx.Where("run_id=?", run.ID).Limit(1).Find(&existing).Error; err != nil {
+			return err
+		}
+		evalID := existing.ID
+		if evalID == "" {
+			evalID = uuid.NewString()
+			if err := tx.Create(&MemoryEvaluation{ID: evalID, UserID: run.UserID, ConversationID: run.ConversationID, RunID: run.ID, AgentVersionID: version.ID, SequenceFrom: trigger.Sequence, SequenceTo: trigger.Sequence, Status: "completed", ArgumentsHash: hash, Attempts: 1, CreatedAt: now, UpdatedAt: now, CompletedAt: &now}).Error; err != nil {
+				return err
+			}
+		}
+		for _, it := range items {
+			c := memoryCandidate{Kind: it.Type, Summary: strings.TrimSpace(it.Summary), Content: strings.TrimSpace(it.Content), DatePrecision: aimemory.DateUnknown, Confidence: 0.75, Sensitivity: aimemory.SensitivityNormal, Importance: 60, SourceMessageIDs: []string{trigger.ID}, Reason: directReason(it.Type), AttributeKey: strings.TrimSpace(it.AttributeKey), AttributeValue: strings.TrimSpace(it.AttributeValue)}
+			if err := validateCandidate(c, map[string]bool{trigger.ID: true}); err != nil {
+				return err
+			}
+			if !grounded(c) {
+				continue
+			}
+			item := MemoryItem{ID: uuid.NewString(), UserID: run.UserID, AgentID: memoryAgent(n, policy), ProjectID: n.ProjectID, MemoryClass: string(memoryClass(c)), Inferred: true, Type: c.Kind, Status: aimemory.StatusActive, Summary: c.Summary, Content: c.Content, Confidence: c.Confidence, Sensitivity: c.Sensitivity, Importance: c.Importance, Revision: 1, OccurredTimezone: run.Timezone, DatePrecision: c.DatePrecision, ObservedAt: now, RecordedAt: now, EvaluationID: &evalID, AgentVersionID: &version.ID, PolicyJSON: version.MemoryPolicy, PromptVersion: policy.PromptVersion, SchemaVersion: policy.SchemaVersion, ArgumentsHash: hash, AttributeKey: c.AttributeKey, AttributeValue: c.AttributeValue}
+			if err := s.form(ctx, tx, &item, run, version, "", sha256Hex([]byte(c.Summary+"\x00"+c.Content)), c.Reason, "assistant_direct_save"); err != nil {
+				return err
+			}
+			accepted++
+		}
+		return tx.Model(&MemoryEvaluation{}).Where("id=?", evalID).Update("candidate_count", gorm.Expr("candidate_count + ?", accepted)).Error
+	})
+	if err != nil {
+		return false, err
+	}
+	rows, err := tenantdata.TenantRaw[struct{ ID string }](tdb, `SELECT i.id FROM ai_memory_items i JOIN ai_memory_evidence e ON e.tenant_id=i.tenant_id AND e.user_id=i.user_id AND e.item_id=i.id
+ WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.status IN ('active','observing') LIMIT 1`, ac.PrincipalID, runID)
+	return len(rows) == 1, err
+}
+
 func (s *MemoryExtractionService) immediate(ctx context.Context, runID string, fromTool bool) (bool, error) {
 	if err := s.evaluate(ctx, runID, true, fromTool); err != nil {
 		return false, err
@@ -485,7 +611,7 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 				continue
 			}
 			accepted++
-			if err = s.form(ctx, tx, &item, run, version, invocationID, contentHash, c.Reason, c.DelegatedSummary); err != nil {
+			if err = s.form(ctx, tx, &item, run, version, invocationID, contentHash, c.Reason, delegatedCitation(c.DelegatedSummary)); err != nil {
 				return err
 			}
 		}

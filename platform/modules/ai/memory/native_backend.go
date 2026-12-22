@@ -79,6 +79,7 @@ type nativeTopicRow struct {
 	Revision     uint64
 	ContentHash  string
 	Content      string
+	Status       string
 	UpdatedAt    time.Time
 }
 
@@ -96,7 +97,7 @@ func topicRow(db tenantdata.TenantDatabase, n aimemory.Namespace, key, name stri
 }
 
 func toFile(row nativeTopicRow) aimemory.File {
-	return aimemory.File{Path: row.Path, Content: row.Content, Revision: row.Revision, ContentHash: row.ContentHash, ModifiedAt: row.UpdatedAt}
+	return aimemory.File{Path: row.Path, Content: row.Content, Revision: row.Revision, ContentHash: row.ContentHash, Status: row.Status, ModifiedAt: row.UpdatedAt}
 }
 
 func (b *NativeBackend) Read(ctx context.Context, n aimemory.Namespace, name string) (aimemory.File, error) {
@@ -291,12 +292,12 @@ func (b *NativeBackend) Write(ctx context.Context, n aimemory.Namespace, req aim
 		now := time.Now().UTC()
 		hash := aimemory.ContentHash(req.Content)
 		if previousID != "" {
-			if err := tenantdata.TenantExec(tx, `WITH scoped AS (SELECT ?::text tenant_id) UPDATE ai_memory_items SET status='superseded',valid_to=?,revision=revision+1,updated_at=? WHERE tenant_id=(SELECT tenant_id FROM scoped) AND user_id=? AND id=? AND status='active'`, now, now, n.UserID, previousID); err != nil {
+			if err := tenantdata.TenantExec(tx, `WITH scoped AS (SELECT ?::text tenant_id) UPDATE ai_memory_items SET status='superseded',valid_to=now(),revision=revision+1,updated_at=? WHERE tenant_id=(SELECT tenant_id FROM scoped) AND user_id=? AND id=? AND status='active'`, now, n.UserID, previousID); err != nil {
 				return err
 			}
 		}
 		if err := tenantdata.TenantExec(tx, `INSERT INTO ai_memory_items(tenant_id,id,user_id,agent_id,type,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,valid_from,occurred_timezone,explicit_user_intent,attribute_key,attribute_value,created_at,updated_at,supersedes_item_id,project_id,inferred)
- VALUES (?,?,?,?,?,'active',?,?,1,'normal',50,1,'unknown',?,?,?,'',false,'','',?,?,?,?,true)`, id, n.UserID, n.AgentID, "fact", req.Name, req.Content, now, now, now, now, now, nullable(previousID), n.ProjectID); err != nil {
+ VALUES (?,?,?,?,?,'active',?,?,1,'normal',50,1,'unknown',?,?,now(),'',false,'','',?,?,?,?,true)`, id, n.UserID, n.AgentID, "fact", req.Name, req.Content, now, now, now, now, nullable(previousID), n.ProjectID); err != nil {
 			return err
 		}
 		if err := tenantdata.TenantExec(tx, `INSERT INTO ai_memory_item_versions(tenant_id,id,user_id,item_id,revision,summary,content,content_hash,created_at) VALUES (?,?,?,?,1,?,?,?,?)`, uuid.NewString(), n.UserID, id, req.Name, req.Content, hash, now); err != nil {

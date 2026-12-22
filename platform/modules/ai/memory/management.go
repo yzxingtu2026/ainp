@@ -54,6 +54,11 @@ type MemoryCorrectRequest struct {
 	Content       string                 `json:"content" validate:"required"`
 	LocalDate     string                 `json:"local_date" validate:"omitempty"`
 	DatePrecision aimemory.DatePrecision `json:"date_precision" validate:"omitempty"`
+	// Server-side provenance for the direct tool path; never client input.
+	SourceMessageID      string `json:"-"`
+	SourceRunID          string `json:"-"`
+	SourceConversationID string `json:"-"`
+	Citation             string `json:"-"`
 }
 type MemoryClearRequest struct {
 	RevisionToken string `json:"revision_token" validate:"required"`
@@ -100,7 +105,7 @@ type MemoryListResult struct {
 	RevisionToken string           `json:"revision_token" title:"修订令牌"`
 }
 
-var erasableStatuses = []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving, aimemory.StatusExpired, aimemory.StatusSuperseded}
+var erasableStatuses = []aimemory.ItemStatus{aimemory.StatusActive, aimemory.StatusObserving, aimemory.StatusExpired, aimemory.StatusSuperseded, aimemory.StatusRevoked}
 
 func memoryRevisionToken(tx *gorm.DB, userID string) (string, error) {
 	var rows []struct {
@@ -131,15 +136,23 @@ func memoryActor(ctx context.Context) (*auth.Context, error) {
 
 const runtimeItemPredicate = "status='active' AND (agent_id IS NULL OR agent_id=?) AND project_id IS NOT DISTINCT FROM ? AND sensitivity='normal' AND (expires_at IS NULL OR expires_at>now()) AND (valid_from IS NULL OR valid_from<=now()) AND (valid_to IS NULL OR valid_to>now())"
 
+// Erasure follows the user-manageable status range, not the live-read gate.
+const runtimeErasablePredicate = "status IN ? AND (agent_id IS NULL OR agent_id=?) AND project_id IS NOT DISTINCT FROM ? AND sensitivity='normal'"
+
+// Correction targets live facts, including derived observations.
+const runtimeCorrectablePredicate = "status IN ('active','observing') AND (agent_id IS NULL OR agent_id=?) AND project_id IS NOT DISTINCT FROM ? AND sensitivity='normal'"
+
+type correctionAuthority struct{}
+
 func (s *MemoryManagementService) actor(ctx context.Context) (*auth.Context, error) {
 	ac, err := memoryActor(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// Model-facing tool results must remain body-free. Direct bound slots
-	// implement those reads; only the verified forget command may delegate
-	// back into these owner-management operations.
-	if (ac.AgentRunID != "" || ac.ToolInvocationID != "") && ctx.Value(forgetAuthority{}) != true {
+	// implement those reads; only verified user-command delegations (forget,
+	// direct correction) may call back into these owner-management operations.
+	if (ac.AgentRunID != "" || ac.ToolInvocationID != "") && ctx.Value(forgetAuthority{}) != true && ctx.Value(correctionAuthority{}) != true {
 		return nil, aimemory.ErrUnauthorized
 	}
 	if ac.AgentRunID != "" {
@@ -166,7 +179,8 @@ func (s *MemoryManagementService) List(ctx context.Context, r MemoryListRequest)
 		}
 		var err error
 		r.Normalize()
-		q := tx.Where("user_id=?", ac.PrincipalID)
+		// Erased tombstones stay in the database for audit but leave the list.
+		q := tx.Where("user_id=? AND forgotten_at IS NULL", ac.PrincipalID)
 		if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
 			q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
 		}
@@ -225,9 +239,9 @@ func (s *MemoryManagementService) Get(ctx context.Context, r MemoryGetRequest) (
 		return nil, err
 	}
 	var item MemoryItem
-	q := s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID)
+	q := s.db.WithContext(ctx).Where("id=? AND user_id=? AND forgotten_at IS NULL", r.ID, ac.PrincipalID)
 	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
-		q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+		q = q.Where(runtimeErasablePredicate, erasableStatuses, t.AgentID, t.MemoryProjectID)
 	}
 	if err = q.First(&item).Error; err != nil {
 		return nil, errs.New(errs.CodeNotFound, "memory not found")
@@ -281,9 +295,9 @@ func (s *MemoryManagementService) Decision(ctx context.Context, r MemoryMutation
 		return nil, err
 	}
 	var item MemoryItem
-	q := s.db.WithContext(ctx).Where("id=? AND user_id=?", r.ID, ac.PrincipalID)
+	q := s.db.WithContext(ctx).Where("id=? AND user_id=? AND forgotten_at IS NULL", r.ID, ac.PrincipalID)
 	if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
-		q = q.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+		q = q.Where(runtimeErasablePredicate, erasableStatuses, t.AgentID, t.MemoryProjectID)
 	}
 	if err = q.First(&item).Error; err != nil {
 		return nil, errs.New(errs.CodeNotFound, "memory not found")
@@ -336,12 +350,12 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 			return tx.Where("id=? AND user_id=?", prior.ItemID, ac.PrincipalID).First(&created).Error
 		}
 		var old MemoryItem
-		query := tx.Where("id=? AND user_id=? AND revision=? AND status='active'", r.ID, ac.PrincipalID, r.Revision)
+		query := tx.Where("id=? AND user_id=? AND revision=? AND status IN ('active','observing')", r.ID, ac.PrincipalID, r.Revision)
 		if t, ok := runtimecontext.FromContext(ctx); ok && t.RunID != "" {
 			if _, e := checkRuntime(ctx, tx); e != nil {
 				return e
 			}
-			query = query.Where(runtimeItemPredicate, t.AgentID, t.MemoryProjectID)
+			query = query.Where(runtimeCorrectablePredicate, t.AgentID, t.MemoryProjectID)
 		}
 		if e := query.First(&old).Error; e != nil {
 			return errs.New(errs.CodeConflict, "memory revision conflict")
@@ -365,7 +379,17 @@ func (s *MemoryManagementService) Correct(ctx context.Context, r MemoryCorrectRe
 		if e := tx.Create(&MemoryItemVersion{ID: uuid.NewString(), UserID: ac.PrincipalID, ItemID: created.ID, Revision: 1, Summary: r.Summary, Content: r.Content, ContentHash: hash, CreatedAt: now}).Error; e != nil {
 			return e
 		}
-		if e := tx.Create(&MemoryEvidence{ID: uuid.NewString(), UserID: ac.PrincipalID, ItemID: created.ID, SourceKind: aimemory.SourceUserStatement, ActorUserID: &ac.PrincipalID, ContentHash: hash, SourceRevision: 1, CreatedAt: now}).Error; e != nil {
+		evidence := MemoryEvidence{ID: uuid.NewString(), UserID: ac.PrincipalID, ItemID: created.ID, SourceKind: aimemory.SourceUserStatement, ActorUserID: &ac.PrincipalID, ContentHash: hash, SourceRevision: 1, Citation: r.Citation, CreatedAt: now}
+		if r.SourceMessageID != "" {
+			evidence.MessageID = &r.SourceMessageID
+		}
+		if r.SourceRunID != "" {
+			evidence.RunID = &r.SourceRunID
+		}
+		if r.SourceConversationID != "" {
+			evidence.ConversationID = &r.SourceConversationID
+		}
+		if e := tx.Create(&evidence).Error; e != nil {
 			return e
 		}
 		if e := tx.Create(&MemoryRelation{ID: uuid.NewString(), UserID: ac.PrincipalID, FromItemID: created.ID, ToItemID: old.ID, Kind: "supersedes", CreatedAt: now}).Error; e != nil {

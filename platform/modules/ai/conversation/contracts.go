@@ -30,16 +30,18 @@ const (
 )
 
 type MemoryRecallRequest struct {
-	Automatic        bool
-	ToolCallIDs      []string
-	Revisions        map[string]uint64
-	SelectTopics     func(context.Context) ([]aimemory.File, error)
-	Query            string
-	AgentID          string
-	Types            []aimemory.ItemType
-	DateFrom, DateTo *time.Time
-	Limit, MaxTokens int
-	NormalOnly       bool
+	Automatic         bool
+	IncludeExperience bool
+	ExperienceOnly    bool
+	ToolCallIDs       []string
+	Revisions         map[string]uint64
+	SelectTopics      func(context.Context) ([]aimemory.File, error)
+	Query             string
+	AgentID           string
+	Types             []aimemory.ItemType
+	DateFrom, DateTo  *time.Time
+	Limit, MaxTokens  int
+	NormalOnly        bool
 }
 
 type MemoryProvenanceRef struct {
@@ -52,12 +54,16 @@ type MemoryRecallItem struct {
 	Inferred         bool                   `json:"inferred"`
 	MemoryClass      string                 `json:"memory_class"`
 	Type             aimemory.ItemType      `json:"type"`
+	Status           string                 `json:"status,omitempty"`
+	Expired          bool                   `json:"expired,omitempty"`
 	Summary          string                 `json:"summary"`
 	Content          string                 `json:"content"`
+	Confidence       string                 `json:"confidence,omitempty"`
 	Score            float64                `json:"score"`
 	OccurredAt       *time.Time             `json:"occurred_at,omitempty"`
 	OccurredEndAt    *time.Time             `json:"occurred_end_at,omitempty"`
 	OccurredTimezone string                 `json:"occurred_timezone"`
+	ValidFrom        *time.Time             `json:"valid_from,omitempty"`
 	LocalDate        *time.Time             `json:"local_date,omitempty"`
 	DatePrecision    aimemory.DatePrecision `json:"date_precision"`
 	Provenance       MemoryProvenanceRef    `json:"provenance"`

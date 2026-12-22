@@ -169,6 +169,9 @@ func TestMemoryReadSevenSlotContracts(t *testing.T) {
 			t.Fatalf("%s: %v", id, err)
 		}
 		for _, field := range []string{"tenant_id", "user_id", "agent_id", "project_id", "run_id", "timezone", "content"} {
+			if name == "update" && field == "content" || name == "forget" && field == "project_id" {
+				continue // direct-param contracts legitimately accept these
+			}
 			args := fmt.Sprintf(`{"%s":"bad",%s`, field, valid[1:])
 			if valid == "{}" {
 				args = fmt.Sprintf(`{"%s":"bad"}`, field)

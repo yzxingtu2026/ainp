@@ -85,6 +85,7 @@ type File struct {
 	Content      string    `json:"content"`
 	Revision     uint64    `json:"revision"`
 	ContentHash  string    `json:"content_hash"`
+	Status       string    `json:"status,omitempty"`
 	ModifiedAt   time.Time `json:"modified_at"`
 	Index        bool      `json:"index"`
 }

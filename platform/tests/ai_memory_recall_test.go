@@ -132,14 +132,31 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Items) != 1 || result.Items[0].ID != "active" {
-		t.Fatalf("hard filters leaked memories: %#v", result)
+	if len(result.Items) != 3 {
+		t.Fatalf("date-range recall set: %#v", result)
+	}
+	ids := map[string]ai.MemoryRecallItem{}
+	for _, item := range result.Items {
+		ids[item.ID] = item
+	}
+	for _, id := range []string{"active", "revoked", "expired-a"} {
+		if _, ok := ids[id]; !ok {
+			t.Fatalf("status/expiry must not exclude %s: %#v", id, result)
+		}
+	}
+	if ids["revoked"].Status != "revoked" || ids["expired-a"].Status != "expired" {
+		t.Fatalf("status metadata missing: %#v", result)
+	}
+	for _, id := range []string{"other", "tenant-b-memory", "future", "active-delete", "expired-b"} {
+		if _, ok := ids[id]; ok {
+			t.Fatalf("hard filters leaked %s: %#v", id, result)
+		}
 	}
 	degraded, err := ai.NewMemoryRetrievalService(db, recallEmbedding{fail: true}).Retrieve(ctx, ai.MemoryRecallRequest{Query: "上海会议", AgentID: "agent-a", Limit: 10, MaxTokens: 1000, NormalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !degraded.Degraded || degraded.DegradeReason != "embedding_provenance" || len(degraded.Items) != 1 {
+	if !degraded.Degraded || degraded.DegradeReason != "embedding_provenance" || len(degraded.Items) != 3 {
 		t.Fatalf("unsafe degradation: %#v", degraded)
 	}
 	// Self-service history has a different boundary from a runtime tool.
@@ -222,6 +239,13 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM ai_memory_items WHERE user_id='user-b' AND status='active' AND content='上海会议他人'").Scan(&residue).Error; err != nil || residue != 1 {
 		t.Fatal("clear affected another owner")
 	}
+	emptied, err := management.List(ctx, ai.MemoryListRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if emptied.(ai.MemoryListResult).Total != 0 {
+		t.Fatalf("erased tombstones remained listed: %#v", emptied)
+	}
 	ctx = runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", RunID: "run-a", AutoMemoryEnabled: true, Time: snap})
 	afterClear, err := retriever.Retrieve(ctx, ai.MemoryRecallRequest{Query: "上海会议", AgentID: "agent-a", Limit: 10, MaxTokens: 1000, NormalOnly: true})
 	if err != nil {
@@ -251,6 +275,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	exec(`UPDATE ai_memory_items SET sensitivity='sensitive' WHERE id='sensitive'`)
 	insert("other-agent", "user-a", "active", "青鸟计划开会", &day)
 	exec(`UPDATE ai_memory_items SET agent_id='other-agent' WHERE id='other-agent'`)
+	insert("obs", "user-a", "observing", "青鸟计划开会观察中", &day)
 	check := func(e aimodelruntime.EmbeddingRuntime, q, want string) ai.MemoryRecallResponse {
 		t.Helper()
 		got, err := ai.NewMemoryRetrievalService(db, e).Retrieve(ctx, ai.MemoryRecallRequest{Query: q, AgentID: "agent-a", Limit: 5})
@@ -262,9 +287,37 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 		}
 		return got
 	}
-	check(nil, "青鸟计划", "old")
-	check(nil, "会议", "old")
-	check(nil, "昨天", "old")
+	checkSet := func(q string, want ...string) ai.MemoryRecallResponse {
+		t.Helper()
+		got, err := ai.NewMemoryRetrievalService(db, nil).Retrieve(ctx, ai.MemoryRecallRequest{Query: q, AgentID: "agent-a", Limit: 5})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := map[string]bool{}
+		for _, item := range got.Items {
+			ids[item.ID] = true
+		}
+		for _, id := range want {
+			if !ids[id] {
+				t.Fatalf("query %s missing %s: %+v", q, id, got.Items)
+			}
+		}
+		for _, item := range got.Items {
+			if item.ID == "expired" && !item.Expired {
+				t.Fatalf("expired item not marked: %+v", item)
+			}
+			if item.ID == "obs" && item.Status != "observing" {
+				t.Fatalf("observing item not marked: %+v", item)
+			}
+			if item.ID == "hidden" || item.ID == "sensitive" || item.ID == "other-agent" {
+				t.Fatalf("governed item recalled: %+v", item)
+			}
+		}
+		return got
+	}
+	checkSet("青鸟计划", "old", "expired", "obs")
+	checkSet("开会", "old", "expired")
+	checkSet("昨天", "old", "expired", "obs")
 	check(nil, "上月", "month")
 	check(nil, "天文望远镜", "")
 	exec(`INSERT INTO ai_memory_projections(id,tenant_id,user_id,item_id,kind,status,item_revision,content_hash,model_alias,deployment_id,dimensions,vector_json,created_at,updated_at)
@@ -283,7 +336,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 	exec(`UPDATE ai_memory_projections SET item_revision=1,dimensions=3 WHERE id='semantic'`)
 	check(embed, "向量独有命中", "")
 	applyTestMigration(t, db, "down/0108_memory_read.sql")
-	check(nil, "青鸟计划", "old")
+	checkSet("青鸟计划", "old", "expired", "obs")
 
 }
 
