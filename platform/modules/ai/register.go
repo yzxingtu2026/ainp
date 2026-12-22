@@ -209,6 +209,9 @@ func Register(a *app.App) error {
 	if err := speechAdapters.Register(aimodel.ProtocolBailianTTS, aimodelruntime.NewBailianTTSAdapter(nil)); err != nil {
 		return err
 	}
+	if err := speechAdapters.Register(aimodel.ProtocolBailianQwenAudioTTS, aimodelruntime.NewBailianQwenAudioTTSAdapter(nil)); err != nil {
+		return err
+	}
 	if err := speechAdapters.Register(aimodel.ProtocolArkAudio, aimodelruntime.NewArkSpeechAdapter(nil)); err != nil {
 		return err
 	}

@@ -35,8 +35,10 @@ Provider Type 由代码注册，`protocol` 是稳定契约。注册项包含配�
 | embedding | openai、openai_compatible |
 | image | openai、openai_compatible、openrouter_image |
 | video | ark_video、dashscope_video |
-| speech | bailian_tts、ark_audio |
+| speech | bailian_qwen_audio_tts（推荐）、bailian_tts、ark_audio |
 | audio | ark_audio |
+
+百炼语音有两套互不兼容的契约：`bailian_qwen_audio_tts`（推荐）对应 Qwen-Audio-TTS 系列（`qwen-audio-*`，SpeechSynthesizer 端点，默认音色 longanhuan_v3.1）；`bailian_tts` 对应 Qwen-TTS 系列（multimodal-generation 端点，默认音色 Cherry）。暂按远端模型 ID 的 `qwen-audio-` 前缀分流：`bailian_tts` 部署的 Qwen-Audio-TTS 模型也会自动走新契约。
 
 Anthropic 可作为停用向量目录的候选。当前注册表和运行时没有 Anthropic 向量适配器，启用前必须改选支持向量的协议。图像模型的参考图仍遵循所选协议，OpenAI 官方适配器拒绝参考图，兼容适配器支持 generations 的 image 字段。OpenRouter 图像部署启用前须有 `limits.image_parameters`。
 
@@ -124,6 +126,7 @@ Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`s
 
 | 类型 | 协议 | 必需输入和输出 | 必需特性 | 计量 |
 | --- | --- | --- | --- | --- |
+| speech | bailian_qwen_audio_tts | text → audio | speech_synthesis | input_characters |
 | speech | bailian_tts | text → audio | speech_synthesis | input_characters |
 | speech | ark_audio | text → audio | speech_synthesis | audio_duration_ms |
 | audio | ark_audio | text → audio | audio_generation | audio_duration_ms |

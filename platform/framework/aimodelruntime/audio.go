@@ -3,6 +3,7 @@ package aimodelruntime
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
@@ -11,6 +12,7 @@ import (
 
 const (
 	BailianVoiceList             = "https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u"
+	BailianQwenAudioVoiceList    = "https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list"
 	ArkVoiceList                 = "https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1"
 	DefaultSpeechModelSettingKey = "ai.default_speech_model"
 	DefaultAudioModelSettingKey  = "ai.default_audio_model"
@@ -37,8 +39,9 @@ type SpeechGenerateRequest struct {
 	Text       string `json:"text"`
 	// Voice is the provider's preset name or ID, without speaker://.
 	// 百炼 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u
+	// 百炼 Qwen-Audio-TTS https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list
 	// 方舟 https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1
-	Voice        string            `json:"voice" description:"预置音色名或 ID。百炼 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u 方舟 https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1"`
+	Voice        string            `json:"voice" description:"预置音色名或 ID。百炼 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u 百炼 Qwen-Audio-TTS https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list 方舟 https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1"`
 	Language     string            `json:"language,omitempty"`
 	OutputFormat string            `json:"output_format,omitempty"`
 	SampleRate   int               `json:"sample_rate,omitempty"`
@@ -151,8 +154,12 @@ func (g *GenerationModel) audio(m *aimodel.ResolvedModel) bool {
 			return false
 		}
 		g.Modes = []GenerationMode{{Title: "语音合成"}}
-		if m.Protocol == aimodel.ProtocolBailianTTS {
-			p["voice"] = GenerationParameter{Title: "百炼音色 " + BailianVoiceList, Type: "string", Pattern: presetName.String(), Default: "Cherry"}
+		if m.Protocol == aimodel.ProtocolBailianTTS || m.Protocol == aimodel.ProtocolBailianQwenAudioTTS {
+			if m.Protocol == aimodel.ProtocolBailianQwenAudioTTS || strings.HasPrefix(m.RemoteModelID, "qwen-audio-") {
+				p["voice"] = GenerationParameter{Title: "百炼音色 " + BailianQwenAudioVoiceList, Type: "string", Pattern: presetName.String(), Default: "longanhuan_v3.1"}
+			} else {
+				p["voice"] = GenerationParameter{Title: "百炼音色 " + BailianVoiceList, Type: "string", Pattern: presetName.String(), Default: "Cherry"}
+			}
 			p["language"] = GenerationParameter{Title: "语言", Type: "string", Pattern: presetName.String(), Default: "Auto"}
 			p["output_format"] = choice("输出格式", "wav")
 			return true

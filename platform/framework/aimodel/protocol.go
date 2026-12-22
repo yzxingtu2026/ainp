@@ -24,7 +24,7 @@ func deploymentTypes(pt ProviderType) []ModelType {
 			types = append(types, req.ModelType)
 		}
 	}
-	if (pt.Protocol == ProtocolBailianTTS || pt.Protocol == ProtocolArkAudio) && Satisfies(c, SpeechRequirements()) {
+	if (pt.Protocol == ProtocolBailianTTS || pt.Protocol == ProtocolBailianQwenAudioTTS || pt.Protocol == ProtocolArkAudio) && Satisfies(c, SpeechRequirements()) {
 		types = append(types, ModelTypeSpeech)
 	}
 	if pt.Protocol == ProtocolArkAudio && Satisfies(c, AudioRequirements()) {
