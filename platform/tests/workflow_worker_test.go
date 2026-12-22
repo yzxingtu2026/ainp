@@ -99,6 +99,7 @@ func workflowRuntimeFixture(t *testing.T, db *gorm.DB, queue string) *app.App {
 	check(settings.RegisterExampleSettings(a))
 	a.SettingValues = settings.NewSettingService(db, a.Settings).Provider()
 	check(module.Register(a))
+	registerWebReaderWorkflowFixture(t, a)
 	check(a.RegisterCapability(capability.Capability{ID: "system", Module: "system"}))
 	check(access.RegisterAccountActions(a, access.NewAccountService(db, nil)))
 	check((workflowdemo.Module{}).Register(a))
