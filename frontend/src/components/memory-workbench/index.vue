@@ -9,6 +9,7 @@ import { useMemoryManagementStore } from '@/store/modules/memory-management';
 import { formatDateTime } from '@/utils/datetime';
 
 type Label = keyof App.I18n.Schema['page']['memoryWorkbench'];
+type ExperienceNote = NonNullable<Api.Memory.Profile['experiences']>[number];
 const tr = (key: Label) => $t(`page.memoryWorkbench.${key}`);
 const route = useRoute();
 const router = useRouter();
@@ -18,6 +19,10 @@ const view = ref(
   ['timeline', 'all', 'experience'].includes(String(route.query.view)) ? String(route.query.view) : 'profile'
 );
 const detailOpen = ref(false);
+const experienceOpen = ref(false);
+const experienceDetail = ref<ExperienceNote | null>(null);
+const experiencePage = ref(1);
+const experiencePageSize = 10;
 const correctionOpen = ref(false);
 const clearOpen = ref(false);
 const clearConfirm = ref('');
@@ -53,6 +58,26 @@ const timeline = computed(() => {
   }
   return [...groups.entries()];
 });
+const experiences = computed(() => store.profile?.experiences ?? []);
+const experienceRows = computed(() =>
+  experiences.value.slice((experiencePage.value - 1) * experiencePageSize, experiencePage.value * experiencePageSize)
+);
+watch(
+  () => experiences.value.length,
+  () => {
+    experiencePage.value = 1;
+  }
+);
+function showExperience(note: ExperienceNote) {
+  experienceDetail.value = note;
+  experienceOpen.value = true;
+}
+function experienceKind(kind: string): Label {
+  return kind === 'success' ? 'kindSuccess' : 'kindFailure';
+}
+function experienceConfidence(value?: string): Label {
+  return value === 'confirmed' ? 'expConfirmed' : value === 'observed' ? 'expObserved' : 'expDerived';
+}
 const labels: Record<string, Label> = {
   preferred_address: 'profileAddress',
   preferences: 'preference',
@@ -233,23 +258,30 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
         </NTabPane>
 
         <NTabPane name="experience" :tab="tr('experience')">
-          <NList v-if="store.profile?.experiences?.length" bordered>
+          <NList v-if="experiences.length" bordered>
             <NListItem
-              v-for="note in store.profile.experiences"
+              v-for="note in experienceRows"
               :key="note.title + note.sources.map(source => source.id).join()"
+              class="cursor-pointer"
+              @click="showExperience(note)"
             >
-              <NThing :title="note.title" :description="note.summary" />
-              <template v-for="source in note.sources" :key="source.id">
-                <NText v-if="source.trace" depth="3" class="mr-8px text-12px">
-                  {{ tr('traceSource') }} · {{ source.id }}
-                </NText>
-                <NButton v-else text @click="show(source)">
-                  {{ tr('source') }} · {{ source.id }}
-                </NButton>
-              </template>
+              <NThing :title="note.title" :description="note.summary">
+                <template #header-extra>
+                  <NTag size="small" :type="note.kind === 'success' ? 'success' : 'warning'">
+                    {{ tr(experienceKind(note.kind)) }}
+                  </NTag>
+                </template>
+              </NThing>
             </NListItem>
           </NList>
           <NEmpty v-else :description="tr('noExperience')" />
+          <div v-if="experiences.length > experiencePageSize" class="mt-16px flex justify-end">
+            <NPagination
+              v-model:page="experiencePage"
+              :page-size="experiencePageSize"
+              :item-count="experiences.length"
+            />
+          </div>
         </NTabPane>
         <NTabPane name="timeline" :tab="tr('timeline')">
           <div class="mb-16px grid gap-12px md:grid-cols-4">
@@ -422,6 +454,45 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
               </template>
               {{ tr('confirmDelete') }}
             </NPopconfirm>
+          </NSpace>
+        </template>
+      </NDrawerContent>
+    </NDrawer>
+
+    <NDrawer v-model:show="experienceOpen" :width="drawerWidth" placement="right">
+      <NDrawerContent :title="tr('experienceDetail')" closable>
+        <template v-if="experienceDetail">
+          <NSpace vertical size="large">
+            <div>
+              <NTag :type="experienceDetail.kind === 'success' ? 'success' : 'warning'">
+                {{ tr(experienceKind(experienceDetail.kind)) }}
+              </NTag>
+              <NTag class="ml-8px">{{ tr(experienceConfidence(experienceDetail.confidence)) }}</NTag>
+            </div>
+            <h2 class="m-0 break-words text-20px">{{ experienceDetail.title }}</h2>
+            <NText class="break-words">{{ experienceDetail.summary }}</NText>
+            <NDescriptions bordered :column="1" label-placement="left">
+              <NDescriptionsItem :label="tr('recorded')">
+                {{ experienceDetail.created_at ? formatDateTime(experienceDetail.created_at) : tr('unknown') }}
+              </NDescriptionsItem>
+              <NDescriptionsItem :label="tr('validity')">
+                {{ experienceDetail.created_at ? formatDateTime(experienceDetail.created_at) : tr('openStart') }} -
+                {{ experienceDetail.expires_at ? formatDateTime(experienceDetail.expires_at) : tr('openEnd') }}
+              </NDescriptionsItem>
+            </NDescriptions>
+            <div>
+              <h3>{{ tr('source') }}</h3>
+              <NList bordered>
+                <NListItem v-for="source in experienceDetail.sources" :key="source.id">
+                  <NText v-if="source.trace" depth="3" class="mr-8px text-12px">
+                    {{ tr('traceSource') }} · {{ source.id }}
+                  </NText>
+                  <NButton v-else text @click="show(source)">
+                    {{ tr('source') }} · {{ source.id }}
+                  </NButton>
+                </NListItem>
+              </NList>
+            </div>
           </NSpace>
         </template>
       </NDrawerContent>

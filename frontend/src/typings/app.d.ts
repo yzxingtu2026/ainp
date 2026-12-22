@@ -1126,6 +1126,12 @@ declare namespace App {
           history: string;
           experience: string;
           noExperience: string;
+          kindSuccess: string;
+          kindFailure: string;
+          experienceDetail: string;
+          expDerived: string;
+          expObserved: string;
+          expConfirmed: string;
           corrected: string;
           forgotten: string;
           back: string;
