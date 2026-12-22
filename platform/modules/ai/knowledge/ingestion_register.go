@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aiknowledge"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
@@ -89,7 +90,14 @@ func RegisterKnowledgeIngestion(a *app.App, knowledge *KnowledgeService, ingesti
 		if err != nil {
 			return nil, err
 		}
-		err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return appendKnowledgeIngestion(ctx, tx, a.Outbox.Writer, *document) })
+		err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			// 立即回到待处理，让客户端在 worker 认领前就能看到进行中状态。
+			if err := tx.Model(&KnowledgeDocument{}).Where("id=?", document.ID).
+				Updates(map[string]any{"ingestion_status": aiknowledge.DocumentPending, "ingestion_error_category": ""}).Error; err != nil {
+				return err
+			}
+			return appendKnowledgeIngestion(ctx, tx, a.Outbox.Writer, *document)
+		})
 		if err != nil {
 			return nil, err
 		}
