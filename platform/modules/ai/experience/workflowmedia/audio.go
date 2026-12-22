@@ -57,12 +57,12 @@ func (s *Service) generateAudio(ctx context.Context, kind workflow.MediaKind, re
 		if s.Speech == nil {
 			return empty, unavailable
 		}
-		result, err = s.Speech.GenerateSpeech(ctx, rt.SpeechGenerateRequest{Target: target, ModelAlias: a.ModelAlias, Text: a.Text, Voice: a.Voice, Language: a.Language, OutputFormat: a.OutputFormat})
+		result, err = s.Speech.GenerateSpeech(ctx, rt.SpeechGenerateRequest{Target: target, ModelAlias: a.ModelAlias, Text: a.Text, Voice: a.Voice, Instruction: a.Instruction, Language: a.Language, OutputFormat: a.OutputFormat})
 	case aimodel.ModelTypeAudio:
 		if s.Audio == nil {
 			return empty, unavailable
 		}
-		input := rt.AudioGenerateRequest{Target: target, ModelAlias: a.ModelAlias, Prompt: a.Prompt, Voice: a.Voice, OutputFormat: a.OutputFormat}
+		input := rt.AudioGenerateRequest{Target: target, ModelAlias: a.ModelAlias, Prompt: a.Prompt, Voice: a.Voice, Instruction: a.Instruction, OutputFormat: a.OutputFormat}
 		if a.SampleRate != nil {
 			input.SampleRate = *a.SampleRate
 		}

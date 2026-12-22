@@ -171,4 +171,6 @@ inspect 确认已有 `start → promo_video` 时保留两节点，跳过对应 a
 
 `voice` 透传供应商音色。语音合成填预置名或裸 ID，音频生成可填 `speaker://ID`。参见[百炼系统音色](https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u)和[方舟豆包 TTS 2.0 音色](https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1)。
 
+支持指令的模型可填 `arguments.instruction` 或 `mapping.instruction`，控制情感、语速、风格等，最多 600 字符。Qwen-Audio-TTS 与方舟开放该参数，旧 Qwen3-TTS 不展示且显式传入报错。
+
 用 `$nodes/<id>/attachment_id` 引用音频附件。快照不保存原始 URL 或音频字节。模型、参数或下载报错时查看节点诊断。

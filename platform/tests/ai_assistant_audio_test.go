@@ -113,7 +113,7 @@ func TestAssistantAudioSlots(t *testing.T) {
 			}
 		}
 		for _, mode := range []aitool.AsyncMode{aitool.AsyncWait, aitool.AsyncDetached} {
-			raw := tc.valid
+			raw := strings.TrimSuffix(tc.valid, "}") + `,"instruction":"请用温柔语气。"}`
 			if mode == aitool.AsyncDetached {
 				raw = strings.TrimSuffix(raw, "}") + `,"async":true}`
 			}
@@ -125,6 +125,9 @@ func TestAssistantAudioSlots(t *testing.T) {
 				t.Fatal(err)
 			}
 			req, ok := result.Data.(aitool.BackgroundTaskRequest)
+			if !strings.Contains(string(req.Payload), `"instruction":"请用温柔语气。"`) {
+				t.Fatal("instruction lost from background payload")
+			}
 			if !ok || result.Status != aitool.ResultStatusBackgroundTaskRequested || req.Mode != mode || req.TaskType != tc.task || req.TimeoutSeconds != 731 {
 				t.Fatalf("wrong routing: %s %s %s", d.ID, mode, result.Summary)
 			}
@@ -164,8 +167,8 @@ func TestAssistantAudioRecoveryAndGuidance(t *testing.T) {
 		exec              job.TaskExecutor
 		task, valid, link string
 	}{
-		{speech.Executor(lookup, save, persist), speechsynthesis.TaskType, `{"text":"你好","voice":"Cherry","language":"Chinese"}`, rt.BailianVoiceList},
-		{audio.Executor(lookup, save, persist), audiogeneration.TaskType, `{"prompt":"风","voice":"speaker://hello","sample_rate":44100}`, rt.ArkVoiceList},
+		{speech.Executor(lookup, save, persist), speechsynthesis.TaskType, `{"text":"你好","voice":"Cherry","language":"Chinese","instruction":"请用温柔语气。"}`, rt.BailianVoiceList},
+		{audio.Executor(lookup, save, persist), audiogeneration.TaskType, `{"prompt":"风","voice":"speaker://hello","sample_rate":44100,"instruction":"请保持轻柔风格。"}`, rt.ArkVoiceList},
 	} {
 		id := uuid.NewSHA1(uuid.NameSpaceURL, []byte(tc.task+":task")).String()
 		for attempt := 1; attempt <= 2; attempt++ {
@@ -184,6 +187,9 @@ func TestAssistantAudioRecoveryAndGuidance(t *testing.T) {
 		if !job.IsPermanent(err) || category != "invalid_request" || !strings.Contains(summary, tc.link) || summary != safe || strings.Contains(summary, "bad/voice") {
 			t.Fatalf("lost voice guidance %q %v", summary, err)
 		}
+	}
+	if runtime.speech.Instruction != "请用温柔语气。" || runtime.audio.Instruction != "请保持轻柔风格。" {
+		t.Fatal("instruction lost in worker executor")
 	}
 	if len(runtime.aliases) != 2 || persisted != 2 || runtime.aliases[0] != "tenant-a-"+speechsynthesis.SettingKey || runtime.aliases[1] != "tenant-a-"+audiogeneration.SettingKey {
 		t.Fatal("charged twice or wrong model", runtime.aliases)
@@ -293,7 +299,7 @@ func TestAssistantAudioHTTPActions(t *testing.T) {
 		return result.Code, result.Data.ID
 	}
 	for i, a := range actions {
-		raw := []string{`{"text":"你好","voice":"Cherry"`, `{"prompt":"风声","sample_rate":44100`}[i]
+		raw := []string{`{"text":"你好","voice":"Cherry","instruction":"请用温柔语气。"`, `{"prompt":"风声","sample_rate":44100,"instruction":"请保持轻柔风格。"`}[i]
 		for _, suffix := range []string{`}`, `,"waive_confirmation":false}`, `,"waive_confirmation":true,"tenant_id":"other"}`} {
 			if code, _ := post(a, "tenant-a", "actor", raw+suffix); code != errs.CodeValidation {
 				t.Fatalf("waiver or tenant guard: %d", code)
@@ -310,7 +316,7 @@ func TestAssistantAudioHTTPActions(t *testing.T) {
 			}
 		}
 	}
-	if len(tenants) != 4 || len(runtime.aliases) != 4 || runtime.speech.Voice != "Cherry" || runtime.audio.SampleRate != 44100 {
+	if len(tenants) != 4 || len(runtime.aliases) != 4 || runtime.speech.Voice != "Cherry" || runtime.audio.SampleRate != 44100 || runtime.speech.Instruction != "请用温柔语气。" || runtime.audio.Instruction != "请保持轻柔风格。" {
 		t.Fatal("unexpected paid call or parameter loss")
 	}
 }

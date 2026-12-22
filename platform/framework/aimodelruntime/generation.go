@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 )
@@ -21,15 +22,16 @@ type GenerationModel struct {
 }
 
 type GenerationParameter struct {
-	Sizing  *ImageSizing `json:"sizing,omitempty"`
-	Title   string       `json:"title"`
-	Type    string       `json:"type"`
-	Enum    []string     `json:"enum,omitempty"`
-	Minimum int          `json:"minimum,omitempty"`
-	Maximum int          `json:"maximum,omitempty"`
-	Special []int        `json:"special,omitempty"`
-	Pattern string       `json:"pattern,omitempty"`
-	Default any          `json:"default,omitempty"`
+	Sizing    *ImageSizing `json:"sizing,omitempty"`
+	Title     string       `json:"title"`
+	Type      string       `json:"type"`
+	Enum      []string     `json:"enum,omitempty"`
+	Minimum   int          `json:"minimum,omitempty"`
+	Maximum   int          `json:"maximum,omitempty"`
+	Special   []int        `json:"special,omitempty"`
+	Pattern   string       `json:"pattern,omitempty"`
+	MaxLength int          `json:"maxLength,omitempty"`
+	Default   any          `json:"default,omitempty"`
 }
 
 type GenerationMode struct {
@@ -71,6 +73,9 @@ func (p GenerationParameter) MatchesText(value string) bool {
 	}
 	if p.Pattern == presetName.String() {
 		return presetName.MatchString(value)
+	}
+	if p.MaxLength > 0 {
+		return utf8.ValidString(value) && strings.TrimSpace(value) != "" && utf8.RuneCountInString(value) <= p.MaxLength
 	}
 	if strings.TrimSpace(value) == "" || len(value) > 32 {
 		return false

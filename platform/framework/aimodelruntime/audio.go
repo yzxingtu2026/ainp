@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
@@ -20,6 +21,8 @@ const (
 	DefaultAudioTimeoutMS        = 300000
 	MinAudioTimeoutSeconds       = 30
 	MaxAudioTimeoutSeconds       = 1800
+	// MaxAudioInstructionCharacters is a platform bound, not a provider-advertised limit.
+	MaxAudioInstructionCharacters = 600
 )
 
 func AudioTimeoutMS(ctx context.Context, provider *setting.Provider, tenant string) int64 {
@@ -43,6 +46,7 @@ type SpeechGenerateRequest struct {
 	// 方舟 https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1
 	Voice        string            `json:"voice" description:"预置音色名或 ID。百炼 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u 百炼 Qwen-Audio-TTS https://help.aliyun.com/zh/model-studio/qwen-audio-tts-voice-list 方舟 https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1"`
 	Language     string            `json:"language,omitempty"`
+	Instruction  string            `json:"instruction,omitempty" description:"自然语言控制情感、语速、风格或方言，平台最多 600 个 Unicode 字符；旧百炼 Qwen3-TTS 忽略。"`
 	OutputFormat string            `json:"output_format,omitempty"`
 	SampleRate   int               `json:"sample_rate,omitempty"`
 	SpeechRate   int               `json:"speech_rate,omitempty"`
@@ -60,6 +64,7 @@ type AudioGenerateRequest struct {
 	Voice        string            `json:"voice,omitempty" description:"方舟 speaker://ID https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1 百炼语音合成 https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u"`
 	ModelAlias   string            `json:"model_alias"`
 	Prompt       string            `json:"prompt"`
+	Instruction  string            `json:"instruction,omitempty" description:"自然语言控制情感、语速、风格或方言，平台最多 600 个 Unicode 字符；旧百炼 Qwen3-TTS 忽略。"`
 	OutputFormat string            `json:"output_format,omitempty"`
 	SampleRate   int               `json:"sample_rate,omitempty"`
 	SpeechRate   int               `json:"speech_rate,omitempty"`
@@ -142,6 +147,19 @@ func (r *audioRegistry[R]) Get(protocol string) (audioAdapter[R], bool) {
 	return a, ok
 }
 
+// ValidateAudioInstruction validates optional user content without echoing it.
+// Legacy Qwen3-TTS deliberately does not call this: it ignores the field.
+func ValidateAudioInstruction(value string) error {
+	if !utf8.ValidString(value) || utf8.RuneCountInString(value) > MaxAudioInstructionCharacters {
+		return audioParameter("instruction：自然语言指令须为有效 UTF-8，平台最多 600 个 Unicode 字符。")
+	}
+	return nil
+}
+
+func audioInstructionParameter() GenerationParameter {
+	return GenerationParameter{Title: "情感、语速、风格或方言指令（平台最多 600 个 Unicode 字符）", Type: "string", MaxLength: MaxAudioInstructionCharacters}
+}
+
 // AudioSpeakerParameter describes the optional preset reference for workflows.
 func AudioSpeakerParameter() GenerationParameter {
 	return GenerationParameter{Title: "方舟预置音色", Type: "string", Pattern: speakerURI.String()}
@@ -156,6 +174,7 @@ func (g *GenerationModel) audio(m *aimodel.ResolvedModel) bool {
 		g.Modes = []GenerationMode{{Title: "语音合成"}}
 		if m.Protocol == aimodel.ProtocolBailianTTS || m.Protocol == aimodel.ProtocolBailianQwenAudioTTS {
 			if m.Protocol == aimodel.ProtocolBailianQwenAudioTTS || strings.HasPrefix(m.RemoteModelID, "qwen-audio-") {
+				p["instruction"] = audioInstructionParameter()
 				p["voice"] = GenerationParameter{Title: "百炼音色 " + BailianQwenAudioVoiceList, Type: "string", Pattern: presetName.String(), Default: "longanhuan_v3.1"}
 			} else {
 				p["voice"] = GenerationParameter{Title: "百炼音色 " + BailianVoiceList, Type: "string", Pattern: presetName.String(), Default: "Cherry"}
@@ -174,6 +193,7 @@ func (g *GenerationModel) audio(m *aimodel.ResolvedModel) bool {
 	if m.Protocol != aimodel.ProtocolArkAudio {
 		return false
 	}
+	p["instruction"] = audioInstructionParameter()
 	p["output_format"] = choice("输出格式", "wav", "mp3", "pcm", "ogg_opus")
 	p["sample_rate"] = GenerationParameter{Title: "采样率（Hz）", Type: "integer", Minimum: 1}
 	p["speech_rate"] = count("语速", -50, 100)

@@ -59,7 +59,7 @@ func workflowAudioFixture(t *testing.T) (context.Context, *workflowmedia.Service
 	t.Helper()
 	ctx, models, svc := generationFixture(t)
 	registry := protocolRegistry(t)
-	for alias, protocol := range map[string]string{"speech": "bailian_tts", "ark-speech": "ark_audio", "audio": "ark_audio"} {
+	for alias, protocol := range map[string]string{"speech": "bailian_tts", "qwen-speech": "bailian_qwen_audio_tts", "ark-speech": "ark_audio", "audio": "ark_audio"} {
 		pt, ok := registry.Get(protocol)
 		if !ok {
 			t.Fatal(protocol)
@@ -191,8 +191,8 @@ func TestWorkflowAudioDispatch(t *testing.T) {
 	ctx, svc, provider := workflowAudioFixture(t)
 	registry := newDraftRegistry(t)
 	for _, tc := range []struct{ typ, args string }{
-		{"speech.synthesize", `{"model_alias":"speech","text":"你好","voice":"Cherry","language":"Chinese"}`},
-		{"audio.generate", `{"model_alias":"audio","prompt":"雨声","voice":"speaker://voice_1","sample_rate":44100,"output_format":"wav"}`},
+		{"speech.synthesize", `{"model_alias":"qwen-speech","text":"你好","voice":"Cherry","language":"Chinese","instruction":"请用温柔语气。"}`},
+		{"audio.generate", `{"model_alias":"audio","prompt":"雨声","voice":"speaker://voice_1","sample_rate":44100,"output_format":"wav","instruction":"请保持轻柔风格。"}`},
 	} {
 		var info wf.MediaInfo
 		svc.SaveAudio = func(_ context.Context, id, name, mime string, data []byte) (string, string, error) {
@@ -239,7 +239,7 @@ func TestWorkflowAudioDispatch(t *testing.T) {
 		t.Fatal("repeated paid generation")
 	}
 	a, s := provider.audio[0], provider.speech[0]
-	if a.Target == nil || s.Target == nil || s.Text != "你好" || s.Voice != "Cherry" || s.Language != "Chinese" || a.Voice != "speaker://voice_1" || a.SampleRate != 44100 || a.Prompt != "雨声" {
+	if a.Target == nil || s.Target == nil || s.Text != "你好" || s.Voice != "Cherry" || s.Language != "Chinese" || a.Voice != "speaker://voice_1" || a.SampleRate != 44100 || a.Prompt != "雨声" || s.Instruction != "请用温柔语气。" || a.Instruction != "请保持轻柔风格。" {
 		t.Fatal("lost arguments")
 	}
 }

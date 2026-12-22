@@ -34,7 +34,7 @@ func (a *ArkSpeechAdapter) Generate(ctx context.Context, in SpeechAdapterRequest
 		return nil, audioParameter("方舟不支持 language 参数，请在文本中指定语言。")
 	}
 	return generateArkAudio(ctx, a.client, in.Model, AudioGenerateRequest{
-		ModelAlias: r.ModelAlias, Prompt: r.Text, OutputFormat: r.OutputFormat, SampleRate: r.SampleRate, SpeechRate: r.SpeechRate, LoudnessRate: r.LoudnessRate, PitchRate: r.PitchRate,
+		ModelAlias: r.ModelAlias, Prompt: r.Text, Instruction: r.Instruction, OutputFormat: r.OutputFormat, SampleRate: r.SampleRate, SpeechRate: r.SpeechRate, LoudnessRate: r.LoudnessRate, PitchRate: r.PitchRate,
 	}, r.Voice)
 }
 
@@ -72,6 +72,9 @@ func generateArkAudio(ctx context.Context, client HTTPClient, m *aimodel.Resolve
 	if strings.TrimSpace(r.Prompt) == "" || !utf8.ValidString(r.Prompt) || utf8.RuneCountInString(r.Prompt) > 10000 {
 		return nil, audioParameter("方舟音频文本须为 1 至 10000 个字符。")
 	}
+	if err := ValidateAudioInstruction(r.Instruction); err != nil {
+		return nil, err
+	}
 	if r.OutputFormat == "" {
 		r.OutputFormat = "wav"
 	}
@@ -89,6 +92,9 @@ func generateArkAudio(ctx context.Context, client HTTPClient, m *aimodel.Resolve
 		content = append(content, map[string]any{"type": "audio_url", "audio_url": map[string]string{"url": "speaker://" + voice}, "role": "reference_audio"})
 	}
 	payload := map[string]any{"model": m.RemoteModelID, "content": content, "output_format": r.OutputFormat}
+	if r.Instruction != "" {
+		payload["instructions"] = r.Instruction
+	}
 	cfg := arkAudioConfig{SampleRate: r.SampleRate, SpeechRate: r.SpeechRate, LoudnessRate: r.LoudnessRate, PitchRate: r.PitchRate}
 	if cfg != (arkAudioConfig{}) {
 		payload["audio_config"] = cfg

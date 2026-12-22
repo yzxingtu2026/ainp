@@ -169,7 +169,14 @@ func TestAudioInvocationPostgres(t *testing.T) {
 		if fail {
 			return discoveryResponse(400, `{"message":"private error body"}`), nil
 		}
+		var payload map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
 		if r.URL.Path == "/api/v3/contents/generations" {
+			if payload["instructions"] != "private instruction" {
+				t.Fatal("instruction lost through invocation")
+			}
 			return discoveryResponse(200, arkAudioResult), nil
 		}
 		return discoveryResponse(200, bailianAudioResult), nil
@@ -186,12 +193,12 @@ func TestAudioInvocationPostgres(t *testing.T) {
 	}
 	inv.SetAudioAdapters(speech, audio, nil)
 	for _, alias := range []string{"tts", "speaker"} {
-		result, err := inv.GenerateSpeech(ctx, rt.SpeechGenerateRequest{ModelAlias: alias, Text: "private prompt", Voice: "test"})
+		result, err := inv.GenerateSpeech(ctx, rt.SpeechGenerateRequest{ModelAlias: alias, Text: "private prompt", Voice: "test", Instruction: "private instruction"})
 		if err != nil || result.InvocationID == "" || (alias == "tts") != (result.Characters == 2) {
 			t.Fatal("speech routing", err)
 		}
 	}
-	result, err := inv.GenerateAudio(ctx, rt.AudioGenerateRequest{ModelAlias: "audio", Prompt: "private prompt"})
+	result, err := inv.GenerateAudio(ctx, rt.AudioGenerateRequest{ModelAlias: "audio", Prompt: "private prompt", Instruction: "private instruction"})
 	if err != nil || result.DurationMS != 5100 || result.InvocationID == "" {
 		t.Fatal("audio routing", err)
 	}
@@ -221,7 +228,7 @@ func TestAudioInvocationPostgres(t *testing.T) {
 			t.Fatal("incorrect outbox billing")
 		}
 		safe, _ := json.Marshal(rows[i])
-		for _, secret := range []string{"private prompt", "private-key", "private error body", "signature=", "RIFF"} {
+		for _, secret := range []string{"private prompt", "private instruction", "private-key", "private error body", "signature=", "RIFF"} {
 			if bytes.Contains(event.PayloadJSON, []byte(secret)) || bytes.Contains(safe, []byte(secret)) {
 				t.Fatal("sensitive data persisted")
 			}
@@ -260,7 +267,7 @@ func TestBailianQwenAudioTTSRoutingPostgres(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatal(err)
 		}
-		if r.URL.Path != "/api/v1/services/audio/tts/SpeechSynthesizer" || body.Input["format"] != "wav" || body.Input["sample_rate"] != float64(24000) || body.Input["voice"] != "longanhuan_v3.1" {
+		if r.URL.Path != "/api/v1/services/audio/tts/SpeechSynthesizer" || body.Input["format"] != "wav" || body.Input["sample_rate"] != float64(24000) || body.Input["voice"] != "longanhuan_v3.1" || body.Input["instruction"] != "private instruction" {
 			t.Errorf("wrong qwen-audio contract: path=%s input=%v", r.URL.Path, body.Input)
 		}
 		models = append(models, body.Model)
@@ -275,7 +282,7 @@ func TestBailianQwenAudioTTSRoutingPostgres(t *testing.T) {
 	}
 	inv.SetAudioAdapters(speech, audio, nil)
 	for _, alias := range []string{"qa-tts", "qa-legacy"} {
-		result, err := inv.GenerateSpeech(ctx, rt.SpeechGenerateRequest{ModelAlias: alias, Text: "你好"})
+		result, err := inv.GenerateSpeech(ctx, rt.SpeechGenerateRequest{ModelAlias: alias, Text: "你好", Instruction: "private instruction"})
 		if err != nil || result.InvocationID == "" || result.Characters != 2 {
 			t.Fatal("qwen-audio speech routing", alias, err)
 		}
@@ -340,6 +347,47 @@ func TestAudioAttachmentPostgres(t *testing.T) {
 	verifyAudioAttachment(t, a, ctx, "audio/wav", []byte(wavFixture))
 	if _, _, err := a.CreateGeneratedAudio(ctx, uuid.NewString(), "bad.mp3", "audio/mpeg", []byte(wavFixture)); err == nil {
 		t.Fatal("MIME mismatch accepted")
+	}
+}
+
+func TestLiveAudioInstructionPostgres(t *testing.T) {
+	for _, tc := range []struct {
+		env, protocol, remote string
+		requirements          aimodel.CapabilityRequirements
+	}{
+		{"BAILIAN", "bailian_qwen_audio_tts", "qwen-audio-3.1-tts-plus", aimodel.SpeechRequirements()},
+		{"ARK", "ark_audio", "doubao-seed-audio-1-5-261128", aimodel.AudioRequirements()},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			prefix := "AINP_TEST_VIDEO_" + tc.env
+			base, key := os.Getenv(prefix+"_BASE_URL"), os.Getenv(prefix+"_API_KEY")
+			if base == "" || key == "" {
+				t.Skip("missing existing audio provider base URL or key")
+			}
+			a, ctx := audioTestHost(t)
+			svc := a.ModelResolver.(*modelruntime.Service)
+			p, err := svc.CreateProvider(ctx, modelruntime.ProviderCreateRequest{Code: "instruction-live", Name: "Instruction", BaseURL: base, Credential: key, Protocols: []string{tc.protocol}})
+			if err != nil {
+				t.Fatal("cannot configure live provider")
+			}
+			alias := "instruction-live"
+			addAudioAlias(t, ctx, svc, p.(modelruntime.Provider).ID, tc.protocol, alias, tc.remote, tc.requirements)
+			started := time.Now()
+			var out *rt.AudioGenerateResponse
+			if tc.requirements.ModelType == aimodel.ModelTypeSpeech {
+				out, err = a.SpeechRuntime.GenerateSpeech(ctx, rt.SpeechGenerateRequest{ModelAlias: alias, Text: "你好，欢迎参加今天的产品演示。", Voice: "longanhuan_v3.1", Language: "Chinese", Instruction: "请用上海话，语气亲切并稍慢地说。"})
+			} else {
+				out, err = a.AudioRuntime.GenerateAudio(ctx, rt.AudioGenerateRequest{ModelAlias: alias, Prompt: "生成平静轻柔的海浪声，不要人声。", OutputFormat: "mp3", Instruction: "整体保持平静、轻柔的情绪。"})
+			}
+			if err != nil {
+				t.Fatal("live instruction generation failed")
+			}
+			if out.InvocationID == "" || out.ProviderRequestID == "" || len(out.Data) == 0 || tc.requirements.ModelType == aimodel.ModelTypeSpeech && out.Characters <= 0 || tc.requirements.ModelType == aimodel.ModelTypeAudio && out.DurationMS <= 0 {
+				t.Fatal("missing safe media or billing facts")
+			}
+			verifyAudioAttachment(t, a, ctx, out.MediaType, out.Data)
+			t.Logf("invocation=%s type=%s bytes=%d characters=%d duration_ms=%d elapsed=%s attachment readback OK", out.InvocationID, out.MediaType, len(out.Data), out.Characters, out.DurationMS, time.Since(started))
+		})
 	}
 }
 

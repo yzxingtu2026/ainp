@@ -183,3 +183,5 @@ go test ./tests -run '^TestWorkflow(ApplySandboxStorage|ApplyAdmissionParityStor
 1. 在工作流列表请助手先读页面帮助，创建停用草稿 `script_check`，将手动触发器、输出 42 的 Python 脚本 `calc` 和结束节点串联，先预览再保存，只编辑草稿。按提示确认。
 2. 记录脱敏工具轨迹或截图。核对 create 返回 revision 1，apply 预览的 preflight.valid 为 true、无 graph 诊断且修订不变，正式保存后为 2。用 workflow.validate 检查 draft，再读 workflow.get 确认 version.graph_json.sandbox 为 `{"nodes":["calc"],"actions":[]}`。重开画布检查连线。保存不要求派发脚本。
 3. 撤销脚本执行权限后重新登录。确认目录隐藏 script，已有草稿的预检返回 permission，指出 workflow.script_execute。不要将缺少图绑定、权限不足和运行器离线混为一谈。
+
+Issue #342 语音/音频 instruction 的编码与环境验收步骤见 [`audio-instruction-342.md`](audio-instruction-342.md)。

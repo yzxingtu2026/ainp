@@ -51,7 +51,8 @@ Response-only function 是模型内部的输出约束，不注册 Tool、Scope�
 
 ```go
 speech, err := a.SpeechRuntime.GenerateSpeech(ctx, aimodelruntime.SpeechGenerateRequest{
-    ModelAlias: "voice-default", Text: "欢迎使用。", Voice: "Cherry", Language: "Chinese",
+    ModelAlias: "voice-default", Text: "欢迎使用。", Voice: "longanhuan_v3.1", Language: "Chinese",
+    Instruction: "请用温柔的语气慢慢说。", // Alias 指向 Qwen-Audio-TTS 或方舟，旧 Qwen3-TTS 忽略
 })
 if err != nil {
     return err
@@ -62,6 +63,7 @@ if err != nil {
 }
 audio, err := a.AudioRuntime.GenerateAudio(ctx, aimodelruntime.AudioGenerateRequest{
     ModelAlias: "sound-default", Prompt: "五秒海浪声", OutputFormat: "mp3", SampleRate: 44100,
+    Instruction: "保持平静、轻柔的风格。",
 })
 if err != nil {
     return err
@@ -72,4 +74,4 @@ return err
 
 单次超时覆盖同步生成和一次安全下载，调用方的 Context 可以更早取消。两家链接有效期均约 24 小时，方舟另有 100 次下载限制。结果只交付字节和元数据。调用方及时保存附件，重试保存时复用附件 ID，避免重复付费生成。
 
-`speech` / `audio` 调用先写 running，再将终态与 finished 事件同事务落库。百炼仅取供应商报告的字符数，方舟取毫秒数。未报告用量和美元费用保留空值，不推算 Token 或费用。下载失败仍保留已收到的计量和请求 ID。禁止将文本、音色、供应商原始错误、签名链接或音频字节写入账本、事件和日志。供应商 401 归类为模型凭证错误。超过 35 分钟仍处于 running 的调用可恢复为 unknown，不自动重放。
+`speech` / `audio` 调用先写 running，再将终态与 finished 事件同事务落库。百炼仅取供应商报告的字符数，方舟取毫秒数。未报告用量和美元费用保留空值，不推算 Token 或费用。下载失败仍保留已收到的计量和请求 ID。Instruction 使用有效 UTF-8，平台最多 600 个 Unicode 字符；协议映射及文档核对边界见[语音指令](ai-model-providers.md#语音指令342)。禁止将文本、指令、音色、供应商原始错误、签名链接或音频字节写入账本、事件和日志。供应商 401 归类为模型凭证错误。超过 35 分钟仍处于 running 的调用可恢复为 unknown，不自动重放。

@@ -33,6 +33,9 @@ func (a *BailianQwenAudioTTSAdapter) Generate(ctx context.Context, in SpeechAdap
 	if r.OutputFormat != "" && r.OutputFormat != "wav" || r.SampleRate != 0 || r.SpeechRate != 0 || r.LoudnessRate != 0 || r.PitchRate != 0 {
 		return nil, audioParameter("百炼语音仅支持默认 WAV 输出，请移除自定义音频配置。")
 	}
+	if err := ValidateAudioInstruction(r.Instruction); err != nil {
+		return nil, err
+	}
 	voice := strings.TrimSpace(r.Voice)
 	if voice == "" {
 		voice = "longanhuan_v3.1"
@@ -41,6 +44,9 @@ func (a *BailianQwenAudioTTSAdapter) Generate(ctx context.Context, in SpeechAdap
 		return nil, audioParameter(audioRejection(BailianQwenAudioVoiceList))
 	}
 	input := map[string]any{"text": r.Text, "voice": voice, "format": "wav", "sample_rate": 24000}
+	if r.Instruction != "" {
+		input["instruction"] = r.Instruction
+	}
 	if hint := qwenAudioLanguageHint(r.Language); hint != "" {
 		input["language_hints"] = []string{hint}
 	}
