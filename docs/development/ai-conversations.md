@@ -78,8 +78,10 @@ Run 完成、失败或用户停止时，只取剩余队列（无论是否标记�
 
 | 工具 | 租户设置中的 model_alias | 参数 |
 | --- | --- | --- |
-| `builtin:speech.synthesize` | `ai.default_speech_model` | 必填 text（1–600 字符）、voice。按协议选填 language、output_format（wav/mp3，百炼只用 wav） |
-| `builtin:audio.generate` | `ai.default_audio_model` | 必填 prompt（1–10000 字符）。可选 voice、sample_rate 和 output_format（wav/mp3/ogg_opus，Opus 仅 48000 Hz） |
+| `builtin:speech.synthesize` | `ai.default_speech_model` | 必填 text（1–600 字符）、voice。选填 instruction（平台 ≤600 Unicode 字符，情感/语速/风格/方言；旧 Qwen3-TTS 忽略），按协议选填 language、output_format（wav/mp3，百炼只用 wav） |
+| `builtin:audio.generate` | `ai.default_audio_model` | 必填 prompt（1–10000 字符）。可选 instruction（平台 ≤600 Unicode 字符，情感/语速/风格/方言）、voice、sample_rate 和 output_format（wav/mp3/ogg_opus，Opus 仅 48000 Hz） |
+
+instruction 随工具输入、wait/detached 任务载荷和 Worker 公共请求透传，属于用户内容，不进入 Invocation/Outbox/运行日志；协议映射与回退见[语音指令](ai-model-providers.md#语音指令342)。
 
 语音使用[百炼音色名](https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u)或[方舟豆包 TTS 2.0 裸 ID](https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1)。音频生成仅接受方舟 `speaker://ID`，不接受文件、任意 URL 或裸 PCM 输出。音色错误通过适配器的受控说明纠正。
 

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 )
 
@@ -419,6 +420,9 @@ func NewMediaRequest(n Node, raw json.RawMessage) (MediaRequest, error) {
 		if json.Unmarshal(values[kind.InputField], &input) != nil || strings.TrimSpace(input) == "" || utf8.RuneCountInString(input) > kind.MaxCharacters {
 			return req, fmt.Errorf("%s：内容为空或超过 %d 字符", kind.InputField, kind.MaxCharacters)
 		}
+	}
+	if err := aimodelruntime.ValidateAudioInstruction(req.Arguments.Instruction); err != nil {
+		return req, err
 	}
 	if len(req.Arguments.References) > kind.ReferenceRules.Max {
 		return req, fmt.Errorf("references：素材数量超限")

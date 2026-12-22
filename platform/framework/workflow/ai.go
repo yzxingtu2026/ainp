@@ -53,6 +53,7 @@ type MediaRequest struct {
 // The portable graph carries intent only. The tenant/model-specific constraints
 // are provided separately by MediaRuntime.Catalog and rechecked on execution.
 type MediaArguments struct {
+	Instruction   string           `json:"instruction,omitempty" validate:"omitempty,max=600" title:"语音指令" description:"自然语言控制情感、语速、风格或方言，平台最多 600 个 Unicode 字符；仅对支持指令的协议开放，旧百炼 Qwen3-TTS 不支持。" x-ainp-multiline:"true"`
 	Text          string           `json:"text,omitempty" validate:"omitempty,max=600" title:"朗读文本" x-ainp-multiline:"true"`
 	Voice         string           `json:"voice,omitempty" title:"音色" description:"语音合成填预置名或 ID，音频生成可填 speaker://ID。" x-ainp-doc-link:"百炼系统音色=https://help.aliyun.com/zh/model-studio/non-realtime-tts-user-guide#bac280ddf5a1u|方舟豆包 TTS 2.0（speaker:// ID）=https://docs.volcengine.com/docs/DoubaoVoice/Tonelist-1"`
 	Language      string           `json:"language,omitempty" title:"语言"`

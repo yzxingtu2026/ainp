@@ -161,3 +161,19 @@ Discovery 候选逐模型携带 `suggested_type`、`suggested_capabilities`、`s
 不新增环境变量。沿用上方维护窗口和协调备份流程，在 0114 基础上手动执行 `ainp-migrate status`、`ainp-migrate up`、`ainp-migrate status`，核实 0115 已应用再启动新版本。脚本替换 0013 的模型类型检查或补齐缺失的检查，允许既有 video 和新增 audio，放开两种调用模式并增加两个可空非负计量字段。旧记录不回填。新装库由 GORM 建立相同约束。
 
 先停写并核对新增数据。仅在隔离副本执行 `psql -X -v ON_ERROR_STOP=1 -f platform/migrations/down/0115_audio_generation.sql` 演练。须先经设置管理清除新覆盖值和相关引用，移除新部署及供应商音频协议。出现新调用历史或计量值时脚本拒绝丢弃，保留视频类型修复。生产回退采用升级前应用与数据库协调备份并核对增量，或前向修复，禁止手工修改迁移账本。
+
+
+### 语音指令（#342）
+
+公共 `SpeechGenerateRequest` / `AudioGenerateRequest` 只使用 `Instruction`（JSON `instruction,omitempty`），不接受供应商字段名。用于自然语言控制情感、语速、风格或方言；空值不发上游，非空原样传递，不拼接到朗读文本或生成提示词。平台限制有效 UTF-8、最多 600 个 Unicode 字符；这是一项平台边界，不是供应商公布的限长。
+
+| 协议与路由 | 上游字段 | 参数投影 | 计量 |
+| --- | --- | --- | --- |
+| `bailian_qwen_audio_tts` speech | `input.instruction` | 暴露，maxLength=600 | 仍只取报告的 input_characters |
+| `bailian_tts` 的 `qwen-audio-` 前缀兼容路由 | `input.instruction` | 暴露，maxLength=600 | 同上 |
+| `bailian_tts` 旧 Qwen3-TTS 契约 | 忽略，继续正常生成 | 不暴露 | 同上 |
+| `ark_audio` speech / audio | 顶层 `instructions` | 暴露，maxLength=600 | 仍只取报告的 audio_duration_ms |
+
+2026-12-22 核对：[百炼 Qwen-Audio-TTS HTTP API](https://help.aliyun.com/zh/model-studio/qwen-audio-tts-http-api) 明确 `input.instruction`；[指令控制指南](https://help.aliyun.com/zh/model-studio/qwen-tts#指令控制) 明确 Qwen-Audio 系列支持。指南中的 CosyVoice 100 字符及汉字加权规则不适用于本协议；Qwen-Audio 参数未声明限长。[旧 Qwen-TTS HTTP API](https://help.aliyun.com/zh/model-studio/qwen-tts-api) 未声明指令字段，依 Issue 决定忽略。[方舟指定文档](https://docs.volcengine.com/docs/82379/2862272) 当前正文及其官方 Markdown `https://docs.volcengine.com/docs/zh/ark/generate-audio-api.md` 未列 `instructions` 或其限长；此映射遵循 Issue #342 的明确方案，真实端点是否接受并生效必须由审查实测，wire 测试不能证明供应商支持。
+
+指令与 text/prompt 一样属于用户内容，禁止写入 Invocation、finished Outbox、审计或运行日志；持久化任务载荷和工作流配置沿用现有用户内容保护，不增加账本字段。无新增环境变量、迁移或索引。发布时 API/Worker 一起升级；回退前停新任务并排空带 instruction 的在途任务，移除工作流 arguments/mapping 中的 instruction，再回退应用，保留已有附件和计量历史。验收及复现见 `platform/tests/audio-instruction-342.md`。

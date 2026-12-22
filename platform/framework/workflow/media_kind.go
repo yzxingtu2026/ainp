@@ -42,9 +42,9 @@ var mediaKinds = []MediaKind{
 	{ID: aimodel.ModelTypeVideo, NodeType: "video.generate", Title: "生成视频", InputField: "prompt", OutputMedia: "video", output: videoFields, DeferredCode: "model",
 		arguments: visualFields, ReferenceRules: ReferenceRules{MediaType: "image", Max: aimodelruntime.MaxVideoReferenceImages, roles: videoRoles}, requirements: func() aimodel.CapabilityRequirements { return aimodel.VideoRequirements(false) }},
 	{ID: aimodel.ModelTypeSpeech, NodeType: "speech.synthesize", Title: "语音合成", InputField: "text", MaxCharacters: 600, OutputMedia: "audio", output: audioFields, DeferredCode: "model",
-		arguments: []string{"voice", "language", "output_format"}, requirements: aimodel.SpeechRequirements},
+		arguments: []string{"voice", "language", "instruction", "output_format"}, requirements: aimodel.SpeechRequirements},
 	{ID: aimodel.ModelTypeAudio, NodeType: "audio.generate", Title: "音频生成", InputField: "prompt", MaxCharacters: 10000, OutputMedia: "audio", output: audioFields, DeferredCode: "model",
-		arguments: []string{"voice", "sample_rate", "output_format"}, requirements: aimodel.AudioRequirements},
+		arguments: []string{"voice", "sample_rate", "instruction", "output_format"}, requirements: aimodel.AudioRequirements},
 }
 
 func MediaKindForNode(nodeType string) (MediaKind, bool) {
