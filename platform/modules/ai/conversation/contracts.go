@@ -30,16 +30,18 @@ const (
 )
 
 type MemoryRecallRequest struct {
-	Automatic        bool
-	ToolCallIDs      []string
-	Revisions        map[string]uint64
-	SelectTopics     func(context.Context) ([]aimemory.File, error)
-	Query            string
-	AgentID          string
-	Types            []aimemory.ItemType
-	DateFrom, DateTo *time.Time
-	Limit, MaxTokens int
-	NormalOnly       bool
+	Automatic         bool
+	IncludeExperience bool
+	ExperienceOnly    bool
+	ToolCallIDs       []string
+	Revisions         map[string]uint64
+	SelectTopics      func(context.Context) ([]aimemory.File, error)
+	Query             string
+	AgentID           string
+	Types             []aimemory.ItemType
+	DateFrom, DateTo  *time.Time
+	Limit, MaxTokens  int
+	NormalOnly        bool
 }
 
 type MemoryProvenanceRef struct {
@@ -54,6 +56,7 @@ type MemoryRecallItem struct {
 	Type             aimemory.ItemType      `json:"type"`
 	Summary          string                 `json:"summary"`
 	Content          string                 `json:"content"`
+	Confidence       string                 `json:"confidence,omitempty"`
 	Score            float64                `json:"score"`
 	OccurredAt       *time.Time             `json:"occurred_at,omitempty"`
 	OccurredEndAt    *time.Time             `json:"occurred_end_at,omitempty"`

@@ -57,7 +57,7 @@ func (s *AgentRuntimeService) memoryView(ctx context.Context, run *AgentRun, ver
 				priorRevisions[ref.ItemID] = ref.ItemRevision
 			}
 		}
-		req := MemoryRecallRequest{Automatic: automatic, AgentID: trusted.AgentID, Types: []aimemory.ItemType{aimemory.TypePreference, aimemory.TypeFact, aimemory.TypeEvent}, Limit: policy.MaxRecallItems, MaxTokens: budget, NormalOnly: true}
+		req := MemoryRecallRequest{Automatic: automatic, IncludeExperience: true, AgentID: trusted.AgentID, Types: []aimemory.ItemType{aimemory.TypePreference, aimemory.TypeFact, aimemory.TypeEvent}, Limit: policy.MaxRecallItems, MaxTokens: budget, NormalOnly: true}
 		var items []MemoryRecallItem
 		if automatic {
 			req.Query = query
@@ -164,9 +164,9 @@ func RenderMemoryView(items []MemoryRecallItem, prior []MemoryProvenanceRef, bud
 	for _, ref := range prior {
 		seen[ref.ItemID] = ref.ItemRevision
 	}
-	var payload []map[string]any
+	var payload, expPayload []map[string]any
 	var refs []MemoryProvenanceRef
-	var section string
+	var section, expSection string
 	for _, item := range items {
 		ref := item.Provenance
 		if ref.ItemID == "" || ref.ItemRevision <= seen[ref.ItemID] {
@@ -175,6 +175,9 @@ func RenderMemoryView(items []MemoryRecallItem, prior []MemoryProvenanceRef, bud
 		entry := map[string]any{"id": ref.ItemID, "revision": ref.ItemRevision, "type": item.Type, "inferred": item.Inferred, "memory_class": item.MemoryClass, "content": item.Content}
 		if item.Summary != item.Content {
 			entry["summary"] = item.Summary
+		}
+		if item.Confidence != "" {
+			entry["confidence"] = item.Confidence
 		}
 		if item.LocalDate != nil {
 			entry["local_date"] = item.LocalDate.Format(time.DateOnly)
@@ -185,16 +188,25 @@ func RenderMemoryView(items []MemoryRecallItem, prior []MemoryProvenanceRef, bud
 			entry["occurred_timezone"] = item.OccurredTimezone
 		}
 		entry["date_precision"] = item.DatePrecision
-		candidate := append(payload, entry)
+		experience := item.MemoryClass == "experience"
+		template, candidate := "ai/untrusted-user-memory", append(payload, entry)
+		other := expSection
+		if experience {
+			template, candidate = "ai/personal-experience-memory", append(expPayload, entry)
+			other = section
+		}
 		body, _ := json.Marshal(candidate)
-		rendered := prompt.Render("ai/untrusted-user-memory", map[string]any{"Payload": string(body)})
-		if (len(rendered)+3)/4 > budget {
+		rendered := prompt.Render(template, map[string]any{"Payload": string(body)})
+		if (len(other)+len(rendered)+3)/4 > budget {
 			continue
 		}
-		section = rendered
+		if experience {
+			expPayload, expSection = candidate, rendered
+		} else {
+			payload, section = candidate, rendered
+		}
 		seen[ref.ItemID] = ref.ItemRevision
-		payload = candidate
 		refs = append(refs, ref)
 	}
-	return section, refs
+	return expSection + section, refs
 }

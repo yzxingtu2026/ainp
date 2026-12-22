@@ -145,13 +145,20 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 		if strictJSON(args, &input) != nil || strings.TrimSpace(input.Query) == "" || len(input.Types) > 4 {
 			return invalidTool("invalid_request"), nil
 		}
+		experience := false
 		for _, v := range input.Types {
+			if v == "experience" {
+				experience = true
+				continue
+			}
 			typ := aimemory.ItemType(v)
 			if !aimemory.ValidItemType(typ) {
 				return invalidTool("invalid_request"), nil
 			}
 			req.Types = append(req.Types, typ)
 		}
+		req.IncludeExperience = experience || len(input.Types) == 0
+		req.ExperienceOnly = experience && len(req.Types) == 0
 		var err error
 		req.DateFrom, err = parseMemoryDate(input.DateFrom, trusted.Time, false)
 		if err != nil {
@@ -168,6 +175,7 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 			return invalidTool("invalid_request"), nil
 		}
 		req.Limit = input.Limit
+		req.IncludeExperience = true
 	case ReadID, HistoryID:
 		var input memoryItemInput
 		if strictJSON(args, &input) != nil || input.ID == "" || len(input.ID) > 64 {

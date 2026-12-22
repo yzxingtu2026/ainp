@@ -29,16 +29,18 @@ func clampScore(value float64) float64 {
 }
 
 type MemoryRecallRequest struct {
-	Query            string
-	Automatic        bool
-	Revisions        map[string]uint64
-	ToolCallIDs      []string
-	SelectTopics     func(context.Context) ([]aimemory.File, error)
-	AgentID          string
-	Types            []aimemory.ItemType
-	DateFrom, DateTo *time.Time
-	Limit, MaxTokens int
-	NormalOnly       bool
+	Query             string
+	Automatic         bool
+	IncludeExperience bool
+	ExperienceOnly    bool
+	Revisions         map[string]uint64
+	ToolCallIDs       []string
+	SelectTopics      func(context.Context) ([]aimemory.File, error)
+	AgentID           string
+	Types             []aimemory.ItemType
+	DateFrom, DateTo  *time.Time
+	Limit, MaxTokens  int
+	NormalOnly        bool
 }
 type MemoryProvenanceRef struct {
 	ItemID       string           `json:"item_id"`
@@ -61,6 +63,7 @@ type MemoryRecallItem struct {
 	Type             aimemory.ItemType      `json:"type"`
 	Summary          string                 `json:"summary"`
 	Content          string                 `json:"content"`
+	Confidence       string                 `json:"confidence,omitempty"`
 	Score            float64                `json:"score"`
 	OccurredAt       *time.Time             `json:"occurred_at,omitempty"`
 	OccurredEndAt    *time.Time             `json:"occurred_end_at,omitempty"`
@@ -196,7 +199,7 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 	}
 	if len(routes) > 0 && len(scores) == 0 {
 		for i, err := range failures {
-			if err == nil || routes[i].name == "vector_index_unavailable" || routes[i].name == "topic_selection" {
+			if err == nil || routes[i].name == "vector_index_unavailable" || routes[i].name == "topic_selection" || routes[i].name == "experience" || routes[i].name == "experience_references" {
 				continue
 			}
 			return out, fmt.Errorf("memory recall route %s: %w", routes[i].name, err)
@@ -211,44 +214,77 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 		return out, nil
 	}
 	out.CandidateCount = len(ids)
-	rows, err := tenantdata.TenantRaw[MemoryItem](db, plan.sql+" SELECT * FROM visible WHERE id IN ?", plan.args(ids)...)
-	if err != nil {
-		return out, err
+	itemIDs := make([]string, 0, len(ids))
+	dreamIDs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if strings.HasPrefix(id, dreamRefPrefix) {
+			dreamIDs = append(dreamIDs, id)
+		} else {
+			itemIDs = append(itemIDs, id)
+		}
+	}
+	var rows []MemoryItem
+	if len(itemIDs) > 0 {
+		rows, err = tenantdata.TenantRaw[MemoryItem](db, plan.sql+" SELECT * FROM visible WHERE id IN ?", plan.args(itemIDs)...)
+		if err != nil {
+			return out, err
+		}
 	}
 	now := trusted.Time.EvaluatedAtUTC
-	score := func(i MemoryItem) float64 {
-		age := max(0, now.Sub(i.ObservedAt).Hours()/24)
-		return scores[key{i.ID, i.Revision}] + 0.04/(1+age/365) + .03*clampScore(i.Confidence) + .02*clampScore(float64(i.Importance)/100)
+	type entry struct {
+		item  MemoryRecallItem
+		score float64
 	}
-	sort.Slice(rows, func(i, j int) bool {
-		a, b := score(rows[i]), score(rows[j])
-		if a == b {
-			return rows[i].ID < rows[j].ID
-		}
-		return a > b
-	})
-	seen := map[string]bool{}
+	entries := make([]entry, 0, len(rows)+len(dreamIDs))
 	for _, row := range rows {
-		if len(out.Items) >= req.Limit {
-			break
-		}
 		if scores[key{row.ID, row.Revision}] == 0 {
 			continue
 		}
-		text := strings.Join(strings.Fields(row.Content), " ")
+		age := max(0, now.Sub(row.ObservedAt).Hours()/24)
+		sc := scores[key{row.ID, row.Revision}] + 0.04/(1+age/365) + .03*clampScore(row.Confidence) + .02*clampScore(float64(row.Importance)/100)
+		entries = append(entries, entry{score: sc, item: MemoryRecallItem{ID: row.ID, Inferred: row.Inferred, MemoryClass: row.MemoryClass, Type: row.Type, Summary: row.Summary, Content: row.Content, Score: sc, OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: true, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}}})
+	}
+	if len(dreamIDs) > 0 {
+		dreamItems, dreamErr := hydrateDreamItems(ctx, s.db.WithContext(ctx), n, dreamIDs)
+		if dreamErr != nil {
+			return out, dreamErr
+		}
+		for _, item := range dreamItems {
+			if scores[key{item.ID, item.Provenance.ItemRevision}] == 0 {
+				continue
+			}
+			age := max(0, now.Sub(item.ObservedAt).Hours()/24)
+			confidence := map[string]float64{"observed": 0.9, "confirmed": 0.8, "derived": 0.5}[item.Confidence]
+			sc := scores[key{item.ID, item.Provenance.ItemRevision}] + 0.04/(1+age/365) + .03*confidence
+			item.Score = sc
+			entries = append(entries, entry{item: item, score: sc})
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].score == entries[j].score {
+			return entries[i].item.ID < entries[j].item.ID
+		}
+		return entries[i].score > entries[j].score
+	})
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if len(out.Items) >= req.Limit {
+			break
+		}
+		text := strings.Join(strings.Fields(e.item.Content), " ")
 		if text == "" {
-			text = row.Summary
+			text = e.item.Summary
 		}
 		if seen[text] {
 			continue
 		}
-		estimate := (len(row.Summary) + len(row.Content) + 3) / 4
+		estimate := (len(e.item.Summary) + len(e.item.Content) + 3) / 4
 		if estimate+out.TokenEstimate > req.MaxTokens {
 			continue
 		}
 		seen[text] = true
 		out.TokenEstimate += estimate
-		out.Items = append(out.Items, MemoryRecallItem{ID: row.ID, Inferred: row.Inferred, MemoryClass: row.MemoryClass, Type: row.Type, Summary: row.Summary, Content: row.Content, Score: score(row), OccurredAt: row.OccurredAt, OccurredEndAt: row.OccurredEndAt, OccurredTimezone: row.OccurredTimezone, LocalDate: row.LocalDate, DatePrecision: row.DatePrecision, ObservedAt: row.ObservedAt, ValidFrom: row.ValidFrom, ValidTo: row.ValidTo, Current: true, Provenance: MemoryProvenanceRef{ItemID: row.ID, ItemRevision: row.Revision}})
+		out.Items = append(out.Items, e.item)
 	}
 	out.ReturnedCount = len(out.Items)
 	if len(out.Items) == 0 {
@@ -264,9 +300,17 @@ func (s *MemoryRetrievalService) Retrieve(ctx context.Context, req MemoryRecallR
 }
 
 func (p recallPlan) loadEvidence(db tenantdata.TenantDatabase, items []MemoryRecallItem) error {
-	ids := make([]string, len(items))
+	idxs := make([]int, 0, len(items))
+	ids := make([]string, 0, len(items))
 	for i, item := range items {
-		ids[i] = item.ID
+		if strings.HasPrefix(item.Provenance.ItemID, dreamRefPrefix) {
+			continue
+		}
+		idxs = append(idxs, i)
+		ids = append(ids, item.ID)
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	rows, err := tenantdata.TenantRaw[struct {
 		ID       string
@@ -279,10 +323,10 @@ func (p recallPlan) loadEvidence(db tenantdata.TenantDatabase, items []MemoryRec
 	if err != nil {
 		return err
 	}
-	if len(rows) != len(items) {
+	if len(rows) != len(ids) {
 		return aimemory.ErrRevisionConflict
 	}
-	for i := range items {
+	for _, i := range idxs {
 		ref := &items[i].Provenance
 		for _, r := range rows {
 			if r.ID == ref.ItemID {

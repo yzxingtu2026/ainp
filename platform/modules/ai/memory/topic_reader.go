@@ -3,9 +3,11 @@ package memory
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
+	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 )
 
@@ -46,6 +48,38 @@ func (r topicReader) files(ctx context.Context, n aimemory.Namespace, path strin
 		f.ItemID, f.ItemRevision = row.ItemID, row.ItemRevision
 		files = append(files, f)
 	}
+	// Experience lessons are first-class index entries so topic selection and
+	// the MEMORY.md projection surface them like any other authorized memory.
+	raw := r.backend.db.WithContext(ctx)
+	trusted, _ := runtimecontext.FromContext(ctx)
+	if experienceVisible(ctx, raw, n.UserID, n, trusted) {
+		notes, err := experienceNotes(ctx, raw, n)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		for _, f := range files {
+			seen[f.ItemID] = true
+		}
+		for _, note := range notes {
+			id := dreamRefID(note)
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			content := note.Title + "\n" + note.Summary
+			f := aimemory.File{
+				Path:    "dream/experience-" + strings.TrimPrefix(id, dreamRefPrefix) + ".md",
+				Content: content, Revision: 1, ContentHash: aimemory.ContentHash(content),
+				ModifiedAt: note.CreatedAt, ItemID: id, ItemRevision: 1,
+			}
+			if aimemory.ValidateTopicPath(f.Path) != nil || path != "" && f.Path != path {
+				continue
+			}
+			files = append(files, f)
+		}
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	return files, nil
 }
 

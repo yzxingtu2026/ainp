@@ -23,6 +23,7 @@ type DreamResult struct {
 	Confidence string        `json:"confidence"`
 	Sources    []DreamSource `json:"sources"`
 	ExpiresAt  *time.Time    `json:"expires_at,omitempty"`
+	CreatedAt  time.Time     `json:"created_at,omitempty"`
 }
 
 func (s *MemoryConsolidationService) Results(ctx context.Context, n aimemory.Namespace) ([]DreamResult, error) {
@@ -63,7 +64,7 @@ func readDreamResults(ctx context.Context, db *gorm.DB, user string, n *aimemory
 				ids = append(ids, ref.ID)
 			}
 		}
-		results = append(results, DreamResult{Kind: note.Kind, Title: note.Title, Summary: note.Summary, Confidence: note.Confidence, Sources: refs, ExpiresAt: note.ExpiresAt})
+		results = append(results, DreamResult{Kind: note.Kind, Title: note.Title, Summary: note.Summary, Confidence: note.Confidence, Sources: refs, ExpiresAt: note.ExpiresAt, CreatedAt: note.CreatedAt})
 	}
 	facts, err := readDreamFacts(ctx, db, user, dreamIncremental, ids)
 	if err != nil {

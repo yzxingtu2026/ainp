@@ -572,13 +572,13 @@ func TestMemoryTaskTraceRecallPostgres(t *testing.T) {
 	snap, _ := runtimecontext.NewTimeSnapshot(now, "Asia/Shanghai", "user_preference")
 	recallCtx := runtimecontext.WithTrusted(ctx, &runtimecontext.TrustedRuntimeContext{TenantID: "tenant-a", PrincipalID: "user-a", AgentID: "agent-a", AgentVersionID: "version-a", RunID: "run-new", ConversationID: "conv-new", AutoMemoryEnabled: true, Time: snap})
 	retriever := ai.NewMemoryRetrievalService(db, recallEmbedding{})
-	result, err := retriever.Retrieve(recallCtx, ai.MemoryRecallRequest{Automatic: true, Query: "库存分批导入怎么做", AgentID: "agent-a", Limit: 5, MaxTokens: 2000, NormalOnly: true})
+	result, err := retriever.Retrieve(recallCtx, ai.MemoryRecallRequest{Automatic: true, IncludeExperience: true, Query: "库存分批导入怎么做", AgentID: "agent-a", Limit: 5, MaxTokens: 2000, NormalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var experience *ai.MemoryRecallItem
 	for i := range result.Items {
-		if result.Items[i].MemoryClass == "experience" {
+		if result.Items[i].MemoryClass == "experience" && strings.Contains(result.Items[i].Content, "分批导入") {
 			experience = &result.Items[i]
 		}
 	}
@@ -588,7 +588,7 @@ func TestMemoryTaskTraceRecallPostgres(t *testing.T) {
 	if len(experience.Provenance.TraceRefs) == 0 || experience.Provenance.TraceRefs[0].RunID != "run-import" {
 		t.Fatalf("trace provenance in recall: %+v", experience.Provenance)
 	}
-	video, err := retriever.Retrieve(recallCtx, ai.MemoryRecallRequest{Automatic: true, Query: "视频渲染参数", AgentID: "agent-a", Limit: 5, MaxTokens: 2000, NormalOnly: true})
+	video, err := retriever.Retrieve(recallCtx, ai.MemoryRecallRequest{Automatic: true, IncludeExperience: true, Query: "视频渲染参数", AgentID: "agent-a", Limit: 5, MaxTokens: 2000, NormalOnly: true})
 	if err != nil {
 		t.Fatal(err)
 	}

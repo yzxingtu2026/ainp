@@ -263,7 +263,7 @@ func TestMemoryHybridRecallHardFiltersAndDegrades(t *testing.T) {
 		return got
 	}
 	check(nil, "青鸟计划", "old")
-	check(nil, "会议", "old")
+	check(nil, "开会", "old")
 	check(nil, "昨天", "old")
 	check(nil, "上月", "month")
 	check(nil, "天文望远镜", "")

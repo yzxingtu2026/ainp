@@ -19,6 +19,7 @@ type recallPlan struct {
 	sql     string
 	filters []any
 	dated   bool
+	n       aimemory.Namespace
 }
 
 func (p recallPlan) args(extra ...any) []any {
@@ -27,7 +28,7 @@ func (p recallPlan) args(extra ...any) []any {
 
 func planRecall(r MemoryRecallRequest, n aimemory.Namespace, snapshot runtimecontext.TimeSnapshot) recallPlan {
 	now := snapshot.EvaluatedAtUTC
-	p := recallPlan{sql: `WITH visible AS (SELECT i.* FROM ai_memory_items i
+	p := recallPlan{n: n, sql: `WITH visible AS (SELECT i.* FROM ai_memory_items i
  WHERE i.tenant_id=? AND i.user_id=? AND i.status='active' AND i.forgotten_at IS NULL AND i.sensitivity='normal'
  AND (i.agent_id IS NULL OR i.agent_id=?) AND i.project_id IS NOT DISTINCT FROM ?
  AND (i.expires_at IS NULL OR i.expires_at>?) AND (i.valid_from IS NULL OR i.valid_from<=?) AND (i.valid_to IS NULL OR i.valid_to>?)`,
@@ -66,19 +67,11 @@ func planRecall(r MemoryRecallRequest, n aimemory.Namespace, snapshot runtimecon
 	return p
 }
 
-// Use the platform Han bigram tokenizer plus a bounded domain vocabulary.
-// Synonyms improve recall even when the embedding service is offline.
+// Use the platform Han bigram tokenizer only. Query semantics belong to the
+// model (agent reformulation, topic selection, embeddings), not a domain
+// vocabulary baked into the platform.
 func recallTerms(query string) string {
-	terms := aitool.LexicalTerms(query)
-	for _, group := range [][]string{{"称呼", "叫我", "名字", "preferred_address", "nickname"}, {"风格", "语气", "格式", "回答方式", "response_style"}, {"偏好", "喜好", "喜欢"}, {"简洁", "简短", "精简", "简明"}, {"会议", "开会", "例会"}, {"决定", "决策", "敲定", "选型"}, {"项目背景", "项目概况", "项目介绍"}, {"经验", "教训", "复盘"}, {"采购", "购入", "购买"}, {"供应商", "供货商"}} {
-		for _, word := range group {
-			if strings.Contains(query, word) {
-				terms = append(terms, group...)
-				break
-			}
-		}
-	}
-	b, _ := json.Marshal(terms)
+	b, _ := json.Marshal(aitool.LexicalTerms(query))
 	return string(b)
 }
 
@@ -89,9 +82,47 @@ func (p recallPlan) routes(ctx context.Context, s *MemoryRetrievalService, db te
 			return tenantdata.TenantRaw[recallHit](db, p.sql+sql, p.args(args...)...)
 		}})
 	}
+	expAllowed := false
+	if r.IncludeExperience || r.ExperienceOnly || r.Revisions != nil {
+		if t, ok := runtimecontext.FromContext(ctx); ok {
+			expAllowed = experienceVisible(ctx, s.db.WithContext(ctx), t.PrincipalID, p.n, t)
+		}
+	}
 	if r.Revisions != nil {
-		refs, _ := json.Marshal(r.Revisions)
+		itemRefs := map[string]uint64{}
+		dreamWant := map[string]bool{}
+		for id, rev := range r.Revisions {
+			if strings.HasPrefix(id, dreamRefPrefix) {
+				dreamWant[id] = true
+			} else {
+				itemRefs[id] = rev
+			}
+		}
+		refs, _ := json.Marshal(itemRefs)
 		add("references", ` SELECT id,revision,1 AS score FROM visible JOIN jsonb_each_text(?::jsonb) ref ON id=ref.key AND (ref.value='0' OR revision=ref.value::bigint)`, string(refs))
+		if len(dreamWant) > 0 && expAllowed {
+			routes = append(routes, recallRoute{"experience_references", func() ([]recallHit, error) {
+				notes, err := experienceNotes(ctx, s.db.WithContext(ctx), p.n)
+				if err != nil {
+					return nil, err
+				}
+				var hits []recallHit
+				for _, note := range notes {
+					if id := dreamRefID(note); dreamWant[id] {
+						hits = append(hits, recallHit{ID: id, Revision: 1, Score: 1})
+					}
+				}
+				return hits, nil
+			}})
+		}
+		return routes
+	}
+	if r.ExperienceOnly {
+		if expAllowed {
+			routes = append(routes, recallRoute{"experience", func() ([]recallHit, error) {
+				return experienceHits(ctx, s.db.WithContext(ctx), p.n, r.Query)
+			}})
+		}
 		return routes
 	}
 	q := strings.ToLower(r.Query)
@@ -127,6 +158,11 @@ func (p recallPlan) routes(ctx context.Context, s *MemoryRetrievalService, db te
  WHERE strpos(lower(summary||' '||content),m[1])>0)
  ORDER BY length(attribute_value) DESC,id LIMIT 64`, q, q)
 	routes = append(routes, recallRoute{"vector_index_unavailable", func() ([]recallHit, error) { return p.vector(ctx, s, db, r.Query) }})
+	if r.IncludeExperience && expAllowed {
+		routes = append(routes, recallRoute{"experience", func() ([]recallHit, error) {
+			return experienceHits(ctx, s.db.WithContext(ctx), p.n, r.Query)
+		}})
+	}
 	if r.SelectTopics != nil {
 		routes = append(routes, recallRoute{"topic_selection", func() ([]recallHit, error) {
 			files, err := r.SelectTopics(ctx)
