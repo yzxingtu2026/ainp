@@ -218,6 +218,7 @@ function configureDiscoveredModel(model: Api.AI.RemoteModel, _queued: string[], 
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '-')
         .replace(/^-+|-+$/g, '')
+        .replace(/^[^a-z]+/, '')
         .slice(0, 64) || 'model',
     remote_model_id: model.id,
     display_name: model.display_name || model.id,
@@ -243,6 +244,10 @@ watch(visible, (opened, wasOpened) => {
   }
 });
 async function save() {
+  if (!/^[a-z][a-z0-9_-]{1,63}$/.test(form.code)) {
+    window.$message?.warning($t('aiModel.codeInvalid'));
+    return;
+  }
   if (!form.protocol || !executionProtocols.value.some(type => type.protocol === form.protocol)) {
     window.$message?.warning($t('aiModel.selectDeploymentProtocol'));
     return;
@@ -337,6 +342,10 @@ function openAlias(r: Api.AI.Deployment) {
 async function bindAlias() {
   const code = aliasCode.value.trim();
   if (!aliasDeployment.value || !code) return;
+  if (!/^[a-zA-Z][a-zA-Z0-9._-]{0,63}$/.test(code)) {
+    window.$message?.warning($t('aiModel.aliasCodeInvalid'));
+    return;
+  }
   const { error } = await upsertAIAlias(code, aliasDeployment.value.id);
   if (!error) {
     aliasVisible.value = false;
@@ -505,7 +514,9 @@ watch(
             placeholder="请选择供应商"
           />
         </NFormItem>
-        <NFormItem label="代码"><NInput v-model:value="form.code" :disabled="Boolean(editing)" /></NFormItem>
+        <NFormItem label="代码">
+          <NInput v-model:value="form.code" :disabled="Boolean(editing)" :placeholder="$t('aiModel.codePlaceholder')" />
+        </NFormItem>
         <NFormItem label="远端模型 ID">
           <NInput v-model:value="form.remote_model_id" :disabled="Boolean(editing)" />
         </NFormItem>
@@ -634,7 +645,7 @@ watch(
       @configure="configureDiscoveredModel"
     />
     <NModal v-model:show="aliasVisible" preset="card" :title="$t('aiModel.bindAlias')" class="w-460px max-w-90vw">
-      <NInput v-model:value="aliasCode" maxlength="64" placeholder="general-chat" @keyup.enter="bindAlias" />
+      <NInput v-model:value="aliasCode" maxlength="64" :placeholder="$t('aiModel.aliasCodePlaceholder')" @keyup.enter="bindAlias" />
       <template #footer>
         <NButton type="primary" :disabled="!aliasCode.trim()" @click="bindAlias">绑定</NButton>
       </template>

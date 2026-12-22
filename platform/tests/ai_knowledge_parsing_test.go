@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/aiknowledge"
+	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
 )
 
 const syntheticUniGBReceiptText = "测试银行客户回单 户名：测试公司 交易金额：人民币 123.45 交易渠道：超级网银2.0"
@@ -529,7 +530,7 @@ func TestKnowledgeFixedTokenChunkerIsDeterministicAndTraceable(t *testing.T) {
 		t.Fatalf("chunks are not deterministic: %#v", first)
 	}
 	for _, chunk := range first {
-		if chunk.SourceRevision != doc.SourceRevision || chunk.ParserVersion != aiknowledge.ParserVersion || chunk.ChunkingVersion != "fixed-tokens-v1" || chunk.PreprocessingVersion != "normalize-text-v2" {
+		if chunk.SourceRevision != doc.SourceRevision || chunk.ParserVersion != aiknowledge.ParserVersion || chunk.ChunkingVersion != "fixed-tokens-v2" || chunk.PreprocessingVersion != "normalize-text-v2" {
 			t.Fatalf("missing provenance: %#v", chunk)
 		}
 	}
@@ -540,5 +541,48 @@ func TestKnowledgeFixedTokenChunkerIsDeterministicAndTraceable(t *testing.T) {
 	})
 	if err != nil || len(nulChunks) != 1 || strings.ContainsRune(nulChunks[0].Text, 0) || !strings.Contains(nulChunks[0].Text, "validtext") || !strings.Contains(nulChunks[0].Text, "\uFFFD") {
 		t.Fatalf("unsafe parser text was not normalized: %#v %v", nulChunks, err)
+	}
+}
+
+func TestKnowledgeFixedTokenChunkerHandlesCJKAndByteLimits(t *testing.T) {
+	chunker := aiknowledge.NewFixedTokenChunker()
+	doc := parsingDoc("text/plain", "zh.txt")
+	config := aiknowledge.ChunkingConfig{Strategy: aiknowledge.ChunkingFixedTokens, ChunkSize: 100, ChunkOverlap: 10}
+	text := strings.Repeat("脊柱侧弯支具需要每天佩戴二十小时以上。", 400)
+	chunks, err := chunker.Chunk(context.Background(), aiknowledge.ChunkInput{Document: doc, Config: config, Sections: []aiknowledge.ParsedSection{{Text: text, ParserVersion: aiknowledge.ParserVersion}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chunks) < 2 {
+		t.Fatalf("space-free CJK paragraph must be split into multiple chunks, got %d", len(chunks))
+	}
+	for _, chunk := range chunks {
+		if len(chunk.Text) > aimodelruntime.MaxEmbeddingItemBytes || chunk.TokenCount > config.ChunkSize {
+			t.Fatalf("chunk exceeds token or byte budget: tokens=%d bytes=%d", chunk.TokenCount, len(chunk.Text))
+		}
+	}
+	if strings.Contains(chunks[0].Text, " ") || !strings.Contains(chunks[0].Text, "脊柱侧弯") {
+		t.Fatalf("adjacent CJK runes must stay unspaced: %q", chunks[0].Text)
+	}
+	blobChunks, err := chunker.Chunk(context.Background(), aiknowledge.ChunkInput{
+		Document: doc,
+		Config:   config,
+		Sections: []aiknowledge.ParsedSection{{Text: strings.Repeat("a", 100*1024), ParserVersion: aiknowledge.ParserVersion}},
+	})
+	if err != nil || len(blobChunks) < 4 {
+		t.Fatalf("oversized whitespace-free token must be hard split: chunks=%d err=%v", len(blobChunks), err)
+	}
+	for _, chunk := range blobChunks {
+		if len(chunk.Text) > aimodelruntime.MaxEmbeddingItemBytes {
+			t.Fatalf("hard-split chunk exceeds byte budget: %d", len(chunk.Text))
+		}
+	}
+	mixed, err := chunker.Chunk(context.Background(), aiknowledge.ChunkInput{
+		Document: doc,
+		Config:   config,
+		Sections: []aiknowledge.ParsedSection{{Text: "佩戴brace每天20小时", ParserVersion: aiknowledge.ParserVersion}},
+	})
+	if err != nil || len(mixed) != 1 || !strings.Contains(mixed[0].Text, "brace") || !strings.Contains(mixed[0].Text, "佩戴") {
+		t.Fatalf("mixed CJK/latin text must keep both scripts: %#v %v", mixed, err)
 	}
 }

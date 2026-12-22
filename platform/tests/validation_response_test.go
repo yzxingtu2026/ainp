@@ -25,8 +25,8 @@ func TestValidationFieldResponseKeepsSpecificRuleAndLocalizesGenericRule(t *test
 	}{
 		{"specific generic key", i18n.LangZhCN, "validation.invalid", "must start with a lowercase letter", "must start with a lowercase letter"},
 		{"empty generic key", i18n.LangZhCN, "validation.invalid", "", "字段值不正确"},
-		{"dedicated Chinese key", i18n.LangZhCN, "validation.alias_code_format", "fallback", "须以小写字母开头"},
-		{"dedicated English key", i18n.LangEn, "validation.alias_code_format", "fallback", "must start with a lowercase letter"},
+		{"dedicated Chinese key", i18n.LangZhCN, "validation.alias_code_format", "fallback", "须以字母开头"},
+		{"dedicated English key", i18n.LangEn, "validation.alias_code_format", "fallback", "must start with a letter"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			failure := errs.ValidationKey("common.validation_failed", "validation failed", errs.FieldError{Field: "code", Message: tc.message, MessageKey: tc.key})
@@ -58,7 +58,7 @@ func TestAliasCodeResponseShowsLocalizedRule(t *testing.T) {
 	}
 	service := modelruntime.NewService(nil, nil, nil)
 	ctx := auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "tenant-test"})
-	for _, code := range []string{"Doubao-Seedance-2.5-flash", "bad!code"} {
+	for _, code := range []string{"1bad-lead", "bad!code"} {
 		_, err := service.UpsertAlias(ctx, modelruntime.AliasUpsertRequest{Code: code, DeploymentID: "unused"})
 		if err == nil {
 			t.Fatalf("invalid alias %q was accepted", code)

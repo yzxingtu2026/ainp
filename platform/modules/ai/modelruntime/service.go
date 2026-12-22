@@ -24,7 +24,7 @@ import (
 const enabled = "enabled"
 
 var codePattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
-var aliasCodePattern = regexp.MustCompile(`^[a-z][a-z0-9._-]{0,63}$`)
+var aliasCodePattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9._-]{0,63}$`)
 
 func credentialAAD(tenantID, providerID string) []byte {
 	return []byte("ai-provider:" + tenantID + ":" + providerID)
@@ -432,8 +432,14 @@ func (s *Service) validateDeployment(provider Provider, r *DeploymentCreateReque
 // validateDeploymentShape checks the request contract before any provider row is
 // locked, so invalid payloads fail fast without touching persistence.
 func (s *Service) validateDeploymentShape(r *DeploymentCreateRequest) error {
-	if !codePattern.MatchString(r.Code) || !r.ModelType.Valid() {
-		return errs.Validation("invalid deployment code or model type")
+	if !codePattern.MatchString(r.Code) {
+		return errs.ValidationKey("ai.deployment.code_invalid",
+			"code must start with a lowercase letter and contain only lowercase letters, digits, hyphens or underscores (2-64 characters)",
+			errs.FieldError{Field: "code", Message: "invalid deployment code", MessageKey: "ai.deployment.code_invalid"})
+	}
+	if !r.ModelType.Valid() {
+		return errs.ValidationKey("ai.deployment.model_type_invalid", "invalid model type",
+			errs.FieldError{Field: "model_type", Message: "invalid model type", MessageKey: "ai.deployment.model_type_invalid"})
 	}
 	if err := r.Capabilities.Validate(); err != nil {
 		return errs.Validation(err.Error())
@@ -757,7 +763,7 @@ func (s *Service) UpsertAlias(ctx context.Context, r AliasUpsertRequest) (any, e
 		return nil, e
 	}
 	if !aliasCodePattern.MatchString(r.Code) {
-		return nil, errs.ValidationKey("common.validation_failed", "invalid alias code", errs.FieldError{Field: "code", Message: "must start with a lowercase letter and contain only lowercase letters, digits, dot, underscore or hyphen (1–64 characters)", MessageKey: "validation.alias_code_format"})
+		return nil, errs.ValidationKey("validation.alias_code_format", "must start with a letter and contain only letters, digits, dots, underscores or hyphens (1–64 characters)", errs.FieldError{Field: "code", Message: "must start with a letter and contain only letters, digits, dots, underscores or hyphens (1–64 characters)", MessageKey: "validation.alias_code_format"})
 	}
 	var deployment Deployment
 	if e = s.db.WithContext(ctx).Where("id=? AND status=?", r.DeploymentID, enabled).First(&deployment).Error; e != nil && e != gorm.ErrRecordNotFound {
