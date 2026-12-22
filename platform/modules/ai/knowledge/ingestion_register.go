@@ -90,7 +90,7 @@ func RegisterKnowledgeIngestion(a *app.App, knowledge *KnowledgeService, ingesti
 		if err != nil {
 			return nil, err
 		}
-		err = a.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		err = knowledge.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			// 立即回到待处理，让客户端在 worker 认领前就能看到进行中状态。
 			if err := tx.Model(&KnowledgeDocument{}).Where("id=?", document.ID).
 				Updates(map[string]any{"ingestion_status": aiknowledge.DocumentPending, "ingestion_error_category": ""}).Error; err != nil {
