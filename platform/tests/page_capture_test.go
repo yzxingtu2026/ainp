@@ -43,6 +43,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/sandboxexec"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/speechsynthesis"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/videogeneration"
+	"github.com/yzxingtu2026/ainp/platform/modules/ai/experience/webreading"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"github.com/yzxingtu2026/ainp/platform/modules/system"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/attachments"
@@ -377,7 +378,7 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 		sandboxexec.New(nil, nil, 0, 0),
 		videogeneration.New(nil, nil, nil),
 		speechsynthesis.New(nil, nil), audiogeneration.New(nil, nil),
-		imagegeneration.New(nil, nil),
+		imagegeneration.New(nil, nil), webreading.New(nil),
 	); err != nil {
 		t.Fatal(err)
 	}

@@ -62,11 +62,11 @@ func TestWebReaderToolRuntimePostgres(t *testing.T) {
 	ac := auth.MustFromContext(ctx)
 	store := tenant.GuardedDB(db).WithContext(ctx)
 	runID := "web-run"
-	run := ai.AgentRun{ID: runID, TenantID: ac.TenantID, UserID: ac.PrincipalID, ConversationID: "web-conversation", AgentVersionID: "web-version", Status: "running", ToolPermissionMode: aitool.PermissionAsk}
+	run := ai.AgentRun{ID: runID, TenantID: ac.TenantID, UserID: ac.PrincipalID, ConversationID: "web-conversation", AgentVersionID: "web-version", Status: "running", ToolPermissionMode: aitool.PermissionAsk, BudgetJSON: json.RawMessage(`{}`)}
 	if err := store.Create(&run).Error; err != nil {
 		t.Fatal(err)
 	}
-	scope := ai.ToolScope{ID: "web-scope", TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, PrincipalKind: string(auth.PrincipalKindAccount), ClientSurface: ac.ClientSurface, Realm: string(ac.Realm), AuthVersion: ac.AuthVersion, AgentRunID: &runID, AllowedToolsJSON: json.RawMessage(`["builtin:web.read"]`), ExpiresAt: time.Now().Add(time.Hour)}
+	scope := ai.ToolScope{ID: "web-scope", TenantID: ac.TenantID, PrincipalID: ac.PrincipalID, PrincipalKind: string(auth.PrincipalKindAccount), ClientSurface: ac.ClientSurface, Audience: ac.Audience, Realm: string(ac.Realm), SessionID: ac.SessionID, AuthVersion: ac.AuthVersion, AgentRunID: &runID, AllowedToolsJSON: json.RawMessage(`["builtin:web.read"]`), ExpiresAt: time.Now().Add(time.Hour)}
 	if err := store.Create(&scope).Error; err != nil {
 		t.Fatal(err)
 	}

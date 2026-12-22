@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -248,7 +250,7 @@ func TestWebReaderFetchGuards(t *testing.T) {
 }
 
 func webActor() context.Context {
-	return aitool.WithScopeID(auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t1", PrincipalID: "u1", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "u1"}, Realm: auth.RealmTenant, ClientSurface: auth.TenantConsoleSurface, AuthVersion: 1}), "web-scope")
+	return aitool.WithScopeID(auth.WithContext(context.Background(), &auth.Context{Authenticated: true, TenantID: "t1", PrincipalID: "u1", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "u1"}, Realm: auth.RealmTenant, ClientSurface: auth.TenantConsoleSurface, SessionID: "web-session", AuthVersion: 1}), "web-scope")
 }
 
 // The HTTPS server is a wire fixture. Its client is injected only after production
@@ -380,16 +382,40 @@ func TestWebReaderLivePublicPages(t *testing.T) {
 		content []string
 	}{
 		{"https://help.aliyun.com/zh/model-studio/qwen-tts", []string{"语音合成", "HTTP", "\n|"}},
-		{"https://docs.volcengine.com/docs/doubao-voice/tone-list-3", []string{"音色", "tuanzi", "\n|"}},
+		{"https://docs.volcengine.com/docs/doubao-voice/tone-list-3/", []string{"音色", "tuanzi", "\n|"}},
 		{"https://www.ruanyifeng.com/blog/2025/01/weekly-issue-333.html", []string{"一切都要支付两次", "书非借不能读也"}},
 	} {
 		t.Run(tc.address, func(t *testing.T) {
-			got, err := webreader.New().Read(context.Background(), webreader.Request{URL: tc.address, Mode: "full"})
+			// Vendor documentation CDNs intermittently serve a JS-only navigation
+			// shell instead of the same static page, and can cache that variant.
+			// Retry a bounded number of times with distinct cache keys, but only
+			// accept an attempt that contains the real content.
+			var got webreader.Result
+			var err error
+			for attempt := 1; attempt <= 6; attempt++ {
+				address := fmt.Sprintf("%s?ainp_attempt=%d", tc.address, attempt)
+				got, err = webreader.New().Read(context.Background(), webreader.Request{URL: address, Mode: "full"})
+				if err == nil && got.Untrusted && len(got.Markdown) >= 200 {
+					missing := ""
+					for _, want := range tc.content {
+						if !strings.Contains(got.Markdown, want) {
+							missing = want
+							break
+						}
+					}
+					if missing == "" {
+						break
+					}
+					err = fmt.Errorf("attempt %d missing %q (navigation shell is not acceptance): bytes=%d title=%q", attempt, missing, len(got.Markdown), got.Title)
+				} else if err == nil {
+					err = fmt.Errorf("attempt %d has no readable static content: bytes=%d", attempt, len(got.Markdown))
+				}
+				if attempt < 6 {
+					time.Sleep(time.Second)
+				}
+			}
 			if err != nil {
 				t.Fatal(err)
-			}
-			if !got.Untrusted || len(got.Markdown) < 200 {
-				t.Fatalf("no readable static content: bytes=%d", len(got.Markdown))
 			}
 			for _, want := range tc.content {
 				if !strings.Contains(got.Markdown, want) {
