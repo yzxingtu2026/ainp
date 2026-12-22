@@ -390,7 +390,9 @@ type MemoryUpdateInput struct {
 }
 
 type MemoryForgetInput struct {
-	IDs []string `json:"ids,omitempty" validate:"omitempty,max=8,dive,required,max=64" title:"记忆 ID" description:"Fill yourself with the exact ids of memories to delete (from your search/list/read results or ids the user quoted); omit to resolve the target from the user message"`
+	IDs          []string `json:"ids,omitempty" validate:"omitempty,max=8,dive,required,max=64" title:"记忆 ID" description:"Fill yourself with the exact ids of memories to delete (from your search/list/read results or ids the user quoted)"`
+	ClearProject bool     `json:"clear_project,omitempty" title:"清空项目记忆" description:"Set true only when the user asked to clear all memories of a project"`
+	ProjectID    string   `json:"project_id,omitempty" validate:"omitempty,max=64" title:"项目 ID" description:"Optional granted project to clear; defaults to the current conversation project"`
 }
 
 type scopeContextKey struct{}

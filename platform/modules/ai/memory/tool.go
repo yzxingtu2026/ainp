@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -10,9 +11,11 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/runtimecontext"
 	tenantdata "github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/validation"
+	"gorm.io/gorm"
 )
 
 func parseMemoryDate(value string, snapshot runtimecontext.TimeSnapshot, end bool) (*time.Time, error) {
@@ -155,14 +158,17 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 			if strictJSON(args, &input) != nil || validation.Struct(&input) != nil {
 				return invalidTool("invalid_request"), nil
 			}
-			if len(input.IDs) > 0 {
-				return t.forgetDirect(ctx, trusted, input.IDs)
+			return t.forget(ctx, trusted, input)
+		} else if id == UpdateID {
+			var input aitool.MemoryUpdateInput
+			if strictJSON(args, &input) != nil || validation.Struct(&input) != nil {
+				return invalidTool("invalid_request"), nil
+			}
+			if input.ID != "" {
+				return t.updateDirect(ctx, trusted, input)
 			}
 		} else if strictJSON(args, &struct{}{}) != nil || strings.TrimSpace(string(args)) == "null" {
 			return invalidTool("invalid_request"), nil
-		}
-		if id == ForgetID {
-			return t.forget(ctx, trusted)
 		}
 		return t.write(ctx, trusted, id)
 	}
@@ -291,6 +297,78 @@ func (t *MemoryTool) write(ctx context.Context, trusted *runtimecontext.TrustedR
 		result = map[string]bool{"updated": updated}
 	}
 	return &aitool.Result{Status: aitool.ResultStatusCompleted, Summary: "memory evaluation checked", Data: result}, nil
+}
+
+// Direct correction reuses the owner-management supersede chain. The committed
+// user correction stays the structural gate; provenance ties to that message.
+func (t *MemoryTool) updateDirect(ctx context.Context, trusted *runtimecontext.TrustedRuntimeContext, input aitool.MemoryUpdateInput) (*aitool.Result, error) {
+	if t.management == nil {
+		return invalidTool("write_unavailable"), nil
+	}
+	if strings.TrimSpace(input.Summary) == "" || strings.TrimSpace(input.Content) == "" {
+		return invalidTool("invalid_request"), nil
+	}
+	result := &aitool.Result{Status: aitool.ResultStatusCompleted, Summary: "memory update checked", Data: map[string]any{"updated": false}}
+	err := t.retriever.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockOwner(ctx, tx, trusted.PrincipalID); err != nil {
+			return err
+		}
+		n, err := checkRuntime(ctx, tx)
+		if err != nil {
+			return err
+		}
+		key := "memory-update:" + trusted.RunID + ":" + input.ID
+		var prior MemoryGovernanceDecision
+		if res := tx.Where("idempotency_key=?", key).Limit(1).Find(&prior); res.Error != nil {
+			return res.Error
+		} else if res.RowsAffected == 1 {
+			result.Data = map[string]any{"updated": true}
+			return nil
+		}
+		var run AgentRun
+		if err := tx.Where("user_id=? AND id=? AND conversation_id=?", n.UserID, trusted.RunID, trusted.ConversationID).First(&run).Error; err != nil {
+			return err
+		}
+		if run.Status != "running" && !(run.Status == "waiting_confirmation" && auth.MustFromContext(ctx).ToolInvocationID != "") {
+			return errs.New(errs.CodeValidation, "run is not running")
+		}
+		var message ConversationMessage
+		if err := tx.Where("id=? AND conversation_id=? AND role='user' AND status='committed' AND (author_user_id IS NULL OR author_user_id=?)", run.TriggerMessageID, run.ConversationID, n.UserID).First(&message).Error; err != nil || message.CommittedAt == nil {
+			return errs.New(errs.CodeValidation, "eligible trigger message missing")
+		}
+		var old MemoryItem
+		if err := tx.Where("user_id=? AND "+runtimeCorrectablePredicate, n.UserID, trusted.AgentID, n.ProjectID).Where("id=?", input.ID).First(&old).Error; err != nil {
+			return errs.New(errs.CodeNotFound, "memory not found")
+		}
+		if input.Revision != 0 && input.Revision != old.Revision {
+			return errs.New(errs.CodeConflict, "memory revision conflict")
+		}
+		if old.UpdatedAt.After(*message.CommittedAt) {
+			return errs.New(errs.CodeValidation, "memory newer than the request")
+		}
+		actor := *auth.MustFromContext(ctx)
+		actor.IdempotencyKey = key
+		dctx := context.WithValue(auth.WithContext(ctx, &actor), correctionAuthority{}, true)
+		service := *t.management
+		service.db = tenantdata.GuardedDB(tx)
+		request := MemoryCorrectRequest{ID: old.ID, Revision: old.Revision, Summary: input.Summary, Content: input.Content, DatePrecision: old.DatePrecision, SourceMessageID: message.ID, SourceRunID: run.ID, SourceConversationID: run.ConversationID, Citation: "assistant_direct_update"}
+		if old.LocalDate != nil {
+			request.LocalDate = old.LocalDate.Format("2006-01-02")
+		}
+		if _, err := service.Correct(dctx, request); err != nil {
+			return err
+		}
+		result.Data = map[string]any{"updated": true}
+		return nil
+	})
+	if err != nil {
+		var app *errs.AppError
+		if errors.As(err, &app) && (app.Code == errs.CodeValidation || app.Code == errs.CodeNotFound || app.Code == errs.CodeConflict) {
+			return invalidTool("invalid_request"), nil
+		}
+		return invalidTool("write_unavailable"), nil
+	}
+	return result, nil
 }
 
 // Do not trust tool message payloads, or references from a previous Run.
