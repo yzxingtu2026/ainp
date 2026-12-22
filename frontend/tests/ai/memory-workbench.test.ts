@@ -60,7 +60,11 @@ function render() {
         },
         NInput: input,
         AppSelect: options,
-        NPagination: true,
+        NPagination: {
+          props: ['page', 'pageSize', 'itemCount'],
+          emits: ['update:page'],
+          template: '<div class="pager"><span class="count">{{ itemCount }}</span><button class="next" @click="$emit(\'update:page\', page + 1)">next</button></div>'
+        },
         NThing: true,
         NListItem: box,
         NTag: box,
@@ -170,4 +174,35 @@ it('keeps retired approval controls out of the personal workbench and client con
   expect(Object.keys(client).sort()).toEqual([
     'clearMemories', 'correctMemory', 'deleteMemory', 'fetchMemory', 'fetchMemoryList', 'fetchMemoryProfile'
   ]);
+});
+
+it('paginates personal experiences and opens the experience drawer with sources', async () => {
+  vi.mocked(api.fetchMemoryProfile).mockResolvedValue({
+    data: {
+      profile: {},
+      source_items: [],
+      experiences: Array.from({ length: 12 }, (_, i) => ({
+        kind: i % 2 ? 'failure' : 'success',
+        title: `exp-${i}`,
+        summary: `summary-${i}`,
+        confidence: 'observed',
+        sources: [{ id: `item-${i}`, revision: 1 }]
+      }))
+    },
+    error: null,
+    response
+  } as Awaited<ReturnType<typeof api.fetchMemoryProfile>>);
+  const wrapper = render();
+  await flushPromises();
+  const rows = () => wrapper.findAll('.cursor-pointer');
+  expect(rows()).toHaveLength(10);
+  expect(wrapper.get('.pager .count').text()).toBe('12');
+  await wrapper.get('.pager .next').trigger('click');
+  expect(rows()).toHaveLength(2);
+  await rows()[0].trigger('click');
+  const drawer = wrapper.findAll('section').find(sec => sec.text().includes('exp-10'));
+  expect(drawer).toBeTruthy();
+  expect(drawer!.text()).toContain('exp-10');
+  expect(drawer!.text()).toContain('item-10');
+  wrapper.unmount();
 });

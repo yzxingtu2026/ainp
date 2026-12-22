@@ -55,6 +55,9 @@ declare namespace Api.Memory {
       kind: string;
       title: string;
       summary: string;
+      confidence?: string;
+      expires_at?: string;
+      created_at?: string;
       sources: Array<{
         id: string;
         revision: number;
