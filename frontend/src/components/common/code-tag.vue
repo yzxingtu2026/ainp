@@ -6,7 +6,7 @@ import { useCodeSetStore } from '@/store/modules/codeset';
 
 defineOptions({ name: 'CodeTag' });
 
-const props = defineProps<{ codeSet: string; value: string }>();
+const props = defineProps<{ codeSet: string; value: string; spin?: boolean }>();
 const store = useCodeSetStore();
 
 const item = computed(() => store.get(props.codeSet)?.items.find(candidate => candidate.value === props.value));
@@ -24,7 +24,7 @@ watch(() => props.codeSet, ensureLoaded);
 
 <template>
   <NTag :type="tagType" size="small" :bordered="false" :class="{ 'opacity-60': !item || item.deprecated }">
-    <template v-if="item?.icon" #icon><Icon :icon="item.icon" /></template>
+    <template v-if="item?.icon" #icon><Icon :icon="item.icon" :class="{ 'animate-spin': spin }" /></template>
     {{ item?.label || value }}
   </NTag>
 </template>

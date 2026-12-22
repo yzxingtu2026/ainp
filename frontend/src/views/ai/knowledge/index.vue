@@ -1,5 +1,5 @@
 <script setup lang="tsx">
-import { computed, h, onMounted, reactive, ref, watch } from 'vue';
+import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { DataTableColumns, FormInst, FormRules } from 'naive-ui';
 import { NButton, NSpace } from 'naive-ui';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
@@ -156,7 +156,12 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
     title: $t('page.knowledge.ingestionStatus'),
     key: 'ingestion_status',
     width: 120,
-    render: row => h(CodeTag, { codeSet: CODESET_KEYS.knowledgeDocumentIngestionStatus, value: row.ingestion_status })
+    render: row =>
+      h(CodeTag, {
+        codeSet: CODESET_KEYS.knowledgeDocumentIngestionStatus,
+        value: row.ingestion_status,
+        spin: row.ingestion_status === 'pending' || row.ingestion_status === 'processing'
+      })
   },
   {
     title: $t('page.knowledge.updatedAt'),
@@ -274,9 +279,9 @@ async function selectBase(row: Api.AI.KnowledgeBase) {
   await loadDocuments();
 }
 
-async function loadDocuments() {
+async function loadDocuments(silent = false) {
   if (!selected.value) return;
-  loadingDocuments.value = true;
+  if (!silent) loadingDocuments.value = true;
   try {
     const { data, error } = await fetchKnowledgeDocuments({
       knowledge_base_id: selected.value.id,
@@ -285,16 +290,41 @@ async function loadDocuments() {
       status: documentQuery.status || undefined
     });
     if (error) {
-      documents.value = [];
-      documentTotal.value = 0;
+      if (!silent) {
+        documents.value = [];
+        documentTotal.value = 0;
+      }
       return;
     }
     documents.value = data?.items || [];
     documentTotal.value = data?.total || 0;
   } finally {
-    loadingDocuments.value = false;
+    if (!silent) loadingDocuments.value = false;
   }
 }
+
+const activeIngestion = computed(() =>
+  documents.value.some(doc => doc.ingestion_status === 'pending' || doc.ingestion_status === 'processing')
+);
+let ingestionPollTimer: number | null = null;
+
+function stopIngestionPoll() {
+  if (ingestionPollTimer !== null) window.clearInterval(ingestionPollTimer);
+  ingestionPollTimer = null;
+}
+
+watch(
+  activeIngestion,
+  active => {
+    stopIngestionPoll();
+    if (!active) return;
+    ingestionPollTimer = window.setInterval(() => {
+      if (!loadingDocuments.value) void loadDocuments(true);
+    }, 3000);
+  },
+  { immediate: true }
+);
+onBeforeUnmount(stopIngestionPoll);
 
 function openCreate() {
   Object.assign(form, defaultForm());
@@ -589,7 +619,7 @@ async function resolveCitation(item: Api.AI.RetrievalResult) {
 }
 
 watch(() => [baseQuery.page, baseQuery.page_size], loadBases);
-watch(() => [documentQuery.page, documentQuery.page_size, documentQuery.status], loadDocuments);
+watch(() => [documentQuery.page, documentQuery.page_size, documentQuery.status], () => loadDocuments());
 onMounted(() => {
   loadBases();
   loadEmbeddingAliases();
