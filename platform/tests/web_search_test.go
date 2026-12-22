@@ -53,6 +53,15 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 	if !ok || def.Scope != setting.ScopeTenant || def.GroupKey != "web_search" || len(def.Fields) != 5 {
 		t.Fatal("missing tenant web search definition")
 	}
+	for _, field := range def.Fields {
+		if field.Type != setting.FieldSecret {
+			continue
+		}
+		when := field.VisibleWhen
+		if when == nil || when.Field != "provider" || when.Eq != strings.TrimSuffix(field.Key, "_api_key") {
+			t.Fatalf("secret %s must cascade on provider", field.Key)
+		}
+	}
 	values := setting.DefaultValues(def)
 	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 3 {
 		t.Fatal("unsafe or missing defaults")

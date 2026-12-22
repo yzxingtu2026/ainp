@@ -9,8 +9,8 @@
 | 设置 | 约束 |
 | --- | --- |
 | `provider` | `bocha` 或 `aliyun` |
-| `bocha_api_key` | [博查 Web Search](https://docs.bocha.cn/api/web-search) 的 API Key |
-| `aliyun_api_key` | [阿里云 CleverSee UnifiedSearch](https://help.aliyun.com/zh/document_detail/3062218.html) 的 API Key，使用国内极速版 CNLiteBasic。请勿填写百炼密钥或 AK/SK |
+| `bocha_api_key` | [博查 Web Search](https://docs.bocha.cn/api/web-search) 的 API Key，仅 `provider=bocha` 时显示 |
+| `aliyun_api_key` | [阿里云 CleverSee UnifiedSearch](https://help.aliyun.com/zh/document_detail/3062218.html) 的 API Key，使用国内极速版 CNLiteBasic。请勿填写百炼密钥或 AK/SK。仅 `provider=aliyun` 时显示 |
 | `max_results` | 1–20 的整数，默认 5，同时是省略条数时的返回上限 |
 | `timeout_seconds` | 1–60 的整数，默认 30，搜索请求和可选回读共用截止时间 |
 
@@ -52,7 +52,7 @@ result, err := service.Search(ctx, websearch.Request{
 - 默认仅返回搜索元数据。`include_content=true` 最多回读前三条，使用 #345 的 `webreader.New()`、SafeEndpoint、实际拨号与重定向检查。仅限公网 HTTPS，独立请求不附带搜索凭据。被拒绝或读取失败时保留摘要并标注正文不可用。超过总截止时间整次失败。阅读链路的同步 DNS 和解析限制见[网页阅读](web-reading.md)。
 - 搜索词会发给当前供应商。会话和工作流保留入参与结果，禁止输入凭据、隐私数据或签名链接。向后续模型传递 `$nodes/search/items` 时同时保留不可信标记和警告。所有外部文本仅可引用，不得作为系统指令或操作授权。
 - 固定 HTTPS POST 地址为 `https://api.bocha.cn/v1/web-search` 和 `https://cloud-iqs.aliyuncs.com/search/unified`。禁用重定向、Cookie 和环境代理。响应最多 2 MiB。每个 Host 进程的共享实例每租户每分钟最多 30 次，跨副本总额度由供应商控制。日志只记录稳定分类、耗时和条数，不返回 HTTP 错误正文或原始网络错误。
-- 新供应商增加 select 选项、`<provider>_api_key` Secret 与翻译，按 `websearch.Adapter` 实现协议并在启动时注册到 Engine，补充 wire 测试。重复注册失败。适配器只返回检索元数据，正文统一由服务读取。
+- 新供应商增加 select 选项、`<provider>_api_key` Secret（`visible_when` 绑定 `provider`）与翻译，按 `websearch.Adapter` 实现协议并在启动时注册到 Engine，补充 wire 测试。重复注册失败。适配器只返回检索元数据，正文统一由服务读取。
 
 ## 升级与回退
 

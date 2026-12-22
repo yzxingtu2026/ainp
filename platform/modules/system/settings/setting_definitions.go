@@ -462,8 +462,8 @@ func registerWebSearchSetting(a *app.App) error {
 			{Key: "provider", Type: setting.FieldSelect, Label: "搜索供应商", LabelKey: "setting.field.ai.web_search.provider.label", Required: true, Default: websearch.Bocha, Options: []setting.FieldOption{
 				{Value: websearch.Bocha, Label: "博查", LabelKey: "setting.option.ai.web_search.bocha"}, {Value: websearch.Aliyun, Label: "阿里云 CleverSee", LabelKey: "setting.option.ai.web_search.aliyun"},
 			}},
-			{Key: "bocha_api_key", Type: setting.FieldSecret, Label: "博查 API Key", LabelKey: "setting.field.ai.web_search.bocha_api_key.label", MaxLength: intPtr(1024)},
-			{Key: "aliyun_api_key", Type: setting.FieldSecret, Label: "阿里云 CleverSee API Key", LabelKey: "setting.field.ai.web_search.aliyun_api_key.label", MaxLength: intPtr(1024)},
+			{Key: "bocha_api_key", Type: setting.FieldSecret, Label: "博查 API Key", LabelKey: "setting.field.ai.web_search.bocha_api_key.label", MaxLength: intPtr(1024), VisibleWhen: &setting.VisibleWhen{Field: "provider", Eq: websearch.Bocha}},
+			{Key: "aliyun_api_key", Type: setting.FieldSecret, Label: "阿里云 CleverSee API Key", LabelKey: "setting.field.ai.web_search.aliyun_api_key.label", MaxLength: intPtr(1024), VisibleWhen: &setting.VisibleWhen{Field: "provider", Eq: websearch.Aliyun}},
 			{Key: "max_results", Type: setting.FieldNumber, Label: "最大结果条数", LabelKey: "setting.field.ai.web_search.max_results.label", Required: true, Default: 5, Min: &one, Max: &maxResults, Step: &one},
 			{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "总超时（秒）", LabelKey: "setting.field.ai.web_search.timeout_seconds.label", Required: true, Default: 30, Min: &one, Max: &maxTimeout, Step: &one},
 		},
