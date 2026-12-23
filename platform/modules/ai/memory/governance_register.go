@@ -29,9 +29,19 @@ func RegisterMemoryGovernance(a *app.App, projection *MemoryProjectionService, c
 		}}); err != nil {
 			return err
 		}
-		if err := a.Outbox.RegisterHandler(outbox.HandlerFunc{HandlerName: "ai.enqueue_memory_projection", Types: []string{MemoryItemChangedEvent}, Fn: func(ctx context.Context, env outbox.Envelope) error {
+		if err := a.Outbox.RegisterHandler(outbox.HandlerFunc{HandlerName: "ai.enqueue_memory_projection", Types: []string{MemoryItemChangedEvent, aiagentruntime.EventRunTerminal}, Fn: func(ctx context.Context, env outbox.Envelope) error {
 			var p memoryProjectionPayload
-			if env.AggregateType == "ai_memory_evidence" || json.Unmarshal(env.Payload, &p) != nil || p.UserID == "" {
+			if env.EventType == aiagentruntime.EventRunTerminal {
+				// 梦源视图只接纳 run 已 completed 的证据；写入时的重建可能赶在 run 运行中，
+				// 终态后补一次重建，纠正/直存的事实才能进入画像。
+				var terminal struct {
+					Status string `json:"status"`
+				}
+				if json.Unmarshal(env.Payload, &terminal) != nil || terminal.Status != "completed" || env.ActorID == "" {
+					return nil
+				}
+				p.UserID = env.ActorID
+			} else if env.AggregateType == "ai_memory_evidence" || json.Unmarshal(env.Payload, &p) != nil || p.UserID == "" {
 				return nil
 			}
 			if a.Jobs == nil || !a.Jobs.Enabled {
