@@ -200,3 +200,18 @@ go test ./tests -run '^Test(SandboxExecLabelDispatchPostgres|SandboxExecGuardsAn
 1. 在 AI运行器列表核对声明。重启第二台并更新标签，核对节点 ID 不变，编辑器重新加载后候选也更新。复原标签。
 2. 仅授予编辑者必要的工作流权限（含 node_catalog、script_execute），不授予运维权限。中英文分别检查脚本标签候选、手填和清空。选两个标签时命中 1 台，指定另一台名称后告警。保存并重开草稿，确认配置保留。手填缺失标签时允许保存，运行失败并列出缺失标签，作业表无对应记录。
 3. 在租户运营助手中检查真实工具描述和确认后的作业归属。请求 cuda12.4.1 仅派到第二台，省略标签取最小 ID，大小写不匹配时报告 runner_unavailable。两台均离线后开启新一轮，工具应隐藏。核对重放同一 invocation 或 node_run 只产生一条作业，工作目录限制和输出脱敏不变。
+
+## #364 沙箱运行面与触发者权限
+
+在 `platform/` 运行以下命令。第一组使用内存注册表、签名令牌和 HTTP 测试服务，第二组使用隔离 PostgreSQL + pgvector（`AINP_TEST_DATABASE_DSN`），第三组按 #361 配置 Redis、Linux jail、runner 和 rootfs。跳过单列。
+
+```sh
+go test ./tests -count=1 -v -run '^Test(RunProjectionEligibility|RunActionDirectoryHTTP|SandboxRunGuide|SandboxRunHelp|RunTokenAudienceAndTTL|SandboxExecDeclarationAndConfirmationModes|SandboxExecLabels)$'
+go test ./tests -count=1 -v -run '^Test(SandboxRunTokenAccess|SandboxWorkflowTriggerIdentity|SandboxRunMigrationRoundTrip|SandboxExecGuardsAndDispatchAuthorization|SandboxJobs|WorkflowPageHelpApplyStorage)$'
+go test ./tests -count=1 -v -run '^Test(WorkflowSandboxJailAcrossProcesses|SandboxExecDetachedJailAcrossProcesses)$' -timeout 15m
+```
+
+- 在数据库夹具中对比手动触发者与管理员的不同账号和授权版本。无人值守用例从已写入所有者的 Run 开始，覆盖动作事件和定时来源的身份约定，不模拟调度器。核对领取目录身份、令牌绑定、签发与终态审计，以及清单内权限或脚本权限缺失时拒绝派发。
+- 核对旧 `action_scope` 快照不会截断授权，未加载或未列入图清单的 `workflow.list` 仍可调用。撤权后目录收缩，越权调用与授权版本变化返回 403，过期租约或终态返回 401。跨帧回显使用测试凭据，只核对脱敏标志。分进程 Python 作业须先发现输入结构，再成功调用两项动作。
+- 审查时另用独立 API、worker、真实模型与浏览器，在隔离租户运行运营助手。准备在线节点，授予 `operations.runner_list` 和只读测试权限。中英文各请求一次“在沙箱中用代码查询我能访问的工作流总数，只返回总数”。检查直接加载的工具描述仅有变量名、路径和目录摘要，按现有模式确认。授权用户应可通过 `navigation.help` 读取 `ai.runners` 配方。撤销菜单权限后不可读，所有节点离线后工具隐藏。
+- 让普通账号手动运行管理员创建的脚本，再以所有者触发无人值守运行。按两人的权限差异核对目录和 403、工作目录与审计。只留请求 ID、状态和计数，核查模型请求、日志和审计无令牌值。最后执行 `go test ./... -count=1` 并单列环境跳过项。

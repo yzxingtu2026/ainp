@@ -247,6 +247,13 @@ func Auth(opts AuthOptions) gin.HandlerFunc {
 			})
 			if err != nil || snapshot == nil ||
 				snapshot.TenantID != claims.TenantID || snapshot.PrincipalID != claims.PrincipalID || snapshot.SessionID != claims.SessionID || snapshot.AuthVersion != claims.AuthVersion {
+				// A signed, live job whose trigger lost authorization is forbidden.
+				// Session credentials and inactive jobs retain their 401 semantics.
+				if claims.PrincipalKind == auth.PrincipalKindRun && err == auth.ErrAuthorizationStale {
+					response.Fail(c, errs.New(errs.CodeForbidden, "run authorization changed"))
+					c.Abort()
+					return
+				}
 				if sessionPolicyError, ok := publicSessionPolicyError(err); ok {
 					response.Fail(c, sessionPolicyError)
 					c.Abort()

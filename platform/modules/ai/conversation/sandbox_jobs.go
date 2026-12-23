@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
@@ -71,10 +72,10 @@ func (s *AgentRuntimeService) ValidateJob(ctx context.Context, runID, invocation
 	actor.Principal = principal
 	actor.SessionID, actor.AuthVersion = run.SessionID, run.AuthVersion
 	actor.ClientSurface, actor.Audience = run.ClientSurface, run.Audience
-	actions, err := s.tools.SandboxActions(auth.WithContext(ctx, &actor), invocation.ScopeID, runID)
-	if err != nil {
+	if err := s.tools.ValidateSandboxScope(auth.WithContext(ctx, &actor), invocation.ScopeID, runID); err != nil {
 		return protocol.JobOwner{}, err
 	}
+	actions := action.ProjectRunActions(s.workflowActions, &actor).IDs()
 	return protocol.JobOwner{ConversationID: run.ConversationID, UserID: run.UserID, Principal: principal, AuthVersion: run.AuthVersion, ActionIDs: actions, EnvGrantKey: "agent:" + run.ID}, nil
 }
 func (s *AgentRuntimeService) DeliverJobEvent(ctx context.Context, event protocol.Event) error {

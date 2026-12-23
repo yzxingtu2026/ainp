@@ -2,7 +2,7 @@ package runners
 
 import (
 	"context"
-	"slices"
+	"errors"
 	"time"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
@@ -21,58 +21,52 @@ func (s *Service) LoadAuthorization(ctx context.Context, req auth.AuthorizationR
 	// The tenant comes only from the verified dedicated-audience signature.
 	ac := &auth.Context{TenantID: req.TenantID, Realm: req.Realm, Authenticated: true, Principal: b.Owner, PrincipalID: b.Owner.ID, RequestID: auth.MustFromContext(ctx).RequestID}
 	ctx = auth.WithContext(ctx, ac)
-	fail := func() (*auth.AuthorizationSnapshot, error) {
+	fail := func(reason error) (*auth.AuthorizationSnapshot, error) {
 		if s.auditor != nil {
 			_ = s.auditor.Write(ctx, runAudit(ac, req.Principal.ID, *b, "operations.run_token_invalid", "failure"))
 		}
+		if errors.Is(reason, auth.ErrAuthorizationStale) {
+			return nil, auth.ErrAuthorizationStale
+		}
 		return nil, auth.ErrAuthorizationInvalid
 	}
-	var ceiling []string
-	if b.JobID != "" {
-		var row Job
-		if err := s.db.WithContext(ctx).First(&row, "id=? AND status=? AND deadline>? AND lease_expires_at>?", b.JobID, protocol.Running, time.Now(), time.Now()).Error; err != nil {
-			return fail()
-		}
-		runID, step := row.binding()
-		if row.OwnerType != b.Type || runID != req.Principal.ID || step != b.StepID {
-			return fail()
-		}
-		ceiling = row.ActionScope
-	} else if b.Type != auth.WorkflowRun || b.StepID != "" {
-		return fail()
+	// Jobless workflow credentials may only be consumed internally by Create.
+	if b.JobID == "" || b.StepID == "" {
+		return fail(nil)
+	}
+	var row Job
+	now := time.Now()
+	if err := s.db.WithContext(ctx).
+		Select("owner_type", "run_id", "invocation_id", "workflow_run_id", "node_run_id").
+		First(&row, "id=? AND status=? AND deadline>? AND lease_expires_at>?", b.JobID, protocol.Running, now, now).Error; err != nil {
+		return fail(nil)
+	}
+	runID, step := row.binding()
+	if row.OwnerType != b.Type || runID != req.Principal.ID || step != b.StepID {
+		return fail(nil)
 	}
 	acct, err := s.jobs.Principals.LoadAuthorization(ctx, auth.AuthorizationRequest{TenantID: req.TenantID, Realm: req.Realm, Principal: b.Owner, AuthVersion: req.AuthVersion})
-	if err != nil || acct == nil || acct.AuthVersion != req.AuthVersion || acct.TenantID != req.TenantID || acct.Principal != b.Owner {
-		return fail()
+	if err != nil || acct == nil || acct.TenantID != req.TenantID || acct.Principal != b.Owner {
+		return fail(err)
+	}
+	if acct.AuthVersion != req.AuthVersion {
+		return fail(auth.ErrAuthorizationStale)
 	}
 	ac.Permissions = acct.Permissions
 	sink := s.events(b.Type)
 	if sink == nil {
-		return fail()
+		return fail(nil)
 	}
 	owner, err := sink.ValidateJob(ctx, req.Principal.ID, b.StepID)
 	if err != nil || owner.Principal != b.Owner || owner.AuthVersion != req.AuthVersion {
-		return fail()
+		return fail(err)
 	}
-	out := &auth.AuthorizationSnapshot{TenantID: req.TenantID, Principal: req.Principal, PrincipalID: req.Principal.ID, AuthVersion: req.AuthVersion, ClientSurface: auth.RunSurface, Audience: auth.RunAudience, WorkflowDepth: owner.WorkflowDepth}
-	for _, id := range owner.ActionIDs {
-		if b.JobID != "" && !slices.Contains(ceiling, id) {
-			continue
-		}
-		a, ok := s.jobs.Actions.Get(id)
-		if !ok || !action.RunSafe(a.Meta) || !slices.Contains(a.Meta.PrincipalKinds, s.Kind()) || !slices.Contains(a.Meta.ClientSurfaces, auth.RunSurface) {
-			continue
-		}
-		if a.Meta.AccessMode() == action.AccessPermission {
-			perm := a.Meta.PermissionCode(id)
-			if !ac.HasPermission(perm) {
-				continue
-			}
-			out.Permissions = append(out.Permissions, perm)
-		}
-		out.ActionScope = append(out.ActionScope, id)
-	}
-	return out, nil
+	projection := action.ProjectRunActions(s.jobs.Actions, ac)
+	return &auth.AuthorizationSnapshot{
+		TenantID: req.TenantID, Principal: req.Principal, PrincipalID: req.Principal.ID,
+		AuthVersion: req.AuthVersion, ClientSurface: auth.RunSurface, Audience: auth.RunAudience, WorkflowDepth: owner.WorkflowDepth,
+		ActionScope: projection.IDs(), Permissions: projection.Permissions(),
+	}, nil
 }
 
 func (row Job) binding() (string, string) {

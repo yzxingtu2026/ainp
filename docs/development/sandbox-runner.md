@@ -79,11 +79,30 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 ### 运行令牌与作业归属
 
-`owner_type=agent` 保留 Run、ToolInvocation、Conversation 的绑定。Agent 派发时从该调用的 ToolScope 读取已加载的 Action，经可见性、当前 owner 权限及运行 API 访问面过滤。作业记录保存派发时的 Action ID 上限，每次请求再次投影。确认过执行 shell 的权限仅适用于本次工具调用。
+**令牌代表触发者。** Agent 使用发起用户，工作流使用持久化的 `WorkflowRun.TriggeredBy` 和 `AuthVersion`。手动运行取点击运行的用户，定时、动作事件等无人值守来源应将所有者写为触发者。管理员拥有的工作流由普通用户手动运行时，作业工作目录和运行 API 均按普通用户身份解析。即使管理员可以调用某个动作，普通用户缺少该权限时脚本也会收到 403。签发、调用、失效审计以 Run 为主体，`on_behalf_of` 记录触发者。
 
-`owner_type=workflow` 使用租户、WorkflowRun、NodeRun 复合外键，以租户和 NodeRun 去重。workflow 输出与终态由 worker 按作业游标写入 `workflow.sandbox_event.v1` Outbox，聚合 ID 为 WorkflowRun ID。事件写入和游标推进共用事务。迁移 0095 将存量行归为 agent。手工回滚脚本位于 `platform/migrations/down/0095_run_sandbox.sql`，恢复旧约束前需归档并清理 workflow 作业及关联事件，仍有此类行时整笔回滚会中止。
+- `owner_type=agent` 保留 Run、ToolInvocation、ToolScope 和 Conversation 绑定。工具的确认策略不变，加载了哪些 Action 不影响作业 API。
+- `owner_type=workflow` 使用租户、WorkflowRun、NodeRun 复合外键，以租户和 NodeRun 去重。正式运行复核发布版本、所有者账号及其授权版本，调试运行沿用固定的调试图。节点须列入 `sandbox.nodes`，触发者须持有 `workflow.script_execute` 且可使用 `sandbox.actions` 的每一项。此清单是派发前提，不能授予权限或限制运行 API。原生动作节点的双主体和单动作约束保持不变。
+- 工作流输出与终态由 worker 按作业游标写入 `workflow.sandbox_event.v1` Outbox，聚合 ID 为 WorkflowRun ID。事件写入和游标推进共用事务。迁移 0095 将存量行归为 agent。仅在撤销 0095 本身时使用 `platform/migrations/down/0095_run_sandbox.sql`，恢复旧约束前需归档并清理 workflow 作业及关联事件，仍有此类行时回滚会中止。
 
-`AINP_API_BASE_URL` 取部署的后端公开基址 `mcp.base_url` 并附加 `/api/run/v1/`。作业 JWT 绑定租户、owner、授权版本、Run、调用或节点和作业 ID，有效期到作业 deadline 加 15 秒，最长一小时。API 还实时要求作业持有有效租约、对应运行仍活跃。签发和失效审计只保存身份和引用。领取后进程可使用 `AINP_TOKEN`，stdout/stderr 按原值跨帧脱敏，作业终态清除加密载荷。旧版待领取载荷缺少授权标记时按空环境执行。
+#### 作业进程如何调用 API
+
+`AINP_API_BASE_URL` 由后端公开基址 `mcp.base_url` 加 `/api/run/v1/` 构成。令牌仅经 claim 加密载荷解密后注入作业进程的 `AINP_TOKEN`。请求使用 `Authorization: Bearer <作业令牌>`，仅发送到注入的基址。内部工作流根令牌只供派发使用。管理端会话、节点凭据和根令牌均不能访问作业 API。
+
+| 相对基址的请求 | 契约 |
+| --- | --- |
+| `GET actions?page=1&page_size=20` | 先过滤权限，按 ID 升序分页。返回 `data.items/total/page/page_size`，从第 1 页开始，默认 20 项，最多 100 项。每项含 `id/title/description/input_schema/permission_code/risk/side_effect`。仅需认证时权限码为空。标题和描述支持 `Accept-Language`。 |
+| `POST actions/<id>` | 按所选项的 `input_schema` 发送 JSON 对象。仍由注册的 Action 执行校验、鉴权、幂等和审计。检查信封的 `code/message_key/data`，仅 `code=0` 表示成功。 |
+
+`action.ProjectRunActions` 从当前租户触发者权限投影运行面。动作须满足 `RunSafe`，接受 `ainp.run` 主体和 `ainp.run-api` 访问面，符合租户域及附加权限约束。需要确认或仅允许交互账号的动作不可调用。权限型动作逐项检查实际权限码。`sandbox_jobs.action_scope` 仅保存派发时的审计快照。每次 GET 和 POST 都会复核当前权限和 AuthVersion，目录结果不能用作后续授权。撤权后对应动作从目录消失，越权调用或触发者授权版本变化返回 403。
+
+作业 JWT 绑定租户、触发者、授权版本、Run、调用或节点和作业 ID，到期时间取 deadline 加 15 秒与签发后一小时的较早值。请求还要求作业处于 running、未到 deadline、租约有效且关联运行活跃。**作业结束即失效**，15 秒不提供额外执行时间。缺少有效凭据、租约失效或作业终态返回 401。终态清除加密载荷，旧版缺少授权标记的载荷按空环境执行。令牌值不得写入提示词、投影、日志、审计或文件。stdout/stderr 对原值跨帧脱敏。
+
+运行器在线时，`sandbox.exec` 的动态描述给出环境变量名、调用约定、当前可调数量和最多 1024 字节的 ID 与标题预览。完整输入结构只由作业运行时查询。有菜单权限时通过 `navigation.help` 读取 `menu_id=ai.runners` 的中英文 curl 示例、分页和错误处理。
+
+#### #364 升级与回退
+
+沿用迁移 0095 的列和现有作业协议，无新增数据库迁移或历史数据重写。升级和回退前暂停新派发并排空在途作业，在同一维护窗口切换 API 和 worker，避免混用新旧身份及快照语义。升级前核对脚本所需的触发者权限、用户目录和数据可见范围。回退时停用依赖目录或清单外动作的脚本，恢复兼容版本，确认旧版工作流按所有者权限执行符合预期后再恢复派发。无需回退数据库或 runner。
 
 ### 租户环境变量授权
 

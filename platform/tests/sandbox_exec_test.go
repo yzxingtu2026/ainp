@@ -208,7 +208,7 @@ func newSandboxExecFixture(t *testing.T, configure ...func(*config.Config)) *san
 		t.Fatal(err)
 	}
 	registry := aitool.NewRegistry()
-	if err := tooling.RegisterBuiltins(registry, sandboxexec.New(a.RunnerDirectory, a.SandboxJobs, time.Minute, 10*time.Minute)); err != nil {
+	if err := tooling.RegisterBuiltins(registry, sandboxexec.New(a.RunnerDirectory, a.SandboxJobs, time.Minute, 10*time.Minute).WithActions(a.Actions)); err != nil {
 		t.Fatal(err)
 	}
 	signer, err := aitool.NewHandleSigner("0123456789abcdef0123456789abcdef")

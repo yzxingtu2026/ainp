@@ -3,7 +3,6 @@ package tests
 import (
 	"context"
 	"encoding/json"
-	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"io"
 	"os"
 	"os/exec"
@@ -16,8 +15,9 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	"github.com/yzxingtu2026/ainp/platform/framework/state"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/host"
-
+	"github.com/yzxingtu2026/ainp/platform/modules/system/access/model"
 	"github.com/yzxingtu2026/ainp/platform/modules/workflow/studio"
 )
 
@@ -43,10 +43,18 @@ func TestWorkflowSandboxJailAcrossProcesses(t *testing.T) {
 	}
 
 	const pySource = `import json, os, urllib.request
-url = os.environ["AINP_API_BASE_URL"] + "actions/system.role_list"
-request = urllib.request.Request(url, b"{}", {"Authorization": "Bearer " + os.environ["AINP_TOKEN"], "Content-Type": "application/json"})
-with urllib.request.urlopen(request, timeout=8) as response:
-    assert json.load(response)["code"] == 0
+base = os.environ["AINP_API_BASE_URL"]
+headers = {"Authorization": "Bearer " + os.environ["AINP_TOKEN"], "Content-Type": "application/json"}
+with urllib.request.urlopen(urllib.request.Request(base + "actions", headers=headers), timeout=8) as response:
+    catalog = json.load(response)
+    assert catalog["code"] == 0
+    actions = {item["id"]: item["input_schema"] for item in catalog["data"]["items"]}
+    assert "system.role_create" not in actions
+for action_id in ("system.role_list", "workflow.list"):
+    assert "page_size" in actions[action_id]["properties"]
+    request = urllib.request.Request(base + "actions/" + action_id, b"{}", headers)
+    with urllib.request.urlopen(request, timeout=8) as response:
+        assert json.load(response)["code"] == 0
 print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "credential": os.environ["AINP_TOKEN"]}))`
 	const jsSource = `const data = JSON.parse(process.env.AINP_INPUT_JSON); console.log(JSON.stringify({result:data.fromPython}))`
 	node := func(id, kind string, config map[string]any) map[string]any {
@@ -60,7 +68,17 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 		return node(id, "script", config)
 	}
 	graph := map[string]any{"schema_version": 1, "nodes": []any{node("start", "trigger.manual", map[string]any{}), script("py", "python", pySource, "value", "$input/value"), script("js", "node", jsSource, "fromPython", "$nodes/py/value")}, "edges": []map[string]string{{"source": "start", "target": "py"}, {"source": "py", "target": "js"}}, "sandbox": map[string]any{"nodes": []string{"py", "js"}, "actions": []string{"system.role_list"}}}
-	const admin = "dev:tenant-a:user-a:*"
+	// The authenticated manual trigger (user-a) is distinct from the owner.
+	for _, row := range []any{
+		&model.TenantAccount{ID: "admin-owner", TenantID: "tenant-a", Username: "workflow-admin", AuthVersion: 5},
+		&model.Role{ID: "owner-role", TenantID: "tenant-a", Code: "admin", Name: "Admin", IsBuiltin: true},
+		&model.AccountRole{ID: "admin-binding", TenantID: "tenant-a", AccountID: "admin-owner", RoleID: "owner-role"},
+	} {
+		if err := f.fresh().Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	const admin = "dev:tenant-a:admin-owner:*"
 	r := f.post("/api/v1/workflows/create", admin, map[string]any{"code": "run-script", "name": "run-script", "enabled": true, "graph_json": graph})
 	var w studio.Detail
 	if r.Code != 0 || json.Unmarshal(r.Data, &w) != nil {
@@ -136,6 +154,10 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 				t.Fatal(err)
 			}
 			if count == 2 {
+				var audited int64
+				if err := f.fresh().Raw("SELECT count(*) FROM audit_logs WHERE workflow_run_id=? AND resource_type='workflow_run' AND actor_id=? AND on_behalf_of='user-a' AND action_id IN ('operations.run_token_issued','operations.run_token_invalidated')", run.ID, run.ID).Scan(&audited).Error; err != nil || audited != 2 {
+					t.Fatalf("wrong manual trigger on root token audits: %d %v", audited, err)
+				}
 				for _, tc := range []struct {
 					code, source, summary string
 					seconds               int
