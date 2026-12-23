@@ -109,7 +109,7 @@ func registerRunnerActions(a *app.App) error {
 		input, output                       json.RawMessage
 		write                               bool
 	}{
-		{"runner_job_list", "jobs/list", "作业记录", "查询当前租户运行器的作业状态、耗时与失败原因", ops, action.JSON(func(ctx context.Context, page runners.JobPageRequest) (any, error) { return svc.Jobs(ctx, page) }), action.InputSchemaFor[runners.JobPageRequest](), action.SchemaFor[pagination.Result[protocol.Receipt]](), false},
+		{"runner_job_list", "jobs/list", "作业记录", "查询当前租户的作业状态、完整执行命令和原始输出", ops, action.JSON(func(ctx context.Context, page runners.JobPageRequest) (any, error) { return svc.Jobs(ctx, page) }), action.InputSchemaFor[runners.JobPageRequest](), action.SchemaFor[pagination.Result[protocol.JobRecord]](), false},
 		{"runner_list", "list", "运行器列表", "查询节点、协议和当前在线状态", ops, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Nodes(ctx, page) }), listSchema, action.SchemaFor[runners.NodePage](), false},
 		{"runner_force_offline", "force-offline", "强制下线", "停止指定节点继续发送心跳", ops, mutate("sandbox_runner", svc.ForceOffline), idSchema, action.SchemaFor[operationIDResult](), true},
 		{"runner_token_list", "tokens/list", "凭据列表", "查询脱敏凭据和吊销状态", credentials, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Tokens(ctx, page) }), listSchema, action.SchemaFor[pagination.Result[runners.Token]](), false},

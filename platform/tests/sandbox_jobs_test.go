@@ -373,6 +373,95 @@ func TestSandboxJobs(t *testing.T) {
 		}
 		expect(post(protocol.TerminalPath, secret, protocol.Terminal{Lease: lease, Sequence: 3}), "")
 	})
+	readRecord := func(t *testing.T, jobID string) protocol.JobRecord {
+		t.Helper()
+		reply := post("/api/v1/operations/runners/jobs/list", "dev:tenant-a:user-a:operations.runner_job_list", map[string]any{"runner_id": node.RunnerID, "page": 1, "page_size": 20})
+		expect(reply, "")
+		var data struct {
+			Items []protocol.JobRecord `json:"items"`
+		}
+		if err := json.Unmarshal(reply.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(reply.Data, []byte(`"env":`)) || bytes.Contains(reply.Data, []byte(`"payload_cipher":`)) {
+			t.Fatal("private job payload exposed")
+		}
+		for _, item := range data.Items {
+			if item.ID == jobID {
+				return item
+			}
+		}
+		t.Fatal("missing job record")
+		return protocol.JobRecord{}
+	}
+	t.Run("verbatim_retention_and_legacy_events", func(t *testing.T) {
+		command := "  printf '原文'\r\n" + strings.Repeat("#", 65536-len("  printf '原文'\r\n"))
+		row, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: node.RunnerID, RunID: runID, InvocationID: newInvocation(), Command: command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := protocol.Claim{Heartbeat: hb, JobID: row.ID}
+		reply := post(protocol.ClaimPath, secret, req)
+		expect(reply, "")
+		var claimed protocol.ClaimedJob
+		if json.Unmarshal(reply.Data, &claimed) != nil || claimed.Command != command {
+			t.Fatal("claim command changed")
+		}
+		lease := protocol.Lease{Claim: req, LeaseID: claimed.LeaseID}
+		marker := claimed.Env["AINP_API_BASE_URL"]
+		if len(marker) < 2 {
+			t.Fatal("missing fixture environment value")
+		}
+		stdout := strings.Repeat("字", 4000) + "\r\n" + marker
+		stderr := "\tfirst\x00line\n" + strings.Repeat("z", 12000)
+		frames := []protocol.Chunk{
+			{Lease: lease, Sequence: 1, Stream: "stdout", Data: stdout[:len(stdout)-1]},
+			{Lease: lease, Sequence: 2, Stream: "stderr", Data: stderr},
+			{Lease: lease, Sequence: 3, Stream: "stdout", Data: stdout[len(stdout)-1:]},
+		}
+		for _, frame := range frames {
+			expect(post(protocol.StreamPath, secret, frame), "")
+		}
+		expect(post(protocol.StreamPath, secret, frames[2]), protocol.InvalidSequence)
+		terminal := protocol.Terminal{Lease: lease, Sequence: 4, ExitCode: 7}
+		expect(post(protocol.TerminalPath, secret, terminal), "")
+		expect(post(protocol.TerminalPath, secret, terminal), "")
+		record := readRecord(t, row.ID)
+		if !record.CommandAvailable || record.OutputLegacy || record.CommandFull != command || record.StdoutFull != stdout || record.StderrFull != stderr || record.ScriptKind != "agent_command" || record.ScriptLanguage != "shell" || record.VersionID != "version-a" {
+			t.Fatal("raw record changed after terminal or replay")
+		}
+		if len(record.Stdout) > 8192 || len(record.Stderr) > 8192 {
+			t.Fatal("runtime summary overflow")
+		}
+		var retained struct {
+			CommandFull, StdoutFull, StderrFull []byte
+			PayloadCipher, PendingCipher        string
+		}
+		if err := p.DB.Raw("SELECT command_full, stdout_full, stderr_full, payload_cipher, pending_cipher FROM sandbox_jobs WHERE id=?", row.ID).Scan(&retained).Error; err != nil {
+			t.Fatal(err)
+		}
+		if string(retained.CommandFull) != command || string(retained.StdoutFull) != stdout || string(retained.StderrFull) != stderr || retained.PayloadCipher != "" || retained.PendingCipher != "" {
+			t.Fatal("retention or cipher destruction mismatch")
+		}
+		if err := a.SweepRunners(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.DB.Exec("UPDATE sandbox_jobs SET command_full=NULL,stdout_full=NULL,stderr_full=NULL WHERE id=?", row.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Simulate independently retained event stores. One stream exists only on
+		// the Run, the other only in the durable delivery log.
+		if err := p.DB.Exec("DELETE FROM sandbox_job_events WHERE job_id=? AND stream='stderr'", row.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := p.DB.Exec("DELETE FROM ai_agent_run_events WHERE run_id=? AND payload->>'job_id'=? AND payload->>'stream'='stdout'", runID, row.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		legacy := readRecord(t, row.ID)
+		if legacy.CommandAvailable || !legacy.OutputLegacy || legacy.StdoutFull != strings.Repeat("字", 4000)+"\r\n[REDACTED]" || legacy.StderrFull != strings.ReplaceAll(stderr, "\x00", `\u0000`) {
+			t.Fatal("legacy job did not reassemble ordered redacted events")
+		}
+	})
 	t.Run("output_limit", func(t *testing.T) {
 		row := submit(0)
 		claim := protocol.Claim{Heartbeat: hb, JobID: row.ID}
@@ -388,6 +477,9 @@ func TestSandboxJobs(t *testing.T) {
 		result, err := a.SandboxJobs.GetJob(ctx, row.ID)
 		if err != nil || result.Status != protocol.Failed || result.FailureCategory != protocol.OutputLimit || len(result.Stdout) > 8192 {
 			t.Fatal("output bound failed", err)
+		}
+		if record := readRecord(t, row.ID); record.StdoutFull != strings.Repeat("x", 1024*1024) || record.StderrFull != "" || record.OutputLegacy {
+			t.Fatal("retention lost accepted output or included the rejected frame")
 		}
 	})
 	t.Run("cancel_wait", func(t *testing.T) {
@@ -549,7 +641,16 @@ func TestSandboxJobs(t *testing.T) {
 		if err != nil || result.Status != protocol.Failed || result.Stdout != "before [REDACTED] after" || result.Stderr != "[REDACTED]" {
 			t.Fatal("redacted result missing", err)
 		}
-		for _, table := range []string{"sandbox_jobs", "sandbox_job_events", "audit_logs", "ai_agent_run_events"} {
+		record := readRecord(t, receipt.ID)
+		if record.StdoutFull != "before "+secretValue+" after" || record.StderrFull != secretValue || record.OutputLegacy {
+			t.Fatal("management retention changed cross-frame environment output")
+		}
+		// Only the explicitly retained raw columns may contain the original value.
+		var leaked int64
+		if err := p.DB.Raw("SELECT count(*) FROM sandbox_jobs j WHERE (to_jsonb(j)-'command_full'-'stdout_full'-'stderr_full')::text LIKE ?", "%"+secretValue+"%").Scan(&leaked).Error; err != nil || leaked != 0 {
+			t.Fatal("secret persisted outside retention columns")
+		}
+		for _, table := range []string{"sandbox_job_events", "audit_logs", "ai_agent_run_events"} {
 			var n int64
 			if err = p.DB.Raw(fmt.Sprintf("SELECT count(*) FROM %s t WHERE row_to_json(t)::text LIKE ?", table), "%"+secretValue+"%").Scan(&n).Error; err != nil || n != 0 {
 				t.Fatalf("secret persisted in %s", table)
@@ -619,5 +720,38 @@ func TestSandboxJobsWorkerProcess(t *testing.T) {
 	go func() { io.Copy(io.Discard, os.Stdin); cancel() }()
 	if err = worker.Run(ctx); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSandboxJobRecordWire(t *testing.T) {
+	const value = "  hi\r\n\x00\t世界\n"
+	row := runners.Job{
+		Receipt:     protocol.Receipt{ID: "job", Stdout: "[REDACTED]"},
+		CommandFull: []byte(value), StdoutFull: []byte(value), StderrFull: []byte(value),
+		PayloadCipher: "private-payload", PendingCipher: "pending",
+	}
+	for _, runtime := range []any{row, row.Receipt} {
+		body, err := json.Marshal(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(body, &fields); err != nil {
+			t.Fatal(err)
+		}
+		for _, key := range []string{"command_full", "stdout_full", "stderr_full", "env", "payload_cipher", "pending_cipher"} {
+			if _, exists := fields[key]; exists {
+				t.Fatalf("runtime exposed %s", key)
+			}
+		}
+	}
+	record := protocol.JobRecord{Receipt: row.Receipt, CommandFull: value, StdoutFull: strings.Repeat(value, 10000), StderrFull: value, CommandAvailable: true}
+	body, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got protocol.JobRecord
+	if json.Unmarshal(body, &got) != nil || got.CommandFull != value || got.StdoutFull != record.StdoutFull || got.StderrFull != value || got.Stdout != "[REDACTED]" {
+		t.Fatal("management JSON round-trip changed content")
 	}
 }

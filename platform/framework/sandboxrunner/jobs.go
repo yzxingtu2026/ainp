@@ -168,3 +168,28 @@ type RunEvents interface {
 	ValidateJob(context.Context, string, string) (JobOwner, error)
 	DeliverJobEvent(context.Context, Event) error
 }
+
+// JobRecord is the permission-gated operations view. Raw retained content must
+// never be included in runtime receipts, tool results or live run events.
+type JobRecord struct {
+	Receipt
+	CommandFull      string `json:"command_full"`
+	StdoutFull       string `json:"stdout_full"`
+	StderrFull       string `json:"stderr_full"`
+	CommandAvailable bool   `json:"command_available"`
+	OutputLegacy     bool   `json:"output_legacy"`
+	ScriptSource     string `json:"script_source"`
+	ScriptLanguage   string `json:"script_language"`
+	ScriptKind       string `json:"script_kind"`
+	SourceAvailable  bool   `json:"source_available"`
+	NodeID           string `json:"node_id"`
+	WorkflowID       string `json:"workflow_id"`
+	VersionID        string `json:"version_id"`
+	TriggerSource    string `json:"trigger_source"`
+}
+
+// JobRecordProvider adds provenance and legacy run output using tenant-scoped
+// persisted facts. Called exclusively by the operations job-list service.
+type JobRecordProvider interface {
+	PopulateJobRecord(context.Context, *JobRecord, map[int64]Event) error
+}

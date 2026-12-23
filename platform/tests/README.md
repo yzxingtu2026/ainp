@@ -236,3 +236,17 @@ python3 -m unittest discover -s tests -p test_runner_install_scripts.py
 
 - 在中英文编辑器分别以 `@` 插入运行输入和上游字段，混排字面量并设同名 mapping。按知识库条目建图，保存重开。检查类型、下游变量树与工作流 inspect 返回的直接路径。删除必填输出或改错类型后试跑应失败，不应向下游发布不合规结果。清除声明后复测直接打印文本和 JSON。
 - 用有脚本权限的真实助手查 `navigation.help` 的 ai.workflows 和 script 目录，要求分别用 Python 与 Node 计算 12 + 4。核对显式导入、输入快照、结果 16 及审批流程。用带中文的近 8 KiB 输出检查字节边界，超限不依赖完整留存。执行平台和 runner 的 `go test ./... -count=1`，另记跳过、耗时及与基线的差异。
+
+### #366 作业记录原文留存
+
+在 `platform/` 使用 Go 1.25.6，集成用例配置独立 PostgreSQL + pgvector 的 `AINP_TEST_DATABASE_DSN`，并提供 `AINP_TEST_REDIS_ADDR`。分进程使用支持用户命名空间的 Linux、`AINP_TEST_SANDBOX_RUNNER_BIN_DIR` 和 `AINP_TEST_ROOTFS`。使用测试专用数据，验收证据仅记录长度、相等性及作业 ID。
+
+```sh
+go test ./tests -count=1 -v -run '^Test(SandboxJobRecordWire|SandboxJobs|SandboxJobRetentionMigrationRoundTrip|SandboxRunnerGovernance)$'
+go test ./tests -count=1 -v -run '^TestWorkflowSandboxJailAcrossProcesses$' -timeout 15m
+go test ./... -count=1
+```
+
+- `TestSandboxJobs` 验证 64 KiB 命令、跨帧环境值、混合换行、NUL、分流、1 MiB 边界与超限、失败终态、重复帧和载荷销毁。模拟旧数据时，两处事件各缺一部分，检查重组及旧版标记。用权限缺失、跨租户和具体授权账号核对响应。
+- 工作流分进程用例核对 Python 与 JavaScript 源码、包裹命令、运行与版本引用、原始回显和实时流脱敏。另手动运行草稿、节点调试和含同名子节点的迭代，随后修改草稿，核对记录来自当时图快照。空库反复应用 0116、down、up，另在有原文的隔离副本验证 down 报错且三列仍在。
+- `frontend/` 执行 `pnpm test:runners`、`pnpm typecheck`、`pnpm build`。浏览器打开 AI运行器 → 作业记录 → 查看详情，切换执行脚本、stdout、stderr 和源码/命令，确认只读、复制、换行、行号、高亮及长行和多行内部滚动。在 zh-CN/en-US、明暗主题、窄窗口、翻页、刷新及身份切换下复查。用满额输出的 20 条记录检查响应时间和内存，确认同一时间只挂载选中的查看器。

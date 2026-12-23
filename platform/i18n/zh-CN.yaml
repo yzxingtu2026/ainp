@@ -850,7 +850,7 @@ runner.output_limit: "沙箱输出超过上限，已停止接收，未自动重�
 runner.job_cancelled: "沙箱作业已取消，请停止执行，未自动重试。"
 runner.env_unavailable: "租户沙箱环境变量读取失败，请检查加密设置。"
 action.operations.runner_job_list.name: "作业记录"
-action.operations.runner_job_list.description: "查询当前租户运行器的作业状态、耗时与失败原因"
+action.operations.runner_job_list.description: "查询当前租户的作业状态、完整执行命令和原始输出"
 codeset.operations.sandbox_job_status.name: "沙箱作业状态"
 codeset.operations.sandbox_job_status.queued: "排队中"
 codeset.operations.sandbox_job_status.running: "执行中"

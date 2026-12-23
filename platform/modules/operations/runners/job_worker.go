@@ -10,6 +10,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/status"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SweepJobs runs in ai-worker. Only PostgreSQL facts may restore a tenant scope;
@@ -23,7 +24,8 @@ func (s *Service) SweepJobs(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rows, err := repo.Where("status IN ? OR event_sequence > forwarded_sequence", []string{protocol.Queued, protocol.Running}).Order("created_at, id").Find(nil)
+	rows, err := repo.Clauses(clause.Select{Columns: []clause.Column{{Name: "id"}, {Name: "tenant_id"}}}).
+		Where("status IN ? OR event_sequence > forwarded_sequence", []string{protocol.Queued, protocol.Running}).Order("created_at, id").Find(nil)
 	if err != nil {
 		return err
 	}

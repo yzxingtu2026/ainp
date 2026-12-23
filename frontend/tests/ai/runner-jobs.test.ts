@@ -4,6 +4,12 @@ import JobRecords from '@/views/ai/runners/job-records.vue';
 import { listRunnerJobs } from '@/service/api/runners';
 import type { RunnerJob } from '@/service/api/runners';
 
+vi.mock('@/components/common/code-viewer.vue', () => ({
+  default: {
+    props: ['value', 'language', 'label'],
+    template: '<pre :data-language="language" :data-label="label">{{ value }}</pre>'
+  }
+}));
 vi.mock('@/service/api/runners', () => ({ listRunnerJobs: vi.fn() }));
 vi.mock('@/locales', () => ({
   $t: (key: string, values?: { seconds: string }) => (values ? `${values.seconds} 秒` : key)
@@ -21,6 +27,9 @@ function render(runnerId: string | null = 'node-a') {
         NList: box,
         NListItem: box,
         NSpace: box,
+        NTabs: box,
+        NTabPane: { props: ['name', 'tab'], template: '<section :data-tab="name">{{ tab }}<slot/></section>' },
+        NAlert: box,
         NButton: { template: '<button><slot/></button>' },
         NSpin: true,
         NEmpty: true,
@@ -37,6 +46,20 @@ function render(runnerId: string | null = 'node-a') {
 }
 const record: RunnerJob = {
   id: 'job-a',
+  owner_type: 'agent',
+  command_full: '  printf test\r\n',
+  stdout_full: 'x'.repeat(16384) + '尾部',
+  stderr_full: 'error\n',
+  command_available: true,
+  output_legacy: false,
+  script_source: '',
+  script_language: 'shell',
+  script_kind: 'agent_command',
+  source_available: false,
+  node_id: '',
+  workflow_id: '',
+  version_id: 'version-a',
+  trigger_source: 'agent',
   runner_id: 'node-a',
   run_id: 'run-a',
   conversation_id: 'conversation-a',
@@ -71,7 +94,14 @@ describe('runner job records', () => {
       path: '/ai/workspace',
       query: { conversation: 'conversation-a', run: 'run-a' }
     });
-    expect(view.findAll('button')).toHaveLength(1);
+    expect(view.findAll('button').map(button => button.text())).toEqual(['runners.refresh', 'runners.details']);
+    expect(view.find('pre').exists()).toBe(false);
+    await view.findAll('button')[1].trigger('click');
+    expect(view.get('[data-tab="script"] pre').element.textContent).toBe(record.command_full);
+    expect(view.get('[data-tab="stdout"] pre').element.textContent).toBe(record.stdout_full);
+    expect(view.get('[data-tab="stderr"] pre').element.textContent).toBe(record.stderr_full);
+    expect(view.text()).toContain('version-a');
+    expect(view.text()).toContain('inv-a');
     view.unmount();
   });
   it('discards stale runner responses, clears records on close and resets pagination', async () => {
@@ -105,4 +135,41 @@ describe('runner job records', () => {
     expect(listRunnerJobs).toHaveBeenLastCalledWith({ runner_id: 'node-a', page: 1, page_size: 20 });
     view.unmount();
   });
+});
+
+it('switches from workflow source to the wrapped command and identifies legacy output', async () => {
+  const workflow = {
+    ...record,
+    owner_type: 'workflow',
+    conversation_id: '',
+    invocation_id: '',
+    workflow_run_id: 'workflow-run',
+    node_run_id: 'node-run',
+    node_id: 'script-node',
+    trigger_source: 'draft_debug',
+    script_kind: 'workflow_source' as const,
+    script_source: 'print("源码")\n',
+    script_language: 'python',
+    source_available: true,
+    output_legacy: true
+  };
+  vi.mocked(listRunnerJobs).mockResolvedValue(result([workflow]));
+  const view = render();
+  await flushPromises();
+  await view.findAll('button')[1].trigger('click');
+  expect(view.find('a').exists()).toBe(false);
+  expect(view.text()).toContain('script-node');
+  expect(view.text()).toContain('workflow-run');
+  expect(view.text()).toContain('workflow.source_draft_debug');
+  expect(view.get('[data-tab="script"] pre').element.textContent).toBe(workflow.script_source);
+  expect(view.get('[data-tab="script"] pre').attributes('data-language')).toBe('python');
+  expect(view.get('[data-tab="stdout"]').text()).toContain('runners.legacyOutput');
+  expect(view.get('[data-tab="stderr"]').text()).toContain('runners.legacyOutput');
+  await view
+    .findAll('button')
+    .find(button => button.text() === 'runners.rawCommand')!
+    .trigger('click');
+  expect(view.get('[data-tab="script"] pre').element.textContent).toBe(workflow.command_full);
+  expect(view.get('[data-tab="script"] pre').attributes('data-language')).toBe('shell');
+  view.unmount();
 });

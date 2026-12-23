@@ -433,3 +433,25 @@ func TestSandboxWorkflowTriggerIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestSandboxJobRetentionMigrationRoundTrip(t *testing.T) {
+	f := newSandboxExecFixture(t)
+	up, err := migrations.Find(116)
+	if err != nil {
+		t.Fatal(err)
+	}
+	down, err := os.ReadFile("../migrations/down/0116_sandbox_job_retention.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{up.SQL, string(down), up.SQL, up.SQL} {
+		if err := f.platform.DB.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"command_full", "stdout_full", "stderr_full"} {
+		if !f.platform.DB.Migrator().HasColumn("sandbox_jobs", name) {
+			t.Fatalf("missing %s", name)
+		}
+	}
+}
