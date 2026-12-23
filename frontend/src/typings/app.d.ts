@@ -1848,7 +1848,30 @@ declare namespace App {
         filterArchived: string;
         filterPlaceholder: string;
       };
+      codeViewer: {
+        wordWrap: string;
+        copy: string;
+        copied: string;
+        copyFailed: string;
+      };
       runners: {
+        details: string;
+        jobId: string;
+        runId: string;
+        nodeId: string;
+        versionId: string;
+        invocationId: string;
+        triggerSource: string;
+        agentCommand: string;
+        startedAt: string;
+        finishedAt: string;
+        executionScript: string;
+        cleanSource: string;
+        rawCommand: string;
+        sourceUnavailable: string;
+        commandUnavailable: string;
+        legacyOutput: string;
+
         jobRecords: string;
         noJobs: string;
         duration: string;

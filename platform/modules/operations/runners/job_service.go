@@ -254,6 +254,7 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	timeout = min(timeout, s.jobs.Config.JobDuration())
 	now := time.Now().UTC()
 	row := Job{Receipt: protocol.Receipt{ID: uuid.NewString(), OwnerType: ownerType, WorkflowRunID: req.WorkflowRunID, NodeRunID: req.NodeRunID, RunnerID: req.RunnerID, RunID: req.RunID, InvocationID: req.InvocationID, ConversationID: owner.ConversationID, Status: protocol.Queued, CreatedAt: now, Deadline: now.Add(timeout)}}
+	row.CommandFull, row.StdoutFull, row.StderrFull = []byte(req.Command), []byte{}, []byte{}
 	binding := auth.RunBinding{Type: ownerType, Owner: owner.Principal, StepID: step, JobID: row.ID}
 	// Audit snapshot only. Every API request projects current permissions anew.
 	row.ActionScope = append([]string{}, owner.ActionIDs...)
@@ -318,11 +319,8 @@ func (s *Service) payload(ctx context.Context, row *Job) (jobPayload, error) {
 	return payload, nil
 }
 func (s *Service) GetJob(ctx context.Context, id string) (protocol.Receipt, error) {
-	repo, err := s.jobRepo(ctx)
-	if err != nil {
-		return protocol.Receipt{}, err
-	}
-	row, err := repo.GetByID(id)
+	var row Job
+	err := s.db.WithContext(ctx).Omit("command_full", "stdout_full", "stderr_full").Where("id = ?", id).First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return protocol.Receipt{}, jobError(protocol.JobNotFound)
 	}
@@ -370,7 +368,7 @@ func (s *Service) jobTx(ctx context.Context, id string, fn func(*gorm.DB, *Job, 
 		if locked.RowsAffected != 1 {
 			return jobError(protocol.JobNotFound)
 		}
-		if err := tx.Where("id = ?", id).First(&row).Error; err != nil {
+		if err := tx.Omit("stdout_full", "stderr_full").Where("id = ?", id).First(&row).Error; err != nil {
 			return err
 		}
 		return fn(tx, &row, time.Now().UTC())
@@ -403,10 +401,14 @@ func (s *Service) finish(ctx context.Context, tx *gorm.DB, row *Job, status, cat
 	if err != nil {
 		return err
 	}
-	// Keep encrypted payload for redaction until terminal; destroy it afterwards.
+	// Preserve commands from jobs queued before the retention migration too.
+	if row.CommandFull == nil {
+		row.CommandFull = []byte(payload.Command)
+	}
+	// Keep encrypted payload for live redaction until terminal; destroy it afterwards.
 	row.PayloadCipher = ""
 	row.PendingCipher = ""
-	if err := tx.Model(row).Select("status", "failure_category", "exit_code", "finished_at", "lease_expires_at", "summary", "payload_cipher", "pending_cipher").Updates(row).Error; err != nil {
+	if err := tx.Model(row).Select("status", "failure_category", "exit_code", "finished_at", "lease_expires_at", "summary", "payload_cipher", "pending_cipher", "command_full").Updates(row).Error; err != nil {
 		return err
 	}
 	if err := s.appendJobEvent(tx, row, JobEvent{Status: row.Status, Summary: row.Summary, FailureCategory: category}); err != nil {
@@ -454,21 +456,31 @@ type JobPageRequest struct {
 	RunnerID string `json:"runner_id" validate:"required,uuid"`
 }
 
-func (s *Service) Jobs(ctx context.Context, page JobPageRequest) (pagination.Result[protocol.Receipt], error) {
+func (s *Service) Jobs(ctx context.Context, page JobPageRequest) (pagination.Result[protocol.JobRecord], error) {
+	if !auth.MustFromContext(ctx).HasPermission("operations.runner_job_list") {
+		return pagination.Result[protocol.JobRecord]{}, auth.ErrAuthorizationInvalid
+	}
 	repo, err := s.jobRepo(ctx)
 	if err != nil {
-		return pagination.Result[protocol.Receipt]{}, err
+		return pagination.Result[protocol.JobRecord]{}, err
 	}
 	repo = repo.Where("runner_id = ?", page.RunnerID)
 	total, err := repo.Count()
 	if err != nil {
-		return pagination.Result[protocol.Receipt]{}, err
+		return pagination.Result[protocol.JobRecord]{}, err
 	}
 	page.Normalize()
 	rows, err := repo.Order("created_at DESC, id").List(page.Offset(), page.PageSize)
-	items := make([]protocol.Receipt, 0, len(rows))
-	for _, r := range rows {
-		items = append(items, r.Receipt)
+	if err != nil {
+		return pagination.Result[protocol.JobRecord]{}, err
 	}
-	return pagination.NewResult(items, total, page.Request), err
+	items := make([]protocol.JobRecord, 0, len(rows))
+	for _, r := range rows {
+		record, err := s.jobRecord(ctx, r)
+		if err != nil {
+			return pagination.Result[protocol.JobRecord]{}, err
+		}
+		items = append(items, record)
+	}
+	return pagination.NewResult(items, total, page.Request), nil
 }

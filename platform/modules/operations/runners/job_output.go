@@ -12,7 +12,7 @@ import (
 
 // redactPrefix withholds suffixes that may become a secret in the next frame.
 // It matches longest secrets first; neither complete nor partial credentials
-// are persisted as plaintext, including when a secret spans several frames.
+// enter the live stream, including when a secret spans several frames.
 func redactPrefix(text string, secrets []string, final bool) (string, string) {
 	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
 	var out strings.Builder
@@ -70,6 +70,9 @@ func (s *Service) acceptOutput(ctx context.Context, tx *gorm.DB, row *Job, strea
 		}
 	}
 	safe, tail := redactPrefix(pending[stream]+data, secrets, final)
+	// PostgreSQL text/jsonb cannot encode U+0000. Only the live projection
+	// uses an escaped representation. The retained frame is bytea.
+	safe = strings.ReplaceAll(safe, "\x00", `\u0000`)
 	pending[stream] = tail
 	encoded, _ := json.Marshal(pending)
 	row.PendingCipher, err = s.jobs.Cipher.Encrypt(ctx, string(encoded), s.jobAAD(ctx, row.ID, "pending"))

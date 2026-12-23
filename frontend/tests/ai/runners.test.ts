@@ -5,6 +5,7 @@ import Runners from '@/views/ai/runners/index.vue';
 import * as api from '@/service/api/runners';
 import { copyPlainText } from '@/components/ai/clipboard';
 
+vi.mock('@/components/common/code-viewer.vue', () => ({ default: { template: '<div/>' } }));
 const grants = new Set<string>();
 vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: (perm: string) => grants.has(perm) }) }));
 vi.mock('@/store/modules/auth', () => ({

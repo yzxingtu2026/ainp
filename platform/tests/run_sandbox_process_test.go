@@ -14,6 +14,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
+	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/framework/state"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/host"
@@ -154,6 +155,29 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 				t.Fatal(err)
 			}
 			if count == 2 {
+				var runnerID string
+				if err := f.fresh().Raw("SELECT runner_id FROM sandbox_jobs WHERE workflow_run_id=? LIMIT 1", run.ID).Scan(&runnerID).Error; err != nil {
+					t.Fatal(err)
+				}
+				jobs := f.post("/api/v1/operations/runners/jobs/list", "dev:tenant-a:user-a:operations.runner_job_list", map[string]any{"runner_id": runnerID, "page": 1, "page_size": 20})
+				var records struct {
+					Items []protocol.JobRecord `json:"items"`
+				}
+				if jobs.Code != 0 || json.Unmarshal(jobs.Data, &records) != nil || len(records.Items) != 2 {
+					t.Fatal("missing workflow job records")
+				}
+				for _, record := range records.Items {
+					wantSource, wantLanguage := pySource, "python"
+					if record.NodeID == "js" {
+						wantSource, wantLanguage = jsSource, "javascript"
+					}
+					if record.ScriptKind != "workflow_source" || !record.SourceAvailable || record.ScriptSource != wantSource || record.ScriptLanguage != wantLanguage || record.VersionID != run.VersionID || record.WorkflowRunID != run.ID || record.TriggerSource != "manual" || !record.CommandAvailable || !strings.Contains(record.CommandFull, "AINP_INPUT_JSON=") {
+						t.Fatal("workflow source, command or trace mismatch")
+					}
+					if record.NodeID == "py" && (!strings.Contains(record.Stdout, "[REDACTED]") || strings.Contains(record.StdoutFull, "[REDACTED]") || len(record.StdoutFull) <= len(record.Stdout)) {
+						t.Fatal("workflow raw and live output paths diverged")
+					}
+				}
 				var audited int64
 				if err := f.fresh().Raw("SELECT count(*) FROM audit_logs WHERE workflow_run_id=? AND resource_type='workflow_run' AND actor_id=? AND on_behalf_of='user-a' AND action_id IN ('operations.run_token_issued','operations.run_token_invalidated')", run.ID, run.ID).Scan(&audited).Error; err != nil || audited != 2 {
 					t.Fatalf("wrong manual trigger on root token audits: %d %v", audited, err)

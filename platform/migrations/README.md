@@ -68,3 +68,5 @@
 - `0111_memory_retirement.sql` 合并旧记忆完成标记，归档旧状态和批次并更新遗忘函数。维护窗口、回退边界与升级验证见 [AI 长期记忆](../../docs/development/ai-memory-runtime.md)。
 - `0114_provider_protocols.sql` 将供应商单协议转为非空字符串数组，部署固定原协议，补齐租户外键和修订号。升级与保护性回退见[模型供应商与模型目录](../../docs/development/ai-model-providers.md#升级与回退)。
 - `0115_audio_generation.sql` 补齐部署类型与调用模式约束并加入字符数和音频毫秒数。升级和保护性回退见[模型治理](../../docs/development/ai-model-providers.md#0115-升级和保护性回退)。
+
+- `0116_sandbox_job_retention.sql` 为沙箱作业增加三列原文留存。权限、旧记录重组与保护性回退见[运行器开发契约](../../docs/development/sandbox-runner.md#作业原文留存与-0116-迁移)。

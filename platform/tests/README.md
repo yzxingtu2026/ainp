@@ -215,3 +215,18 @@ go test ./tests -count=1 -v -run '^Test(WorkflowSandboxJailAcrossProcesses|Sandb
 - 核对旧 `action_scope` 快照不会截断授权，未加载或未列入图清单的 `workflow.list` 仍可调用。撤权后目录收缩，越权调用与授权版本变化返回 403，过期租约或终态返回 401。跨帧回显使用测试凭据，只核对脱敏标志。分进程 Python 作业须先发现输入结构，再成功调用两项动作。
 - 审查时另用独立 API、worker、真实模型与浏览器，在隔离租户运行运营助手。准备在线节点，授予 `operations.runner_list` 和只读测试权限。中英文各请求一次“在沙箱中用代码查询我能访问的工作流总数，只返回总数”。检查直接加载的工具描述仅有变量名、路径和目录摘要，按现有模式确认。授权用户应可通过 `navigation.help` 读取 `ai.runners` 配方。撤销菜单权限后不可读，所有节点离线后工具隐藏。
 - 让普通账号手动运行管理员创建的脚本，再以所有者触发无人值守运行。按两人的权限差异核对目录和 403、工作目录与审计。只留请求 ID、状态和计数，核查模型请求、日志和审计无令牌值。最后执行 `go test ./... -count=1` 并单列环境跳过项。
+
+
+### #366 作业记录原文留存
+
+在 `platform/` 使用 Go 1.25.6，集成用例配置独立 PostgreSQL + pgvector 的 `AINP_TEST_DATABASE_DSN`，并提供 `AINP_TEST_REDIS_ADDR`。分进程使用支持用户命名空间的 Linux、`AINP_TEST_SANDBOX_RUNNER_BIN_DIR` 和 `AINP_TEST_ROOTFS`。使用测试专用数据，验收证据仅记录长度、相等性及作业 ID。
+
+```sh
+go test ./tests -count=1 -v -run '^Test(SandboxJobRecordWire|SandboxJobs|SandboxJobRetentionMigrationRoundTrip|SandboxRunnerGovernance)$'
+go test ./tests -count=1 -v -run '^TestWorkflowSandboxJailAcrossProcesses$' -timeout 15m
+go test ./... -count=1
+```
+
+- `TestSandboxJobs` 验证 64 KiB 命令、跨帧环境值、混合换行、NUL、分流、1 MiB 边界与超限、失败终态、重复帧和载荷销毁。模拟旧数据时，两处事件各缺一部分，检查重组及旧版标记。用权限缺失、跨租户和具体授权账号核对响应。
+- 工作流分进程用例核对 Python 与 JavaScript 源码、包裹命令、运行与版本引用、原始回显和实时流脱敏。另手动运行草稿、节点调试和含同名子节点的迭代，随后修改草稿，核对记录来自当时图快照。空库反复应用 0116、down、up，另在有原文的隔离副本验证 down 报错且三列仍在。
+- `frontend/` 执行 `pnpm test:runners`、`pnpm typecheck`、`pnpm build`。浏览器打开 AI运行器 → 作业记录 → 查看详情，切换执行脚本、stdout、stderr 和源码/命令，确认只读、复制、换行、行号、高亮及长行和多行内部滚动。在 zh-CN/en-US、明暗主题、窄窗口、翻页、刷新及身份切换下复查。用满额输出的 20 条记录检查响应时间和内存，确认同一时间只挂载选中的查看器。

@@ -75,7 +75,7 @@ runner（#114）须从 claim 返回的身份确定 `<root>/<tenant>/<user>`，�
 
 `sequence` 从 1 开始，在 stdout/stderr 之间共用且连续递增。回传失败时应停止发送并核对错误，不能重跑命令；新批次从上一批确认序号继续。单帧 data 最大 32KiB、单请求最大 4MiB/4096 帧、作业输出总计最大 1MiB，stdout/stderr 摘要各保留前 8KiB。可发送空 data 维持租约；节点须在本地 deadline、lease 或服务端拒绝时停止执行。HTTP 断开允许在原 lease 内恢复传输，lease 过期或节点离线后 failed，永不自动执行重试。服务端不能保证已断线远程进程已结束，中文终态明确提示执行结果不确定。
 
-stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`、`run.sandbox_terminal`，不是另建回放页面。env 值在输出中精确脱敏；跨分片可能命中 secret 的尾部仅以密文暂存，在后续分片或终态处理。命令/env 不进入管理 DTO、工具参数、审计与日志；job 终态审计仅记录状态和资源标识，不记录输出。变形/编码后的 secret 无法靠精确匹配识别，runner 本地隔离与输出策略仍由节点负责。
+stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`、`run.sandbox_terminal`，不是另建回放页面。env 值在输出中精确脱敏；跨分片可能命中 secret 的尾部仅以密文暂存，在后续分片或终态处理。管理作业记录单独保存命令和输出原文。env map 只随加密领取载荷下发，终态销毁。job 终态审计仅记录状态和资源标识。变形/编码后的 secret 无法靠精确匹配识别，runner 本地隔离与输出策略仍由节点负责。
 
 ### 运行令牌与作业归属
 
@@ -96,7 +96,7 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 `action.ProjectRunActions` 从当前租户触发者权限投影运行面。动作须满足 `RunSafe`，接受 `ainp.run` 主体和 `ainp.run-api` 访问面，符合租户域及附加权限约束。需要确认或仅允许交互账号的动作不可调用。权限型动作逐项检查实际权限码。`sandbox_jobs.action_scope` 仅保存派发时的审计快照。每次 GET 和 POST 都会复核当前权限和 AuthVersion，目录结果不能用作后续授权。撤权后对应动作从目录消失，越权调用或触发者授权版本变化返回 403。
 
-作业 JWT 绑定租户、触发者、授权版本、Run、调用或节点和作业 ID，到期时间取 deadline 加 15 秒与签发后一小时的较早值。请求还要求作业处于 running、未到 deadline、租约有效且关联运行活跃。**作业结束即失效**，15 秒不提供额外执行时间。缺少有效凭据、租约失效或作业终态返回 401。终态清除加密载荷，旧版缺少授权标记的载荷按空环境执行。令牌值不得写入提示词、投影、日志、审计或文件。stdout/stderr 对原值跨帧脱敏。
+作业 JWT 绑定租户、触发者、授权版本、Run、调用或节点和作业 ID，到期时间取 deadline 加 15 秒与签发后一小时的较早值。请求还要求作业处于 running、未到 deadline、租约有效且关联运行活跃。**作业结束即失效**，15 秒不提供额外执行时间。缺少有效凭据、租约失效或作业终态返回 401。终态清除加密载荷，旧版缺少授权标记的载荷按空环境执行。运行时提示词、实时事件、日志与审计禁止附带令牌值。实时 stdout/stderr 对原值跨帧脱敏。作业记录会完整留存命令中包含或输出中回显的值。
 
 运行器在线时，`sandbox.exec` 的动态描述给出环境变量名、调用约定、当前可调数量和最多 1024 字节的 ID 与标题预览。完整输入结构只由作业运行时查询。有菜单权限时通过 `navigation.help` 读取 `menu_id=ai.runners` 的中英文 curl 示例、分页和错误处理。
 
@@ -110,7 +110,17 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 ### 记录与验证
 
-「AI运行器」行操作的「作业记录」需 `operations.runner_job_list` 权限，分页 drawer 使用统一 CodeTag 展示 queued/running/completed/failed/cancelled、耗时、中文失败摘要、退出码与会话 Run 链接。会话详情继续执行 owner/visibility 鉴权。无重试入口。
+「AI运行器」行操作的「作业记录」需 `operations.runner_job_list` 权限，分页 drawer 使用统一 CodeTag 展示 queued/running/completed/failed/cancelled、耗时、中文失败摘要、退出码与会话 Run 链接。会话详情继续执行 owner/visibility 鉴权。
+
+### 作业原文留存与 0116 迁移
+
+`POST /api/v1/operations/runners/jobs/list` 在同一租户的 `operations.runner_job_list` 权限下返回管理视图 `JobRecord`。其中 `command_full` 是进入派发的命令，`stdout_full`、`stderr_full` 按已确认帧逐字节保留，包括空白、换行、内嵌凭据、跨帧环境值和 NUL。命令上限 64 KiB，两路输出共用 1 MiB。超限帧整帧拒绝，已接收输出仍可查。**拥有此权限的账号可以读取原文中的秘密，应将权限限于受信运维人员。** `Receipt` 在运行时继续只提供脱敏摘要，实时流和摘要用转义文本表示 PostgreSQL text/jsonb 无法编码的 NUL。作业记录原文直接从 bytea 生成 JSON 字符串。
+
+Agent 作业以 `agent_command` 展示 shell 命令，追溯调用、运行和 Agent 版本。工作流作业以 `workflow_source` 展示运行固定图中的脚本，优先读取 `graph_snapshot`，普通发布运行使用固定 `version_id`。迭代内按父容器和子节点定位，Node.js 映射为 JavaScript 高亮。可切换至包含映射输入和 shell 转义的完整命令。前端通用 `components/common/code-viewer.vue` 接收 `value`、`label` 和可选 `language`，只读 Monaco 支持行号、暗色主题、换行和组件内滚动。复制取原始 `value`，保留混合换行。
+
+升级前暂停派发并排空在途作业，按部署流程备份后执行 `ainp-migrate status`、`ainp-migrate up`，同步更新 API、worker 和前端。生产与开发自动建表共用 `0116_sandbox_job_retention.sql`。新增三列允许 NULL，空字节串表示已留存且无输出。历史缺失输出按租户、作业和序号合并 `sandbox_job_events` 与 Agent Run 的 `run.sandbox_output`，去重后分流拼接，`output_legacy=true` 提示可能脱敏。历史终态已销毁的命令以 `command_available=false` 标注，仍可查看固定图源码。缺失源码时 `source_available=false`。
+
+回退先停派发、排空并停写，备份数据库。回退应用可保留新增列，按目标版本的迁移历史校验要求使用升级前完整备份恢复。仅在隔离副本或受控维护窗口执行 `platform/migrations/down/0116_sandbox_job_retention.sql`，有原文的作业会阻止删列。若必须删除，先安全导出、核对三列及作业标识，经数据负责人确认后清空留存列再执行 down。生产账本由迁移工具维护，禁止手工修改。
 
 在 `platform/` 下执行 `go test ./tests -run 'TestSandboxJobs|TestSandboxRunner|TestTenantDataAccessArchitecture' -v -count=1`，必须提供 `AINP_TEST_DATABASE_DSN` 和 `AINP_TEST_REDIS_ADDR`。`TestSandboxJobs/separate_worker_dispatch_env_events` 真实启动独立 ai-worker 子进程，在该进程创建作业，API 进程承载 HTTP claim/stream/terminal，验证加密设置下发、跨分片脱敏、Run 事件与终态审计去重。其他用例覆盖跨租户、并发 claim、租约与超时、断线不重试。缺少夹具时测试跳过，不算完成集成验收。
 

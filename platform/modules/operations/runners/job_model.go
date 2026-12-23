@@ -8,6 +8,9 @@ import (
 
 type Job struct {
 	protocol.Receipt  `gorm:"embedded"`
+	CommandFull       []byte     `gorm:"type:bytea" json:"-"`
+	StdoutFull        []byte     `gorm:"type:bytea" json:"-"`
+	StderrFull        []byte     `gorm:"type:bytea" json:"-"`
 	TenantID          string     `gorm:"not null" json:"-"`
 	ActionScope       []string   `gorm:"serializer:json;type:jsonb" json:"-"`
 	PayloadCipher     string     `json:"-"`

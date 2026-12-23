@@ -64,7 +64,7 @@ func lockJob(tx *gorm.DB, id string) (*Job, error) {
 		return nil, jobError(protocol.JobNotFound)
 	}
 	var row Job
-	if err := tx.Where("id = ?", id).First(&row).Error; err != nil {
+	if err := tx.Omit("stdout_full", "stderr_full").Where("id = ?", id).First(&row).Error; err != nil {
 		return nil, err
 	}
 	return &row, nil
@@ -168,7 +168,17 @@ func (s *Service) Chunk(ctx context.Context, req protocol.Chunk) (protocol.Strea
 		row.OutputBytes += len(req.Data)
 		expires := minTime(now.Add(s.jobs.Config.LeaseDuration()), row.Deadline)
 		row.LeaseExpiresAt = &expires
-		if err = tx.Model(row).Select("last_sequence", "output_bytes", "lease_expires_at").Updates(row).Error; err != nil {
+		updates := map[string]any{"last_sequence": req.Sequence, "output_bytes": row.OutputBytes, "lease_expires_at": expires}
+		// Append the original frame with the sequence acknowledgement. PostgreSQL
+		// keeps NULL for legacy rows, whose earlier frames exist only as events.
+		if req.Data != "" {
+			if req.Stream == "stdout" {
+				updates["stdout_full"] = gorm.Expr("stdout_full || ?::bytea", []byte(req.Data))
+			} else {
+				updates["stderr_full"] = gorm.Expr("stderr_full || ?::bytea", []byte(req.Data))
+			}
+		}
+		if err = tx.Model(row).Updates(updates).Error; err != nil {
 			return err
 		}
 		ack = protocol.StreamAck{Sequence: req.Sequence, LeaseExpiresAt: expires}

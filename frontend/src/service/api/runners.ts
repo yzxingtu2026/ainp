@@ -46,6 +46,22 @@ export const revokeCredential = (id: string) => request({ url: root + '/tokens/r
 export const forceOffline = (id: string) => request({ url: root + '/force-offline', method: 'post', data: { id } });
 
 export interface RunnerJob {
+  owner_type: string;
+  workflow_run_id?: string;
+  node_run_id?: string;
+  command_full: string;
+  stdout_full: string;
+  stderr_full: string;
+  command_available: boolean;
+  output_legacy: boolean;
+  script_source: string;
+  script_language: string;
+  script_kind: 'workflow_source' | 'agent_command';
+  source_available: boolean;
+  node_id: string;
+  workflow_id: string;
+  version_id: string;
+  trigger_source: string;
   id: string;
   runner_id: string;
   run_id: string;
