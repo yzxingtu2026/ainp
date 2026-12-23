@@ -85,11 +85,17 @@ func (e Executor) Run(ctx context.Context, req exec.Request, stdout, stderr io.W
 		return 1, errors.New("无法创建隔离进程，请确认内核允许非特权用户命名空间")
 	}
 	specR.Close()
+	defer specW.Close()
 	abort := func(cause error) (int, error) {
 		cmd.Process.Kill()
 		cmd.Wait()
-		specW.Close()
 		return 1, cause
+	}
+	// If the child died before release, reap its actual status. Closing the
+	// pipe also unblocks a live child still waiting for the spec or go byte.
+	earlyExit := func() (int, error) {
+		specW.Close()
+		return failedExitCode(cmd.Wait()), nil
 	}
 	payload, err := json.Marshal(jobSpec{Command: req.Command, Env: req.Env, Workdir: req.Workdir, Rootfs: e.Rootfs, Staging: staging, Limits: req.Limits})
 	if err != nil {
@@ -98,11 +104,14 @@ func (e Executor) Run(ctx context.Context, req exec.Request, stdout, stderr io.W
 	var header [8]byte
 	binary.BigEndian.PutUint64(header[:], uint64(len(payload)))
 	if _, err := specW.Write(append(header[:], payload...)); err != nil {
-		return abort(errors.New("隔离进程提前退出"))
+		return earlyExit()
 	}
 	var cgroup string
 	if e.CgroupRoot != "" {
 		cgroup, err = attachCgroup(e.CgroupRoot, cmd.Process.Pid, req.Limits)
+		if errors.Is(err, syscall.ESRCH) {
+			return earlyExit()
+		}
 		if err != nil {
 			return abort(err)
 		}
@@ -110,7 +119,7 @@ func (e Executor) Run(ctx context.Context, req exec.Request, stdout, stderr io.W
 	}
 	// The go byte releases the child into execve only after cgroup placement.
 	if _, err := specW.Write([]byte{1}); err != nil {
-		return abort(errors.New("隔离进程提前退出"))
+		return earlyExit()
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -122,25 +131,28 @@ func (e Executor) Run(ctx context.Context, req exec.Request, stdout, stderr io.W
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		cmd.Process.Kill()
 		<-done
-		specW.Close()
 		return 137, nil
 	}
-	// Closing the spec pipe also tells the in-jail monitor that the node is gone.
-	specW.Close()
 	if waitErr == nil {
 		return 0, nil
 	}
+	return failedExitCode(waitErr), nil
+}
+
+// Wait can also fail without an ExitError (for example, copying output).
+// Never report success or stop the node for a failed child. The client
+// independently tracks protocol errors from its output writers.
+func failedExitCode(waitErr error) int {
 	var exit *osexec.ExitError
 	if errors.As(waitErr, &exit) {
 		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-			return 128 + int(status.Signal()), nil
+			return 128 + int(status.Signal())
 		}
 		if code := exit.ExitCode(); code > 0 {
-			return code, nil
+			return code
 		}
-		return 1, nil
 	}
-	return 1, errors.New("隔离执行进程异常退出")
+	return 1
 }
 
 func removeCgroup(dir string) {

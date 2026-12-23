@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
@@ -170,6 +172,16 @@ func jobSummary(key string) string {
 		return "沙箱作业不可用"
 	}
 }
+
+// The v2 terminal carries only an exit code. An explicit exit can have
+// the same value as a Linux signal, so record the convention as a hint.
+func executionSummary(code int) string {
+	if code > 128 && code <= 128+64 {
+		return fmt.Sprintf(i18n.T(i18n.LangZhCN, "runner.signal_exit"), code, code-128)
+	}
+	return fmt.Sprintf(i18n.T(i18n.LangZhCN, "runner.nonzero_exit"), code)
+}
+
 func (s *Service) jobRepo(ctx context.Context) (*tenant.Repository[Job], error) {
 	db, err := s.db.Tenant(ctx)
 	if err != nil {
@@ -394,7 +406,9 @@ func (s *Service) finish(ctx context.Context, tx *gorm.DB, row *Job, status, cat
 	row.FinishedAt = &now
 	row.LeaseExpiresAt = nil
 	row.Summary = "沙箱作业已完成"
-	if category != "" {
+	if category == protocol.ExecutionFailed && exit != nil {
+		row.Summary = executionSummary(*exit)
+	} else if category != "" {
 		row.Summary = jobSummary(category)
 	}
 	payload, err := s.payload(ctx, row)

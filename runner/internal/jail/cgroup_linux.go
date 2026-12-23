@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/yzxingtu2026/ainp/runner/internal/exec"
 )
@@ -58,6 +59,10 @@ func attachCgroup(root string, pid int, limits exec.Limits) (string, error) {
 	}
 	if err := write("cgroup.procs", fmt.Sprint(pid)); err != nil {
 		os.Remove(dir)
+		if errors.Is(err, syscall.ESRCH) {
+			// The child died during placement. Let the caller reap its status.
+			return "", syscall.ESRCH
+		}
 		return "", errors.New("作业进程移入 cgroup 失败")
 	}
 	return dir, nil

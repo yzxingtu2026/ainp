@@ -212,9 +212,8 @@ func applyLimits(limits exec.Limits) error {
 	if err := set(syscall.RLIMIT_CPU, uint64(limits.CPUSeconds)); err != nil {
 		return err
 	}
-	if err := set(syscall.RLIMIT_AS, uint64(limits.MemoryBytes)); err != nil {
-		return err
-	}
+	// V8 reserves virtual ranges much larger than its resident memory.
+	// Enforce MemoryBytes only through the delegated cgroup's memory.max.
 	if err := set(syscall.RLIMIT_FSIZE, uint64(limits.DiskBytes)); err != nil {
 		return err
 	}
