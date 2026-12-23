@@ -145,7 +145,7 @@ func (b *NodeBindings) Arguments(n Node, input json.RawMessage, parents Outputs,
 			}
 		} else if templates {
 			var err error
-			v, err = b.ResolveTemplateValue(v, input, parents, policy, scope...)
+			v, err = b.resolveTemplateValue(templateExpression(n), v, input, parents, policy, scope...)
 			if err != nil {
 				return nil, err
 			}

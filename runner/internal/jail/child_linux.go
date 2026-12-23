@@ -62,7 +62,19 @@ func childRun() error {
 	}
 	null.Close()
 	env := []string{"PATH=/usr/bin:/bin", "HOME=/work", "TMPDIR=/tmp", "LANG=C.UTF-8"}
+	// Keep a single search path per interpreter even when the job specifies
+	// extra module directories. The read-only helper directory comes first.
+	for _, key := range []string{"PYTHONPATH", "NODE_PATH"} {
+		path := "/usr/lib/ainp"
+		if extra := spec.Env[key]; extra != "" {
+			path += ":" + extra
+		}
+		env = append(env, key+"="+path)
+	}
 	for key, value := range spec.Env {
+		if key == "PYTHONPATH" || key == "NODE_PATH" {
+			continue
+		}
 		env = append(env, key+"="+value)
 	}
 	sort.Strings(env)

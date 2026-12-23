@@ -624,6 +624,7 @@ declare namespace App {
         agentMediaHint: string;
         agentMediaInvalid: string;
         agentSwitch: string;
+        scriptOutputHint: string;
         agentOutputMode: string;
         agentText: string;
         agentStructured: string;

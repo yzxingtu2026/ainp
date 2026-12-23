@@ -27,6 +27,10 @@ class InstallScriptTest(unittest.TestCase):
             entry = self.rootfs / "bin" / name
             entry.write_text("#!/bin/sh\n")
             entry.chmod(0o755)
+        builder = (ROOT / "scripts/deployment/build-sandbox-rootfs.sh").read_text()
+        # Execute the release builder's actual helper installation without mirror downloads.
+        install = builder[builder.index("install_ainp_io() {"):builder.index("# pip 入口")]
+        subprocess.run(["sh", "-ec", install], env={**os.environ, "target": str(self.rootfs)}, check=True)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("AINP_SANDBOX_")}
         self.env.update(AINP_SANDBOX_BIN_DIR=str(self.root / "bin"),
                         AINP_SANDBOX_STATE_DIR=str(self.root / "state"),
@@ -96,6 +100,35 @@ class InstallScriptTest(unittest.TestCase):
         config = (state / "node.env").read_text()
         self.assertIn(f"AINP_SANDBOX_ROOTFS_DIR={self.rootfs}", config)
         self.assertIn("AINP_SANDBOX_ROOTFS_URL=\n", config)
+
+    def test_script_io(self):
+        modules = str(self.rootfs / "lib/ainp")
+        commands = [
+            ["python3", "-c", "from ainp_io import arguments, input, emit; assert input is arguments; emit(arguments)"],
+            ["node", "-e", "const {arguments: args, input, emit} = require('ainp_io'); if(input !== args) throw Error(); emit(args)"],
+        ]
+        payload = '{"name":"示例","list":[true,null,12],"nested":{"a":4}}'
+        for cmd in commands:
+            for value in (payload, "bad-private-value", "null", "[]", ""):
+                with self.subTest(runtime=cmd[0], valid=value == payload):
+                    env = {**self.env, "NODE_PATH": modules, "PYTHONPATH": modules, "AINP_INPUT_JSON": value}
+                    result = subprocess.run(cmd, env=env, capture_output=True, text=True, cwd=self.root, timeout=10)
+                    if value == payload:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout, payload + "\n")
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("AINP_INPUT_JSON", result.stderr)
+                        self.assertNotIn("bad-private-value", result.stderr)
+                        self.assertEqual(result.stdout, "")
+
+    def test_missing_helper_fails_before_persisting_rootfs(self):
+        self.env["AINP_SANDBOX_API_BASE"] = "https://example.com"
+        (self.rootfs / "lib/ainp/ainp_io.js").unlink()
+        result = self.run_installer()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ainp_io.js", result.stderr)
+        self.assertFalse((self.root / "state/node.env").exists())
 
     def test_invalid_explicit_rootfs_dir_fails(self):
         self.env["AINP_SANDBOX_API_BASE"] = "https://example.com"

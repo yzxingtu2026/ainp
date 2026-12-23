@@ -6,7 +6,14 @@ import { connectedDag } from '@/utils/workflow/draft-run';
 import { validBranch } from '@/utils/workflow/branch';
 import type { Capability, Catalog } from '@/service/api/workflows';
 import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
-import { isObject, matches, portable, urlArgumentAcceptable, bindingSources, upstreamIds } from '@/utils/workflow/graph';
+import {
+  isObject,
+  matches,
+  portable,
+  urlArgumentAcceptable,
+  bindingSources,
+  upstreamIds
+} from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { imageSourceSchema, mediaConfigPortable, mediaFields } from '@/utils/workflow/media-ref';
 import { mediaNodeKind, generationKind } from '@/utils/workflow/media';
@@ -46,6 +53,22 @@ export function panelConfigSchema(node: GraphNode, catalog: Catalog): Schema {
     required: schema.required?.filter(key => !hidden.has(key))
   };
 }
+// A user-edited schema can be incomplete while typing. Only project JSON
+// field metadata into the picker, never renderer hints from a script.
+function scriptField(value: unknown): Schema {
+  if (!isObject(value)) return {};
+  const field: Schema = {};
+  if (typeof value.type === 'string') field.type = value.type;
+  if (typeof value.title === 'string') field.title = value.title;
+  if (typeof value.description === 'string') field.description = value.description;
+  if (value.additionalProperties === false) field.additionalProperties = false;
+  if (isObject(value.properties))
+    field.properties = Object.fromEntries(
+      Object.entries(value.properties).map(([key, child]) => [key, scriptField(child)])
+    );
+  if (isObject(value.items)) field.items = scriptField(value.items);
+  return field;
+}
 export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache = new Map<string, Schema>()) {
   const type = catalog.node_types.find(n => n.id === node.type);
   const action = node.type === 'action' ? catalog.actions.find(a => a.action_id === node.config.action_id) : undefined;
@@ -63,6 +86,8 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
     node.type === 'trigger.manual' && isObject(node.config.input_schema)
       ? mediaFields(node.config.input_schema as Schema)
       : undefined;
+  const scriptOutput =
+    node.type === 'script' && isObject(node.config.output_schema) ? scriptField(node.config.output_schema) : undefined;
   const output =
     node.type === 'agent'
       ? agentOutput(node.config, type?.output_schema)
@@ -72,7 +97,7 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
           ? iterationOutput(node, catalog)
           : node.type === 'trigger.action_event'
             ? deriveEventOutput(node.config, catalog)
-            : (manual ?? action?.output_schema ?? type?.output_schema);
+            : (scriptOutput ?? manual ?? action?.output_schema ?? type?.output_schema);
   const mediaKind = mediaNodeKind(node.type, type);
   const attachment = output?.properties?.attachment_id;
   const generation =
@@ -136,6 +161,7 @@ export function pathSchema(
   if (typeof path !== 'string' || /~(?![01])/.test(path)) return;
   const [root, ...segments] = path.split('/');
   let schema: Schema;
+  let script = false;
   if (root === '$item' && graph.itemSchema) schema = graph.itemSchema;
   else if (root === '$vars' && graph.itemSchema) {
     const name = segments.shift()?.replaceAll('~1', '/').replaceAll('~0', '~');
@@ -148,8 +174,10 @@ export function pathSchema(
     const source = graph.nodes.find(n => n.id === id);
     if (!source || (source.type === 'iteration' && graph.itemSchema)) return;
     const info = describe(source, catalog, graph, cache);
+    script = source.type === 'script';
     if (source.type === 'branch') schema = { type: 'boolean' };
-    else if (source.type === 'script' || source.type === 'connector.call') schema = {};
+    else if ((source.type === 'script' && !source.config.output_schema) || source.type === 'connector.call')
+      schema = {};
     else schema = (source.type === 'action' ? info.action?.output_schema : info.output) ?? {};
   } else return;
   for (const segment of segments) {
@@ -158,9 +186,10 @@ export function pathSchema(
       schema = schema.items ?? {};
     } else {
       const key = segment.replaceAll('~1', '/').replaceAll('~0', '~');
-      if (schema.properties && !Object.hasOwn(schema.properties, key)) return;
       if (schema.type && candidateType(schema) !== 'object') return;
-      schema = schema.properties?.[key] ?? {};
+      if (Object.hasOwn(schema.properties ?? {}, key)) schema = schema.properties![key];
+      else if (script ? schema.additionalProperties === false : schema.properties) return;
+      else schema = {};
     }
   }
   return schema;
@@ -315,6 +344,7 @@ function bindingPathIssue(graph: Graph, catalog: Catalog, target: string, path: 
   const source = graph.nodes.find(n => n.id === sourceId);
   if (!source) return 'workflow.bindingNodeMissing';
   if (!bindingSources(graph, target).has(sourceId)) return 'workflow.bindingEdgeMissing';
+  if (source.type === 'script') return pathSchema(graph, catalog, path) ? undefined : 'workflow.bindingFieldMissing';
   if (['trigger.manual', 'agent'].includes(source.type) && !pathSchema(graph, catalog, path))
     return 'workflow.bindingFieldMissing';
   let schema = describe(source, catalog, graph).output;
@@ -494,14 +524,28 @@ export function validDraft(graph: Graph, catalog: Catalog, saving = false): bool
       );
     }
     if (node.type === 'iteration') return Boolean(type) && !iterationIssue(graph, node, catalog, saving);
+    const script = node.type === 'script';
+    if (
+      script &&
+      node.config.output_schema !== undefined &&
+      (!isObject(node.config.output_schema) || node.config.output_schema.type !== 'object')
+    )
+      return false;
     function validTemplates(value: unknown): boolean {
       if (Array.isArray(value)) return value.every(validTemplates);
       if (isObject(value)) return Object.values(value).every(validTemplates);
       if (typeof value !== 'string') return true;
-      return templateParts(value).every(part => !part.path || !bindingIssue(graph, catalog, node.id, part.path));
+      return templateParts(value, script).every(
+        part => !part.path || !bindingIssue(graph, catalog, node.id, part.path)
+      );
     }
     for (const [owner, key] of templateFields(node.type, node.config)) {
-      if (!validTemplates(owner[key])) return false;
+      const value = owner[key];
+      const mapping = node.config.mapping;
+      if (script && isObject(mapping) && isObject(value)) {
+        if (Object.entries(value).some(([name, item]) => !Object.hasOwn(mapping, name) && !validTemplates(item)))
+          return false;
+      } else if (!validTemplates(value)) return false;
     }
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
     const media = generationKind(node.type, type);

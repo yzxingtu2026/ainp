@@ -3,13 +3,16 @@ import { computed, ref } from 'vue';
 import AppSelect from '@/components/common/app-select.vue';
 import { $t } from '@/locales';
 import type { Schema, Values } from '@/utils/workflow/graph';
+import SchemaValue from './schema-value.vue';
 import { ExampleError, inferAgentOutput, outputDefinition, scalarTypes } from './agent-output';
 
-const props = defineProps<{ value: Values; disabled?: boolean }>();
+const props = defineProps<{ value: Values; disabled?: boolean; script?: boolean }>();
 const emit = defineEmits<{ change: [value: Values] }>();
 const sample = ref('');
 const error = ref('');
-const definition = computed(() => outputDefinition(props.value));
+const definition = computed(() =>
+  outputDefinition(props.script ? { ...props.value, output_mode: 'structured' } : props.value)
+);
 const structured = computed(() => props.value.output_mode === 'structured');
 const options = scalarTypes.map(value => ({ label: value, value }));
 
@@ -20,12 +23,17 @@ function changeMode(mode: unknown) {
   error.value = '';
   emit('change', next);
 }
+function updateSchema(schema: unknown) {
+  const next = { ...props.value, output_schema: schema };
+  if (schema == null) Reflect.deleteProperty(next, 'output_schema');
+  emit('change', next);
+}
 function apply() {
   try {
     const schema = inferAgentOutput(sample.value);
     emit('change', {
       ...props.value,
-      output_mode: 'structured',
+      ...(!props.script && { output_mode: 'structured' }),
       output_schema: schema
     });
     sample.value = '';
@@ -63,17 +71,23 @@ function correct(field: Schema, type: unknown) {
 </script>
 
 <template>
-  <NFormItem :label="$t('workflow.agentOutputMode')" data-field-key="output_mode">
+  <NFormItem
+    :label="script ? $t('workflow.outputSchema') : $t('workflow.agentOutputMode')"
+    :data-field-key="script ? 'output_schema' : 'output_mode'"
+  >
     <div class="w-full space-y-2">
-      <NRadioGroup :value="structured ? 'structured' : 'text'" @update:value="changeMode">
+      <NRadioGroup v-if="!script" :value="structured ? 'structured' : 'text'" @update:value="changeMode">
         <NRadioButton value="text">{{ $t('workflow.agentText') }}</NRadioButton>
         <NRadioButton value="structured">{{ $t('workflow.agentStructured') }}</NRadioButton>
       </NRadioGroup>
-      <small v-if="value.output_mode === undefined" class="block">{{ $t('workflow.agentLegacyOutput') }}</small>
-      <template v-if="structured">
-        <small class="block">{{ $t('workflow.agentRules') }}</small>
+      <small v-if="!script && value.output_mode === undefined" class="block">
+        {{ $t('workflow.agentLegacyOutput') }}
+      </small>
+      <template v-if="script || structured">
+        <small class="block">{{ script ? $t('workflow.scriptOutputHint') : $t('workflow.agentRules') }}</small>
         <NInput
           v-model:value="sample"
+          :disabled="disabled"
           type="textarea"
           :autosize="{ minRows: 3, maxRows: 10 }"
           :placeholder="$t('workflow.agentExample')"
@@ -103,6 +117,14 @@ function correct(field: Schema, type: unknown) {
           />
           <small v-else>{{ row.field.type }}</small>
         </div>
+        <SchemaValue
+          v-if="script"
+          :spec="{ type: 'object' }"
+          :value="value.output_schema"
+          :disabled="disabled"
+          json-only
+          @change="updateSchema"
+        />
       </template>
     </div>
   </NFormItem>

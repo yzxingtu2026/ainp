@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -21,8 +22,8 @@ func rootfs(t *testing.T, extra *tar.Header) []byte {
 	var b bytes.Buffer
 	gz := gzip.NewWriter(&b)
 	w := tar.NewWriter(gz)
-	for _, tool := range []string{"python3", "pip", "node", "npm", "pnpm", "git", "curl"} {
-		if err := w.WriteHeader(&tar.Header{Name: "bin/" + tool, Mode: 0755, Typeflag: tar.TypeReg, Size: 1}); err != nil {
+	for _, tool := range []string{"bin/python3", "bin/pip", "bin/node", "bin/npm", "bin/pnpm", "bin/git", "bin/curl", "lib/ainp/ainp_io.py", "lib/ainp/ainp_io.js"} {
+		if err := w.WriteHeader(&tar.Header{Name: tool, Mode: 0755, Typeflag: tar.TypeReg, Size: 1}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := w.Write([]byte{0}); err != nil {
@@ -81,6 +82,21 @@ func TestProvision(t *testing.T) {
 			again, err := provision.Ensure(context.Background(), root, server.URL, hash)
 			if err != nil || again != dir || calls.Load() != 1 {
 				t.Fatal("cached immutable version was not reused")
+			}
+			for _, helper := range []string{"ainp_io.py", "ainp_io.js"} {
+				path := filepath.Join(dir, "lib", "ainp", helper)
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				if provision.CheckTools(dir) == nil {
+					t.Fatal("missing helper accepted", helper)
+				}
+				if _, err := provision.Ensure(t.Context(), root, server.URL, hash); err == nil {
+					t.Fatal("incomplete cache reused")
+				}
+				if err := os.WriteFile(path, []byte("module"), 0600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if _, err := provision.Ensure(context.Background(), t.TempDir(), server.URL, hash); err == nil {
 				t.Fatal("cold offline startup accepted")

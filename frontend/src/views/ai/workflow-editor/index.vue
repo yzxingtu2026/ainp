@@ -2190,7 +2190,6 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             v-else-if="!terminal(selected.type)"
             :key="selected.id"
             :schema="configSchema"
-            :mapping-sources="selected.type === 'script' ? sourceTree : undefined"
             :sources="
               configTemplates || ['end', 'branch', 'aggregate', 'iteration.set_variable'].includes(selected.type)
                 ? sourceTree

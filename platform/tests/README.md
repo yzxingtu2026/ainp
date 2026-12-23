@@ -216,6 +216,26 @@ go test ./tests -count=1 -v -run '^Test(WorkflowSandboxJailAcrossProcesses|Sandb
 - 审查时另用独立 API、worker、真实模型与浏览器，在隔离租户运行运营助手。准备在线节点，授予 `operations.runner_list` 和只读测试权限。中英文各请求一次“在沙箱中用代码查询我能访问的工作流总数，只返回总数”。检查直接加载的工具描述仅有变量名、路径和目录摘要，按现有模式确认。授权用户应可通过 `navigation.help` 读取 `ai.runners` 配方。撤销菜单权限后不可读，所有节点离线后工具隐藏。
 - 让普通账号手动运行管理员创建的脚本，再以所有者触发无人值守运行。按两人的权限差异核对目录和 403、工作目录与审计。只留请求 ID、状态和计数，核查模型请求、日志和审计无令牌值。最后执行 `go test ./... -count=1` 并单列环境跳过项。
 
+## #367 沙箱脚本输入输出
+
+从仓库根目录执行轻量检查。使用 Go 1.25.6、Python 3、Node 22 和 pnpm 10.5，前端先按锁文件安装依赖。
+
+```sh
+python3 -m unittest discover -s tests -p test_runner_install_scripts.py
+(cd runner && go test ./tests -count=1 -run '^TestProvision$')
+(cd platform && go test ./tests -count=1 -run '^Test(SandboxRunHelp|Workflow(Script.*|Template(Arguments|Compile|Branch|ScopeAndNull|MultilinePrompt)|ApplySandbox(Iteration|PreservesActions|Catalog)?|PageHelp(Recipe|EditExisting)|Catalog(AndMenus|Subschema)|CopilotDiscoveryContracts))$')
+(cd frontend && pnpm typecheck && pnpm test:workflow)
+```
+
+审查环境按 #361 和 #364 配置隔离 PG、Redis、非特权 Linux 用户命名空间、runner 及安装器。使用同一提交构造的新 rootfs。未运行或跳过的检查单列。
+
+```sh
+(cd runner && AINP_TEST_BUILD_ROOTFS=1 go test ./tests -run '^TestBuiltRootfsInJail$' -count=1 -v)
+(cd platform && go test ./tests -run '^TestWorkflowSandboxJailAcrossProcesses$' -count=1 -v)
+```
+
+- 在中英文编辑器分别以 `@` 插入运行输入和上游字段，混排字面量并设同名 mapping。按知识库条目建图，保存重开。检查类型、下游变量树与工作流 inspect 返回的直接路径。删除必填输出或改错类型后试跑应失败，不应向下游发布不合规结果。清除声明后复测直接打印文本和 JSON。
+- 用有脚本权限的真实助手查 `navigation.help` 的 ai.workflows 和 script 目录，要求分别用 Python 与 Node 计算 12 + 4。核对显式导入、输入快照、结果 16 及审批流程。用带中文的近 8 KiB 输出检查字节边界，超限不依赖完整留存。执行平台和 runner 的 `go test ./... -count=1`，另记跳过、耗时及与基线的差异。
 
 ### #366 作业记录原文留存
 

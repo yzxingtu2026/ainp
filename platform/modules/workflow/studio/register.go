@@ -16,7 +16,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
 
-//go:embed ai.workflows.zh-CN.md
+//go:embed ai.workflows.*.md
 var help embed.FS
 
 type RevisionResult struct {

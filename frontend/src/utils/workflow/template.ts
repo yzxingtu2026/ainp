@@ -2,18 +2,20 @@ import { mediaNodeKind } from './media';
 import type { Values } from './graph';
 import { isObject } from './graph';
 
+export const scriptTemplateKey = Symbol('scriptTemplates');
 export const httpTemplateKeys = ['url', 'body', 'headers', 'query'];
 export const argumentTemplateNode = (type: string) =>
-  ['action', 'connector.call', 'agent'].includes(type) || Boolean(mediaNodeKind(type));
+  ['action', 'connector.call', 'agent', 'script'].includes(type) || Boolean(mediaNodeKind(type));
 
 export function templateReference(path: string) {
   return '${' + path + '}';
 }
 
-export function templateParts(text: string) {
+export function templateParts(text: string, script = false) {
   const parts: { text: string; path?: string }[] = [];
   let start = 0;
   for (const match of text.matchAll(/\$\{([^{}]+)\}/g)) {
+    if (script && !/^\$(?:input|nodes|item|index|vars)(?:\/|$)/.test(match[1])) continue;
     if (match.index > start) parts.push({ text: text.slice(start, match.index) });
     parts.push({ text: match[0], path: match[1] });
     start = match.index + match[0].length;
