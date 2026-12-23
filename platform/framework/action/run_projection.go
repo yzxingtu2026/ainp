@@ -37,6 +37,7 @@ func ProjectRunActions(registry *Registry, ac *auth.Context) RunProjection {
 	actor := *ac
 	actor.Principal = auth.PrincipalRef{Kind: auth.PrincipalKindRun, ID: ac.PrincipalID}
 	actor.ClientSurface = auth.RunSurface
+	actor.Audience = auth.RunAudience
 	for id, a := range registry.items {
 		m := a.Meta
 		if !AllowsAccessSurface(&actor, m) {

@@ -212,6 +212,68 @@ func TestRunActionDirectoryHTTP(t *testing.T) {
 	check(http.MethodPost, "/demo.authenticated", token, 403, errs.CodeForbidden)
 }
 
+func TestRunBusinessIdentityDelegation(t *testing.T) {
+	r := action.NewRegistry(permission.NewChecker(), nil)
+	registerRunRead(t, r, "demo.write", func(m *action.Metadata) {
+		m.Access = action.AccessAuthenticated
+		m.AI.RequiresConfirmation = true
+		m.AI.SideEffect = "write"
+	})
+	identityMeta := action.Metadata{
+		Capability: "demo", Name: "Identity", Access: action.AccessAuthenticated,
+		AI: &action.AIMeta{ExposeTool: true, ToolTitle: "Identity", Summary: "Identity", HumanDescription: "Identity", ResultSummary: "Identity", Risk: "low", SideEffect: "read", InputSchema: action.InputSchemaFor[pagination.Request]()},
+	}
+	if err := r.Register(action.Action{ID: "demo.identity", Meta: identityMeta, Handler: action.JSON(func(ctx context.Context, _ pagination.Request) (any, error) {
+		ac := auth.MustFromContext(ctx)
+		return map[string]string{"principal_id": ac.PrincipalID, "kind": string(ac.Principal.Kind), "on_behalf_of": ac.OnBehalfOf}, nil
+	})}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(action.Action{ID: "demo.outer", Meta: identityMeta, Handler: action.JSON(func(ctx context.Context, _ pagination.Request) (any, error) {
+		return r.Invoke(ctx, "demo.write", json.RawMessage(`{}`))
+	})}); err != nil {
+		t.Fatal(err)
+	}
+	ac := &auth.Context{Authenticated: true, TenantID: "tenant-a", Realm: auth.RealmTenant, PrincipalID: "operator", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "operator"}, ClientSurface: auth.TenantConsoleSurface, AuthVersion: 1}
+	tokens, err := auth.NewTokenService("run-identity-test-key", "test", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := auth.RunBinding{Type: auth.AgentRun, Owner: ac.Principal, JobID: "job", StepID: "step"}
+	token, err := tokens.IssueRun(ac.TenantID, "run", binding, 1, time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	surfaces := auth.NewClientSurfaceRegistry()
+	if err = surfaces.Register(auth.ClientSurface{ID: auth.RunSurface, Audience: auth.RunAudience, PathPrefix: auth.RunPrefix, PrincipalKinds: []auth.PrincipalKind{auth.PrincipalKindRun}}); err != nil {
+		t.Fatal(err)
+	}
+	installed := true
+	router := httpserver.New(httpserver.Options{Installed: &installed, Actions: r, ClientSurfaces: surfaces, Authorization: runDirectoryAuth{ac, r}, Tokens: tokens, DevTokenEnabled: true})
+	post := func(id string) json.RawMessage {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, auth.RunPrefix+"actions/"+id, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		var reply runnerReply
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &reply) != nil || reply.Code != 0 {
+			t.Fatalf("%s: status=%d body=%s", id, rec.Code, rec.Body.String())
+		}
+		return reply.Data
+	}
+	var identity map[string]string
+	if err := json.Unmarshal(post("demo.identity"), &identity); err != nil {
+		t.Fatal(err)
+	}
+	if identity["principal_id"] != "operator" || identity["kind"] != string(auth.PrincipalKindAccount) || identity["on_behalf_of"] != "operator" {
+		t.Fatalf("business identity not delegated to trigger: %v", identity)
+	}
+	if string(post("demo.outer")) != `"operator"` {
+		t.Fatal("nested write invoke under delegated identity failed")
+	}
+}
+
 func TestSandboxRunGuide(t *testing.T) {
 	if err := i18n.LoadDir("../i18n"); err != nil {
 		t.Fatal(err)

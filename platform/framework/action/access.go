@@ -59,9 +59,9 @@ func AllowsAccessSurface(ac *auth.Context, meta Metadata) bool {
 	if !ac.Authenticated {
 		return false
 	}
-	// Run principals carry the trigger's live permissions as the only boundary;
-	// per-action kind/surface declarations do not gate the run surface (#371).
-	if ac.Principal.Kind == auth.PrincipalKindRun && ac.ClientSurface == auth.RunSurface {
+	// Run-surface requests carry the trigger's live permissions as the only
+	// boundary; per-action kind/surface declarations do not gate them (#371).
+	if ac.OnRunSurface() {
 		return true
 	}
 	kindAllowed := false
@@ -110,13 +110,13 @@ func RunSafe(meta Metadata) bool {
 }
 
 func allowsScope(ac *auth.Context, meta Metadata, id string) bool {
-	if ac == nil || (ac.Principal.Kind != auth.PrincipalKindRun && ac.ActionScope == nil) {
+	if ac == nil || (ac.Principal.Kind != auth.PrincipalKindRun && !ac.OnRunSurface() && ac.ActionScope == nil) {
 		return true
 	}
 	if !slices.Contains(ac.ActionScope, id) {
 		return false
 	}
-	return ac.Principal.Kind == auth.PrincipalKindRun || RunSafe(meta)
+	return ac.Principal.Kind == auth.PrincipalKindRun || ac.OnRunSurface() || RunSafe(meta)
 }
 
 func checkInvocationScope(ctx context.Context, ac *auth.Context, a Action, nodePolicy func(context.Context, Metadata) error) error {

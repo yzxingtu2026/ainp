@@ -25,6 +25,13 @@ type RunBinding struct {
 	Owner  PrincipalRef `json:"owner"`
 }
 
+// OnRunSurface reports requests authenticated through the dedicated run
+// surface. Only run credentials reach it, including handler contexts whose
+// business identity was normalized to the delegating account.
+func (c *Context) OnRunSurface() bool {
+	return c != nil && c.ClientSurface == RunSurface && c.Audience == RunAudience
+}
+
 func (b *RunBinding) valid() bool {
 	return b != nil && b.Owner.Valid() && b.Owner.Kind != PrincipalKindRun && ((b.Type == AgentRun && b.JobID != "" && b.StepID != "") ||
 		(b.Type == WorkflowRun && ((b.JobID == "" && b.StepID == "") || (b.JobID != "" && b.StepID != ""))))

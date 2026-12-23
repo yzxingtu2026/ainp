@@ -94,7 +94,7 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 | `GET actions?page=1&page_size=20` | 先过滤权限，按 ID 升序分页。返回 `data.items/total/page/page_size`，从第 1 页开始，默认 20 项，最多 100 项。每项含 `id/title/description/input_schema/permission_code/risk/side_effect`。仅需认证时权限码为空。标题和描述支持 `Accept-Language`。 |
 | `POST actions/<id>` | 按所选项的 `input_schema` 发送 JSON 对象。仍由注册的 Action 执行校验、鉴权、幂等和审计。检查信封的 `code/message_key/data`，仅 `code=0` 表示成功。 |
 
-`action.ProjectRunActions` 从当前租户触发者权限投影运行面，读写全量：写入、变更、高风险与需确认动作只要触发者有权即纳入，不看逐动作的 RunSafe、主体/访问面声明或确认标记（#371 owner 拍板，令牌即委托授权）。唯一技术性排除是 `InteractiveOnly`（须真人在环，沙箱不可行）；租户域、附加权限与权限码逐项核对。`sandbox_jobs.action_scope` 仅保存派发时的审计快照。每次 GET 和 POST 都会复核当前权限和 AuthVersion，目录结果不能用作后续授权。撤权后对应动作从目录消失，越权调用或触发者授权版本变化返回 403。写/破坏性动作可被模型生成代码经临时令牌调用且无逐次确认，爆炸半径 = 触发者本人权限 + 作业寿命；租户管理员可按需收紧用户角色权限作为上层约束。
+`action.ProjectRunActions` 从当前租户触发者权限投影运行面，读写全量：写入、变更、高风险与需确认动作只要触发者有权即纳入，不看逐动作的 RunSafe、主体/访问面声明或确认标记（#371 owner 拍板，令牌即委托授权）。唯一技术性排除是 `InteractiveOnly`（须真人在环，沙箱不可行）；租户域、附加权限与权限码逐项核对。**业务身份归属**：run 令牌在执行边界把业务主体还原为触发者账户——附件、知识库、记忆等用户归属资源一律落在触发者名下，与会话互通互用；平台审计仍记 run actor + OnBehalfOf 触发者。`sandbox_jobs.action_scope` 仅保存派发时的审计快照。每次 GET 和 POST 都会复核当前权限和 AuthVersion，目录结果不能用作后续授权。撤权后对应动作从目录消失，越权调用或触发者授权版本变化返回 403。写/破坏性动作可被模型生成代码经临时令牌调用且无逐次确认，爆炸半径 = 触发者本人权限 + 作业寿命；租户管理员可按需收紧用户角色权限作为上层约束。
 
 作业 JWT 绑定租户、触发者、授权版本、Run、调用或节点和作业 ID，到期时间取 deadline 加 15 秒与签发后一小时的较早值。请求还要求作业处于 running、未到 deadline、租约有效且关联运行活跃。**作业结束即失效**，15 秒不提供额外执行时间。缺少有效凭据、租约失效或作业终态返回 401。终态清除加密载荷，旧版缺少授权标记的载荷按空环境执行。运行时提示词、实时事件、日志与审计禁止附带令牌值。实时 stdout/stderr 对原值跨帧脱敏。作业记录会完整留存命令中包含或输出中回显的值。
 
