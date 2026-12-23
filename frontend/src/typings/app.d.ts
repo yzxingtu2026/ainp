@@ -486,6 +486,9 @@ declare namespace App {
         edit: string;
         create: string;
         confirmDelete: string;
+        rename: string;
+        renameConflict: string;
+        renameFailed: string;
         search: string;
         searchEmpty: string;
         actionNotRecommended: string;

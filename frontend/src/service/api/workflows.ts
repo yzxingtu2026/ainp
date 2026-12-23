@@ -3,6 +3,7 @@ import { toListPageQuery } from '@/hooks/common/table';
 import type { GenerationMode, Graph, Schema, Values } from '@/utils/workflow/graph';
 import { readJson, writeJson } from '@/utils/workflow/graph';
 import { request } from '../request';
+import type { RequestErrorOptions } from '../request';
 
 export interface Workflow {
   id?: string;
@@ -220,11 +221,12 @@ export interface NodeRun extends Snapshot {
   node_id: string;
 }
 const root = '/api/v1/workflows/';
-function post<T>(verb: string, data: Values = {}, key?: string) {
+function post<T>(verb: string, data: Values = {}, key?: string, options?: RequestErrorOptions) {
   return request<T>({
     url: root + verb,
     method: 'post',
     data: writeJson(data),
+    errorMode: options?.errorMode,
     headers: { 'Content-Type': 'application/json', ...(key ? { 'Idempotency-Key': key } : {}) },
     transformResponse: [raw => (typeof raw === 'string' && raw ? readJson(raw) : raw)]
   });
@@ -236,8 +238,12 @@ export const workflows = {
   list: (number: number) => page<Workflow>('list', {}, number, 20),
   get: (code: string) => post<Detail>('get', { code }),
   create: (code: string, name: string, key: string) => post<Detail>('create', { code, name, enabled: true }, key),
-  update: (code: string, revision: number, changes: { graph_json?: Graph; enabled?: boolean }) =>
-    post<{ revision: number }>('update', { code, revision, ...changes }),
+  update: (
+    code: string,
+    revision: number,
+    changes: { graph_json?: Graph; enabled?: boolean; name?: string; description?: string },
+    options?: RequestErrorOptions
+  ) => post<{ revision: number }>('update', { code, revision, ...changes }, undefined, options),
   delete: (code: string, revision: number, key?: string) =>
     post<{ revision: number }>('delete', { code, revision }, key),
   publish: (code: string, revision: number) => post<{ revision: number }>('publish', { code, revision }),
