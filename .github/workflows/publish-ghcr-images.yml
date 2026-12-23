@@ -33,6 +33,12 @@ jobs:
         with:
           ref: ${{ inputs.version }}
 
+      # 构建配方（docker/）跟随 main：旧 tag 不含后续构建环境修复；产品源码与版本身份仍跟随 tag
+      - name: Overlay build recipes from main
+        run: |
+          git fetch --depth=1 origin main
+          git checkout FETCH_HEAD -- docker/
+
       - id: identity
         name: Resolve build identity from tag commit
         run: |
