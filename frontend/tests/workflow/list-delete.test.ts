@@ -4,7 +4,14 @@ import { setLocale } from '@/locales';
 import Workflows from '@/views/ai/workflows/index.vue';
 
 const api = vi.hoisted(() => ({ request: vi.fn(), permissions: new Set<string>() }));
-vi.mock('@/service/request', () => ({ request: api.request }));
+vi.mock('@/service/request', async () => {
+  const errors = await import('@/service/request/error');
+  return {
+    request: api.request,
+    getRequestErrorMessage: errors.getRequestErrorMessage,
+    isRevisionConflictError: errors.isRevisionConflictError
+  };
+});
 vi.mock('@/hooks/common/table', () => ({
   toListPageQuery: ({ page, pageSize }: { page: number; pageSize: number }) => ({ page, page_size: pageSize })
 }));

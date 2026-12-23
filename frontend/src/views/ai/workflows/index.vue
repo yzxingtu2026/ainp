@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { $t } from '@/locales';
 import { workflows } from '@/service/api/workflows';
 import type { Run, Workflow } from '@/service/api/workflows';
+import { getRequestErrorMessage, isRevisionConflictError } from '@/service/request';
 import { useAuth } from '@/hooks/business/auth';
 import { useAuthStore } from '@/store/modules/auth';
 import { useIdempotentAction } from '@/utils/idempotency';
@@ -22,8 +23,18 @@ const modal = ref(false),
   name = ref(''),
   busy = ref(false),
   loading = ref(false);
+const renameRow = ref<Workflow | null>(null),
+  renameName = ref(''),
+  renameBusy = ref(false);
+const renameOpen = computed({
+  get: () => Boolean(renameRow.value),
+  set: (open: boolean) => {
+    if (!open && !renameBusy.value) renameRow.value = null;
+  }
+});
 const { execute: deleteOnce, isSubmitting: deleting } = useIdempotentAction('workflow.delete');
 let generation = 0,
+  renameGeneration = 0,
   key = crypto.randomUUID();
 watch([code, name], () => {
   key = crypto.randomUUID();
@@ -84,10 +95,37 @@ async function toggle(item: Workflow, enabled: boolean) {
   const { data } = await workflows.update(item.code, item.revision, { enabled });
   if (data) await load();
 }
+function openRename(item: Workflow) {
+  if (!hasAuth('workflow.update')) return;
+  renameRow.value = item;
+  renameName.value = item.name;
+  renameGeneration = generation;
+}
+async function rename() {
+  const row = renameRow.value;
+  if (!row || renameBusy.value || !hasAuth('workflow.update')) return;
+  const next = renameName.value.trim();
+  if (!next || next === row.name) return;
+  renameBusy.value = true;
+  try {
+    const { data, error } = await workflows.update(row.code, row.revision, { name: next }, { errorMode: 'custom' });
+    if (data) {
+      renameRow.value = null;
+      await load();
+      return;
+    }
+    if (renameGeneration !== generation) return;
+    if (isRevisionConflictError(error)) window.$message?.warning($t('workflow.renameConflict'));
+    else window.$message?.error(getRequestErrorMessage(error, $t('workflow.renameFailed')));
+  } finally {
+    renameBusy.value = false;
+  }
+}
 watch(
   [page, () => auth.userInfo.tenantId, () => auth.userInfo.userId],
   () => {
     modal.value = false;
+    renameRow.value = null;
     void load();
   },
   { immediate: true }
@@ -152,6 +190,9 @@ onScopeDispose(() => {
                         {{ $t('workflow.runs') }}
                       </NButton>
                     </template>
+                    <NButton v-if="hasAuth('workflow.update')" size="small" @click="openRename(item)">
+                      {{ $t('workflow.rename') }}
+                    </NButton>
                     <NPopconfirm
                       v-if="hasAuth('workflow.delete')"
                       :positive-text="$t('common.delete')"
@@ -183,6 +224,24 @@ onScopeDispose(() => {
       </NForm>
       <NButton type="primary" :loading="busy" :disabled="!code.trim() || !name.trim()" @click="create">
         {{ $t('workflow.create') }}
+      </NButton>
+    </NModal>
+    <NModal v-model:show="renameOpen" preset="card" class="max-w-440px" :title="$t('workflow.rename')">
+      <NForm>
+        <NFormItem :label="$t('workflow.code')">
+          <NInput :value="renameRow?.code || ''" readonly />
+        </NFormItem>
+        <NFormItem :label="$t('workflow.name')" required>
+          <NInput v-model:value="renameName" maxlength="200" :disabled="renameBusy" />
+        </NFormItem>
+      </NForm>
+      <NButton
+        type="primary"
+        :loading="renameBusy"
+        :disabled="!renameName.trim() || renameName.trim() === renameRow?.name"
+        @click="rename"
+      >
+        {{ $t('workflow.rename') }}
       </NButton>
     </NModal>
   </NCard>

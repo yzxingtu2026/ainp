@@ -187,6 +187,9 @@ const local: App.I18n.Schema = {
     create: 'Create workflow',
     confirmDelete:
       'Delete workflow “{name}”? Run history will be kept, but you will no longer be able to access or restore the workflow.',
+    rename: 'Rename',
+    renameConflict: 'The workflow has been updated by someone else. Refresh and try again',
+    renameFailed: 'Rename failed. Please try again later',
     search: 'Search nodes or actions',
     searchEmpty: 'No matching nodes or actions',
     actionNotRecommended: 'This action is outside the recommended catalog. Existing nodes can still be edited and run.',
