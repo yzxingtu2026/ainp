@@ -53,8 +53,8 @@ func responseLimit(ctx context.Context) int64 {
 
 // Request deliberately has no headers, cookies, credentials or browser options.
 type Request struct {
-	URL  string `json:"url" validate:"required,max=4096" title:"网页地址" description:"Public HTTPS page URL. Never include credentials or signed links."`
-	Mode string `json:"mode,omitempty" validate:"omitempty,oneof=article full" title:"阅读模式" description:"article (default) extracts the main article; full preserves document tables and lists."`
+	URL  string `json:"url" validate:"required,max=4096" title:"网页地址" description:"Public HTTPS page URL. Never include credentials or signed links." descriptionKey:"ai.web_read.url.description"`
+	Mode string `json:"mode,omitempty" validate:"omitempty,oneof=article full" title:"阅读模式" description:"article (default) extracts the main article; full preserves document tables and lists." descriptionKey:"ai.web_read.mode.description" enumKeys:"ai.web_read.mode.article ai.web_read.mode.full"`
 }
 
 // Result fields, including metadata, are all untrusted external reference data.

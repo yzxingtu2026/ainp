@@ -84,7 +84,7 @@ func readCatalog(ctx context.Context, a *app.App) (Catalog, error) {
 		out.NodeTypes[i].Description = localized(ctx, n.DescriptionKey, n.Description)
 		if e, ok := a.WorkflowNodes.Extension(n.ID); ok && e.ActionID != "" {
 			if bound, ok := a.Actions.Get(e.ActionID); ok && bound.Meta.AI != nil && action.AllowsActor(ac, bound.Meta, bound.ID) {
-				out.NodeTypes[i].InputSchema = action.ToolInputSchema(bound.Meta.AI.InputSchema)
+				out.NodeTypes[i].InputSchema = localizeInputSchema(ctx, action.ToolInputSchema(bound.Meta.AI.InputSchema))
 			}
 		}
 	}
@@ -94,7 +94,7 @@ func readCatalog(ctx context.Context, a *app.App) (Catalog, error) {
 		}
 		item := ActionNode{ActionID: a.ID, Name: localized(ctx, a.Meta.NameKey, a.Meta.Name), Description: localized(ctx, a.Meta.DescriptionKey, a.Meta.Description), Capability: a.Meta.Capability, WorkflowCandidate: a.Meta.WorkflowCandidate()}
 		if ai := a.Meta.AI; ai != nil {
-			item.InputSchema = action.ToolInputSchema(ai.InputSchema)
+			item.InputSchema = localizeInputSchema(ctx, action.ToolInputSchema(ai.InputSchema))
 			item.OutputSchema = ai.OutputSchema
 			item.Risk = ai.Risk
 			item.SideEffect = ai.SideEffect

@@ -141,6 +141,15 @@ func schemaForType(t reflect.Type) map[string]any {
 			if description := strings.TrimSpace(f.Tag.Get("description")); description != "" {
 				fieldSchema["description"] = description
 			}
+			if key := strings.TrimSpace(f.Tag.Get("titleKey")); key != "" {
+				fieldSchema["x-ainp-title-key"] = key
+			}
+			if key := strings.TrimSpace(f.Tag.Get("descriptionKey")); key != "" {
+				fieldSchema["x-ainp-description-key"] = key
+			}
+			if keys := strings.Fields(f.Tag.Get("enumKeys")); len(keys) > 0 {
+				fieldSchema["x-ainp-enum-keys"] = keys
+			}
 			if f.Tag.Get("x-ainp-multiline") == "true" {
 				fieldSchema["x-ainp-multiline"] = true
 			}

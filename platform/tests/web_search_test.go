@@ -20,6 +20,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/webreader"
@@ -336,6 +337,39 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 		return n.ID == readslot.NodeType && strings.Contains(string(n.InputSchema), "网页地址")
 	}) {
 		t.Fatal("web read input schema absent from editor")
+	}
+	if err := i18n.LoadDir("../i18n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ lang, article, help string }{
+		{i18n.LangZhCN, "正文提取（默认）", "公开 HTTPS 网页地址。不要包含凭据或签名链接。"},
+		{i18n.LangEn, "Article (default)", "Public HTTPS page URL. Never include credentials or signed links."},
+	} {
+		v, err := a.Actions.Invoke(i18n.WithLang(workflowActor("t1", "*"), tc.lang), "workflow.node_catalog", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mode, urlField map[string]any
+		for _, n := range v.(studio.Catalog).NodeTypes {
+			if n.ID != readslot.NodeType {
+				continue
+			}
+			var schema struct{ Properties map[string]map[string]any }
+			if err := json.Unmarshal(n.InputSchema, &schema); err != nil {
+				t.Fatal(err)
+			}
+			mode, urlField = schema.Properties["mode"], schema.Properties["url"]
+		}
+		labels, _ := mode["x-ainp-enum-labels"].([]any)
+		if len(labels) != 2 || labels[0] != tc.article || urlField["description"] != tc.help {
+			t.Fatalf("localized input schema %s: %+v %+v", tc.lang, mode, urlField)
+		}
+		if _, ok := mode["x-ainp-enum-keys"]; ok {
+			t.Fatal("i18n metadata leaked to editor")
+		}
+	}
+	if readAct, ok := a.Actions.Get(readslot.ActionID); !ok || !strings.Contains(string(readAct.Meta.AI.InputSchema), "x-ainp-enum-keys") {
+		t.Fatal("model-facing schema must keep raw i18n keys")
 	}
 	for _, cfg := range []map[string]any{
 		{"arguments": map[string]any{"url": "https://example.com/docs", "mode": "article"}},

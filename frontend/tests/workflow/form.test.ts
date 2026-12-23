@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils';
 import { NButton, NForm, NFormItem, NInput, NInputNumber, NPopover, NSwitch, NTag, NTooltip } from 'naive-ui';
 import { describe, expect, it, vi } from 'vitest';
 import SchemaForm from '@/views/ai/workflow-editor/schema-form.vue';
+import AppSelect from '@/components/common/app-select.vue';
 import EndPanel from '@/views/ai/workflow-editor/end-panel.vue';
 import NodeSnapshot from '@/views/ai/workflow-editor/node-snapshot.vue';
 import SmartField from '@/views/ai/workflow-editor/smart-field.vue';
@@ -286,6 +287,27 @@ describe('workflow schema rendering', () => {
     expect(form.emitted('change')).toEqual([[{ url: 'https://example.org/docs' }]]);
     await form.setProps({ noAppend: false });
     expect(form.find('.smart-insert').exists()).toBe(true);
+  });
+  it('renders localized enum labels from editor schema metadata', () => {
+    const form = mount(SchemaForm, {
+      global,
+      props: {
+        value: { mode: 'article' },
+        schema: {
+          properties: {
+            mode: {
+              type: 'string',
+              enum: ['article', 'full'],
+              'x-ainp-enum-labels': ['正文提取（默认）', '完整页面']
+            }
+          }
+        }
+      }
+    });
+    expect(form.findComponent(AppSelect).props('options')).toEqual([
+      { label: '正文提取（默认）', value: 0 },
+      { label: '完整页面', value: 1 }
+    ]);
   });
   it('warns on binding issues with a localized reason and offers rebind', async () => {
     const form = mount(SchemaForm, {
