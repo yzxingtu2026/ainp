@@ -413,7 +413,7 @@ func TestSandboxJobs(t *testing.T) {
 			t.Fatal("missing fixture environment value")
 		}
 		stdout := strings.Repeat("字", 4000) + "\r\n" + marker
-		stderr := "\tfirst\x00line\n" + strings.Repeat("e", 12000)
+		stderr := "\tfirst\x00line\n" + strings.Repeat("z", 12000)
 		frames := []protocol.Chunk{
 			{Lease: lease, Sequence: 1, Stream: "stdout", Data: stdout[:len(stdout)-1]},
 			{Lease: lease, Sequence: 2, Stream: "stderr", Data: stderr},
