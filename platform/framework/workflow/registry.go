@@ -24,6 +24,7 @@ type NodeType struct {
 	DescriptionKey string          `json:"-"`
 	Category       string          `json:"category" title:"分类"`
 	ConfigSchema   json.RawMessage `json:"config_schema" title:"配置结构"`
+	InputSchema    json.RawMessage `json:"input_schema,omitempty" title:"输入参数"`
 	OutputSchema   json.RawMessage `json:"output_schema" title:"输出结构"`
 	ExecutorRef    string          `json:"executor_ref" title:"执行器引用"`
 }
@@ -122,7 +123,7 @@ func (r *Registry) RegisterExtension(owner string, n NodeType, e Extension) erro
 	if !namespaceID.MatchString(owner) || !namespaceID.MatchString(n.ID) || !strings.HasPrefix(n.ID, owner+".") || strings.HasPrefix(n.ID, "trigger.") {
 		return fmt.Errorf("节点 %q 必须使用模块命名空间 %q", n.ID, owner)
 	}
-	if e.Execute == nil || (e.Paid && e.ActionID == "") || (e.ActionID != "" && !logicalID.MatchString(e.ActionID)) {
+	if e.Execute == nil || (e.RequiresPayment != nil && !e.Paid) || (e.Paid && e.ActionID == "") || (e.ActionID != "" && !logicalID.MatchString(e.ActionID)) {
 		return fmt.Errorf("节点 %s 的执行器或绑定动作无效", n.ID)
 	}
 	n.ExecutorRef = n.ID
@@ -257,6 +258,9 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 	}
 	if id == "trigger.action_event" {
 		return portableActionEvent(config)
+	}
+	if d.extension.ActionID != "" {
+		return portableActionArguments(config)
 	}
 	return portable(config)
 }

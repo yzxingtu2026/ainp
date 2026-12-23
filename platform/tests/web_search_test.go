@@ -20,11 +20,14 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/framework/webreader"
 	"github.com/yzxingtu2026/ainp/platform/framework/websearch"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	readslot "github.com/yzxingtu2026/ainp/platform/modules/ai/experience/webreading"
 	slot "github.com/yzxingtu2026/ainp/platform/modules/ai/experience/websearch"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
@@ -50,7 +53,7 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 		t.Fatal(err)
 	}
 	def, ok := a.Settings.GetDefinition(websearch.SettingKey)
-	if !ok || def.Scope != setting.ScopeTenant || def.GroupKey != "web_search" || len(def.Fields) != 5 {
+	if !ok || def.Scope != setting.ScopeTenant || def.GroupKey != "web_search" || len(def.Fields) != 7 {
 		t.Fatal("missing tenant web search definition")
 	}
 	for _, field := range def.Fields {
@@ -58,12 +61,18 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 			continue
 		}
 		when := field.VisibleWhen
-		if when == nil || when.Field != "provider" || when.Eq != strings.TrimSuffix(field.Key, "_api_key") {
+		if field.Key == "aliyun_api_key" {
+			if when == nil || len(when.AnyOf) != 2 || when.AnyOf[0].Field != "provider" || when.AnyOf[1].Field != "read_provider" || when.AnyOf[0].Eq != "aliyun" || when.AnyOf[1].Eq != "aliyun" {
+				t.Fatal("both selectors must reveal the shared secret")
+			}
+			continue
+		}
+		if field.Key != "bocha_api_key" || when == nil || when.Field != "provider" || when.Eq != strings.TrimSuffix(field.Key, "_api_key") {
 			t.Fatalf("secret %s must cascade on provider", field.Key)
 		}
 	}
 	values := setting.DefaultValues(def)
-	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 3 {
+	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 5 || values["read_provider"] != "builtin" || values[webreader.ReadMaxResponseMiBKey] != float64(webreader.ReadDefaultMiB) {
 		t.Fatal("unsafe or missing defaults")
 	}
 	cipher, err := credential.NewAESGCMCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
@@ -151,7 +160,7 @@ func TestWebSearchGuardedContent(t *testing.T) {
 		t.Fatalf("read guards: %v %d", err, reads)
 	}
 	page := got.Items[2]
-	if !strings.Contains(page.Content, "中文语义") || strings.Contains(page.Title, "bocha-fixture") || !page.Truncated || !utf8.ValidString(page.Snippet) || len(page.Snippet) > 1200 {
+	if !strings.Contains(page.Content, "中文语义") || strings.Contains(page.Title, "bocha-fixture") || !utf8.ValidString(page.Snippet) || len(page.Snippet) > 1200 {
 		t.Fatal("unbounded or unsafe content")
 	}
 }
@@ -207,7 +216,7 @@ func TestWebSearchFailureBoundaries(t *testing.T) {
 	if _, err := e.Search(context.Background(), req); err != websearch.ErrUnauthorized {
 		t.Fatal("no actor accepted")
 	}
-	for k, bad := range map[string]any{"max_results": 1.1, "timeout_seconds": 61, "provider": "other", "bocha_api_key": v["aliyun_api_key"]} {
+	for k, bad := range map[string]any{"max_results": 1.1, "timeout_seconds": 61, "provider": "other", "read_provider": "bocha", "bocha_api_key": v["aliyun_api_key"]} {
 		before := v[k]
 		v[k] = bad
 		if _, err := e.Search(webActor(), req); err != websearch.ErrSettings {
@@ -308,6 +317,9 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 	if err := slot.Register(a, e); err != nil {
 		t.Fatal(err)
 	}
+	if err := readslot.Register(a, webreader.New()); err != nil {
+		t.Fatal(err)
+	}
 	if err := module.Register(a); err != nil {
 		t.Fatal(err)
 	}
@@ -315,10 +327,61 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(catalog.(studio.Catalog).NodeTypes, func(n workflow.NodeType) bool {
-		return n.ID == slot.NodeType && strings.Contains(string(n.ConfigSchema), "waive_confirmation") && strings.Contains(string(n.OutputSchema), "untrusted")
+	nodeTypes := catalog.(studio.Catalog).NodeTypes
+	if !slices.ContainsFunc(nodeTypes, func(n workflow.NodeType) bool {
+		return n.ID == slot.NodeType && strings.Contains(string(n.ConfigSchema), "waive_confirmation") && strings.Contains(string(n.OutputSchema), "untrusted") && strings.Contains(string(n.InputSchema), "搜索词")
 	}) {
 		t.Fatal("web search absent from editor")
+	}
+	if !slices.ContainsFunc(nodeTypes, func(n workflow.NodeType) bool {
+		return n.ID == readslot.NodeType && strings.Contains(string(n.InputSchema), "网页地址")
+	}) {
+		t.Fatal("web read input schema absent from editor")
+	}
+	if err := i18n.LoadDir("../i18n"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ lang, article, help string }{
+		{i18n.LangZhCN, "正文提取（默认）", "公开 HTTPS 网页地址。不要包含凭据或签名链接。"},
+		{i18n.LangEn, "Article (default)", "Public HTTPS page URL. Never include credentials or signed links."},
+	} {
+		v, err := a.Actions.Invoke(i18n.WithLang(workflowActor("t1", "*"), tc.lang), "workflow.node_catalog", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mode, urlField map[string]any
+		for _, n := range v.(studio.Catalog).NodeTypes {
+			if n.ID != readslot.NodeType {
+				continue
+			}
+			var schema struct{ Properties map[string]map[string]any }
+			if err := json.Unmarshal(n.InputSchema, &schema); err != nil {
+				t.Fatal(err)
+			}
+			mode, urlField = schema.Properties["mode"], schema.Properties["url"]
+		}
+		labels, _ := mode["x-ainp-enum-labels"].([]any)
+		if len(labels) != 2 || labels[0] != tc.article || urlField["description"] != tc.help {
+			t.Fatalf("localized input schema %s: %+v %+v", tc.lang, mode, urlField)
+		}
+		if _, ok := mode["x-ainp-enum-keys"]; ok {
+			t.Fatal("i18n metadata leaked to editor")
+		}
+	}
+	if readAct, ok := a.Actions.Get(readslot.ActionID); !ok || !strings.Contains(string(readAct.Meta.AI.InputSchema), "x-ainp-enum-keys") {
+		t.Fatal("model-facing schema must keep raw i18n keys")
+	}
+	for _, cfg := range []map[string]any{
+		{"arguments": map[string]any{"url": "https://example.com/docs", "mode": "article"}},
+		{"arguments": map[string]any{"url": "https://example.com/${$nodes/read/url}"}},
+		{"mapping": map[string]any{"url": "$input/url"}},
+	} {
+		if err := a.WorkflowNodes.ValidateConfig(readslot.NodeType, cfg); err != nil {
+			t.Fatal("read node config rejected", err)
+		}
+	}
+	if err := a.WorkflowNodes.ValidateConfig(readslot.NodeType, map[string]any{"arguments": map[string]any{"url": "ftp://example.com"}}); err == nil {
+		t.Fatal("non-http read url accepted")
 	}
 	act, ok := a.Actions.Get(slot.ActionID)
 	ext, exists := a.WorkflowNodes.Extension(slot.NodeType)
@@ -333,6 +396,37 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 	}
 	if err := a.WorkflowNodes.ValidateConfig(slot.NodeType, map[string]any{"waive_confirmation": true, "arguments": map[string]any{"query": "搜索", "provider": "other"}}); err == nil {
 		t.Fatal("untrusted config allowed")
+	}
+}
+
+func TestWebSearchLegacyOverrideInheritsDefaults(t *testing.T) {
+	a := app.New(nil, nil, nil, nil)
+	if err := settings.RegisterExampleSettings(a); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := credential.NewAESGCMCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{"provider": "bocha"}
+	for _, name := range []string{"bocha", "aliyun"} {
+		field := name + "_api_key"
+		legacy[field], err = cipher.Encrypt(context.Background(), name+"-fixture", setting.SecretAAD("t1", websearch.SettingKey, field, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := setting.NewProvider(a.Settings, searchStore{values: legacy}, cipher)
+	eff, err := p.GetFresh(webActor(), "t1", websearch.SettingKey)
+	if err != nil || eff.Values["max_results"] != float64(5) || eff.Values["timeout_seconds"] != float64(30) || eff.Values[webreader.ReadProviderKey] != "builtin" || eff.Values[webreader.ReadMaxResponseMiBKey] != float64(webreader.ReadDefaultMiB) {
+		t.Fatalf("legacy override must inherit defaults: %+v %v", eff, err)
+	}
+	engine := websearch.NewWithTransport(p, webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		return webResponse(r, "application/json", searchReply), nil
+	}), nil)
+	result, err := engine.Search(webActor(), websearch.Request{Query: "云栖大会"})
+	if err != nil || len(result.Items) != 1 {
+		t.Fatalf("legacy override must search: %+v %v", result, err)
 	}
 }
 

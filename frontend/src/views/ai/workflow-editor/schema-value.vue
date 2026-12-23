@@ -251,6 +251,7 @@ function empty() {
       :options="
         spec.enum.map((option, index) => ({
           label:
+            spec['x-ainp-enum-labels']?.[index] ??
             spec.generation?.labels?.[index] ??
             (typeof option === 'boolean'
               ? $t(option ? 'workflow.generationOn' : 'workflow.generationOff')

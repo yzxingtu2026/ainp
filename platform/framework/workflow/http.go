@@ -62,6 +62,46 @@ func portableHTTP(cfg map[string]any) error {
 	return nil
 }
 
+// portableActionArguments allows a literal public URL in arguments.url for
+// action-bound extension nodes; the bound Action re-validates the resolved URL.
+func portableActionArguments(cfg map[string]any) error {
+	rest := make(map[string]any, len(cfg))
+	for k, v := range cfg {
+		if k != "arguments" {
+			rest[k] = v
+		}
+	}
+	if err := portable(rest); err != nil {
+		return err
+	}
+	args, ok := cfg["arguments"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	masked := make(map[string]any, len(args))
+	for k, v := range args {
+		if k != "url" {
+			masked[k] = v
+			continue
+		}
+		raw, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("网页地址须为文本")
+		}
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		probe := expression.ReplaceAllString(raw, "value")
+		if m := expression.FindString(raw); m != "" && m == raw {
+			probe = "https://example.org"
+		}
+		if err := httpnode.ValidateURL(probe); err != nil {
+			return err
+		}
+	}
+	return portable(map[string]any{"arguments": masked})
+}
+
 // HTTPConfig resolves expressions only in request data. The credential name,
 // method and execution policy remain fixed in the published graph.
 func HTTPConfig(config map[string]any, input json.RawMessage, parents Outputs, scope ...*ItemScope) (httpnode.Config, error) {

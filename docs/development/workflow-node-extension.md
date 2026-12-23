@@ -44,6 +44,8 @@ return a.WorkflowNodes.RegisterExtension(owner, workflow.NodeType{
 
 付费扩展须在注册时声明 `Extension.Paid=true` 并绑定要求确认的 low/medium、非公开、`paid` Action。配置 Schema 须声明布尔字段 `waive_confirmation`，仅在用户显式授权后设为 true。授权只在绑定动作回调内生效，普通 action 节点和沙箱继续拒绝付费调用。付费扩展禁止自动重试和未知结果重放。示例见 [联网搜索](web-search.md)。
 
+同时支持免费本地执行的付费扩展可声明 `RequiresPayment(ctx)`。发布和执行均通过 `HasRequiredConsent` 检查，省略回调的付费扩展始终要求授权。只有专用节点显式勾选后，执行器才向绑定的 Action 传入 `PaidAuthorized(ctx, actionID)` 授权。Action 必须用该值约束最终路由，防止设置在校验后切换导致额外扣费。参见[网页阅读](web-reading.md)。
+
 ## 4. 装配 Vue 卡片与配置面板
 
 在包含 `workflow` 的应用入口将节点页面和 `workflowNodes` 一起交给 `defineAdminApp`。示例导出以下条目。

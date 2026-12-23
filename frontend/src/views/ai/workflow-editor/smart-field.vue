@@ -15,6 +15,7 @@ const props = defineProps<{
   spec: Schema;
   referenceOnly?: boolean;
   templateOnly?: boolean;
+  noAppend?: boolean;
   display?: (path: string) => BindingDisplay;
   value: unknown;
   path?: unknown;
@@ -37,7 +38,12 @@ const append = ref(false);
 const bound = computed(() => Boolean(props.path));
 const bindable = computed(() => Boolean(props.options) && !props.templateOnly);
 const canAppend = computed(
-  () => !props.referenceOnly && props.options?.length && props.spec.type === 'string' && !props.spec.enum
+  () =>
+    !props.noAppend &&
+    !props.referenceOnly &&
+    props.options?.length &&
+    props.spec.type === 'string' &&
+    !props.spec.enum
 );
 const draft = ref<string | null>(null);
 const hint = ref(false);
@@ -139,7 +145,7 @@ function select(path: string) {
       <SchemaValue
         :spec="spec"
         :value="draft ?? value"
-        :template-options="referenceOnly ? undefined : options"
+        :template-options="referenceOnly || noAppend ? undefined : options"
         :display="display"
         :template-sample="sample"
         :disabled="disabled"

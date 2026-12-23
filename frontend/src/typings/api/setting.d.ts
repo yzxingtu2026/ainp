@@ -19,11 +19,13 @@ declare namespace Api {
       label_key?: string;
     }
 
-    interface VisibleWhen {
+    interface VisibilityCondition {
       field: string;
       eq?: unknown;
       in?: unknown[];
     }
+
+    type VisibleWhen = VisibilityCondition | { any_of: VisibilityCondition[] };
 
     interface RemoteOptionSource {
       endpoint: string;

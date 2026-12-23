@@ -48,6 +48,7 @@ export interface Schema {
   /** 智能输入显式多行模式：保留换行/空行/缩进，提供放大编辑与字数提示。 */
   'x-ainp-multiline'?: boolean;
   'x-ainp-doc-link'?: { label: string; url: string }[];
+  'x-ainp-enum-labels'?: string[];
   'x-ainp-task-data'?: boolean;
 }
 export type MediaKind = 'image' | 'video' | 'audio' | 'file';
@@ -220,6 +221,20 @@ export function portable(value: unknown): boolean {
       return Object.entries(child).every(([name, path]) => referencePath(path) || portableEntry(child, name, path));
     return portableEntry(value, raw, child);
   });
+}
+/** Mirrors the backend probe for literal page URLs in action-bound arguments. */
+export function urlArgumentAcceptable(raw: string): boolean {
+  const probe = raw.replace(/\$\{[^{}]+\}/g, 'value');
+  const sole = /^\$\{[^{}]+\}$/.test(raw.trim()) ? 'https://example.org' : probe;
+  if (!sole.trim()) return true;
+  try {
+    const url = new URL(sole);
+    return (
+      (url.protocol === 'https:' || url.protocol === 'http:') && Boolean(url.hostname) && !url.username && !url.hash
+    );
+  } catch {
+    return false;
+  }
 }
 export function upstreamIds(graph: Graph, target: string): Set<string> {
   const incoming = new Map<string, string[]>();

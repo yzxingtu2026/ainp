@@ -29,10 +29,10 @@ func parseResultBudget(value any) (int, error) {
 	default:
 		return 0, fmt.Errorf("invalid tool result budget")
 	}
-	if math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) || number < aitool.MinResultBudgetBytes || number > aitool.MaxResultBudgetBytes {
-		return 0, fmt.Errorf("tool result budget must be an integer between %d and %d bytes", aitool.MinResultBudgetBytes, aitool.MaxResultBudgetBytes)
+	if math.IsNaN(number) || math.IsInf(number, 0) || number != math.Trunc(number) || number < aitool.MinResultBudgetKiB || number > aitool.MaxResultBudgetKiB {
+		return 0, fmt.Errorf("tool result budget must be an integer between %d and %d KiB", aitool.MinResultBudgetKiB, aitool.MaxResultBudgetKiB)
 	}
-	return int(number), nil
+	return int(number) << 10, nil
 }
 
 // ValidateResultBudgetSetting rejects malformed values even if a client bypasses

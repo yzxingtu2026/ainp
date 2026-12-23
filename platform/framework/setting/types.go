@@ -71,8 +71,16 @@ type RemoteOptionSource struct {
 }
 
 // VisibleWhen declares declarative sibling-field visibility (no expression language).
-// Exactly one of Eq or In must be set. Field must reference another field in the same Definition.
+// Use Field with Eq or In, or AnyOf with a non-empty list of such sibling conditions.
 type VisibleWhen struct {
+	Field string                `json:"field,omitempty"`
+	Eq    any                   `json:"eq,omitempty"`
+	In    []any                 `json:"in,omitempty"`
+	AnyOf []VisibilityCondition `json:"any_of,omitempty"`
+}
+
+// VisibilityCondition is a non-recursive leaf so Action schemas remain finite.
+type VisibilityCondition struct {
 	Field string `json:"field"`
 	Eq    any    `json:"eq,omitempty"`
 	In    []any  `json:"in,omitempty"`

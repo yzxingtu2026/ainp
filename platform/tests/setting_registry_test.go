@@ -369,3 +369,49 @@ func TestSettingActionsAndMenuAreRegistered(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingVisibleWhenAnyOf(t *testing.T) {
+	reg := setting.NewRegistry()
+	if err := reg.RegisterCategory(setting.Category{Key: "test", Title: "Test", Icon: "mdi:cog"}); err != nil {
+		t.Fatal(err)
+	}
+	dep := &setting.VisibleWhen{Field: "enabled", Eq: true}
+	leaf := setting.VisibilityCondition{Field: "a", Eq: true}
+	def := setting.Definition{Key: "test.visibility", CategoryKey: "test", Title: "Test", SchemaVersion: 1, Fields: []setting.Field{
+		{Key: "enabled", Label: "Enabled", Type: setting.FieldBoolean, Default: true},
+		{Key: "a", Label: "A", Type: setting.FieldBoolean, Default: false, VisibleWhen: dep},
+		{Key: "b", Label: "B", Type: setting.FieldBoolean, Default: true, VisibleWhen: dep},
+		{Key: "key", Label: "Key", Type: setting.FieldSecret},
+		{Key: "required", Label: "Required", Type: setting.FieldText, Required: true, VisibleWhen: &setting.VisibleWhen{AnyOf: []setting.VisibilityCondition{leaf, {Field: "b", In: []any{true}}}}},
+	}}
+	valid := def.Fields[4].VisibleWhen
+	for _, bad := range []setting.VisibleWhen{
+		{AnyOf: []setting.VisibilityCondition{}}, {Field: "a", AnyOf: []setting.VisibilityCondition{leaf}},
+		{AnyOf: []setting.VisibilityCondition{leaf, {Field: "missing", Eq: true}}},
+		{AnyOf: []setting.VisibilityCondition{leaf, {Field: "key", Eq: true}}},
+		{AnyOf: []setting.VisibilityCondition{leaf, {Field: "required", Eq: true}}},
+		{AnyOf: []setting.VisibilityCondition{leaf, {Field: "b", Eq: true, In: []any{true}}}},
+		{AnyOf: []setting.VisibilityCondition{leaf, {Field: "b", In: []any{}}}},
+	} {
+		def.Fields[4].VisibleWhen = &bad
+		if reg.RegisterDefinition(def) == nil {
+			t.Fatal("invalid disjunction accepted")
+		}
+	}
+	def.Fields[4].VisibleWhen = valid
+	def.Fields[2].VisibleWhen = &setting.VisibleWhen{Field: "required", Eq: "x"}
+	if reg.RegisterDefinition(def) == nil {
+		t.Fatal("cycle on second branch accepted")
+	}
+	def.Fields[2].VisibleWhen = dep
+	if err := reg.RegisterDefinition(def); err != nil {
+		t.Fatal(err)
+	}
+	if !setting.IsFieldVisible(def, nil, "required") || setting.ValidateValues(def, nil) == nil {
+		t.Fatal("shared visible ancestor or required check lost")
+	}
+	values := map[string]any{"enabled": false, "a": true, "b": true}
+	if setting.IsFieldVisible(def, values, "required") || setting.ValidateValues(def, values) != nil {
+		t.Fatal("hidden ancestor must hide both alternatives")
+	}
+}

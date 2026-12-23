@@ -116,23 +116,23 @@ func TestToolResultBudgetTenantSetting(t *testing.T) {
 	if err := registry.RegisterCategory(setting.Category{Key: "ai", Title: "AI", Icon: "mdi:brain", Surface: auth.RealmTenant}); err != nil {
 		t.Fatal(err)
 	}
-	min, max := float64(aitool.MinResultBudgetBytes), float64(aitool.MaxResultBudgetBytes)
-	if err := registry.RegisterDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", Title: "Result budget", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "Budget", Default: float64(aitool.DefaultResultBudgetBytes), Min: &min, Max: &max}}}); err != nil {
+	min, max := float64(aitool.MinResultBudgetKiB), float64(aitool.MaxResultBudgetKiB)
+	if err := registry.RegisterDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", Title: "Result budget", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "Budget", Default: float64(aitool.DefaultResultBudgetKiB), Min: &min, Max: &max}}}); err != nil {
 		t.Fatal(err)
 	}
-	provider := setting.NewProvider(registry, resultBudgetStore{values: map[string]map[string]any{"tenant-a": {aitool.SettingFieldResultBudget: float64(8192)}, "tenant-c": {}}})
+	provider := setting.NewProvider(registry, resultBudgetStore{values: map[string]map[string]any{"tenant-a": {aitool.SettingFieldResultBudget: float64(8)}, "tenant-c": {}}})
 	for tenant, want := range map[string]int{"tenant-a": 8192, "tenant-b": aitool.DefaultResultBudgetBytes, "tenant-c": aitool.DefaultResultBudgetBytes} {
 		got, err := tooling.ResolveResultBudget(ctx, provider, tenant)
 		if err != nil || got != want {
 			t.Fatalf("%s budget=%d, want %d, err=%v", tenant, got, want, err)
 		}
 	}
-	for _, value := range []any{float64(0), float64(-1), float64(aitool.MaxResultBudgetBytes + 1), 4096.5, "8192"} {
+	for _, value := range []any{float64(0), float64(-1), float64(aitool.MaxResultBudgetKiB + 1), 4.5, "8"} {
 		if err := tooling.ValidateResultBudgetSetting(ctx, setting.Validation{Values: map[string]any{aitool.SettingFieldResultBudget: value}}); err == nil {
 			t.Fatalf("accepted invalid budget %v", value)
 		}
 	}
-	if err := tooling.ValidateResultBudgetSetting(ctx, setting.Validation{Values: map[string]any{aitool.SettingFieldResultBudget: float64(8192)}}); err != nil {
+	if err := tooling.ValidateResultBudgetSetting(ctx, setting.Validation{Values: map[string]any{aitool.SettingFieldResultBudget: float64(8)}}); err != nil {
 		t.Fatal(err)
 	}
 }

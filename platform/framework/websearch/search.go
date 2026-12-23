@@ -9,13 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/authentication"
+	"github.com/yzxingtu2026/ainp/platform/framework/internal/webvendor"
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
 	"github.com/yzxingtu2026/ainp/platform/framework/validation"
@@ -23,9 +23,9 @@ import (
 )
 
 const (
-	SettingKey        = "ai.web_search"
+	SettingKey        = webreader.SettingKey
 	Bocha             = "bocha"
-	Aliyun            = "aliyun"
+	Aliyun            = webreader.ProviderAliyun
 	MaxResults        = 20
 	MaxTimeoutSeconds = 60
 	MaxReads          = 3
@@ -36,7 +36,7 @@ type Request struct {
 	Count          int    `json:"count,omitempty" validate:"omitempty,min=1,max=20" title:"结果条数" description:"1-20, capped by tenant settings."`
 	Freshness      string `json:"freshness,omitempty" validate:"omitempty,oneof=day week month year" title:"最近时间范围" description:"Limit results to the past day, week, month or year."`
 	Site           string `json:"site,omitempty" validate:"omitempty,max=253,hostname_rfc1123" title:"限定域名" description:"Optional domain, e.g. example.com, without a scheme or path."`
-	IncludeContent bool   `json:"include_content,omitempty" validate:"omitempty" title:"回读正文" description:"Read up to the first three public HTTPS pages as untrusted Markdown."`
+	IncludeContent bool   `json:"include_content,omitempty" validate:"omitempty" title:"回读正文" description:"Read up to three public HTTPS pages as untrusted Markdown. URLs may be sent to a separate paid reader."`
 }
 
 type Item struct {
@@ -86,14 +86,7 @@ func (e *ProviderError) Error() string { return ErrProvider.Error() }
 func (e *ProviderError) Unwrap() error { return ErrProvider }
 
 func (e *ProviderError) Detail() string {
-	detail := "HTTP " + strconv.Itoa(e.Status)
-	if e.Code != "" {
-		detail += " code=" + e.Code
-	}
-	if e.Message != "" {
-		detail += " message=" + e.Message
-	}
-	return detail
+	return webvendor.Detail(e.Status, e.Code, e.Message)
 }
 
 type Engine struct {
@@ -118,7 +111,7 @@ func NewWithTransport(settings *setting.Provider, transport http.RoundTripper, r
 		}
 	}
 	if reader == nil {
-		reader = webreader.New()
+		reader = webreader.NewRouter(settings, nil)
 	}
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Engine{
@@ -153,7 +146,10 @@ func (e *Engine) config(ctx context.Context, tenantID string) (config, error) {
 		return config{}, ErrSettings
 	}
 	eff, err := e.settings.GetFresh(ctx, tenantID, SettingKey)
-	if err != nil || setting.ValidateValues(eff.Definition, eff.Values) != nil {
+	if err != nil {
+		return config{}, ErrSettings
+	}
+	if setting.ValidateValues(eff.Definition, eff.Values) != nil {
 		return config{}, ErrSettings
 	}
 	provider, _ := eff.Values["provider"].(string)

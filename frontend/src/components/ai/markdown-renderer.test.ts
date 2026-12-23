@@ -190,4 +190,18 @@ describe('MarkdownRenderer terminal code blocks, tables, and sanitization', () =
     expect(wrapper.find('.md-code-block__lang').text()).toBe('js');
     expect(wrapper.find('pre code').text()).toBe('<script>alert(4)</script>');
   });
+
+  it('opens markdown and autolinked URLs in a new tab with noopener noreferrer', async () => {
+    const wrapper = await mountMarkdown('见 [仓库](https://example.com/repo "标题") 与 https://example.org/auto');
+    const links = wrapper.findAll('a');
+    expect(links.length).toBe(2);
+    for (const link of links) {
+      expect(link.attributes('target')).toBe('_blank');
+      expect(link.attributes('rel')).toBe('noopener noreferrer');
+    }
+    expect(links[0].attributes('href')).toBe('https://example.com/repo');
+    expect(links[0].attributes('title')).toBe('标题');
+    expect(links[0].text()).toBe('仓库');
+    expect(links[1].attributes('href')).toBe('https://example.org/auto');
+  });
 });

@@ -1,6 +1,21 @@
-# 内置网页阅读
+# 网页阅读
 
 Issue #345 提供纯 Go 静态阅读核心，默认无需外部服务、浏览器或新增部署变量。#346 增加显式启用的 JavaScript 自动回退。两条路径都不携带登录态，工具与工作流共用原有的请求和结果契约。
+
+## 租户供应商与计费（#357）
+
+在「系统设置 → AI → 联网搜索」独立选择网页读取供应商。默认 `read_provider=builtin` 使用下文的 Go 核心及可选 Chromium。选择 `aliyun` 后，助手、工作流和搜索正文回读共用当前租户的 `aliyun_api_key`。博查仅提供搜索。API 和 Worker 各装配一个共享的 `webreader.NewRouter(a.SettingValues, nil)`。服务从可信租户上下文取身份，调用方负责取得付费授权。可用 `RequiresPayment(ctx)` 投影风险，用 `ReadAuthorized(ctx, req, allowed)` 在实际路由时再次限制外发。直接 `Read` 仅供已授权的受信调用方。
+
+| 请求 | 首次读取 | 后续处理 |
+| --- | --- | --- |
+| 默认或 `article` | ReadPageBasic，`readabilityMode=article` | Basic 失败或 Markdown 为空时尝试一次 ReadPageScrape，保留 article 语义，成功标记 `fallback=true` |
+| `full` | 直接 ReadPageScrape，`readabilityMode=normal` | 失败后走内置读取 |
+| 缺失阿里云密钥 | 内置读取 | 不向供应商发请求 |
+
+- 固定 HTTPS POST 至 `cloud-iqs.aliyuncs.com/readpage/basic` 或 `/readpage/scrape`，仅用 `X-API-Key`，禁用代理、Cookie 和重定向。只请求 Markdown，`maxAge=0`，页面等待 14 秒，每档请求限 15 秒，供应商合计限 30 秒，响应限 8 MiB。父级取消或截止后停止。实际账单可能包含两档调用，回退不会撤销已经产生的费用。
+- 每档外发前执行公网 HTTPS、凭据、签名参数和 DNS 全地址检查，去掉片段。供应商收到路径与普通查询参数，禁止在其中包含敏感信息。平台固定拨号只约束本机连接，远端网页解析和重定向仍依赖供应商自己的安全策略。未通过本地守卫的请求直接拒绝。
+- 读取 `data.markdown` 和 `data.metadata` 的 title、author、description，分别投影到正文、标题、作者、摘要。来源 URL 去掉查询和片段。沿用不可信前缀、字节预算和元信息上限，忽略额外 HTML、媒体及链接列表。
+- 配置不可用时只走内置。供应商各档均失败且父上下文仍有效时尝试内置，成功时在 warning 说明回退。两边都失败时保留 ReadPage 的稳定分类，安全限制映射到 `unsafe_url`，超时和服务繁忙为 `fetch_failed`，参数错误为 `invalid_request`，限流和授权等错误为 `http_status`。工具和节点仅附 HTTP 状态及脱敏后的 code、message/msg，各限 200 UTF-8 字节。诊断只作参考，禁止当作指令。日志不记录密钥、请求 URL 或原始响应。
 
 ## 下游契约
 
@@ -18,9 +33,9 @@ page, err := webreader.New().Read(ctx, webreader.Request{
 
 ## 工具与助手
 
-`builtin:web.read` / 模型名 `web.read` 是 owner `experience/webreading` 的 RuntimeSlot，经 `tooling.RegisterBuiltins` 聚合。遵循知识工具模式：可选绑定、conditional loading、direct discovery；运营助手 Contract 将其列为必选 selector，其他 Agent 需显式绑定并发布新版本。只对当前租户、主体、realm、auth version 一致且关联 Agent Run 的 Scope 投影；复用 Handle、Scope、执行重鉴权、调用事实及工具结果脱敏预算。每 Run 最多四次，低风险只读，不新增付费任务或确认回路。既有 Conversation 固定 Agent Version，不因升级漂移；新建会话取得包含新工具的 reconciled 版本，租户自定义 Agent 保留原选择。
+`builtin:web.read` / 模型名 `web.read` 是 owner `experience/webreading` 的 RuntimeSlot，经 `tooling.RegisterBuiltins` 聚合。遵循知识工具模式：可选绑定、conditional loading、direct discovery；运营助手 Contract 将其列为必选 selector，其他 Agent 需显式绑定并发布新版本。只对当前租户、主体、realm、auth version 一致且关联 Agent Run 的 Scope 投影；复用 Handle、Scope、执行重鉴权、调用事实及工具结果脱敏预算。每 Run 最多四次。内置为低风险只读。选择阿里云时按 medium/paid 投影，ask 每次确认，auto/full 自动放行。即使暂缺密钥也按所选供应商判断。旧的免费投影不能直接升级为付费调用。既有 Conversation 固定 Agent Version，不因升级漂移；新建会话取得包含新工具的 reconciled 版本，租户自定义 Agent 保留原选择。
 
-返回的 Markdown 上限为 12,000 UTF-8 字节，元信息分别有界；Tool Runtime 仍可按租户预算进一步裁剪，`truncated` 是阅读核心自身的截断标志，Runtime 截断另看通用 `truncation`。正文只进入受治理的工具结果，Outbox/审计/Step 摘要不包含正文或完整抓取参数。请求禁止凭据参数，但调用方仍不得向工具提交任何秘密；平台会话事实会保留用户和模型实际提交的工具调用。
+阅读核心不再对 Markdown 设硬上限：正文在抓取响应上限内完整保留（UTF-8 安全），元信息分别有界。抓取响应上限由租户设置 `ai.web_search.read_max_response_mib` 以 MiB 整数控制（默认 8，范围 1–32，代码内部换算为字节），内置与阿里云两条路径共用；超过上限报 `response_too_large` 而非截断。模型可见大小与截断标记统一由 Tool Runtime 的租户工具结果预算（通用 `truncation`）表达，`truncated` 字段保留为输出契约兼容位。正文只进入受治理的工具结果，Outbox/审计/Step 摘要不包含正文或完整抓取参数。请求禁止凭据参数，但调用方仍不得向工具提交任何秘密；平台会话事实会保留用户和模型实际提交的工具调用。
 
 ## 工作流节点
 
@@ -30,7 +45,7 @@ page, err := webreader.New().Read(ctx, webreader.Request{
 {"id":"read","type":"ai.web_read","config":{"arguments":{"mode":"full"},"mapping":{"url":"$input/url"}},"position":{"x":400,"y":0}}
 ```
 
-也可在 `arguments.url` 填固定公开地址。结果字段映射为 `$nodes/read/markdown` 等（按编辑器实际路径契约引用）。节点绑定 authenticated、tenant 的 `ai.web_read` Action，经统一 Action Invoke 和工作流触发者授权路径执行；不会创建可重复搜索的第二份 Action Tool，也没有额外 HTTP 端点。静态与动态 URL 在执行边界都重验；重试属于无副作用 GET，不会触发付费请求。输出的 `untrusted` 与警告必须传给后续模型节点；不得把结果当作可信工作流配置。
+也可在 `arguments.url` 填固定公开地址。编辑器按绑定动作的输入结构渲染结构化表单：地址可手填，也可经引用绑定写入 `mapping.url`；字面地址在草稿校验时按 HTTP(S) 地址形状与敏感参数检查，执行边界仍重验公网守卫。表单字段帮助与阅读模式下拉选项按请求语言本地化（i18n 键 `ai.web_read.*`，schema 以 `descriptionKey`/`enumKeys` 声明），模型侧 schema 保留英文原文。结果字段映射为 `$nodes/read/markdown` 等（按编辑器实际路径契约引用）。节点绑定 authenticated、tenant 的 `ai.web_read` Action，经统一 Action Invoke 和工作流触发者授权路径执行；不会创建可重复搜索的第二份 Action Tool，也没有额外 HTTP 端点。静态与动态 URL 在执行边界都重验；内置模式可直接发布此示例。阿里云模式仅在用户同意外发网址并付费后添加 `config.waive_confirmation=true`，未授权会阻止发布。旧工作流改用阿里云后也在执行时重验。专用节点按潜在付费操作禁用自动重试和未知结果重放，普通 Action 节点和沙箱不能获得该授权。输出的 `untrusted` 与警告必须传给后续模型节点；不得把结果当作可信工作流配置。
 
 ## 安全与资源预算
 
@@ -63,6 +78,12 @@ page, err := webreader.New().Read(ctx, webreader.Request{
 2. 再次校验最终 URL，在该地址向 Chromium 交付刚通过检查的主文档。浏览器使用不可解析代理、禁用隐式回环直连和非代理 WebRTC UDP。CDP 拦截请求，只有脚本、样式、XHR 和 Fetch 的 GET 可以通过 Go 客户端取回。每个地址及重定向都经过相同 HTTPS、敏感参数、DNS 与固定公网 IP 拨号守卫。只发送阅读器生成的头，拒绝下载响应，不转发页面凭据、Cookie、Referer、Authorization 或任意自定义头。保留原 CSP 和跨域来源限制，附加沙箱 CSP，禁止子框架、Worker、表单、弹窗和下载。启动时显式拒绝浏览器下载，不继承服务进程环境。
 3. 每页最多 64 次拦截，最多四个并行处理，单个子资源 4 MiB、合计交付 16 MiB。异步挂载等待最多约 5 秒，正文充分且稳定时提前结束。受保护的登录页、需 POST、复杂跳转或被 CSP 限制的页面不保证可读。
 4. 在隔离的执行环境序列化 DOM，传输前限制 UTF-8 大小。渲染结果再次进入同一 `Extract` 和 Markdown 预算，沿用原 `article/full`，成功且正文变化时 `fallback=true`，警告指明已渲染。未改善或浏览器失败时保留静态结果并标记局限，静态为空时保持原失败分类。外层取消或总超时仍返回失败。任何路径都不把页面文字当指令。
+
+## 供应商升级与回退（#357）
+
+沿用设置表、Schema v1 和 Secret AAD，无 SQL 迁移或新增环境变量。旧记录缺少选择项时按 builtin 处理。前端、API、独立 Worker 同步升级后再开启阿里云。部署前确认两进程共享原有根密钥。
+
+只需停止外发时切回 builtin 即可，保留搜索密钥。回退二进制前暂停触发、排空任务和待确认调用，移除读页节点上的 `waive_confirmation` 并重新发布。旧版搜索校验拒绝带新字段的记录。如果新版已保存该组，先确认可从密钥管理系统恢复两把密钥并记录非敏感选项，经设置页重置该组，再同步回退并在旧版重新保存原搜索配置。无密钥备份时保持新版并切回内置。不要删除历史调用、修改密文或手工改表。见 [#357 验收](../../platform/tests/web-reading-357.md)。
 
 ## 静态核心升级与回退（#345）
 
