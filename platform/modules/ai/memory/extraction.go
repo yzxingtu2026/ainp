@@ -597,19 +597,19 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 			}
 			occurred, err := parseOptionalTime(c.OccurredAt)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			end, err := parseOptionalTime(c.OccurredEndAt)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			validFrom, err := parseOptionalTime(c.ValidFrom)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			validTo, err := parseOptionalTime(c.ValidTo)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			if end != nil && occurred == nil || c.DatePrecision == aimemory.DateRange && (occurred == nil || end == nil) || occurred == nil && c.DatePrecision != aimemory.DateUnknown {
 				return jobPermanent(fmt.Errorf("invalid occurred precision"))
@@ -666,14 +666,14 @@ func parseOptionalTime(v *string) (*time.Time, error) {
 	if v == nil {
 		return nil, nil
 	}
-	t, err := time.Parse(time.RFC3339, *v)
-	if err != nil {
-		t, err = time.Parse("2006-01-02", *v)
+	// 模型常抖出空格分隔/无时区/斜杠等常见写法，先归一化再判废，
+	// 避免一次格式抖动 permanently 杀掉整轮自动学习。
+	for _, layout := range []string{time.RFC3339, "2006-01-02", "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006/01/02", "2006/01/02 15:04:05"} {
+		if t, err := time.Parse(layout, *v); err == nil {
+			return &t, nil
+		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("invalid memory time")
-	}
-	return &t, nil
+	return nil, fmt.Errorf("invalid memory time")
 }
 func candidateLocalDate(occurred *time.Time, candidateTimezone, runtimeTimezone string) (*time.Time, string, error) {
 	if occurred == nil {
