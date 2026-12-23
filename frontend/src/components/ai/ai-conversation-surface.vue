@@ -9,7 +9,7 @@ import { useAiConversationController } from '@/views/ai/workspace/use-workspace'
 
 defineOptions({ name: 'AiConversationSurface' });
 
-const props = withDefaults(defineProps<{ density?: 'workspace' | 'sidebar' }>(), { density: 'workspace' });
+withDefaults(defineProps<{ density?: 'workspace' | 'sidebar' }>(), { density: 'workspace' });
 const emit = defineEmits<{ openRun: [runId: string] }>();
 
 const authStore = useAuthStore();
@@ -286,10 +286,10 @@ onBeforeUnmount(() => {
         :can-send="controller.canSend.value"
         :active="Boolean(controller.activeRunId.value)"
         :queued-messages="controller.queuedMessages.value"
-        @withdraw="controller.withdrawQueuedMessage"
-        @interject="controller.interjectQueuedMessage"
         :draft-key="controller.conversation.value?.id || 'new'"
         :density="density"
+        @withdraw="controller.withdrawQueuedMessage"
+        @interject="controller.interjectQueuedMessage"
         @send="controller.send"
         @stop="controller.stop"
       />
