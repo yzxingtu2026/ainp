@@ -2693,7 +2693,7 @@ h2.renamable {
   display: flex;
   flex-direction: column;
   width: 240px;
-  max-height: calc(100% - 2 * var(--wf-edge-gap));
+  max-height: calc(100% - var(--wf-edge-gap) - 100px);
   overflow: hidden;
 
   @include tokens.workflow-floating-card;
