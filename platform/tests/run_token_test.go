@@ -349,14 +349,27 @@ func TestSandboxWorkflowTriggerIdentity(t *testing.T) {
 		t.Run(tc.source, func(t *testing.T) {
 			run := studio.WorkflowRun{ID: uuid.NewString(), TenantID: "tenant-a", WorkflowID: w.ID, VersionID: w.Version.ID, TriggeredBy: tc.user, AuthVersion: tc.version, OwnerAuthVersion: 1, Audience: auth.TenantAudience, ClientSurface: auth.TenantConsoleSurface, TriggerSource: tc.source, Depth: 1, RunSnapshot: studio.RunSnapshot{Status: studio.Running, StartedAt: time.Now()}}
 			node := studio.WorkflowNodeRun{ID: uuid.NewString(), TenantID: run.TenantID, RunID: run.ID, NodeID: "start", RunSnapshot: run.RunSnapshot}
-			for _, row := range []any{&run, &node} {
-				if err := f.fresh().Create(row).Error; err != nil {
-					t.Fatal(err)
-				}
-			}
 			principal := auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: tc.user}
 			ac := &auth.Context{Authenticated: true, TenantID: run.TenantID, Realm: auth.RealmTenant, Principal: principal, PrincipalID: tc.user, AuthVersion: tc.version, WorkflowRunID: run.ID, WorkflowNodeRunID: node.ID}
 			ctx := auth.WithContext(context.Background(), ac)
+			tdb, err := tenant.TenantDB(ctx, f.platform.DB)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs, err := tenant.NewTenantRepository[studio.WorkflowRun](tdb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := runs.Create(&run); err != nil {
+				t.Fatal(err)
+			}
+			nodes, err := tenant.NewTenantRepository[studio.WorkflowNodeRun](tdb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := nodes.Create(&node); err != nil {
+				t.Fatal(err)
+			}
 			owner, err := app.WorkflowSandboxEvents.ValidateJob(ctx, run.ID, "")
 			if err != nil || owner.Principal != principal || owner.UserID != tc.user || owner.AuthVersion != tc.version || !slices.Equal(owner.ActionIDs, tc.want) {
 				t.Fatalf("incorrect trigger projection %v: %v", owner.ActionIDs, err)
