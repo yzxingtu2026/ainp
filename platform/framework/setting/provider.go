@@ -188,7 +188,12 @@ func (p *Provider) load(ctx context.Context, tenantID string, def Definition) (*
 		if stored.SchemaVersion != def.SchemaVersion {
 			return nil, ErrSchemaVersionMismatch
 		}
-		eff.Values = cloneMap(stored.Values)
+		// Overrides written before a field existed inherit its default, so
+		// adding a required field never invalidates older tenant records.
+		eff.Values = DefaultValues(def)
+		for k, v := range cloneMap(stored.Values) {
+			eff.Values[k] = v
+		}
 		for _, field := range def.Fields {
 			if field.Type != FieldSecret {
 				continue

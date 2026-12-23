@@ -149,10 +149,6 @@ func (e *Engine) config(ctx context.Context, tenantID string) (config, error) {
 	if err != nil {
 		return config{}, ErrSettings
 	}
-	// Older v1 overrides predate the independent reader selection.
-	if _, exists := eff.Values[webreader.ReadProviderKey]; !exists {
-		eff.Values[webreader.ReadProviderKey] = webreader.ProviderBuiltin
-	}
 	if setting.ValidateValues(eff.Definition, eff.Values) != nil {
 		return config{}, ErrSettings
 	}

@@ -399,6 +399,37 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 	}
 }
 
+func TestWebSearchLegacyOverrideInheritsDefaults(t *testing.T) {
+	a := app.New(nil, nil, nil, nil)
+	if err := settings.RegisterExampleSettings(a); err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := credential.NewAESGCMCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := map[string]any{"provider": "bocha"}
+	for _, name := range []string{"bocha", "aliyun"} {
+		field := name + "_api_key"
+		legacy[field], err = cipher.Encrypt(context.Background(), name+"-fixture", setting.SecretAAD("t1", websearch.SettingKey, field, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := setting.NewProvider(a.Settings, searchStore{values: legacy}, cipher)
+	eff, err := p.GetFresh(webActor(), "t1", websearch.SettingKey)
+	if err != nil || eff.Values["max_results"] != float64(5) || eff.Values["timeout_seconds"] != float64(30) || eff.Values[webreader.ReadProviderKey] != "builtin" || eff.Values[webreader.ReadMaxResponseMiBKey] != float64(webreader.ReadDefaultMiB) {
+		t.Fatalf("legacy override must inherit defaults: %+v %v", eff, err)
+	}
+	engine := websearch.NewWithTransport(p, webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		return webResponse(r, "application/json", searchReply), nil
+	}), nil)
+	result, err := engine.Search(webActor(), websearch.Request{Query: "云栖大会"})
+	if err != nil || len(result.Items) != 1 {
+		t.Fatalf("legacy override must search: %+v %v", result, err)
+	}
+}
+
 type searchAdapterFunc func(context.Context, websearch.Request, string) ([]websearch.Item, error)
 
 func (f searchAdapterFunc) Search(ctx context.Context, r websearch.Request, key string) ([]websearch.Item, error) {
