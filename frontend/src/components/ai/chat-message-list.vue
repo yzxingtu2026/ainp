@@ -310,7 +310,7 @@ function finalizeRunGroupMeta(group: RenderedRunItem) {
 /**
  * 按 run 分组渲染：同一次 run 的 assistant 消息归为一个消息块（共用一个头像）。
  * 运行中（live）按消息顺序穿插「文本段 / 工具操作段」，工具调用随会话位置实时展示；
- * 结束后（settled）合并为一个文本段 + 一个工具汇总组（「已处理 N 个操作」）。
+ * 结束后（settled）合并为折叠的思考/叙述面板（按原时序）+ 一个文本段 + 一个工具汇总组（「已处理 N 个操作」）。
  * user 消息单独渲染；system 为内部运行时事件，仅入模型上下文，不对用户展示。
  */
 const renderedItems = computed<RenderedItem[]>(() => {
@@ -434,7 +434,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
     }
   }
 
-  // 逐个 run 分组收尾：活跃 run 保持穿插并追加流式文本；已结束 run 合并为文本段 + 工具汇总段
+  // 逐个 run 分组收尾：活跃 run 保持穿插并追加流式文本；已结束 run 合并为折叠面板 + 文本段 + 工具汇总段
   for (const group of runGroups.values()) {
     const operationSegments = group.segments.filter(segment => segment.kind === 'operations');
     const collapsedOperations = collapseRetriedToolOperations(operationSegments.flatMap(segment => segment.operations));
@@ -466,19 +466,15 @@ const renderedItems = computed<RenderedItem[]>(() => {
     const texts: string[] = [];
     const operations: ToolOperation[] = [];
     const media: RunSegment[] = [];
-    const process: RunSegment[] = [];
+    const narration: RunSegment[] = [];
     for (const segment of group.segments) {
       if (segment.kind === 'text') texts.push(segment.text);
       else if (segment.kind === 'operations') operations.push(...segment.operations);
       else if (segment.kind === 'media') media.push(segment);
-      else if (segment.kind === 'process') process.push(segment);
-    }
-    if (group.reasoning) {
-      finalizeRunGroupMeta(group);
-      continue;
+      else narration.push(segment);
     }
     const merged: RunSegment[] = [];
-    merged.push(...process);
+    merged.push(...narration);
     if (texts.length > 0) merged.push({ kind: 'text', key: `${group.runId}-text`, text: texts.join('\n\n') });
     merged.push(...media);
     if (operations.length > 0) merged.push({ kind: 'operations', key: `${group.runId}-ops`, operations });

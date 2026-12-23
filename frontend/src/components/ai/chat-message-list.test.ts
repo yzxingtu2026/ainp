@@ -377,6 +377,97 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     await toggle.trigger('click');
     expect(wrapper.text()).toContain('智能体节点被拦截');
   });
+
+  it('collapses a settled reasoning run into folded panels, one reply text, and one operations summary', async () => {
+    const messages = [
+      {
+        id: 'a',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 1,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [
+          { type: 'reasoning_text', text: '第一轮思考' },
+          { type: 'output_text', text: '先查工具' },
+          { type: 'tool_call', tool_call_id: 't1', tool_name: 'demo', arguments: {} }
+        ]
+      },
+      {
+        id: 'b',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 2,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [
+          { type: 'reasoning_text', text: '第二轮思考' },
+          { type: 'output_text', text: '再处理一步' },
+          { type: 'tool_call', tool_call_id: 't2', tool_name: 'demo', arguments: {} }
+        ]
+      },
+      {
+        id: 'c',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 3,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [{ type: 'output_text', text: '最终回答' }]
+      }
+    ];
+    const wrapper = mount(ChatMessageList, {
+      props: { messages },
+      global: {
+        stubs: {
+          AiMascot: true,
+          MarkdownRenderer: { props: ['content'], template: '<div class="md-stub">{{ content }}</div>' },
+          NSpin: true,
+          SvgIcon: true,
+          ToolActivityGroup: {
+            name: 'ToolActivityGroup',
+            props: ['operations', 'active'],
+            template: '<div class="ops-stub" :data-count="operations.length" />'
+          }
+        }
+      }
+    });
+    mounted.push(wrapper);
+
+    const panels = wrapper.findAll('section');
+    expect(panels.map(panel => panel.get('button').text())).toEqual([
+      'chat.reasoningComplete',
+      'chat.processNarration',
+      'chat.reasoningComplete',
+      'chat.processNarration'
+    ]);
+    for (const panel of panels) {
+      expect(panel.get('button').attributes('aria-expanded')).toBe('false');
+    }
+    expect(wrapper.text()).not.toContain('第一轮思考');
+    expect(wrapper.text()).not.toContain('第二轮思考');
+    expect(wrapper.text()).not.toContain('先查工具');
+    expect(wrapper.text()).not.toContain('再处理一步');
+
+    const replies = wrapper.findAll('.md-stub');
+    expect(replies).toHaveLength(1);
+    expect(replies[0].text()).toBe('最终回答');
+
+    const operationGroups = wrapper.findAll('.ops-stub');
+    expect(operationGroups).toHaveLength(1);
+    expect(operationGroups[0].attributes('data-count')).toBe('2');
+
+    await panels[0].get('button').trigger('click');
+    expect(wrapper.text()).toContain('第一轮思考');
+    await panels[1].get('button').trigger('click');
+    expect(wrapper.text()).toContain('先查工具');
+  });
 });
 
 describe('internal runtime events are not user-visible', () => {
