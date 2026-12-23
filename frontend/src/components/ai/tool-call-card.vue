@@ -85,7 +85,7 @@ const displayName = computed(() => props.presentation?.title || props.toolName |
           <SvgIcon v-else :icon="statusIcon" />
           <span class="tool-call__status-text">{{ statusText }}</span>
         </span>
-        <SvgIcon icon="mdi:chevron-down" class="tool-call__chevron" :class="{ 'tool-call__chevron--open': expanded }" />
+        <SvgIcon :icon="expanded ? 'mdi:chevron-down' : 'mdi:chevron-right'" class="tool-call__chevron" />
       </button>
 
       <span v-if="receipt?.changes" class="mx-3">{{ $t('workflow.copilotChanges', receipt.changes) }}</span>
@@ -298,11 +298,6 @@ const displayName = computed(() => props.presentation?.title || props.toolName |
   flex: none;
   color: rgba(127, 127, 127, 0.7);
   font-size: 17px;
-  transition: transform 0.2s ease;
-}
-
-.tool-call__chevron--open {
-  transform: rotate(180deg);
 }
 
 .tool-call__detail {
@@ -359,8 +354,7 @@ const displayName = computed(() => props.presentation?.title || props.toolName |
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tool-call__surface,
-  .tool-call__chevron {
+  .tool-call__surface {
     transition: none;
   }
 

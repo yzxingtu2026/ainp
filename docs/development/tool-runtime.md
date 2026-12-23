@@ -22,7 +22,7 @@ Action 是否暴露以注册处的 `Metadata.AI` 为唯一事实源：仅 `AIMet
 
 远程 MCP 的 OAuth/transport 不属于 Tool Provider。MCP Action Adapter 只复用现有 ActionProvider 投影，并在 list/call 时求 Action 状态、tenant realm、实时 permission 与 OAuth scope 的交集；执行只进入 `ActionRegistry.Invoke`。普通写由 `actions:write` 持续授权；敏感 Action 只有在 Grant 包含 `actions:sensitive` 时投影，首次调用返回逐次确认请求。批准后通过固定 `ainp_confirmation_execute` 治理工具和 opaque confirmation ID 单次恢复原 Action；该工具禁止接收 Action ID 或业务参数，不构成通用 `tool.execute`。外部 `source=mcp` Provider 仍是独立后续能力，禁止借本功能接入 Agent Runtime。
 
-框架核心工具通过 `RuntimeSlot` 注册。Slot 同时声明稳定 Definition、`direct/progressive` 发现模式、动态投影、Executor、Step/Invocation 分类、预算类别与安全观测字段。Slot 跟随能力 owner，例如 `modules/ai/knowledge/slot.go`；根装配只调用 `tooling.RegisterBuiltins` 显式聚合。生产启动不扫描源码、不使用 Go Plugin，也不依赖隐藏 `init()`。
+框架核心工具通过 `RuntimeSlot` 注册。Slot 同时声明稳定 Definition、`direct/progressive` 发现模式、动态投影、Executor、Step/Invocation 分类与安全观测字段。Slot 跟随能力 owner，例如 `modules/ai/knowledge/slot.go`；根装配只调用 `tooling.RegisterBuiltins` 显式聚合。生产启动不扫描源码、不使用 Go Plugin，也不依赖隐藏 `init()`。
 
 Registry 按 Tool ID 稳定排序，并在启动时拒绝重复 Tool ID、重复 RuntimeRef、非法发现模式或非法元数据。新增 Slot 归属能力 owner，并在根装配的聚合调用增加注册项，不得修改 `ToolService`、`AgentRuntimeService` 或已有工具实现。
 
@@ -36,15 +36,15 @@ Reconcile 按 Tool ID 比较完整安全定义：新增和变更写入 Catalog�
 
 核心 `builtin:knowledge.search` 是首个直接投影 Slot，但只在当前 Agent 至少存在一个绑定、当前 actor 可读、enabled 且索引 ready 的知识库时可用。动态描述只能列出这些候选的名称、用途和稳定 ID，不得暴露 tenant、对象存储字段或无权资源。
 
-核心 `builtin:page.capture`（owner 包 `modules/ai/experience/pagecapture`）是默认助手 Contract `system.operations@1.0.0` 必选不可移除的直接投影 Slot（`Source=builtin`、`Risk=low`、`SideEffect=read`、`BindingMode=forbidden`、`LoadingMode=direct`、`DiscoveryMode=direct`），无用户/租户开关且不触发确认弹窗。动态投影仅在当前 `ClientSurface` 为 Web 管理面（`ainp.tenant-console`）且当前 Agent 模型具备 `vision` 能力时生效；小程序等非 Web 访问面与纯文本模型不投影（fail-closed，并在 Agent diagnostics 返回明确的 `tool.vision_required` / `tool.surface_not_projected` 诊断提示，不静默降级）。每 Run 调用上限由 `RuntimeMetadata.MaxCallsPerRun=3` 约束。
+核心 `builtin:page.capture`（owner 包 `modules/ai/experience/pagecapture`）是默认助手 Contract `system.operations@1.0.0` 必选不可移除的直接投影 Slot（`Source=builtin`、`Risk=low`、`SideEffect=read`、`BindingMode=forbidden`、`LoadingMode=direct`、`DiscoveryMode=direct`），无用户/租户开关且不触发确认弹窗。动态投影仅在当前 `ClientSurface` 为 Web 管理面（`ainp.tenant-console`）且当前 Agent 模型具备 `vision` 能力时生效；小程序等非 Web 访问面与纯文本模型不投影（fail-closed，并在 Agent diagnostics 返回明确的 `tool.vision_required` / `tool.surface_not_projected` 诊断提示，不静默降级）。
 
 `builtin:page.capture` 采用客户端履行回路（`RuntimeMetadata.ClientFulfillment=true`，默认超时 30 秒）：模型调用工具后，Tool Runtime 创建 running Invocation 并经 Agent Run 事件通道下发版本化 `run.capture_requested.v1`（仅含稳定 `capture_request_id` 与安全参数），同时将 Step 置为 `waiting`、Run 置为 `paused` 释放 Worker lease 并入队超时唤醒任务。前端截取业务主区并经现有附件协议上传后，调用 authenticated 自助 Action `ai.page_capture_submit` 提交 `capture_request_id + attachment_id + attachment_revision`；服务端校验请求归属（tenant/principal/surface/auth_version）、附件 ready 与图像有效性，在同事务绑定 `ai.page_capture` 附件资源、写完配对安全 Tool Result 并重新排队恢复 Run。重复提交同一结果幂等 no-op；超时、取消或前端渲染/上传失败均以安全失败分类（`capture_timeout` / `capture_failed` / `capture_cancelled`）完成配对 Tool Result，不阻塞后续对话。
 
 ## Search、Scope 与 Handle
 
-内置 `builtin:web.read` 是可选绑定、conditional loading、direct discovery 的网页阅读 Slot，默认运营助手通过 Contract selector 获得。它读取公开 HTTPS 网页，默认静态提取，部署可启用 JavaScript 自动回退。租户选择阿里云时按付费工具处理，ask 逐次确认，auto/full 自动批准。输出 Markdown 与元信息均为不可信参考资料，每 Run 最多四次。共享抓取守卫、工作流节点和下游使用边界见 [web-reading.md](web-reading.md)。
+内置 `builtin:web.read` 是可选绑定、conditional loading、direct discovery 的网页阅读 Slot，默认运营助手通过 Contract selector 获得。它读取公开 HTTPS 网页，默认静态提取，部署可启用 JavaScript 自动回退。租户选择阿里云时按付费工具处理，ask 逐次确认，auto/full 自动批准。输出 Markdown 与元信息均为不可信参考资料。共享抓取守卫、工作流节点和下游使用边界见 [web-reading.md](web-reading.md)。
 
-运营助手通过 `builtin:web.search` 发起付费搜索，ask 逐次确认，auto/full 自动批准，最多四次。所有结果均为不可信参考资料，回读正文走网页阅读守卫。设置、Schema 与调用边界见 [联网搜索](web-search.md)。
+运营助手通过 `builtin:web.search` 发起付费搜索，ask 逐次确认，auto/full 自动批准。所有结果均为不可信参考资料，回读正文走网页阅读守卫。设置、Schema 与调用边界见 [联网搜索](web-search.md)。
 
 Dynamic Reference 随 `tool.search` 候选 prerequisite 和激活后的 Definition 投影，但候选集合永不进入稳定 Input Schema。Discovery Action 成功后，Scope 仅记录 Resolver ID、Discovery Tool ID、候选版本摘要、读取时间和 Invocation ID；证据天然绑定 Scope 的 tenant、actor、session、auth version 与 Agent Run，禁止跨 Scope 复用或复制完整目录。
 
@@ -94,7 +94,7 @@ Action Tool 的 `TitleForHuman` 必须来自注册处显式声明的 `AIMeta.Too
 
 前端确认卡片默认显示标题、描述、摘要、结构化 Details、风险和副作用；原始 Tool ID、Tool Call ID 与脱敏参数摘要进入默认折叠的技术详情。`PresentationVersion=0` 或快照为空表示历史数据，必须兼容读取且不得阻断批准流程。
 
-同一模型响应含多个 Tool Call 时按顺序执行。任一调用进入确认后必须立即停止执行同批后续调用，并为每个未执行调用追加配对的 `deferred_for_confirmation` Tool Result。首项确认成功后由 Runtime 按原顺序逐项生成稳定的新 Call ID，并按本 Run 的权限快照为仍需确认的项创建独立 Confirmation；不得依赖模型决定是否继续，不得一次确认自动批准后续项。Canonical 保留原/retry 全部事实，retry Call 以 `retry_of_tool_call_id` 关联原 Call；拒绝、过期、取消、执行失败、revision 变化和预算耗尽均停止队列。原子批量业务仍应实现一个强类型 atomic Action、一个 Tool Call、一次确认和一个事务，独立 Tool Call 队列不提供跨调用原子性。
+同一模型响应含多个 Tool Call 时按顺序执行。任一调用进入确认后必须立即停止执行同批后续调用，并为每个未执行调用追加配对的 `deferred_for_confirmation` Tool Result。首项确认成功后由 Runtime 按原顺序逐项生成稳定的新 Call ID，并按本 Run 的权限快照为仍需确认的项创建独立 Confirmation；不得依赖模型决定是否继续，不得一次确认自动批准后续项。Canonical 保留原/retry 全部事实，retry Call 以 `retry_of_tool_call_id` 关联原 Call；拒绝、过期、取消、执行失败与 revision 变化均停止队列。原子批量业务仍应实现一个强类型 atomic Action、一个 Tool Call、一次确认和一个事务，独立 Tool Call 队列不提供跨调用原子性。
 
 Runtime 必须先完成同批全部 canonical Tool Result，再固定最终 Conversation revision，最后将 Run 转为 `waiting_confirmation` 并发布等待事件。批准前必须校验 Agent Run 仍在等待该确认、Conversation 仍 active 且 revision 等于批次收口后的快照；用户新增消息、归档或其他可信外部变化必须在 Action 副作用前 fail-closed。
 
@@ -110,7 +110,7 @@ Runtime 必须先完成同批全部 canonical Tool Result，再固定最终 Conv
 
 模型输入边界将已脱敏的 Tool Result JSON 投影为确定性紧凑文本：成功结果只显示 `data`，对象按键排序，列表对象共用 TSV 表头；失败显示安全错误分类和摘要，截断只显示省略数量，资源引用保留 `refs` 行。会话 `PartToolResult`、Invocation `result_json` 与确认队列仍使用 JSON，不从文本反向解析治理事实。租户后台设置 `ai.tool_result.model_result_budget_kib` 以 KiB 整数控制 ToolService 在持久化前的结果预算（默认 16、范围 4–64，代码内部换算为字节）；因此会话和 Invocation 保存的是同一份预算内的安全结果，审计继续只保存安全摘要，原始完整 Executor 结果不进入持久化。管理端经 Settings Action 修改该设置，Worker 和 API 进程均按租户读取同一持久化配置。
 
-Slot 的专用预算由通用 Tool Runtime 按 `BudgetCategory/MaxCallsPerRun` 计数；Agent Runtime 不识别具体 Tool ID。Step 类型、Invocation 分类和事实摘要从 Slot 元数据生成，只有 `Observations` 声明的字段及受控来源映射可以进入 Step/事件；未列入 `FailureCategories` 的失败子分类统一收敛为 `execution_failed`。知识工具只允许记录次数、候选/返回/Citation 数、耗时、降级、缓存命中与稳定失败分类；Chunk 正文只存在于发给模型的 Tool Result，不进入这些事实摘要。
+平台不设逐工具调用预算：Run 上下文 token 预算与收敛护栏由 Agent Runtime 约束，Tool Runtime 不识别具体 Tool ID。Step 类型、Invocation 分类和事实摘要从 Slot 元数据生成，只有 `Observations` 声明的字段及受控来源映射可以进入 Step/事件；未列入 `FailureCategories` 的失败子分类统一收敛为 `execution_failed`。知识工具只允许记录次数、候选/返回/Citation 数、耗时、降级、缓存命中与稳定失败分类；Chunk 正文只存在于发给模型的 Tool Result，不进入这些事实摘要。
 
 ## 扩展示例
 

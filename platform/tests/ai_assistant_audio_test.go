@@ -86,7 +86,7 @@ func TestAssistantAudioSlots(t *testing.T) {
 		if err := d.Validate(); err != nil {
 			t.Fatal(err)
 		}
-		if tc.slot.Metadata().Validate() != nil || tc.slot.Metadata().MaxCallsPerRun != 4 || d.SideEffect != aitool.SideEffectPaid || d.Risk != aitool.RiskMedium || !d.RequiresConfirmation || d.BindingMode != aitool.BindingForbidden || d.AsyncMode != aitool.AsyncWait {
+		if tc.slot.Metadata().Validate() != nil || d.SideEffect != aitool.SideEffectPaid || d.Risk != aitool.RiskMedium || !d.RequiresConfirmation || d.BindingMode != aitool.BindingForbidden || d.AsyncMode != aitool.AsyncWait {
 			t.Fatal("unsafe audio tool", d.ID)
 		}
 		if ask, approved := aitool.PermissionAsk.Confirmation(d); !ask || approved {

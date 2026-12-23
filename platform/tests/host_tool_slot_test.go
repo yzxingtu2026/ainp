@@ -41,7 +41,7 @@ func (s contributedSlot) Project(_ context.Context, _ aitool.RuntimeScope, d ait
 	return d, s.visible, nil
 }
 func (s contributedSlot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "orders_summary", BudgetCategory: "orders_summary", MaxCallsPerRun: 3}
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "orders_summary"}
 }
 func (s contributedSlot) Execute(context.Context, aitool.LoadedTool, json.RawMessage) (*aitool.Result, error) {
 	return &aitool.Result{Status: aitool.ResultStatusCompleted, Summary: "done"}, nil

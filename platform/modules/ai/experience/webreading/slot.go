@@ -42,9 +42,9 @@ func (*Slot) Definition() aitool.Definition {
 func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 func (*Slot) Metadata() aitool.RuntimeMetadata {
 	return aitool.RuntimeMetadata{
-		StepType: "tool_execute", InvocationClass: "web_reading", BudgetCategory: "web_reading", MaxCallsPerRun: 4,
+		StepType: "tool_execute", InvocationClass: "web_reading",
 		Observations:      []aitool.RuntimeObservation{{Field: "truncated", Source: "result_data"}, {Field: "fallback", Source: "result_data"}},
-		FailureCategories: []string{"invalid_request", "unsafe_url", "fetch_failed", "redirect_limit", "http_status", "unsupported_content", "response_too_large", "empty_content", "extraction_failed", "authorization_changed", "web_reading_budget_exhausted"},
+		FailureCategories: []string{"invalid_request", "unsafe_url", "fetch_failed", "redirect_limit", "http_status", "unsupported_content", "response_too_large", "empty_content", "extraction_failed", "authorization_changed"},
 	}
 }
 

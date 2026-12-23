@@ -117,7 +117,7 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 发布时检查 owner 的 `workflow.script_execute` 和清单中每项权限。手动启动同时检查触发者，事件启动检查 owner。运行记录固定 owner 的授权版本。worker 启动带沙箱授权的 Run 时签发一小时内有效的根令牌，仅保存在当前执行上下文。受信执行器调用 `App.SandboxJobs.Create`，将执行上下文的 `WorkflowRunID`、`WorkflowNodeRunID` 分别传给 `Submit.WorkflowRunID`、`Submit.NodeRunID`。服务器验证根令牌、固定版本、节点清单和两级运行状态，再签发独立作业令牌。
 
-脚本用 `AINP_TOKEN` 作为 Bearer 凭据，在 `AINP_API_BASE_URL` 下先 GET `actions` 查询分页目录，再按 `input_schema` 向 `actions/<id>` POST JSON。运行面为 `ainp.run-api`，audience 为 `ainp:run-api`。手动运行按触发用户授权，无人值守触发按写入 `TriggeredBy` 的所有者授权。管理员拥有的工作流由普通用户手动运行时，调用管理员专属动作会收到 403。所有满足触发者实时权限、RunSafe 和运行面约束的动作均可用，包括 `sandbox.actions` 之外的动作。作业结束即失效。完整契约和升级回退见[运行令牌与作业归属](sandbox-runner.md#运行令牌与作业归属)。
+脚本用 `AINP_TOKEN` 作为 Bearer 凭据，在 `AINP_API_BASE_URL` 下先 GET `actions` 查询分页目录，再按 `input_schema` 向 `actions/<id>` POST JSON。运行面为 `ainp.run-api`，audience 为 `ainp:run-api`。手动运行按触发用户授权，无人值守触发按写入 `TriggeredBy` 的所有者授权。管理员拥有的工作流由普通用户手动运行时，调用管理员专属动作会收到 403。运行面读写全量投影：满足触发者实时权限的全部动作均可用（含写入与需确认动作，令牌即授权、无逐次确认），包括 `sandbox.actions` 之外的动作；仅排除必须真人交互的 `InteractiveOnly` 动作。作业结束即失效。完整契约和升级回退见[运行令牌与作业归属](sandbox-runner.md#运行令牌与作业归属)。
 
 运行 API 的审计以 Run ID 为 actor_id，actor_type 为 workflow 或 agent，on_behalf_of 记录触发者。原生动作节点保留触发账号与 workflow_run_id。助手触发的节点保留 AgentRunID 和 ToolInvocationID。动作事件携带可信 workflow_run_id 与 workflow_depth，最外层深度为 1，嵌套启动上限为 3。
 

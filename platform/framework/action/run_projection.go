@@ -23,9 +23,12 @@ type RunAction struct {
 
 type RunProjection []RunAction
 
-// ProjectRunActions evaluates the delegated surface against the trigger's
-// current permissions. A request that already represents a Run must also
-// respect the scope resolved by its authorization provider.
+// ProjectRunActions projects the full read/write action surface against the
+// trigger's current permissions. Per-action RunSafe, kind/surface and
+// confirmation declarations do not gate the run surface (#371); InteractiveOnly
+// actions are excluded because a sandbox has no human in the loop. A request
+// that already represents a Run must also respect the scope resolved by its
+// authorization provider.
 func ProjectRunActions(registry *Registry, ac *auth.Context) RunProjection {
 	out := RunProjection{}
 	if registry == nil || ac == nil || !ac.Authenticated || ac.TenantID == "" || ac.PrincipalID == "" || auth.NormalizeRealm(ac.Realm) != auth.RealmTenant {
@@ -34,9 +37,10 @@ func ProjectRunActions(registry *Registry, ac *auth.Context) RunProjection {
 	actor := *ac
 	actor.Principal = auth.PrincipalRef{Kind: auth.PrincipalKindRun, ID: ac.PrincipalID}
 	actor.ClientSurface = auth.RunSurface
+	actor.Audience = auth.RunAudience
 	for id, a := range registry.items {
 		m := a.Meta
-		if !RunSafe(m) || !AllowsAccessSurface(&actor, m) {
+		if !AllowsAccessSurface(&actor, m) {
 			continue
 		}
 		if ac.Principal.Kind == auth.PrincipalKindRun && !slices.Contains(ac.ActionScope, id) {
@@ -49,10 +53,16 @@ func ProjectRunActions(registry *Registry, ac *auth.Context) RunProjection {
 				continue
 			}
 		}
+		// Demo Actions may register without AI classification.
+		var schema json.RawMessage
+		risk, sideEffect := "", ""
+		if m.AI != nil {
+			schema, risk, sideEffect = m.AI.InputSchema, m.AI.Risk, m.AI.SideEffect
+		}
 		out = append(out, RunAction{
 			ID: id, Title: runText(ac.Language, m.NameKey, m.Name),
 			Description: runText(ac.Language, m.DescriptionKey, m.Description),
-			InputSchema: m.AI.InputSchema, Risk: m.AI.Risk, SideEffect: m.AI.SideEffect,
+			InputSchema: schema, Risk: risk, SideEffect: sideEffect,
 			PermissionCode: permission, additionalPermissions: m.AdditionalPermissions,
 		})
 	}

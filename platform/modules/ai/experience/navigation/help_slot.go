@@ -38,7 +38,7 @@ func (*HelpSlot) Definition() aitool.Definition {
 }
 func (*HelpSlot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 func (*HelpSlot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_search", InvocationClass: "navigation_help", BudgetCategory: "navigation", MaxCallsPerRun: 4, FailureCategories: []string{"invalid_request", "authorization_changed", "help_not_found"}}
+	return aitool.RuntimeMetadata{StepType: "tool_search", InvocationClass: "navigation_help", FailureCategories: []string{"invalid_request", "authorization_changed", "help_not_found"}}
 }
 func (*HelpSlot) Project(ctx context.Context, scope aitool.RuntimeScope, definition aitool.Definition) (aitool.Definition, bool, error) {
 	ac := auth.MustFromContext(ctx)

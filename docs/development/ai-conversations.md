@@ -74,7 +74,7 @@ Run 完成、失败或用户停止时，只取剩余队列（无论是否标记�
 
 ## 运营助手语音与音频（#331）
 
-`system.operations` 在租户控制台按模型配置直接投影两个付费工具，均为 medium 风险、禁止手工绑定，每个工具每轮 Run 最多调用 4 次。沿用 Run 确认策略，ask 逐次确认，auto 和 full 沿用付费自动授权。默认等待，指定 `async=true` 时后台执行。两种任务的截止时间取 `ai.audio_request_timeout_seconds`（30–1800 秒，默认 300 秒）。
+`system.operations` 在租户控制台按模型配置直接投影两个付费工具，均为 medium 风险、禁止手工绑定。沿用 Run 确认策略，ask 逐次确认，auto 和 full 沿用付费自动授权。默认等待，指定 `async=true` 时后台执行。两种任务的截止时间取 `ai.audio_request_timeout_seconds`（30–1800 秒，默认 300 秒）。
 
 | 工具 | 租户设置中的 model_alias | 参数 |
 | --- | --- | --- |

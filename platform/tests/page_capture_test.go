@@ -197,7 +197,7 @@ func TestPageCaptureSlotProjectionAndContractRequiredBinding(t *testing.T) {
 		t.Fatalf("unexpected page capture definition governance: %#v", def)
 	}
 	meta := slot.Metadata()
-	if !meta.ClientFulfillment || meta.MaxCallsPerRun != pagecapture.DefaultMaxCallsPerRun || meta.FulfillmentTimeoutSecond != pagecapture.DefaultTimeoutSeconds {
+	if !meta.ClientFulfillment || meta.FulfillmentTimeoutSecond != pagecapture.DefaultTimeoutSeconds {
 		t.Fatalf("unexpected page capture metadata: %#v", meta)
 	}
 
@@ -685,7 +685,7 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 		}
 	}
 
-	// Verify timeout fail-closed behavior and per-run MaxCallsPerRun=3 budget.
+	// Verify timeout fail-closed behavior.
 	streamAdapter.calls = 0
 	streamAdapter.responses = [][]aimodelruntime.StreamEvent{
 		{
@@ -741,62 +741,6 @@ func TestPageCaptureFulfillmentLoopIdempotencyTimeoutIsolationBudgetAndRedaction
 	capturesAfterTimeout, err := tenantdata.TenantRaw[ai.PageCaptureRequest](tdbA, `SELECT * FROM ai_page_capture_requests WHERE tenant_id=? AND run_id=? LIMIT 1`, timeoutRun.ID)
 	if err != nil || len(capturesAfterTimeout) != 1 || capturesAfterTimeout[0].Status != "expired" || capturesAfterTimeout[0].ErrorCategory != "capture_timeout" {
 		t.Fatalf("expected expired capture_timeout state, got %#v err=%v", capturesAfterTimeout, err)
-	}
-
-	// Verify MaxCallsPerRun=3 budget enforcement in ToolService.
-	budgetActor := *auth.MustFromContext(ownerCtx)
-	budgetActor.IdempotencyKey = "budget-check"
-	budgetRun, err := runtimeSvc.Start(auth.WithContext(context.Background(), &budgetActor), ai.AgentRunStartRequest{ConversationID: conv.ID, TriggerMessageID: userMsg.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	budgetRunID := budgetRun.(ai.AgentRun).ID
-	budgetScope := tooling.ToolScope{
-		ID:               "scope-budget-check",
-		TenantID:         "tenant-a",
-		PrincipalID:      "user-a",
-		PrincipalKind:    string(auth.PrincipalKindAccount),
-		ClientSurface:    auth.TenantConsoleSurface,
-		Audience:         auth.TenantAudience,
-		Realm:            string(auth.RealmTenant),
-		SessionID:        "sess-owner",
-		AuthVersion:      1,
-		AgentRunID:       &budgetRunID,
-		AllowedToolsJSON: json.RawMessage(`["builtin:page.capture"]`),
-		LoadedToolsJSON:  json.RawMessage(`[]`),
-		ExpiresAt:        time.Now().UTC().Add(10 * time.Minute),
-	}
-	scopeDB, _ := tenantdata.MigrationDB(db)
-	if err := scopeDB.Create(&budgetScope).Error; err != nil {
-		t.Fatal(err)
-	}
-	budgetCtx := aimodelruntime.WithModelAlias(ownerCtx, "vision-chat")
-	loadVal, err := tools.Load(budgetCtx, tooling.ToolLoadRequest{ScopeID: budgetScope.ID, ToolIDs: []string{pagecapture.ToolID}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	handle := loadVal.(tooling.ToolLoadResponse).Tools[0].Handle
-	for i := 1; i <= pagecapture.DefaultMaxCallsPerRun; i++ {
-		execVal, execErr := tools.Execute(budgetCtx, tooling.ToolExecuteRequest{
-			Handle:     handle,
-			ToolCallID: fmt.Sprintf("budget-call-%d", i),
-			Arguments:  json.RawMessage(`{}`),
-		})
-		if execErr != nil || execVal.(*aitool.Result).Status != aitool.ResultStatusClientFulfillmentRequired {
-			t.Fatalf("call %d should succeed as client_fulfillment_required, got %#v err=%v", i, execVal, execErr)
-		}
-	}
-	fourthVal, err := tools.Execute(budgetCtx, tooling.ToolExecuteRequest{
-		Handle:     handle,
-		ToolCallID: "budget-call-4",
-		Arguments:  json.RawMessage(`{}`),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	fourthResult := fourthVal.(*aitool.Result)
-	if fourthResult.Status != aitool.ResultStatusFailed || fourthResult.ErrorCategory != "page_capture_budget_exhausted" {
-		t.Fatalf("4th call in same run must fail with page_capture_budget_exhausted, got %#v", fourthResult)
 	}
 
 	// Verify ContextAssembler projects capture ToolResult into native image working set.

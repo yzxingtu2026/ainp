@@ -82,7 +82,7 @@ func (*Slot) Definition() aitool.Definition {
 func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 
 func (*Slot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "sandbox_exec", BudgetCategory: "sandbox_exec", MaxCallsPerRun: 20,
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "sandbox_exec",
 		FailureCategories: []string{"invalid_request", "runner_unavailable", "dispatch_failed", "execution_failed", "timeout", "cancelled", "output_limit", "env_unavailable", "runner_disconnected"}}
 }
 

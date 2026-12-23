@@ -282,13 +282,10 @@ type RuntimeScope struct {
 
 type RuntimeMetadata struct {
 	// WorkflowInput marks a direct slot driven by an explicit node input.
-	// Its payload is transient and its interactive call budget does not
-	// constrain autonomous workflow turns.
+	// Its payload is transient.
 	WorkflowInput            string
 	StepType                 string
 	InvocationClass          string
-	BudgetCategory           string
-	MaxCallsPerRun           int
 	ClientFulfillment        bool
 	FulfillmentTimeoutSecond int
 	Observations             []RuntimeObservation
@@ -306,14 +303,11 @@ type RuntimeObservation struct {
 }
 
 func (m RuntimeMetadata) Validate() error {
-	if !slices.Contains([]string{"tool_search", "tool_load", "tool_execute"}, m.StepType) || strings.TrimSpace(m.InvocationClass) == "" || m.MaxCallsPerRun < 0 {
+	if !slices.Contains([]string{"tool_search", "tool_load", "tool_execute"}, m.StepType) || strings.TrimSpace(m.InvocationClass) == "" {
 		return fmt.Errorf("invalid runtime metadata")
 	}
 	if m.FulfillmentTimeoutSecond < 0 || (!m.ClientFulfillment && m.FulfillmentTimeoutSecond > 0) {
 		return fmt.Errorf("invalid client fulfillment metadata")
-	}
-	if m.MaxCallsPerRun > 0 && strings.TrimSpace(m.BudgetCategory) == "" {
-		return fmt.Errorf("budget category is required")
 	}
 	seen := map[string]bool{}
 	for _, observation := range m.Observations {

@@ -903,28 +903,6 @@ func (s *ToolService) execute(ctx context.Context, ac *auth.Context, scope *Tool
 	} else if err := s.db.WithContext(ctx).Create(&inv).Error; err != nil {
 		return nil, err
 	}
-	if metadata, isSlot := s.registry.SlotMetadata(d.ID); isSlot && metadata.MaxCallsPerRun > 0 && scope.AgentRunID != nil && !(ac.WorkflowNodeRunID != "" && metadata.WorkflowInput != "") {
-		var calls int64
-		if err := s.db.WithContext(ctx).Model(&ToolInvocation{}).Where("agent_run_id=? AND tool_id=?", *scope.AgentRunID, d.ID).Count(&calls).Error; err != nil {
-			if approved != nil {
-				result := &aitool.Result{CallID: callID, Status: "failed", Summary: "tool execution failed", ErrorCategory: "execution_failed"}
-				if finishErr := s.finishApprovedExecution(ctx, &inv, approved, result, "failed", result.ErrorCategory); finishErr != nil {
-					return nil, errors.Join(err, finishErr)
-				}
-				return result, nil
-			} else {
-				_ = s.finishInvocation(ctx, &inv, nil, "failed", "budget_check_failed", err)
-			}
-			return nil, err
-		}
-		if calls > int64(metadata.MaxCallsPerRun) {
-			result := &aitool.Result{CallID: callID, Status: "failed", Summary: metadata.BudgetCategory + " budget exhausted", ErrorCategory: metadata.BudgetCategory + "_budget_exhausted"}
-			if err := s.finishExecution(ctx, &inv, approved, result, "failed", result.ErrorCategory); err != nil {
-				return nil, err
-			}
-			return result, nil
-		}
-	}
 	executor, ok := s.registry.ExecutorFor(d)
 	if !ok {
 		result := &aitool.Result{CallID: callID, Status: "failed", Summary: "tool execution failed", ErrorCategory: "execution_failed"}
@@ -1308,7 +1286,6 @@ func (s *ToolService) CompleteClientFulfillment(ctx context.Context, tx *gorm.DB
 	}
 	if metadata, ok := s.registry.SlotMetadata(inv.ToolID); ok {
 		payload["invocation_class"] = metadata.InvocationClass
-		payload["budget_category"] = metadata.BudgetCategory
 	}
 	res := tx.WithContext(ctx).Model(&ToolInvocation{}).Where("id=? AND status=?", inv.ID, ToolInvocationRunning).Updates(updates)
 	if res.Error != nil {
@@ -1351,7 +1328,6 @@ func (s *ToolService) finishInvocation(ctx context.Context, inv *ToolInvocation,
 	payload := map[string]any{"invocation_id": inv.ID, "tool_id": inv.ToolID, "source": inv.Source, "status": status, "duration_ms": duration, "error_category": category}
 	if metadata, ok := s.registry.SlotMetadata(inv.ToolID); ok {
 		payload["invocation_class"] = metadata.InvocationClass
-		payload["budget_category"] = metadata.BudgetCategory
 	}
 	finish := func(tx *gorm.DB, w outbox.Writer) error {
 		res := tx.Model(&ToolInvocation{}).Where("id=? AND status IN ?", inv.ID, []string{"running", "waiting_confirmation"}).Updates(updates)
@@ -1394,7 +1370,6 @@ func (s *ToolService) finishConfirmedInvocation(ctx context.Context, inv *ToolIn
 	payload := map[string]any{"invocation_id": inv.ID, "tool_id": inv.ToolID, "source": inv.Source, "status": invocationStatus, "duration_ms": duration, "error_category": category}
 	if metadata, ok := s.registry.SlotMetadata(inv.ToolID); ok {
 		payload["invocation_class"] = metadata.InvocationClass
-		payload["budget_category"] = metadata.BudgetCategory
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		expectedInvocationStatus := ToolInvocationRunning

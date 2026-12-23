@@ -55,7 +55,7 @@ func (s *Slot[T]) Definition() aitool.Definition {
 func (*Slot[T]) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 func (s *Slot[T]) Metadata() aitool.RuntimeMetadata {
 	class := strings.TrimPrefix(s.TaskType, "ai.")
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: class, BudgetCategory: class, MaxCallsPerRun: 4, FailureCategories: []string{"invalid_request", "attachment_unavailable", "model_unavailable", "generation_failed"}}
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: class, FailureCategories: []string{"invalid_request", "attachment_unavailable", "model_unavailable", "generation_failed"}}
 }
 func (s *Slot[T]) alias(ctx context.Context) string {
 	ac := auth.MustFromContext(ctx)

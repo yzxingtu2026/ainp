@@ -99,13 +99,9 @@ func TestWebReaderToolRuntimePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 		result := value.(*aitool.Result)
-		if i < 4 {
-			raw, _ := json.Marshal(result.Data)
-			if result.Status != "completed" || !strings.Contains(string(raw), `"untrusted":true`) || !strings.Contains(string(raw), "中文语义") {
-				t.Fatalf("runtime result: %s", raw)
-			}
-		} else if result.Status != "failed" || result.ErrorCategory != "web_reading_budget_exhausted" {
-			t.Fatalf("budget not enforced: %+v", result)
+		raw, _ := json.Marshal(result.Data)
+		if result.Status != "completed" || !strings.Contains(string(raw), `"untrusted":true`) || !strings.Contains(string(raw), "中文语义") {
+			t.Fatalf("runtime result: %s", raw)
 		}
 	}
 	var invocations []ai.ToolInvocation

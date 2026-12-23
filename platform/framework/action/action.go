@@ -517,6 +517,17 @@ func (r *Registry) invoke(ctx context.Context, actionID string, input json.RawMe
 		return nil, err
 	}
 
+	// Run credentials delegate the trigger: business ownership (attachments,
+	// knowledge, memory) attributes to the delegating account while gates and
+	// platform audit keep the run actor.
+	execCtx := ctx
+	if ac.Principal.Kind == auth.PrincipalKindRun && ac.OnBehalfOf != "" {
+		business := *ac
+		business.PrincipalID = ac.OnBehalfOf
+		business.Principal = auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: ac.OnBehalfOf}
+		execCtx = auth.WithContext(ctx, &business)
+	}
+
 	var data any
 	var isReplay bool
 
@@ -532,7 +543,7 @@ func (r *Registry) invoke(ctx context.Context, actionID string, input json.RawMe
 			ipt = 30 * time.Second
 		}
 		var execErr error
-		data, isReplay, execErr = r.idempotencyExecutor.Execute(ctx, a.ID, input, a.Handler, a.Meta.Idempotency.Mode, a.Meta.Idempotency.CacheBusinessErrors, ttl, ipt)
+		data, isReplay, execErr = r.idempotencyExecutor.Execute(execCtx, a.ID, input, a.Handler, a.Meta.Idempotency.Mode, a.Meta.Idempotency.CacheBusinessErrors, ttl, ipt)
 		if execErr != nil {
 			logActionFailure(ctx, a.ID, a.Meta.Capability, isReplay, start, "action.idempotency_or_handler", execErr)
 			r.writeAuditWithReplay(ctx, a, perm, "failure", execErr, isReplay)
@@ -547,7 +558,7 @@ func (r *Registry) invoke(ctx context.Context, actionID string, input json.RawMe
 	}
 
 	// Normal execution path
-	data, err := a.Handler(ctx, input)
+	data, err := a.Handler(execCtx, input)
 	if err != nil {
 		logActionFailure(ctx, a.ID, a.Meta.Capability, false, start, "action.handler", err)
 		r.writeAudit(ctx, a, perm, "failure", err)

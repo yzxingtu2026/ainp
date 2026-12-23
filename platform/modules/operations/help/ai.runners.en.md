@@ -1,6 +1,6 @@
 ---
 menu_id: ai.runners
-version: 1.3.0
+version: 1.4.0
 locale: en
 use_cases:
   - Check runner status
@@ -46,7 +46,7 @@ Check `code`, `message_key` and `data` in every response. Keep the `request_id` 
 | 401 | 10002 | Stop calling the API. The credential, lease or job is no longer valid. |
 | 403 | 10003 | Check the triggering user's current permissions and authorization version. Never borrow credentials. |
 
-Manual jobs use the triggering user's permissions. The workflow owner triggers unattended runs. Only safe read-only actions that require no confirmation are available. Stop on lease expiry, deadline or job termination. The token expires with the job. Never print, log, save or share it in a conversation or tool result. Send it only to the injected API base. Keep shell tracing and verbose curl logs disabled.
+Manual jobs use the triggering user's permissions. The workflow owner triggers unattended runs. The directory covers every read and write action the trigger may currently use, including mutations and high-risk actions; calls need no per-action confirmation because the token is the authorization. Only actions requiring a live human interaction are excluded. Resources created by writes (attachments, knowledge bases, etc.) belong to the triggering account and are interchangeable with the session. Writes take real effect, so verify business intent before calling. Stop on lease expiry, deadline or job termination. The token expires with the job. Never print, log, save or share it in a conversation or tool result. Send it only to the injected API base. Keep shell tracing and verbose curl logs disabled.
 
 ## Workflow script input and output
 
