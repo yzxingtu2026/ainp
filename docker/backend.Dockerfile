@@ -12,6 +12,10 @@ RUN chmod +x /tmp/build-mupdf-cjk.sh && \
 
 FROM ${GO_IMAGE} AS builder
 
+# proxy.golang.org 直连不通，与 CI workflow 的 GOPROXY 约定保持一致
+ARG GOPROXY=https://goproxy.cn,direct
+ENV GOPROXY=${GOPROXY}
+
 ARG VERSION=dev
 ARG COMMIT=unknown
 ARG BUILD_TIME=unknown
