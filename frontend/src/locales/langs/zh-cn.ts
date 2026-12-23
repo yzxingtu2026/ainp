@@ -968,6 +968,7 @@ const local: App.I18n.Schema = {
       contentType: '内容类型',
       preview: '预览',
       ingestionStatus: '摄取状态',
+      embeddingMissing: '未配置向量模型，请先配置后再重试摄取。',
       retry: '重试',
       reindex: '重新索引',
       retryRequested: '已提交重试',

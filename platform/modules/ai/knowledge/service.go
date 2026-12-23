@@ -528,9 +528,32 @@ func (s *KnowledgeService) ResolveCitation(ctx context.Context, request Knowledg
 	return s.citations.ResolveCitation(ctx, request.Citation)
 }
 
+// lockDocumentBase serializes ingestion admission with knowledge-base updates.
+// Re-read after the lock so a stale preflight snapshot cannot enqueue missing-model work.
+func lockDocumentBase(ctx context.Context, tx *gorm.DB, base *KnowledgeBase) (*KnowledgeBase, error) {
+	if err := lockKnowledgeBase(ctx, tx, base.TenantID, base.ID); err != nil {
+		return nil, err
+	}
+	var current KnowledgeBase
+	if err := tx.Where("id=? AND account_id=?", base.ID, base.AccountID).First(&current).Error; err != nil {
+		return nil, knowledgeNotFound()
+	}
+	return &current, nil
+}
+
+func requireIngestionEmbedding(base *KnowledgeBase) error {
+	if strings.TrimSpace(base.EmbeddingAlias) == "" {
+		return errs.NewKey(errs.CodeValidation, "ai.knowledge.embedding_required_for_ingestion", "This knowledge base has no embedding model. Configure one before adding, replacing or retrying documents.")
+	}
+	return nil
+}
+
 func (s *KnowledgeService) CreateDocument(ctx context.Context, request KnowledgeDocumentCreateRequest) (any, error) {
 	knowledgeBase, ac, err := s.getKnowledgeBase(ctx, request.KnowledgeBaseID, true)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireIngestionEmbedding(knowledgeBase); err != nil {
 		return nil, err
 	}
 	source, err := s.attachmentSnapshot(ctx, ac, request.AttachmentID)
@@ -547,12 +570,12 @@ func (s *KnowledgeService) CreateDocument(ctx context.Context, request Knowledge
 	}
 	created := false
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if lockErr := lockKnowledgeBase(ctx, tx, knowledgeBase.TenantID, knowledgeBase.ID); lockErr != nil {
-			return lockErr
+		current, err := lockDocumentBase(ctx, tx, knowledgeBase)
+		if err != nil {
+			return err
 		}
-		var current KnowledgeBase
-		if queryErr := tx.Where("id=? AND account_id=?", knowledgeBase.ID, ac.PrincipalID).First(&current).Error; queryErr != nil {
-			return knowledgeNotFound()
+		if err := requireIngestionEmbedding(current); err != nil {
+			return err
 		}
 		var existing KnowledgeDocument
 		queryErr := tx.Where("knowledge_base_id=? AND attachment_id=?", knowledgeBase.ID, source.ID).First(&existing).Error
@@ -588,8 +611,11 @@ func (s *KnowledgeService) CreateDocument(ctx context.Context, request Knowledge
 }
 
 func (s *KnowledgeService) UpdateDocument(ctx context.Context, request KnowledgeDocumentUpdateRequest) (any, error) {
-	document, _, ac, err := s.getDocument(ctx, request.ID, true)
+	document, knowledgeBase, ac, err := s.getDocument(ctx, request.ID, true)
 	if err != nil {
+		return nil, err
+	}
+	if err := requireIngestionEmbedding(knowledgeBase); err != nil {
 		return nil, err
 	}
 	source, err := s.attachmentSnapshot(ctx, ac, request.AttachmentID)
@@ -600,6 +626,13 @@ func (s *KnowledgeService) UpdateDocument(ctx context.Context, request Knowledge
 		return nil, errs.NewKey(errs.CodeInternal, "ai.knowledge.attachment_linker_unavailable", "attachment resource linker is unavailable")
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		current, err := lockDocumentBase(ctx, tx, knowledgeBase)
+		if err != nil {
+			return err
+		}
+		if err := requireIngestionEmbedding(current); err != nil {
+			return err
+		}
 		if document.AttachmentID != source.ID {
 			if _, linkErr := s.links.BindResource(ctx, tx, attachment.ResourceLinkRequest{
 				AttachmentID: source.ID, ResourceType: KnowledgeDocumentResourceType,
@@ -644,7 +677,7 @@ func (s *KnowledgeService) UpdateDocument(ctx context.Context, request Knowledge
 }
 
 func (s *KnowledgeService) DeleteDocument(ctx context.Context, request KnowledgeDocumentDeleteRequest) (any, error) {
-	document, _, _, err := s.getDocument(ctx, request.ID, true)
+	document, knowledgeBase, _, err := s.getDocument(ctx, request.ID, true)
 	if err != nil {
 		return nil, err
 	}
@@ -652,6 +685,10 @@ func (s *KnowledgeService) DeleteDocument(ctx context.Context, request Knowledge
 		return nil, errs.NewKey(errs.CodeInternal, "ai.knowledge.attachment_linker_unavailable", "attachment resource linker is unavailable")
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		current, err := lockDocumentBase(ctx, tx, knowledgeBase)
+		if err != nil {
+			return err
+		}
 		if unlinkErr := s.links.UnbindResource(ctx, tx, attachment.ResourceLinkRequest{
 			AttachmentID: document.AttachmentID, ResourceType: KnowledgeDocumentResourceType,
 			ResourceID: document.ID, Field: "source",
@@ -669,8 +706,11 @@ func (s *KnowledgeService) DeleteDocument(ctx context.Context, request Knowledge
 		if err := appendKnowledgeCleanup(ctx, tx, s.events, *document); err != nil {
 			return err
 		}
+		if strings.TrimSpace(current.EmbeddingAlias) == "" {
+			return nil
+		}
 		var remaining KnowledgeDocument
-		err := tx.Where("knowledge_base_id=?", document.KnowledgeBaseID).Order("id").First(&remaining).Error
+		err = tx.Where("knowledge_base_id=?", document.KnowledgeBaseID).Order("id").First(&remaining).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}

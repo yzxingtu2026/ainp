@@ -991,6 +991,7 @@ const local: App.I18n.Schema = {
       contentType: 'Content type',
       preview: 'Preview',
       ingestionStatus: 'Ingestion',
+      embeddingMissing: 'No embedding model is configured. Configure one before retrying ingestion.',
       retry: 'Retry',
       reindex: 'Reindex',
       retryRequested: 'Retry requested',

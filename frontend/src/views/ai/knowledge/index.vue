@@ -1,7 +1,7 @@
 <script setup lang="tsx">
 import { computed, h, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import type { DataTableColumns, FormInst, FormRules } from 'naive-ui';
-import { NButton, NSpace } from 'naive-ui';
+import { NButton, NSpace, NTooltip } from 'naive-ui';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 import DateTimeText from '@/components/common/datetime-text.vue';
@@ -156,12 +156,17 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
     title: $t('page.knowledge.ingestionStatus'),
     key: 'ingestion_status',
     width: 120,
-    render: row =>
-      h(CodeTag, {
-        codeSet: CODESET_KEYS.knowledgeDocumentIngestionStatus,
-        value: row.ingestion_status,
-        spin: row.ingestion_status === 'pending' || row.ingestion_status === 'processing'
-      })
+    render: row => {
+      const tag = () =>
+        h(CodeTag, {
+          codeSet: CODESET_KEYS.knowledgeDocumentIngestionStatus,
+          value: row.ingestion_status,
+          spin: row.ingestion_status === 'pending' || row.ingestion_status === 'processing'
+        });
+      return row.ingestion_error_category === 'embedding_missing'
+        ? h(NTooltip, null, { trigger: tag, default: () => $t('page.knowledge.embeddingMissing') })
+        : tag();
+    }
   },
   {
     title: $t('page.knowledge.updatedAt'),

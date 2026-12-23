@@ -86,11 +86,21 @@ func RegisterKnowledgeIngestion(a *app.App, knowledge *KnowledgeService, ingesti
 	}
 	auditOn := true
 	return a.RegisterAction(action.Action{ID: ActionKnowledgeDocumentRetry, Handler: action.JSON(func(ctx context.Context, request KnowledgeIngestionRetryRequest) (any, error) {
-		document, _, _, err := knowledge.getDocument(ctx, request.ID, true)
+		document, base, _, err := knowledge.getDocument(ctx, request.ID, true)
 		if err != nil {
 			return nil, err
 		}
+		if err := requireIngestionEmbedding(base); err != nil {
+			return nil, err
+		}
 		err = knowledge.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			current, err := lockDocumentBase(ctx, tx, base)
+			if err != nil {
+				return err
+			}
+			if err := requireIngestionEmbedding(current); err != nil {
+				return err
+			}
 			// 立即回到待处理，让客户端在 worker 认领前就能看到进行中状态。
 			if err := tx.Model(&KnowledgeDocument{}).Where("id=?", document.ID).
 				Updates(map[string]any{"ingestion_status": aiknowledge.DocumentPending, "ingestion_error_category": ""}).Error; err != nil {
