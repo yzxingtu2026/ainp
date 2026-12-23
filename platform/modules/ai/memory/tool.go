@@ -147,11 +147,11 @@ func (t *MemoryTool) Execute(ctx context.Context, tool aitool.LoadedTool, args j
 				for _, it := range input.Items {
 					direct = append(direct, DirectItem{Type: aimemory.ItemType(it.Type), Summary: it.Summary, Content: it.Content, AttributeKey: it.AttributeKey, AttributeValue: it.AttributeValue})
 				}
-				saved, err := t.writer.SaveDirect(ctx, trusted.RunID, direct)
+				result, err := t.writer.SaveDirect(ctx, trusted.RunID, direct)
 				if err != nil {
 					return invalidTool("write_unavailable"), nil
 				}
-				return &aitool.Result{Status: "completed", Summary: "memory save checked", Data: map[string]bool{"saved": saved}}, nil
+				return result, nil
 			}
 		} else if id == ForgetID {
 			var input aitool.MemoryForgetInput

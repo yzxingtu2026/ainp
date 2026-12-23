@@ -264,6 +264,43 @@ func exerciseMemoryTools(t *testing.T, db *gorm.DB, ctx context.Context, seed fu
 			t.Fatalf("invalid direct type persisted: %d %v", bogus, err)
 		}
 	})
+	t.Run("DirectSaveKeyedConflict", func(t *testing.T) {
+		exec(`INSERT INTO ai_memory_items(id,tenant_id,user_id,type,memory_class,status,summary,content,confidence,sensitivity,importance,revision,date_precision,observed_at,recorded_at,created_at,updated_at,attribute_key,attribute_value,explicit_user_intent,inferred) VALUES('conflict-prior','tenant-a','user-a','preference','semantic','active','语气','语气简洁',0.95,'normal',80,1,'unknown',now(),now(),now(),now(),'tone_style','简洁',true,false)`)
+		c := begin(79, "f", "记住以后语气稍微活泼一些")
+		result := invoke(c, memory.SaveID, `{"items":[{"type":"preference","summary":"语气","content":"语气稍微活泼一些，同时保持简洁","attribute_key":"tone_style","attribute_value":"稍微活泼一些，同时保持简洁"}]}`)
+		raw, _ := json.Marshal(result.Data)
+		var payload struct {
+			Saved     bool `json:"saved"`
+			Conflicts []struct {
+				ID           string `json:"id"`
+				Revision     uint64 `json:"revision"`
+				AttributeKey string `json:"attribute_key"`
+			} `json:"conflicts"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Saved || len(payload.Conflicts) != 1 || payload.Conflicts[0].ID != "conflict-prior" || payload.Conflicts[0].AttributeKey != "tone_style" {
+			t.Fatalf("derived observation must not supersede an explicit keyed fact and must report conflicts: %s", raw)
+		}
+		if !strings.Contains(result.Summary, "memory.update") {
+			t.Fatalf("summary must route to the correction chain: %s", result.Summary)
+		}
+		var leaked int64
+		if err := db.Raw(`SELECT count(*) FROM ai_memory_evidence WHERE run_id='life-79'`).Scan(&leaked).Error; err != nil || leaked != 0 {
+			t.Fatalf("conflicted save must not attach evidence: %d %v", leaked, err)
+		}
+		c = begin(80, "f", "对，就改成稍微活泼一些")
+		exec("UPDATE ai_messages SET committed_at = committed_at + interval '2 seconds' WHERE id='life-80'")
+		args := `{"id":"conflict-prior","summary":"语气","content":"语气稍微活泼一些，同时保持简洁"}`
+		if invoke(c, memory.UpdateID, args).Data.(map[string]any)["updated"] != true {
+			t.Fatal("correction chain must accept the routed update")
+		}
+		var oldStatus string
+		if err := db.Raw(`SELECT status FROM ai_memory_items WHERE id='conflict-prior'`).Row().Scan(&oldStatus); err != nil || oldStatus != "superseded" {
+			t.Fatalf("conflicting fact not superseded by correction: %s %v", oldStatus, err)
+		}
+	})
 	t.Run("UpdateDirect", func(t *testing.T) {
 		c := begin(75, "f", "记一下：项目代号青鸟")
 		if invoke(c, memory.SaveID, `{"items":[{"type":"fact","summary":"项目代号","content":"项目代号青鸟"}]}`).Data.(map[string]any)["saved"] != true {
