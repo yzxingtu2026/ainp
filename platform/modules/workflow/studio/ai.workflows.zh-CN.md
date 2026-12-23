@@ -15,27 +15,27 @@ permission_refs:
 ---
 # 工作流
 
-按编码查找租户工作流。编辑已发布图会另存草稿。查看版本、发布、删除各需相应权限。删除前先取消排队和运行中的任务。删除不可恢复，保留运行历史。
+按编码查找租户工作流。编辑已发布图会另存草稿。查看、发布、删除各需相应权限。删除前先取消排队和运行中的任务。删除不可恢复，保留运行历史。
 
 ## 从创建到保存
 
 1. 新建才调用 `workflow.create`，例如 `{"code":"video_test","name":"一句话生成视频"}`，得到停用空草稿。改造已有流程先 inspect。
 2. `workflow.inspect` 传 `{"code":"video_test","view":"outline"}`，记录 **revision**、节点 ID 和边，再按 ID 钻取局部。核对可引用输出、参数和素材。草稿与已发布输入结构分开返回。
 3. 先用 `workflow.catalog_search` 搜索，再用 `workflow.catalog_describe` 取 Schema，确认模型、权限和付费授权后编排。
-4. `workflow.apply` 需 workflow.get 和 workflow.update。传 `code`、`revision` 及 1–64 条有序 `operations`，先用 `"dry_run":true` 检查摘要、`preflight.valid` 和警告。修正后重新预览，符合用户意图后只改为 `false` 保存，按要求处理确认。冲突时重新 inspect 并重算 operations。
+4. `workflow.apply` 需 workflow.get 和 workflow.update。传 `code`、`revision` 及 1–64 条有序 `operations`，先用 `"dry_run":true` 检查摘要、`preflight.valid` 和警告。修正后重新预览，符合意图后改为 `false` 保存并按要求确认。冲突时重新 inspect 并重算 operations。
 5. 保存后用新 revision 调 `workflow.validate`，检查 `valid`、`errors`、`warnings`、`deferred`。draft 可有未连通警告，试运行或发布前分别用 `run` 或 `publish` 预检。校验不执行、发布或启用流程。
 
 ### 发现配置与钻取
 
-`workflow.catalog_search` 的 `query` 可填中文名称、用途或逻辑编码，`kinds` 可选 `node`、`action`、`agent`、`model`、`connector`。每页默认 20 项，最多 50 项。将 `next_cursor` 传入下一页的 `cursor`。查询、租户、主体、访问面或权限变化后重新搜索。
+`workflow.catalog_search` 的 `query` 可填中文名称、用途或逻辑编码，`kinds` 可选 `node`、`action`、`agent`、`model`、`connector`。每页默认 20 项，最多 50 项。将 `next_cursor` 传入下一页的 `cursor`。查询、租户或权限变化后重新搜索。
 
 `workflow.catalog_describe` 每次查同类最多 8 项，如 `{"kind":"node","ids":["trigger.manual","end"]}`。节点配置看 `input_schema`，动作或连接器参数看 `action_input_schema`，输出看 `output_schema`。`example_status=validated` 仅表示配置校验通过，`unknown` 须补值或核实能力。目录不授予执行权限。
 
-截断时用单个 ID 钻取，如 `{"kind":"node","ids":["video.generate"],"schema_path":"/input_schema/properties/arguments/properties/references/items"}`。图片和智能体素材同路径，可追加 `/properties/path`。支持上述三个 Schema 根，JSON Pointer 用 `~0` 表示 ~，`~1` 表示 /。
+截断时用单个 ID 钻取，如 `{"kind":"node","ids":["video.generate"],"schema_path":"/input_schema/properties/arguments/properties/references/items"}`。图片和智能体素材同路径，可追加 `/properties/path`。JSON Pointer 用 `~0` 表示 ~，`~1` 表示 /。
 
 ### 沙箱脚本节点
 
-`type=script` 的 config 必填 `language`（python 或 node）和 `source`。可选 `labels` 字符串数组（最多 32 项，每项 1 至 64 个字符）。执行时同一台在线运行器须声明全部标签，区分大小写，省略或空数组不限标签。可同时用 `runner_name` 精确指定名称。无匹配时不派发。
+`type=script` 的 config 必填 `language`（python 或 node）和 `source`。在线运行器可用 `runner_name` 与 `labels`（≤32 项×64 字符）匹配，标签须全满足、区分大小写、空不限，无匹配不派发。
 
 `workflow.apply` 添加、插入或复制脚本时自动写入根图 `sandbox.nodes`。循环仅绑定容器 ID。删除时自动清理，最后一个脚本移除后解除对应绑定。新增脚本沿用 `sandbox.actions`，助手不能修改。请维护者到编辑器核对草稿，通过保存接口 `workflow.update` 配置清单。
 
