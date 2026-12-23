@@ -279,7 +279,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(wrapper.get('.md-stub').attributes('data-streaming')).toBe('false');
   });
 
-  it('keeps reasoning attached to each tool turn and folds historical panels', () => {
+  it('aggregates settled reasoning into one folded panel', async () => {
     const messages = [
       {
         id: 'a',
@@ -323,10 +323,16 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     });
     mounted.push(wrapper);
     const panels = wrapper.findAll('section');
-    expect(panels).toHaveLength(2);
+    expect(panels).toHaveLength(1);
     expect(wrapper.text()).not.toContain('第一轮思考');
+    expect(wrapper.text()).not.toContain('第二轮思考');
     expect(wrapper.text()).toContain('先查工具');
     expect(wrapper.text()).toContain('最终回答');
+    await panels[0].get('button').trigger('click');
+    const panelText = panels[0].text();
+    expect(panelText).toContain('第一轮思考');
+    expect(panelText).toContain('第二轮思考');
+    expect(panelText.indexOf('第一轮思考')).toBeLessThan(panelText.indexOf('第二轮思考'));
   });
 
   it('folds intermediate tool-turn narration out of the settled reply', async () => {
@@ -376,6 +382,95 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(toggle.exists()).toBe(true);
     await toggle.trigger('click');
     expect(wrapper.text()).toContain('智能体节点被拦截');
+  });
+
+  it('collapses a settled reasoning run into one folded panel, one reply text, and one operations summary', async () => {
+    const messages = [
+      {
+        id: 'a',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 1,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [
+          { type: 'reasoning_text', text: '第一轮思考' },
+          { type: 'output_text', text: '先查工具' },
+          { type: 'tool_call', tool_call_id: 't1', tool_name: 'demo', arguments: {} }
+        ]
+      },
+      {
+        id: 'b',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 2,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [
+          { type: 'reasoning_text', text: '第二轮思考' },
+          { type: 'output_text', text: '再处理一步' },
+          { type: 'tool_call', tool_call_id: 't2', tool_name: 'demo', arguments: {} }
+        ]
+      },
+      {
+        id: 'c',
+        conversation_id: 'c',
+        role: 'assistant' as const,
+        status: 'committed' as const,
+        sequence: 3,
+        interject: false,
+        run_id: 'r',
+        created_at: '',
+        content: [{ type: 'output_text', text: '最终回答' }]
+      }
+    ];
+    const wrapper = mount(ChatMessageList, {
+      props: { messages },
+      global: {
+        stubs: {
+          AiMascot: true,
+          MarkdownRenderer: { props: ['content'], template: '<div class="md-stub">{{ content }}</div>' },
+          NSpin: true,
+          SvgIcon: true,
+          ToolActivityGroup: {
+            name: 'ToolActivityGroup',
+            props: ['operations', 'active'],
+            template: '<div class="ops-stub" :data-count="operations.length" />'
+          }
+        }
+      }
+    });
+    mounted.push(wrapper);
+
+    const panels = wrapper.findAll('section');
+    expect(panels).toHaveLength(1);
+    expect(panels[0].get('button').text()).toBe('chat.reasoningComplete');
+    expect(panels[0].get('button').attributes('aria-expanded')).toBe('false');
+    expect(wrapper.text()).not.toContain('第一轮思考');
+    expect(wrapper.text()).not.toContain('第二轮思考');
+    expect(wrapper.text()).not.toContain('先查工具');
+    expect(wrapper.text()).not.toContain('再处理一步');
+
+    const replies = wrapper.findAll('.md-stub');
+    expect(replies).toHaveLength(1);
+    expect(replies[0].text()).toBe('最终回答');
+
+    const operationGroups = wrapper.findAll('.ops-stub');
+    expect(operationGroups).toHaveLength(1);
+    expect(operationGroups[0].attributes('data-count')).toBe('2');
+
+    await panels[0].get('button').trigger('click');
+    const panelText = panels[0].text();
+    for (const fragment of ['第一轮思考', '先查工具', '第二轮思考', '再处理一步']) {
+      expect(panelText).toContain(fragment);
+    }
+    expect(panelText.indexOf('第一轮思考')).toBeLessThan(panelText.indexOf('先查工具'));
+    expect(panelText.indexOf('先查工具')).toBeLessThan(panelText.indexOf('第二轮思考'));
+    expect(panelText.indexOf('第二轮思考')).toBeLessThan(panelText.indexOf('再处理一步'));
   });
 });
 
