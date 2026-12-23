@@ -1,6 +1,7 @@
 package personalization
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -169,7 +170,10 @@ func (s *PersonalizationService) Read(ctx context.Context, _ struct{}) (Personal
 	if err != nil {
 		return result, err
 	}
-	if json.Unmarshal(row.SourceVersionsJSON, &sources) != nil || !snapshotAllowed(ctrl, sources) {
+	// UseNumber 保留 revision 大整数字面量；float64 经 fmt.Sprint 成科学计数法，与 DB 侧 int64 永不相等。
+	decoder := json.NewDecoder(bytes.NewReader(row.SourceVersionsJSON))
+	decoder.UseNumber()
+	if decoder.Decode(&sources) != nil || !snapshotAllowed(ctrl, sources) {
 		result.Freshness = "stale"
 		_ = s.request(ctx, row.GenerationRevision+1)
 		return result, nil
