@@ -70,6 +70,11 @@ const markdown = new Marked({
     },
     table(token: Tokens.Table) {
       return `<div class="md-table-wrap">${baseRenderer.table.call(this, token)}</div>\n`;
+    },
+    link({ href, title, tokens }: Tokens.Link) {
+      const text = this.parser.parseInline(tokens);
+      const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
+      return `<a href="${escapeHtml(href || '')}"${titleAttr} target="_blank" rel="noopener noreferrer">${text}</a>`;
     }
   }
 });
@@ -79,7 +84,8 @@ function renderMarkdown(content: string) {
 
   return DOMPurify.sanitize(rendered, {
     FORBID_TAGS: ['form', 'iframe', 'img', 'style'],
-    FORBID_ATTR: ['style']
+    FORBID_ATTR: ['style'],
+    ADD_ATTR: ['target', 'rel']
   });
 }
 
