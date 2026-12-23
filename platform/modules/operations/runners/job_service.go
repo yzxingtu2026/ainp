@@ -255,10 +255,8 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	now := time.Now().UTC()
 	row := Job{Receipt: protocol.Receipt{ID: uuid.NewString(), OwnerType: ownerType, WorkflowRunID: req.WorkflowRunID, NodeRunID: req.NodeRunID, RunnerID: req.RunnerID, RunID: req.RunID, InvocationID: req.InvocationID, ConversationID: owner.ConversationID, Status: protocol.Queued, CreatedAt: now, Deadline: now.Add(timeout)}}
 	binding := auth.RunBinding{Type: ownerType, Owner: owner.Principal, StepID: step, JobID: row.ID}
-	row.ActionScope = owner.ActionIDs
-	if row.ActionScope == nil {
-		row.ActionScope = []string{}
-	}
+	// Audit snapshot only. Every API request projects current permissions anew.
+	row.ActionScope = append([]string{}, owner.ActionIDs...)
 	env["AINP_TOKEN"], err = s.jobs.Tokens.IssueRun(auth.MustFromContext(ctx).TenantID, runID, binding, owner.AuthVersion, minTime(row.Deadline.Add(15*time.Second), now.Add(time.Hour)))
 	if err != nil {
 		return protocol.Receipt{}, err

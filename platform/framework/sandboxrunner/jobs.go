@@ -157,7 +157,7 @@ type Event struct {
 type JobOwner struct {
 	Principal      auth.PrincipalRef
 	AuthVersion    uint64
-	ActionIDs      []string
+	ActionIDs      []string // Dispatch audit snapshot only. Never authorizes an API call.
 	EnvGrantKey    string
 	WorkflowDepth  int
 	ConversationID string

@@ -102,14 +102,15 @@ func (s *Service) ValidateJob(ctx context.Context, runID, nodeID string) (protoc
 		return result, auth.ErrAuthorizationInvalid
 	}
 	trigger, err := s.triggerActor(ctx, r)
-	if err != nil || s.validateSandbox(trigger, grant) != nil {
+	if err != nil {
 		return result, auth.ErrAuthorizationInvalid
 	}
-	ownerActor := &auth.Context{Realm: auth.RealmTenant, Authenticated: true, Principal: owner.Principal, PrincipalID: w.OwnerID, ClientSurface: auth.TenantConsoleSurface, Permissions: owner.Permissions}
-	if err = s.validateSandbox(ownerActor, grant); err != nil {
-		return result, err
+	if err := s.validateSandbox(trigger, grant); err != nil {
+		return result, auth.ErrAuthorizationStale
 	}
-	return protocol.JobOwner{UserID: w.OwnerID, Principal: owner.Principal, AuthVersion: owner.AuthVersion, ActionIDs: grant.Actions, EnvGrantKey: "workflow:" + w.ID, WorkflowDepth: r.Depth}, nil
+	// The owner version protects workflow integrity. The trigger supplies the
+	// execution identity for manual runs and is the owner for unattended runs.
+	return protocol.JobOwner{UserID: trigger.PrincipalID, Principal: trigger.Principal, AuthVersion: trigger.AuthVersion, ActionIDs: action.ProjectRunActions(s.app.Actions, trigger).IDs(), EnvGrantKey: "workflow:" + w.ID, WorkflowDepth: r.Depth}, nil
 }
 
 // The sandbox job delivery cursor and this outbox insert share a transaction.
@@ -160,12 +161,12 @@ func (s *Service) actor(ctx context.Context, r WorkflowRun, target action.Action
 	return trigger, nil
 }
 
-func (s *Service) auditRoot(ctx context.Context, r WorkflowRun, owner, actionID string) error {
+func (s *Service) auditRoot(ctx context.Context, r WorkflowRun, actionID string) error {
 	if s.app.Auditor == nil {
 		return auth.ErrAuthorizationInvalid
 	}
-	return s.app.Auditor.Write(ctx, rootTokenAudit(ctx, r, owner, actionID))
+	return s.app.Auditor.Write(ctx, rootTokenAudit(ctx, r, actionID))
 }
-func rootTokenAudit(ctx context.Context, r WorkflowRun, owner, actionID string) audit.Record {
-	return audit.Record{TenantID: r.TenantID, Realm: string(auth.RealmTenant), ActorID: r.ID, ActorType: auth.WorkflowRun, PrincipalKind: string(auth.PrincipalKindRun), ClientSurface: auth.RunSurface, Audience: auth.RunAudience, OnBehalfOf: owner, WorkflowRunID: &r.ID, ActionID: actionID, ResourceType: "workflow_run", ResourceID: r.ID, Result: "success", RequestID: auth.MustFromContext(ctx).RequestID}
+func rootTokenAudit(ctx context.Context, r WorkflowRun, actionID string) audit.Record {
+	return audit.Record{TenantID: r.TenantID, Realm: string(auth.RealmTenant), ActorID: r.ID, ActorType: auth.WorkflowRun, PrincipalKind: string(auth.PrincipalKindRun), ClientSurface: auth.RunSurface, Audience: auth.RunAudience, OnBehalfOf: r.TriggeredBy, WorkflowRunID: &r.ID, ActionID: actionID, ResourceType: "workflow_run", ResourceID: r.ID, Result: "success", RequestID: auth.MustFromContext(ctx).RequestID}
 }

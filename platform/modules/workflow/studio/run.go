@@ -190,6 +190,11 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			if err := tx.Select("id", "graph_json").First(&v, "id = ? AND workflow_id = ?", r.VersionID, w.ID).Error; err != nil {
 				return err
 			}
+			// A caller missing the script grant must receive a permission error
+			// before graph diagnostics convert admission failures to validation.
+			if err := s.validateSandbox(ac, v.GraphJSON.Sandbox); err != nil {
+				return err
+			}
 			if _, err := s.preflight(ctx, scoped, w, v.GraphJSON, "run", false); err != nil {
 				return graphValidation(err, v.GraphJSON)
 			}
@@ -228,8 +233,10 @@ func (s *Service) start(ctx context.Context, req StartRequest, draftRevision int
 			}
 		}
 		if grant := executionGraph.Sandbox; grant != nil {
-			if err := s.validateSandbox(ac, grant); err != nil {
-				return err
+			if isDraft {
+				if err := s.validateSandbox(ac, grant); err != nil {
+					return err
+				}
 			}
 			owner, err := s.currentOwner(ctx, w.OwnerID)
 			if err != nil {
@@ -383,15 +390,11 @@ func (s *Service) transition(ctx context.Context, id, to, message string, output
 			}
 		}
 		if r.OwnerAuthVersion != 0 && to != Running {
-			var w Workflow
-			if err := tx.Select("owner_id").First(&w, "id=?", r.WorkflowID).Error; err != nil {
-				return err
-			}
 			recorder, ok := s.app.Auditor.(audit.TransactionalRecorder)
 			if !ok {
 				return auth.ErrAuthorizationInvalid
 			}
-			if err := recorder.WithDB(tx).Write(ctx, rootTokenAudit(ctx, r, w.OwnerID, "operations.run_token_invalidated")); err != nil {
+			if err := recorder.WithDB(tx).Write(ctx, rootTokenAudit(ctx, r, "operations.run_token_invalidated")); err != nil {
 				return err
 			}
 		}

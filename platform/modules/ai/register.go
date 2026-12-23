@@ -419,7 +419,7 @@ func Register(a *app.App) error {
 	if a.Config != nil {
 		sandboxCfg = a.Config.SandboxRunner
 	}
-	sandboxSlot := sandboxexec.New(a.RunnerDirectory, a.SandboxJobs, sandboxCfg.ExecDefaultDuration(), sandboxCfg.ExecMaxDuration())
+	sandboxSlot := sandboxexec.New(a.RunnerDirectory, a.SandboxJobs, sandboxCfg.ExecDefaultDuration(), sandboxCfg.ExecMaxDuration()).WithActions(a.Actions)
 	if err := agentRuntime.RegisterLocalTaskExecutor(sandboxexec.TaskType, sandboxexec.Executor(a.SandboxJobs, agentRuntime.PersistBackgroundTaskResult)); err != nil {
 		return err
 	}

@@ -16,8 +16,8 @@ const (
 	AgentRun                       = "agent"
 )
 
-// RunBinding contains identity references only. The provider loads all grants
-// from the published workflow or authorized tool projection on every request.
+// RunBinding contains identity references only. Owner identifies the trigger
+// represented by the Run. Jobless workflow credentials are for dispatch only.
 type RunBinding struct {
 	Type   string       `json:"type"`
 	StepID string       `json:"step_id,omitempty"`

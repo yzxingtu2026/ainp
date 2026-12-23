@@ -143,7 +143,7 @@ func (s *Service) handle(ctx context.Context, env job.Envelope, body json.RawMes
 			token, err = s.app.Tokens.IssueRun(r.TenantID, r.ID, auth.RunBinding{Type: auth.WorkflowRun, Owner: grant.Principal}, grant.AuthVersion, time.Now().Add(time.Hour))
 			if err == nil {
 				ctx = auth.WithWorkflowCredential(ctx, token)
-				err = s.auditRoot(ctx, r, grant.UserID, "operations.run_token_issued")
+				err = s.auditRoot(ctx, r, "operations.run_token_issued")
 			}
 		}
 		if err != nil {

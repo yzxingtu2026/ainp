@@ -1,10 +1,11 @@
 ---
 menu_id: ai.runners
-version: 1.1.0
+version: 1.2.0
 locale: zh-CN
 use_cases:
   - 查看节点在线状态
   - 吊销节点凭据
+  - 在沙箱中发现并调用平台动作
 permission_refs:
   - operations.runner_list
 ---
@@ -18,3 +19,31 @@ permission_refs:
 
 ## 查看作业记录
 具备作业记录权限时，点击节点行的「作业记录」查看排队、执行、完成、失败或取消状态、耗时、退出码与失败原因。会话 Run 链接进入已有运行详情。超时或断线的命令不会自动重试，执行结果不确定时先核对节点实际状态。
+
+## 在沙箱中发现并调用平台动作
+
+仅在已领取的作业进程中使用以下示例。先查看当前可调动作，再按返回的 `id` 和 `input_schema` 组装 JSON。示例的第二条请求仅适用于目录含 `workflow.list` 的情况。关闭命令跟踪，令牌通过标准输入传给 curl，避免出现在参数或日志中。
+
+```sh
+set +x
+run_api() {
+  printf 'Authorization: Bearer %s\n' "$AINP_TOKEN" |
+    curl -sS --max-time 10 --header @- "$@"
+}
+run_api "${AINP_API_BASE_URL}actions?page=1&page_size=20"
+run_api -H 'Content-Type: application/json' -d '{"page":1,"page_size":20}' \
+  "${AINP_API_BASE_URL}actions/workflow.list"
+```
+
+`AINP_API_BASE_URL` 以 `/api/run/v1/` 结尾。GET 目录按动作 ID 升序排列，`data.items` 含标题、描述、权限码、风险、副作用和输入结构。页码从 1 开始，每页默认 20 项、最多 100 项。当 `page × page_size < total` 时递增页码。POST 动作自身的分页字段以其输入结构为准。
+
+每次检查信封中的 `code`、`message_key` 和 `data`。排查时可提供 `request_id`。
+
+| HTTP | code | 处理方式 |
+| --- | --- | --- |
+| 200 | 0 | 读取 data |
+| 200 或 400 | 10001 | 按输入结构修正字段 |
+| 401 | 10002 | 凭据无效、租约过期或作业已结束，停止调用 |
+| 403 | 10003 | 无权调用或授权版本已变更，核对触发者权限，勿借用他人凭据 |
+
+手动运行使用触发者权限，无人值守运行由工作流所有者触发。目录只含当前可用且无需确认的安全只读动作。作业结束、租约失效或超过 deadline 即停止调用，超时或断线后先核对执行结果。令牌随作业结束作废，勿写入日志、文件、对话或工具输出，勿向其他地址发送。禁止开启 shell 跟踪或 curl 详细日志。
