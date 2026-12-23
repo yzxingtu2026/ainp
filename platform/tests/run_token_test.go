@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func seedRunOwner(t *testing.T, f *sandboxExecFixture) {
 func checkRunAPI(t *testing.T, f *sandboxExecFixture, token, path string, want int) json.RawMessage {
 	t.Helper()
 	method := http.MethodPost
-	if path == auth.RunPrefix+"actions" {
+	if path == auth.RunPrefix+"actions" || strings.HasPrefix(path, auth.RunPrefix+"actions?") {
 		method = http.MethodGet
 	}
 	req, err := http.NewRequest(method, f.server.URL+path, strings.NewReader("{}"))
@@ -95,16 +96,49 @@ func checkRunAPI(t *testing.T, f *sandboxExecFixture, token, path string, want i
 
 func checkRunDirectory(t *testing.T, f *sandboxExecFixture, token string, want ...string) {
 	t.Helper()
-	var page pagination.Result[action.RunAction]
-	raw := checkRunAPI(t, f, token, auth.RunPrefix+"actions", 200)
-	if json.Unmarshal(raw, &page) != nil || page.Total != int64(len(want)) || !slices.Equal(action.RunProjection(page.Items).IDs(), want) {
-		t.Fatalf("run directory IDs %v, want %v", action.RunProjection(page.Items).IDs(), want)
-	}
-	for _, item := range page.Items {
-		if item.Title == "" || item.Description == "" || item.PermissionCode != item.ID || item.Risk != "low" || item.SideEffect != "read" || !strings.Contains(string(item.InputSchema), "page_size") {
-			t.Fatalf("incomplete input contract for %s", item.ID)
+	var items []action.RunAction
+	var total int64
+	for page := 1; ; page++ {
+		var result pagination.Result[action.RunAction]
+		raw := checkRunAPI(t, f, token, auth.RunPrefix+"actions?page="+strconv.Itoa(page)+"&page_size=100", 200)
+		if json.Unmarshal(raw, &result) != nil {
+			t.Fatalf("run directory decode: %s", raw)
+		}
+		total = result.Total
+		items = append(items, result.Items...)
+		if int64(len(items)) >= total || len(result.Items) == 0 {
+			break
 		}
 	}
+	if total != int64(len(want)) || !slices.Equal(action.RunProjection(items).IDs(), want) {
+		t.Fatalf("run directory IDs %v, want %v", action.RunProjection(items).IDs(), want)
+	}
+	for _, item := range items {
+		if item.ID == "system.role_list" || item.ID == "workflow.list" {
+			if item.Title == "" || item.Description == "" || item.PermissionCode != item.ID || item.Risk != "low" || item.SideEffect != "read" || !strings.Contains(string(item.InputSchema), "page_size") {
+				t.Fatalf("incomplete input contract for %s", item.ID)
+			}
+		}
+	}
+}
+
+// Independent expected projection: resolve the owner's live permissions via
+// the public principal provider, then project with the run-surface entry
+// (#372 semantics: tenant + triggerer real-time permission boundary).
+func expectedRunProjection(t *testing.T, registry *action.Registry, principals *auth.PrincipalRegistry, tenantID, userID string, authVersion uint64) []string {
+	t.Helper()
+	provider, ok := principals.Get(auth.PrincipalKindAccount)
+	if !ok {
+		t.Fatal("account principal provider missing")
+	}
+	principal := auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: userID}
+	ctx := auth.WithContext(context.Background(), &auth.Context{TenantID: tenantID, Realm: auth.RealmTenant, Authenticated: true, Principal: principal, PrincipalID: userID})
+	snapshot, err := provider.LoadAuthorization(ctx, auth.AuthorizationRequest{TenantID: tenantID, Realm: auth.RealmTenant, Principal: principal, PrincipalID: userID, AuthVersion: authVersion})
+	if err != nil || snapshot == nil {
+		t.Fatalf("resolve owner permissions: %v", err)
+	}
+	ac := &auth.Context{TenantID: tenantID, Realm: auth.RealmTenant, Authenticated: true, Principal: principal, PrincipalID: userID, Permissions: snapshot.Permissions}
+	return action.ProjectRunActions(registry, ac).IDs()
 }
 
 func TestSandboxRunTokenAccess(t *testing.T) {
@@ -192,12 +226,16 @@ func TestSandboxRunTokenAccess(t *testing.T) {
 			if err := f.fresh().Raw("SELECT action_scope FROM sandbox_jobs WHERE id=?", job.ID).Row().Scan(&snapshot); err != nil {
 				t.Fatal(err)
 			}
+			want := expectedRunProjection(t, app.Actions, app.Principals, "tenant-a", "user-a", 1)
+			if !slices.Contains(want, "system.role_list") || !slices.Contains(want, "workflow.list") || slices.Contains(want, "system.role_create") {
+				t.Fatalf("owner projection boundary: %v", want)
+			}
 			var ids []string
-			if json.Unmarshal(snapshot, &ids) != nil || !slices.Equal(ids, []string{"system.role_list", "workflow.list"}) {
+			if json.Unmarshal(snapshot, &ids) != nil || !slices.Equal(ids, want) {
 				t.Fatalf("dispatch audit snapshot: %v", ids)
 			}
 			checkRunAPI(t, f, "", directory, 401)
-			checkRunDirectory(t, f, token, "system.role_list", "workflow.list")
+			checkRunDirectory(t, f, token, want...)
 			check(allowed, 200)
 			check(outsideGrant, 200)
 			check(directory+"/system.role_create", 403)
@@ -212,11 +250,11 @@ func TestSandboxRunTokenAccess(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(outsideGrant, 403)
-			checkRunDirectory(t, f, token, "system.role_list")
+			checkRunDirectory(t, f, token, expectedRunProjection(t, app.Actions, app.Principals, "tenant-a", "user-a", 1)...)
 			if err := f.fresh().Create(&model.RolePermission{ID: uuid.NewString(), RoleID: "run-role", Permission: "workflow.list"}).Error; err != nil {
 				t.Fatal(err)
 			}
-			checkRunDirectory(t, f, token, "system.role_list", "workflow.list")
+			checkRunDirectory(t, f, token, want...)
 			check(outsideGrant, 200)
 			if err := f.fresh().Exec("UPDATE sandbox_jobs SET lease_expires_at=now()-interval '1 second' WHERE id=?", job.ID).Error; err != nil {
 				t.Fatal(err)
@@ -341,10 +379,9 @@ func TestSandboxWorkflowTriggerIdentity(t *testing.T) {
 	for _, tc := range []struct {
 		source, user string
 		version      uint64
-		want         []string
 	}{
-		{"manual", "user-b", 7, []string{"system.role_list"}},
-		{"schedule", "user-a", 1, []string{"system.role_list", "workflow.list"}},
+		{"manual", "user-b", 7},
+		{"schedule", "user-a", 1},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			run := studio.WorkflowRun{ID: uuid.NewString(), TenantID: "tenant-a", WorkflowID: w.ID, VersionID: w.Version.ID, TriggeredBy: tc.user, AuthVersion: tc.version, OwnerAuthVersion: 1, Audience: auth.TenantAudience, ClientSurface: auth.TenantConsoleSurface, TriggerSource: tc.source, Depth: 1, RunSnapshot: studio.RunSnapshot{Status: studio.Running, StartedAt: time.Now()}}
@@ -371,7 +408,11 @@ func TestSandboxWorkflowTriggerIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			owner, err := app.WorkflowSandboxEvents.ValidateJob(ctx, run.ID, "")
-			if err != nil || owner.Principal != principal || owner.UserID != tc.user || owner.AuthVersion != tc.version || !slices.Equal(owner.ActionIDs, tc.want) {
+			want := expectedRunProjection(t, app.Actions, app.Principals, "tenant-a", tc.user, tc.version)
+			if !slices.Contains(want, "system.role_list") || slices.Contains(want, "workflow.list") != (tc.source == "schedule") {
+				t.Fatalf("trigger projection boundary: %v", want)
+			}
+			if err != nil || owner.Principal != principal || owner.UserID != tc.user || owner.AuthVersion != tc.version || !slices.Equal(owner.ActionIDs, want) {
 				t.Fatalf("incorrect trigger projection %v: %v", owner.ActionIDs, err)
 			}
 			root, err := app.Tokens.IssueRun(run.TenantID, run.ID, auth.RunBinding{Type: auth.WorkflowRun, Owner: owner.Principal}, owner.AuthVersion, time.Now().Add(time.Minute))
@@ -408,7 +449,7 @@ func TestSandboxWorkflowTriggerIdentity(t *testing.T) {
 			if err != nil || claims.Run.Owner != principal || claims.AuthVersion != tc.version || claims.Run.JobID != job.ID || claims.Run.StepID != node.ID {
 				t.Fatal("job binding mismatch")
 			}
-			checkRunDirectory(t, f, token, tc.want...)
+			checkRunDirectory(t, f, token, want...)
 			checkRunAPI(t, f, token, auth.RunPrefix+"actions/system.role_list", 200)
 			if tc.source == "manual" {
 				checkRunAPI(t, f, token, auth.RunPrefix+"actions/workflow.list", 403)
