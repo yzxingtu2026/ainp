@@ -846,6 +846,8 @@ runner.invalid_sequence: "Output sequence must resume after the last acknowledge
 runner.job_timeout: "Job timed out. Outcome unknown; execution was not retried."
 runner.disconnected: "Runner disconnected or disabled. Outcome unknown; execution was not retried."
 runner.execution_failed: "Shell command failed; execution was not retried."
+runner.nonzero_exit: "Sandbox command failed with exit code %d. No automatic retry."
+runner.signal_exit: "Sandbox command failed with exit code %d (possibly signal %d under the 128 + signal convention). No automatic retry."
 runner.output_limit: "Output limit exceeded; execution was not retried."
 runner.job_cancelled: "Job cancelled. Stop execution; no automatic retry."
 runner.env_unavailable: "Sandbox environment unavailable. Check encrypted settings."

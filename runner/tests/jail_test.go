@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -241,11 +242,88 @@ func TestJailDiskLimit(t *testing.T) {
 func TestJailMemoryLimit(t *testing.T) {
 	requireJail(t)
 	e, _ := jailFixture(t)
-	req := exec.Request{Command: "dd if=/dev/zero of=/dev/null bs=1G count=1", Workdir: t.TempDir(), Timeout: 15 * time.Second, Limits: jailLimits()}
-	code, _, _ := runJail(t, e, req)
-	if code == 0 {
-		t.Fatal("address space budget not enforced")
+	// A hard limit now requires a delegated memory controller. Touch the
+	// allocated pages so a virtual reservation alone cannot satisfy the test.
+	e.CgroupRoot = os.Getenv("AINP_TEST_SANDBOX_CGROUP_ROOT")
+	if e.CgroupRoot == "" {
+		t.Skip("requires delegated cgroup v2 memory controller")
 	}
+	req := exec.Request{Command: "exec dd if=/dev/zero of=/dev/null bs=1G count=1", Workdir: t.TempDir(), Timeout: 15 * time.Second, Limits: jailLimits()}
+	ctx, cancel := context.WithTimeout(t.Context(), req.Timeout)
+	defer cancel()
+	code, err := e.Run(ctx, req, io.Discard, io.Discard)
+	if err != nil || code != 137 || ctx.Err() != nil {
+		t.Fatalf("expected cgroup OOM kill, code=%d err=%v ctx=%v", code, err, ctx.Err())
+	}
+}
+
+func TestJailInheritedAddressSpace(t *testing.T) {
+	requireJail(t)
+	e, _ := jailFixture(t)
+	host, err := os.ReadFile("/proc/self/limits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, limits, stderr := runJail(t, e, exec.Request{
+		Command: "cat /proc/self/limits", Workdir: t.TempDir(), Timeout: 15 * time.Second, Limits: jailLimits(),
+	})
+	if code != 0 {
+		t.Fatalf("cannot read child limits: code=%d stderr=%q", code, stderr)
+	}
+	for _, line := range strings.Split(string(host), "\n") {
+		if strings.HasPrefix(line, "Max address space") {
+			if !strings.Contains(limits, line) {
+				t.Fatalf("jail changed inherited %q: %s", line, limits)
+			}
+			return
+		}
+	}
+	t.Fatal("missing host address space limit")
+}
+
+func TestJailDefaultScriptLimits(t *testing.T) {
+	requireJail(t)
+	root := os.Getenv("AINP_TEST_ROOTFS")
+	if root == "" {
+		t.Skip("requires AINP_TEST_ROOTFS with node and python3")
+	}
+	e := jail.Executor{Rootfs: root, StateDir: t.TempDir()}
+	for _, command := range []string{
+		`AINP_INPUT_JSON='{"n":12}' exec node -e 'console.log(JSON.parse(process.env.AINP_INPUT_JSON).n)'`,
+		`AINP_INPUT_JSON='{"n":12}' exec python3 -c 'import json, os; print(json.loads(os.environ["AINP_INPUT_JSON"])["n"])'`,
+	} {
+		code, stdout, stderr := runJail(t, e, exec.Request{
+			Command: command, Workdir: t.TempDir(), Timeout: 20 * time.Second,
+			Limits: exec.Limits{CPUSeconds: 60, MemoryBytes: 512 << 20, PIDs: 64, DiskBytes: 1 << 30},
+		})
+		if code != 0 || stdout != "12\n" {
+			t.Fatalf("script failed: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+		}
+	}
+}
+
+type failedOutput struct{}
+
+func (failedOutput) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestJailWaitCopyError(t *testing.T) {
+	requireJail(t)
+	e, _ := jailFixture(t)
+	req := exec.Request{Command: "echo data", Workdir: t.TempDir(), Limits: jailLimits()}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	code, err := e.Run(ctx, req, failedOutput{}, io.Discard)
+	if code != 1 || err != nil {
+		t.Fatalf("output copy failure must fail only the job: code=%d err=%v", code, err)
+	}
+}
+
+func TestJailCrashThenNextJob(t *testing.T) {
+	requireJail(t)
+	e, _ := jailFixture(t)
+	// Run the signal target as a child of the shell, not namespace PID 1
+	// (which ignores externally delivered signals with default disposition).
+	checkNodeRecovery(t, e, `echo before; echo crash >&2; sh -c 'kill -TRAP $$'; exit $?`, "echo after")
 }
 
 func TestJailSeccompMountDenied(t *testing.T) {

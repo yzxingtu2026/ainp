@@ -265,6 +265,28 @@ func TestSandboxJobs(t *testing.T) {
 		t.Fatal("invocation replay created new execution")
 	}
 	expect(post(protocol.ClaimPath, secret, claimReq), protocol.LeaseConflict)
+	t.Run("signal_exit_summary", func(t *testing.T) {
+		row := submit(0)
+		req := protocol.Claim{Heartbeat: hb, JobID: row.ID}
+		reply := post(protocol.ClaimPath, secret, req)
+		expect(reply, "")
+		var job protocol.ClaimedJob
+		if err := json.Unmarshal(reply.Data, &job); err != nil {
+			t.Fatal(err)
+		}
+		terminal := protocol.Terminal{Lease: protocol.Lease{Claim: req, LeaseID: job.LeaseID}, Sequence: 1, ExitCode: 128 + 5}
+		expect(post(protocol.TerminalPath, secret, terminal), "")
+		expect(post(protocol.TerminalPath, secret, terminal), "")
+		got, err := a.SandboxJobs.GetJob(ctx, row.ID)
+		if err != nil || got.Status != protocol.Failed || got.FailureCategory != protocol.ExecutionFailed || got.ExitCode == nil || *got.ExitCode != 133 ||
+			!strings.Contains(got.Summary, "退出码 133") || !strings.Contains(got.Summary, "信号 5") {
+			t.Fatalf("signal terminal: status=%s summary=%q err=%v", got.Status, got.Summary, err)
+		}
+		var summaries []string
+		if err := p.DB.Raw("SELECT summary FROM sandbox_job_events WHERE job_id=? AND status='failed'", row.ID).Scan(&summaries).Error; err != nil || len(summaries) != 1 || summaries[0] != got.Summary {
+			t.Fatalf("terminal event mismatch: %v %v", summaries, err)
+		}
+	})
 	// Same tenant but different token cannot claim another runner's job.
 	secondSecret := mint("tenant-a")
 	r := post(protocol.DeclarePath, secondSecret, protocol.Declare{Handshake: h, Name: "second", Capacity: 1})
@@ -427,6 +449,9 @@ func TestSandboxJobs(t *testing.T) {
 		expect(post(protocol.TerminalPath, secret, terminal), "")
 		expect(post(protocol.TerminalPath, secret, terminal), "")
 		record := readRecord(t, row.ID)
+		if !strings.Contains(record.Summary, "退出码 7") || strings.Contains(record.Summary, "信号") {
+			t.Fatalf("ordinary exit summary: %q", record.Summary)
+		}
 		if !record.CommandAvailable || record.OutputLegacy || record.CommandFull != command || record.StdoutFull != stdout || record.StderrFull != stderr || record.ScriptKind != "agent_command" || record.ScriptLanguage != "shell" || record.VersionID != "version-a" {
 			t.Fatal("raw record changed after terminal or replay")
 		}

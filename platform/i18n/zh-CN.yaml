@@ -846,6 +846,8 @@ runner.invalid_sequence: "输出序号不连续，请从已确认的下一序号
 runner.job_timeout: "沙箱作业已超时，执行结果不确定，未自动重试。"
 runner.disconnected: "运行器已断线或下线，执行结果不确定，未自动重试。"
 runner.execution_failed: "沙箱命令执行失败，未自动重试。"
+runner.nonzero_exit: "沙箱命令执行失败，退出码 %d，未自动重试。"
+runner.signal_exit: "沙箱命令执行失败，退出码 %d（按 128 + 信号编号推算，可能为信号 %d），未自动重试。"
 runner.output_limit: "沙箱输出超过上限，已停止接收，未自动重试。"
 runner.job_cancelled: "沙箱作业已取消，请停止执行，未自动重试。"
 runner.env_unavailable: "租户沙箱环境变量读取失败，请检查加密设置。"

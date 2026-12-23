@@ -53,7 +53,7 @@ func run(ctx context.Context) error {
 	limits := exec.Limits{}
 	flag.IntVar(&limits.CPUSeconds, "cpu-seconds", 60, "作业 CPU 秒预算")
 	flag.IntVar(&limits.PIDs, "pids", 64, "作业进程数预算")
-	flag.Int64Var(&limits.MemoryBytes, "memory-bytes", 512<<20, "作业内存预算")
+	flag.Int64Var(&limits.MemoryBytes, "memory-bytes", 512<<20, "作业内存预算（字节），仅配置 -cgroup-root 时由 memory.max 硬限制")
 	flag.Int64Var(&limits.DiskBytes, "disk-bytes", 1<<30, "每用户磁盘预算")
 	backend := flag.String("backend", exec.Backend, "执行后端：jail 真实隔离执行，stub 固定输出不执行")
 	cgroupRoot := flag.String("cgroup-root", "", "可选的已委派 cgroup v2 目录，启用精确 pids/内存/CPU 限额")

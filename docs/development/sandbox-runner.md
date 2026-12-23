@@ -178,7 +178,7 @@ Agent 作业以 `agent_command` 展示 shell 命令，追溯调用、运行和 A
 
 节点从 claim 的 `tenant_id`、`user_id` 定位 `workspaces/<tenant_id>/<user_id>/`，保留 `skills/`。相对 workdir 逐段打开并拒绝符号链接、上级路径及非私有目录。宿主目录统一归属节点服务账户的有效 UID，按已验证的租户与用户分目录；jail 内经用户命名空间把该 UID 映射为容器内 root，仅绑定当前用户目录为 `/work`。作业 env 只进入内存中的 `exec.Request.Env`，经 execve 精确注入 jail 进程；日志和本地状态均不记录命令、env 或请求体。
 
-`-disk-bytes` 默认 1 GiB，准备目录时检查每用户已有占用。默认永久保留工作目录；可显式设置 `-retention 720h` 在启动时清理闲置超过 30 天的用户目录。最近使用时间在每次准备成功时刷新。进程预算默认 `-cpu-seconds 60 -memory-bytes 536870912 -pids 64`，由执行契约携带：stub 只写固定输出，jail 据此执行 rlimits 与可选 cgroup 限额。`-heartbeat` 默认 30s，须短于平台 TTL。
+`-disk-bytes` 默认 1 GiB，准备目录时检查每用户已有占用。默认永久保留工作目录；可显式设置 `-retention 720h` 在启动时清理闲置超过 30 天的用户目录。最近使用时间在每次准备成功时刷新。进程预算默认 `-cpu-seconds 60 -memory-bytes 536870912 -pids 64`，由执行契约携带：stub 只写固定输出，jail 保留进程限额，内存预算仅在配置委派 cgroup 时强制执行。`-heartbeat` 默认 30s，须短于平台 TTL。
 
 收到 SIGTERM 时，节点停止领取，已发出的 claim、输出和终态可在租约期限内收尾。临时网络错误按指数退避；响应丢失时，在同一租约上重发原序号。若断线直至租约耗尽，ai-worker 会将作业写为失败终态。运维回滚时先 drain，替换与目标平台配套的发布包，再注册。v1 与 v2 握手会返回 `runner.version_mismatch`，出现升级提示时核对两端版本。
 
@@ -190,7 +190,14 @@ Agent 作业以 `agent_command` 展示 shell 命令，追溯调用、运行和 A
 
 **网络边界（产品决策）**：jail 共享宿主网络命名空间，egress 开放，pip/pnpm 等可联网。这是租户管理员自有节点上的明示产品决策，而非隔离疏漏；需要强网络隔离的部署应走独立沙箱主机。
 
-**资源限额**：rlimits 始终生效——`RLIMIT_CPU`（CPU 秒）、`RLIMIT_AS`（内存）、`RLIMIT_FSIZE`（单文件磁盘）、`RLIMIT_NPROC`（进程数，按服务 UID 宿主级计数并留节点余量）、`RLIMIT_CORE=0`。超限进程被信号终止，退出码映射为 `128+信号`，终态稳定为 failed。超时由节点按作业 deadline 杀死 jail init（PID 命名空间 init 死亡即清理全组）。可选 `-cgroup-root <已委派目录>` 启用 cgroup v2 精确限额：节点在该委派子树为每作业建 cgroup，写入 `pids.max`、`memory.max`、`cpu.max`（单核速率上限，总量仍由 RLIMIT_CPU 约束）并把 jail init 移入后再放行执行，内存超限触发 OOM kill。委派须由管理员预先准备（见下 SOP）。
+**资源限额**。jail 保留 `RLIMIT_CPU`（CPU 秒）、`RLIMIT_FSIZE`（单文件大小）、`RLIMIT_NPROC`（按服务 UID 在宿主计数并留节点余量）和 `RLIMIT_CORE=0`。超时由节点按作业 deadline 杀死 jail init，内核随即清理 PID 命名空间内的其他进程。
+
+**内存预算**。`-memory-bytes` 默认 512 MiB。jail 不再按此值设置 `RLIMIT_AS`，以免限制 Node.js/V8 启动时预留的虚拟地址空间。服务账户自身继承的地址空间限制仍会生效，部署时检查 `/proc/<runner-pid>/limits` 的 `Max address space` 和 systemd 的 `LimitAS`。
+
+- 配置 `-cgroup-root` 后，节点在委派的 cgroup v2 子树中为每个作业创建独立目录。先写入 `memory.max`、`pids.max`、`cpu.max`（单核速率，CPU 总量仍受 `RLIMIT_CPU` 约束），再移入 jail init 并放行命令。达到内存硬限额且无法回收时可能触发 OOM kill。委派配置错误时拒绝执行，不静默降级。
+- 未配置时，内存预算仅为软约束。runner 不强制逐作业内存上限，作业可能耗尽宿主可用内存。需要硬限额的节点应先完成下方委派，并监控宿主内存压力。
+
+**作业失败**。子进程提前退出、崩溃或等待异常仅使该作业失败。节点继续心跳和领取，命令不自动重试。stdout 和 stderr 共享有序帧序号。仍持有有效租约时，节点上报实际退出码，信号终止按 `128 + 信号编号` 编码，无法取得进程退出状态时使用 1。API 将非零结果记为 `failed`，在作业摘要与终态事件中保留退出码。协议 v2 无独立信号字段，显式退出码也可能相同，例如 133 提示可能为信号 5（SIGTRAP）。可在有权限的作业记录中核查 stderr。租约失效、作业取消或平台已判输出超限时停止发送，遵循平台终态。rootfs 校验失败、无法创建命名空间或凭据吊销等节点故障仍会停机。
 
 **seccomp**：安装 `NO_NEW_PRIVS` 与 BPF 过滤器，拒绝 mount/umount/pivot_root/chroot、unshare/setns、新挂载 API、ptrace/process_vm_*、bpf/perf_event_open/userfaultfd/io_uring、kexec/模块加载、mknod、keyctl、时钟/主机名设置等危险 syscall（返回 EPERM），架构不符直接 kill；其余放行以保证工具链可用。命名空间已限定可达范围。
 
@@ -202,11 +209,20 @@ Agent 作业以 `agent_command` 展示 shell 命令，追溯调用、运行和 A
 
 ### 委派 cgroup v2 SOP（可选，启用精确限额）
 
-非 root 节点写 cgroup 需管理员预先委派一棵子树。以 systemd 为例，为节点服务账户的 unit 设 `Delegate=yes`（或手工 chown 一棵子树），确保父级 `cgroup.subtree_control` 启用 `pids memory cpu`，且委派目录遵循 no-internal-process（节点进程置于其子 cgroup）。然后把该目录绝对路径传给 `-cgroup-root`。节点会在委派目录幂等启用子级控制器并为每作业建/删 cgroup。未提供 `-cgroup-root` 时仅用 rlimits，功能正常。
+非 root 节点写 cgroup 需管理员预先委派一棵子树。以 systemd 为例，为节点服务账户的 unit 设 `Delegate=yes`（或手工 chown 一棵子树），确保父级 `cgroup.subtree_control` 启用 `pids memory cpu`，且委派目录遵循 no-internal-process（节点进程置于其子 cgroup）。然后把该目录绝对路径传给 `-cgroup-root`。节点会在委派目录幂等启用子级控制器并为每作业建/删 cgroup。不具备委派条件时须明确接受上述内存软约束。
+
+### #373 升级和回退
+
+1. 协议仍为 v2，无数据库迁移。先升级平台 API 以记录新的失败摘要，历史记录不回填。旧 API 可接收退出码，但不会生成新摘要。
+2. 在 company-dev 等测试节点核对当前 rootfs 路径与已部署版本、摘要和必需入口。本次未修改工具树，校验一致即可复用。在匹配架构的 Linux 上进入 `runner/`，执行 `CGO_ENABLED=0 go build -trimpath -o /tmp/ainp-sandbox-runner.new ./cmd/ainp-sandbox-runner`，记录提交和二进制 SHA256。
+3. 维护窗口内暂停派发，发送 SIGTERM 并等进程排空退出。备份旧二进制和启动配置，在安装目录同一文件系统暂存并校验新文件，再原子替换。保持原凭据、工作目录、rootfs、标签和预算重启。核对节点注册、默认限额下 Node.js 与 Python 脚本成功、崩溃作业的退出码和随后心跳、下一作业的成功记录，再恢复派发。
+4. 回退时再次排空并还原原二进制和启动配置，必要时独立回退 API。旧节点会重新受地址空间上限影响，回退前暂停依赖 Node.js 的派发，直至恢复可用版本。保留工作目录和作业记录。
 
 ### 验收
 
-在 `runner/` 执行 `go test ./... -count=1`，覆盖摘要、缓存复用、目录隔离、stub 请求、丢响应重连、drain 与 jail 集成。jail 集成测试会 re-exec 测试二进制作为 jail 子进程，故全量套件不带 `-race`（ThreadSanitizer 影子内存超出 `RLIMIT_AS`）；纯单元测试可另以 `go test -race ./tests -run 'TestOwnerAndStub|TestDrainReconnect|TestVersionMismatch|TestProvision'` 运行。jail 集成测试（`TestJail*`）照 Postgres 夹具先例：非 Linux/amd64/arm64 或无特权用户命名空间不可用时静默 skip 并记录原因，验收须真跑留证。覆盖命令执行与退出码、env 注入且节点磁盘无明文、工作目录持久与宿主/跨租户隔离、PID 命名空间、超时/CPU/磁盘/内存超限被杀、seccomp 拒绝 mount、jail 全协议链路；设 `AINP_TEST_SANDBOX_CGROUP_ROOT` 指向已委派 cgroup v2 子树时额外验证 OOM kill。注意 Apple Silicon 上 `--platform linux/amd64` 走 Rosetta 翻译，其 mmap/seccomp 限制会导致 jail 测试假失败，真实 amd64 验收须在原生 x86_64 Linux 主机执行。
+在 `runner/` 执行 `go test ./... -count=1 -v`。纯单元测试可另以 `go test -race ./tests -run '^Test(Node.*|OwnerAndStub|DrainReconnect|VersionMismatch|Provision|RunnerLabels)$'` 运行，覆盖并发输出序号、失败后心跳与后续领取、凭据吊销、缓存复用、目录隔离、丢响应重连和排空。
+
+在允许非特权用户命名空间的原生 Linux amd64/arm64 主机上设置 `AINP_TEST_ROOTFS` 指向已验证的工具树、`AINP_TEST_SANDBOX_CGROUP_ROOT` 指向专用委派子树，运行 `go test ./tests -run '^TestJail' -count=1 -v`。分别核对默认预算下 Node.js/Python、未委派时地址空间继承、崩溃及输出复制失败、心跳与下一作业、CPU/文件大小限制、cgroup 内存 OOM 与进程数限制，以及既有命名空间和 seccomp 用例。跳过项需另行实测。Rosetta 的 mmap/seccomp 行为与原生 Linux 有差异。
 
 默认镜像源构造链路在具备 apt/dpkg、镜像访问及非特权 user namespace 的原生 Linux 主机上执行 `AINP_TEST_BUILD_ROOTFS=1 go test ./tests -run '^TestBuiltRootfsInJail$' -count=1 -v`，验证 builder 产物通过 `CheckRootfs` 后可在 jail 内运行 python/node/git 与域名 HTTPS 请求。构造器仅接受不存在或空的绝对目标目录，拒绝系统目录；本地 `AINP_SANDBOX_ROOTFS_DIR` 与下载包遵循同一组必需工具入口校验。
 

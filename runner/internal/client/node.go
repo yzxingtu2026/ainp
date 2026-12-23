@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -113,7 +114,14 @@ func (n Node) Run(shutdown context.Context) error {
 			}
 			if err = n.finish(live, claim, job); err != nil {
 				logging.Warn(live, "作业交接失败", "job_id", id, "error", err)
-				if !errors.Is(err, conflict) && !errors.Is(err, context.DeadlineExceeded) {
+				switch {
+				case errors.Is(err, conflict), errors.Is(err, sequence), errors.Is(err, rejected), errors.Is(err, context.DeadlineExceeded):
+					// This lease cannot be resumed. Never replay the command.
+				case errors.Is(err, unavailable):
+					if err := n.beat(poll, hb); err != nil {
+						return err
+					}
+				default:
 					return err
 				}
 			}
@@ -164,9 +172,18 @@ func (n Node) finish(live context.Context, claim p.Claim, job p.ClaimedJob) erro
 	ctx, cancel := context.WithDeadline(live, expiry)
 	defer cancel()
 	req, err := n.Request(job)
+	// os/exec copies stdout and stderr concurrently. Serialize the entire
+	// request/ack exchange because both streams share a single lease cursor.
+	var streamMu sync.Mutex
+	var streamErr error
 	var seq int64
 	writer := func(stream string) output {
 		return func(data []byte) (int, error) {
+			streamMu.Lock()
+			defer streamMu.Unlock()
+			if streamErr != nil {
+				return 0, streamErr
+			}
 			frame := p.Chunk{Lease: lease, Stream: stream, Sequence: seq + 1, Data: string(data)}
 			var ack p.StreamAck
 			ambiguous := false
@@ -185,6 +202,9 @@ func (n Node) finish(live context.Context, claim p.Claim, job p.ClaimedJob) erro
 				return err
 			})
 			if err != nil {
+				// Wait may mask a rejected frame with a simultaneous child exit.
+				streamErr = err
+				cancel()
 				return 0, err
 			}
 			if !ack.LeaseExpiresAt.IsZero() {
@@ -197,6 +217,9 @@ func (n Node) finish(live context.Context, claim p.Claim, job p.ClaimedJob) erro
 	exitCode := 1
 	if err == nil {
 		exitCode, err = n.Executor.Run(ctx, req, writer("stdout"), writer("stderr"))
+		if streamErr != nil {
+			return streamErr
+		}
 		if err != nil {
 			return err
 		}
