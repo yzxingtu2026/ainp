@@ -24,6 +24,7 @@ type NodeType struct {
 	DescriptionKey string          `json:"-"`
 	Category       string          `json:"category" title:"分类"`
 	ConfigSchema   json.RawMessage `json:"config_schema" title:"配置结构"`
+	InputSchema    json.RawMessage `json:"input_schema,omitempty" title:"输入参数"`
 	OutputSchema   json.RawMessage `json:"output_schema" title:"输出结构"`
 	ExecutorRef    string          `json:"executor_ref" title:"执行器引用"`
 }
@@ -257,6 +258,9 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 	}
 	if id == "trigger.action_event" {
 		return portableActionEvent(config)
+	}
+	if d.extension.ActionID != "" {
+		return portableActionArguments(config)
 	}
 	return portable(config)
 }

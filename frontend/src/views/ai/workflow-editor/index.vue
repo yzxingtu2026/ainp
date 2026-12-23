@@ -2168,6 +2168,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :template-sample="templateSample"
             :drag-active="Boolean(bindDrag)"
             :drop-target="bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null"
+            :reference-only="Boolean(spec?.type?.input_schema) && !argumentTemplateNode(selected.type)"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
             @to-template="convertBinding"
             @bind="(key, path) => applyBinding(path, { nodeId: selectedId, key })"

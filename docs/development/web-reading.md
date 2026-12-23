@@ -45,7 +45,7 @@ page, err := webreader.New().Read(ctx, webreader.Request{
 {"id":"read","type":"ai.web_read","config":{"arguments":{"mode":"full"},"mapping":{"url":"$input/url"}},"position":{"x":400,"y":0}}
 ```
 
-也可在 `arguments.url` 填固定公开地址。结果字段映射为 `$nodes/read/markdown` 等（按编辑器实际路径契约引用）。节点绑定 authenticated、tenant 的 `ai.web_read` Action，经统一 Action Invoke 和工作流触发者授权路径执行；不会创建可重复搜索的第二份 Action Tool，也没有额外 HTTP 端点。静态与动态 URL 在执行边界都重验；内置模式可直接发布此示例。阿里云模式仅在用户同意外发网址并付费后添加 `config.waive_confirmation=true`，未授权会阻止发布。旧工作流改用阿里云后也在执行时重验。专用节点按潜在付费操作禁用自动重试和未知结果重放，普通 Action 节点和沙箱不能获得该授权。输出的 `untrusted` 与警告必须传给后续模型节点；不得把结果当作可信工作流配置。
+也可在 `arguments.url` 填固定公开地址。编辑器按绑定动作的输入结构渲染结构化表单：地址可手填，也可经引用绑定写入 `mapping.url`；字面地址在草稿校验时按 HTTP(S) 地址形状与敏感参数检查，执行边界仍重验公网守卫。结果字段映射为 `$nodes/read/markdown` 等（按编辑器实际路径契约引用）。节点绑定 authenticated、tenant 的 `ai.web_read` Action，经统一 Action Invoke 和工作流触发者授权路径执行；不会创建可重复搜索的第二份 Action Tool，也没有额外 HTTP 端点。静态与动态 URL 在执行边界都重验；内置模式可直接发布此示例。阿里云模式仅在用户同意外发网址并付费后添加 `config.waive_confirmation=true`，未授权会阻止发布。旧工作流改用阿里云后也在执行时重验。专用节点按潜在付费操作禁用自动重试和未知结果重放，普通 Action 节点和沙箱不能获得该授权。输出的 `untrusted` 与警告必须传给后续模型节点；不得把结果当作可信工作流配置。
 
 ## 安全与资源预算
 

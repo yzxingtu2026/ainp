@@ -6,7 +6,7 @@ import { connectedDag } from '@/utils/workflow/draft-run';
 import { validBranch } from '@/utils/workflow/branch';
 import type { Capability, Catalog } from '@/service/api/workflows';
 import { deriveEventOutput, scannableEventConfig, validEventConfig } from '@/utils/workflow/action-event';
-import { isObject, matches, portable, bindingSources, upstreamIds } from '@/utils/workflow/graph';
+import { isObject, matches, portable, urlArgumentAcceptable, bindingSources, upstreamIds } from '@/utils/workflow/graph';
 import type { Graph, GraphNode, Schema } from '@/utils/workflow/graph';
 import { imageSourceSchema, mediaConfigPortable, mediaFields } from '@/utils/workflow/media-ref';
 import { mediaNodeKind, generationKind } from '@/utils/workflow/media';
@@ -87,7 +87,8 @@ export function describe(node: GraphNode, catalog: Catalog, graph?: Graph, cache
       capability?.input_schema ??
       action?.input_schema ??
       generation ??
-      (node.type === 'agent' && modelInput ? agentInput(node.config, modelInput, catalog.agent) : undefined),
+      (node.type === 'agent' && modelInput ? agentInput(node.config, modelInput, catalog.agent) : undefined) ??
+      (type?.input_schema?.properties ? type.input_schema : undefined),
     action,
     recommendation: action && !action.workflow_candidate ? ('workflow.actionNotRecommended' as const) : undefined,
     description:
@@ -504,6 +505,13 @@ export function validDraft(graph: Graph, catalog: Catalog, saving = false): bool
     }
     const scanned = node.type === 'trigger.action_event' ? scannableEventConfig(node.config) : node.config;
     const media = generationKind(node.type, type);
+    const urlArgument = type?.config_schema.properties?.arguments?.properties?.url;
+    const scanArguments = isObject(scanned.arguments) ? scanned.arguments : undefined;
+    const literalURL = urlArgument && scanArguments ? scanArguments.url : undefined;
+    const scanTarget =
+      scanArguments && typeof literalURL === 'string' && literalURL.trim()
+        ? { ...scanned, arguments: { ...scanArguments, url: 'page-url' } }
+        : scanned;
     const validConfig =
       media || node.type === 'agent'
         ? mediaConfigPortable(
@@ -512,7 +520,9 @@ export function validDraft(graph: Graph, catalog: Catalog, saving = false): bool
             path => !bindingIssue(graph, catalog, node.id, path, input?.properties?.references),
             node.type === 'agent'
           )
-        : node.type === 'end' || node.type === 'branch' || portable(scanned);
+        : node.type === 'end' ||
+          node.type === 'branch' ||
+          (portable(scanTarget) && (typeof literalURL !== 'string' || urlArgumentAcceptable(literalURL)));
     if (!type || !validConfig || !matches(type.config_schema, node.config)) return false;
     if (node.type === 'agent' && agentIssue(node.config, catalog.agent)) return false;
     if (node.type === 'trigger.manual') return validManualInput(node.config.input_schema);
@@ -520,7 +530,7 @@ export function validDraft(graph: Graph, catalog: Catalog, saving = false): bool
     if (node.type === 'trigger.action_event' && !validEventConfig(node.config, catalog)) return false;
     const mapped = node.config.mapping;
     if (
-      (media || ['action', 'connector.call', 'script', 'agent'].includes(node.type)) &&
+      (media || Boolean(input) || ['action', 'connector.call', 'script', 'agent'].includes(node.type)) &&
       mapped !== undefined &&
       (!isObject(mapped) ||
         !Object.entries(mapped).every(

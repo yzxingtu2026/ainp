@@ -52,3 +52,26 @@ describe('panel config schema identity hiding', () => {
     expect(config.agent_version).toBe(2);
   });
 });
+
+describe('action-bound extension nodes', () => {
+  it('projects the bound action input schema so arguments leave the generic panel', () => {
+    const { catalog, graph } = panelConfigFixture();
+    const schema = panelConfigSchema(node(graph, 'read'), catalog);
+    expect(Object.keys(schema.properties ?? {})).toEqual(['waive_confirmation']);
+    expect(validDraft(graph, catalog)).toBe(true);
+  });
+  it('accepts literal, templated and mapped page URLs but rejects missing or non-http addresses', () => {
+    const { catalog, graph } = panelConfigFixture();
+    const read = node(graph, 'read');
+    read.config = { mapping: { url: '$input/msg' } };
+    expect(validDraft(graph, catalog)).toBe(true);
+    read.config = { arguments: { url: 'https://example.com/${$input/msg}' } };
+    expect(validDraft(graph, catalog)).toBe(true);
+    read.config = { arguments: { url: 'ftp://example.com' } };
+    expect(validDraft(graph, catalog)).toBe(false);
+    read.config = { arguments: { mode: 'article' } };
+    expect(validDraft(graph, catalog)).toBe(false);
+    read.config = { mapping: { url: '$input/gone' } };
+    expect(validDraft(graph, catalog)).toBe(false);
+  });
+});

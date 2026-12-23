@@ -104,6 +104,7 @@ export interface Catalog {
     description?: string;
     category: string;
     config_schema: Schema;
+    input_schema?: Schema | null;
     output_schema: Schema;
   }[];
   actions: {

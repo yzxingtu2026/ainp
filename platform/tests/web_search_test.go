@@ -26,6 +26,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/websearch"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
+	readslot "github.com/yzxingtu2026/ainp/platform/modules/ai/experience/webreading"
 	slot "github.com/yzxingtu2026/ainp/platform/modules/ai/experience/websearch"
 	"github.com/yzxingtu2026/ainp/platform/modules/system/settings"
 	module "github.com/yzxingtu2026/ainp/platform/modules/workflow"
@@ -315,6 +316,9 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 	if err := slot.Register(a, e); err != nil {
 		t.Fatal(err)
 	}
+	if err := readslot.Register(a, webreader.New()); err != nil {
+		t.Fatal(err)
+	}
 	if err := module.Register(a); err != nil {
 		t.Fatal(err)
 	}
@@ -322,10 +326,28 @@ func TestWebSearchSlotAndWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(catalog.(studio.Catalog).NodeTypes, func(n workflow.NodeType) bool {
-		return n.ID == slot.NodeType && strings.Contains(string(n.ConfigSchema), "waive_confirmation") && strings.Contains(string(n.OutputSchema), "untrusted")
+	nodeTypes := catalog.(studio.Catalog).NodeTypes
+	if !slices.ContainsFunc(nodeTypes, func(n workflow.NodeType) bool {
+		return n.ID == slot.NodeType && strings.Contains(string(n.ConfigSchema), "waive_confirmation") && strings.Contains(string(n.OutputSchema), "untrusted") && strings.Contains(string(n.InputSchema), "搜索词")
 	}) {
 		t.Fatal("web search absent from editor")
+	}
+	if !slices.ContainsFunc(nodeTypes, func(n workflow.NodeType) bool {
+		return n.ID == readslot.NodeType && strings.Contains(string(n.InputSchema), "网页地址")
+	}) {
+		t.Fatal("web read input schema absent from editor")
+	}
+	for _, cfg := range []map[string]any{
+		{"arguments": map[string]any{"url": "https://example.com/docs", "mode": "article"}},
+		{"arguments": map[string]any{"url": "https://example.com/${$nodes/read/url}"}},
+		{"mapping": map[string]any{"url": "$input/url"}},
+	} {
+		if err := a.WorkflowNodes.ValidateConfig(readslot.NodeType, cfg); err != nil {
+			t.Fatal("read node config rejected", err)
+		}
+	}
+	if err := a.WorkflowNodes.ValidateConfig(readslot.NodeType, map[string]any{"arguments": map[string]any{"url": "ftp://example.com"}}); err == nil {
+		t.Fatal("non-http read url accepted")
 	}
 	act, ok := a.Actions.Get(slot.ActionID)
 	ext, exists := a.WorkflowNodes.Extension(slot.NodeType)

@@ -54,6 +54,34 @@ export function panelConfigFixture(): { catalog: Catalog; graph: Graph } {
           }
         },
         output_schema: { type: 'object' }
+      },
+      {
+        id: 'ai.web_read',
+        title: '阅读网页',
+        category: 'action',
+        config_schema: {
+          type: 'object',
+          properties: {
+            waive_confirmation: { type: 'boolean' },
+            arguments: {
+              type: 'object',
+              properties: {
+                url: { type: 'string', maxLength: 4096 },
+                mode: { type: 'string', enum: ['article', 'full'] }
+              }
+            },
+            mapping: { type: 'object' }
+          }
+        },
+        input_schema: {
+          type: 'object',
+          required: ['url'],
+          properties: {
+            url: { type: 'string', title: '网页地址', maxLength: 4096 },
+            mode: { type: 'string', title: '阅读模式', enum: ['article', 'full'] }
+          }
+        },
+        output_schema: { type: 'object', properties: { markdown: { type: 'string' } } }
       }
     ],
     actions: [
@@ -70,7 +98,12 @@ export function panelConfigFixture(): { catalog: Catalog; graph: Graph } {
   const graph: Graph = {
     schema_version: 1,
     nodes: [
-      { id: 'start', type: 'trigger.manual', config: {}, position: { x: 0, y: 0 } },
+      {
+        id: 'start',
+        type: 'trigger.manual',
+        config: { input_schema: { type: 'object', properties: { msg: { type: 'string', title: '消息' } } } },
+        position: { x: 0, y: 0 }
+      },
       {
         id: 'echo',
         type: 'action',
@@ -88,9 +121,18 @@ export function panelConfigFixture(): { catalog: Catalog; graph: Graph } {
         type: 'agent',
         config: { agent_code: 'helper', agent_version: 2, arguments: { message: '你好' } },
         position: { x: 600, y: 0 }
+      },
+      {
+        id: 'read',
+        type: 'ai.web_read',
+        config: { arguments: { url: 'https://example.com/docs', mode: 'article' } },
+        position: { x: 800, y: 0 }
       }
     ],
-    edges: [{ source: 'start', target: 'echo' }]
+    edges: [
+      { source: 'start', target: 'echo' },
+      { source: 'start', target: 'read' }
+    ]
   };
   return { catalog, graph };
 }

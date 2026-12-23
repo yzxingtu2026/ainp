@@ -221,6 +221,20 @@ export function portable(value: unknown): boolean {
     return portableEntry(value, raw, child);
   });
 }
+/** Mirrors the backend probe for literal page URLs in action-bound arguments. */
+export function urlArgumentAcceptable(raw: string): boolean {
+  const probe = raw.replace(/\$\{[^{}]+\}/g, 'value');
+  const sole = /^\$\{[^{}]+\}$/.test(raw.trim()) ? 'https://example.org' : probe;
+  if (!sole.trim()) return true;
+  try {
+    const url = new URL(sole);
+    return (
+      (url.protocol === 'https:' || url.protocol === 'http:') && Boolean(url.hostname) && !url.username && !url.hash
+    );
+  } catch {
+    return false;
+  }
+}
 export function upstreamIds(graph: Graph, target: string): Set<string> {
   const incoming = new Map<string, string[]>();
   for (const edge of graph.edges) {

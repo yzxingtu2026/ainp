@@ -10,6 +10,7 @@ import {
   portable,
   readJson,
   toCanvas,
+  urlArgumentAcceptable,
   validConnection,
   writeJson
 } from '@/utils/workflow/graph';
@@ -106,6 +107,14 @@ describe('workflow editor', () => {
       { arguments: { id: 'literal-id' } }
     ])
       expect(portable(config)).toBe(false);
+  });
+  it('probes literal page URLs for action-bound arguments like the backend does', () => {
+    expect(urlArgumentAcceptable('https://example.com/docs')).toBe(true);
+    expect(urlArgumentAcceptable('')).toBe(true);
+    expect(urlArgumentAcceptable('${$input/url}')).toBe(true);
+    expect(urlArgumentAcceptable('https://example.com/${$nodes/a/url}')).toBe(true);
+    for (const bad of ['ftp://example.com', 'https://user:pass@example.com', 'https://example.com/#f', 'not a url'])
+      expect(urlArgumentAcceptable(bad)).toBe(false);
   });
   it('matches default and branch ports, rejects self, missing, duplicate and incoming trigger edges', () => {
     const nodes = [...graph.nodes, { ...graph.nodes[1], id: 'b', type: 'branch' }];
