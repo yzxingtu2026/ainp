@@ -143,6 +143,20 @@ func TestSandboxRunnerGovernance(t *testing.T) {
 	if field(post(protocol.DeclarePath, secret, declare), "runner_id") != node {
 		t.Fatal("declare was not idempotent")
 	}
+	declare.Labels = []string{"cuda12.4.1", "playwright"}
+	if field(post(protocol.DeclarePath, secret, declare), "runner_id") != node {
+		t.Fatal("label refresh changed node identity")
+	}
+	page := post(base+"list", admin, map[string]int{"page": 1, "page_size": 10})
+	expect(page, "")
+	var listed struct {
+		Items []struct {
+			Labels []string `json:"labels"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(page.Data, &listed) != nil || len(listed.Items) != 1 || !slices.Equal(listed.Items[0].Labels, declare.Labels) {
+		t.Fatal("management list did not refresh declared labels")
+	}
 	hb := protocol.Heartbeat{Handshake: h, RunnerID: node}
 	expect(post(protocol.HeartbeatPath, secret, hb), "")
 	expect(post(protocol.HeartbeatPath, foreign, hb), protocol.TenantMismatch)

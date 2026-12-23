@@ -35,7 +35,7 @@ permission_refs:
 
 ### 沙箱脚本节点
 
-`type=script` 的 config 必填 `language`（python 或 node）和 `source`。执行时租户须有匹配的在线运行器，可用 `runner_name` 指定。
+`type=script` 的 config 必填 `language`（python 或 node）和 `source`。可选 `labels` 字符串数组（最多 32 项，每项 1 至 64 个字符）。执行时同一台在线运行器须声明全部标签，区分大小写，省略或空数组不限标签。可同时用 `runner_name` 精确指定名称。无匹配时不派发。
 
 `workflow.apply` 添加、插入或复制脚本时自动写入根图 `sandbox.nodes`。循环仅绑定容器 ID。删除时自动清理，最后一个脚本移除后解除对应绑定。新增脚本沿用 `sandbox.actions`，助手不能修改。请维护者到编辑器核对草稿，通过保存接口 `workflow.update` 配置清单。
 

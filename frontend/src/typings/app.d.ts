@@ -585,6 +585,10 @@ declare namespace App {
         clearValue: string;
         moveUp: string;
         moveDown: string;
+        runnerLabelsPlaceholder: string;
+        runnerLabelsInvalid: string;
+        runnerMatches: string;
+        runnerNoMatch: string;
         keyLabel: string;
         duplicateKey: string;
         unset: string;
@@ -1882,6 +1886,7 @@ declare namespace App {
         runOnNode: string;
         oneTime: string;
         copySecret: string;
+        labelsHint: string;
         runHint: string;
         done: string;
         copied: string;

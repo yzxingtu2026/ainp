@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -84,6 +86,25 @@ func TestOwnerAndStub(t *testing.T) {
 	}
 }
 
+func TestRunnerLabels(t *testing.T) {
+	if labels, err := client.ParseLabels(""); err != nil || len(labels) != 0 {
+		t.Fatalf("default labels: %v %v", labels, err)
+	}
+	full := []string{strings.Repeat("字", 64)}
+	for i := 1; i < 32; i++ {
+		full = append(full, strconv.Itoa(i))
+	}
+	csv := strings.Join(full, ",")
+	if labels, err := client.ParseLabels(csv + ", 1 "); err != nil || !slices.Equal(labels, full) {
+		t.Fatalf("boundary and duplicate: %v %v", labels, err)
+	}
+	for _, raw := range []string{csv + ",extra", strings.Repeat("字", 65), " ", ",gpu", "a, ,b", "a,", "\xff"} {
+		if _, err := client.ParseLabels(raw); err == nil {
+			t.Fatalf("accepted invalid labels %q", raw)
+		}
+	}
+}
+
 func TestDrainReconnect(t *testing.T) {
 	var claims, frames, terminals, heartbeats, polls atomic.Int32
 	streaming := make(chan struct{})
@@ -99,8 +120,14 @@ func TestDrainReconnect(t *testing.T) {
 		}
 		ok := func(v any) { json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": v}) }
 		switch r.URL.Path {
-		case p.DeclarePath, p.HeartbeatPath:
-			if r.URL.Path == p.HeartbeatPath && heartbeats.Add(1) == 1 {
+		case p.DeclarePath:
+			var declare p.Declare
+			if err := json.NewDecoder(r.Body).Decode(&declare); err != nil || !slices.Equal(declare.Labels, []string{"a", "b", "A"}) || declare.ProtocolVersion != p.ProtocolVersion {
+				t.Error("invalid label declaration")
+			}
+			ok(p.Acknowledgement{ProtocolVersion: p.ProtocolVersion, RunnerID: "node"})
+		case p.HeartbeatPath:
+			if heartbeats.Add(1) == 1 {
 				http.Error(w, "offline", 503)
 				return
 			}
@@ -151,7 +178,11 @@ func TestDrainReconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := client.Node{Client: c, Name: "test", Heartbeat: 10 * time.Millisecond, Dirs: workdir.Store{Root: filepath.Join(t.TempDir(), "work")}, Executor: exec.Stub{}}
+	labels, err := client.ParseLabels(" a ,b,a,A ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := client.Node{Client: c, Name: "test", Labels: labels, Heartbeat: 10 * time.Millisecond, Dirs: workdir.Store{Root: filepath.Join(t.TempDir(), "work")}, Executor: exec.Stub{}}
 	done := make(chan error, 1)
 	go func() { done <- n.Run(ctx) }()
 	select {

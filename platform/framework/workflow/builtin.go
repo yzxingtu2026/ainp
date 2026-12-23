@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
+	"github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 )
 
 type actionConfig struct {
@@ -31,7 +32,8 @@ type ActionEventConfig struct {
 type scriptConfig struct {
 	Language       string            `json:"language" validate:"required,oneof=node python" title:"脚本语言"`
 	Source         string            `json:"source" validate:"required,max=65536" title:"脚本源码"`
-	RunnerName     string            `json:"runner_name,omitempty" title:"运行器名称"`
+	RunnerName     string            `json:"runner_name,omitempty" title:"运行器名称" titleKey:"workflow.node.script.runner_name"`
+	Labels         []string          `json:"labels,omitempty" validate:"max=32,dive,required,max=64" title:"运行器标签" titleKey:"workflow.node.script.labels" description:"同一在线运行器须满足全部标签，区分大小写。留空不限标签。" descriptionKey:"workflow.node.script.labels_hint"`
 	Arguments      map[string]any    `json:"arguments,omitempty" title:"脚本入参"`
 	Mapping        map[string]string `json:"mapping,omitempty" title:"字段映射"`
 	TimeoutSeconds int               `json:"timeout_seconds,omitempty" validate:"omitempty,min=1,max=3600" title:"执行超时秒数"`
@@ -67,7 +69,7 @@ func RegisterBuiltins(r *Registry) error {
 	nodes := []NodeType{
 		{ID: "connector.call", Title: "调用连接器", Category: "connector", ConfigSchema: action.SchemaFor[connectorConfig]()},
 		{ID: "agent", Title: "智能体", Category: "action", ConfigSchema: agentConfigSchema(), OutputSchema: action.SchemaFor[AgentOutput]()},
-		{ID: "script", Title: "沙箱脚本", Category: "action", ConfigSchema: action.SchemaFor[scriptConfig]()},
+		{ID: "script", Title: "沙箱脚本", Category: "action", ConfigSchema: sandboxrunner.WithLabelLimits(action.SchemaFor[scriptConfig]())},
 		{ID: "action", Title: "执行动作", Category: "action", ConfigSchema: action.SchemaFor[actionConfig]()},
 		{ID: "trigger.manual", Title: "手动触发", Category: "trigger", ConfigSchema: action.SchemaFor[manualConfig]()},
 		{ID: "trigger.action_event", Title: "动作事件", Category: "trigger", ConfigSchema: action.SchemaFor[ActionEventConfig]()},

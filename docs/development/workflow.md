@@ -74,7 +74,7 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 | workflow.run | 传 code 和可选的 input 对象，启动已启用工作流的当前发布版本，返回含 id 的排队记录。 |
 | workflow.run_get / run_cancel | 传 run_id 查看快照或取消未结束的运行。 |
 | workflow.run_list / node_run_list | 按 code 查运行历史，按 run_id 查节点历史。只读，数据由执行内核产生。 |
-| workflow.node_catalog | 返回 node_types、actions 和 groups。Action 按 ID 排序，含本地化名称、capability、输入输出 Schema、风险、副作用及确认要求。groups 是统一的分组目录：每项含 id、本地化 title、kind（category/capability）与可选 icon；节点分类经 `workflow.category.*` 词条翻译，能力组解析 Capability 注册的 NameKey 与 Icon，词条或注册缺失时回退原始 ID/兜底文案，不报错。 |
+| workflow.node_catalog | 返回 node_types、actions、groups 及仅含名称与标签的在线运行器选项 runners。Action 按 ID 排序，含本地化名称、capability、输入输出 Schema、风险、副作用及确认要求。groups 是统一的分组目录：每项含 id、本地化 title、kind（category/capability）与可选 icon；节点分类经 `workflow.category.*` 词条翻译，能力组解析 Capability 注册的 NameKey 与 Icon，词条或注册缺失时回退原始 ID/兜底文案，不报错。 |
 
 目录在读请求中枚举当前应用的 Action Registry，并逐项检查 realm、主体、客户端和权限。下游注册 Action 即进入目录，裁剪模块不会留下条目。目录可见性与 AI 工具暴露分别由各自契约决定。仅声明 write 或 destructive 副作用的 Action 带有 event_trigger_candidate 标记。存量 Action 未声明的风险与副作用返回空字符串，缺少的 Schema 为 null。
 
@@ -125,7 +125,7 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 在画布添加脚本节点后，选择 Node.js 或 Python，在 Monaco 编辑器填写源码。画布将新增的节点 ID 写入图的 `sandbox.nodes`。已有 `sandbox.actions` 对该授权清单中的所有节点生效。使用 API 创建图时须显式列出可派发的节点。
 
-`arguments` 提供默认入参，`mapping` 将工作流输入或可达上游的字段覆盖到同名入参。Node.js 用 `JSON.parse(process.env.AINP_INPUT_JSON)` 读取对象，Python 用 `json.loads(os.environ["AINP_INPUT_JSON"])`。密钥通过租户设置显式授予该工作流，再由 runner 注入环境。填写逻辑名称 `runner_name` 可指定当前租户的在线运行器，省略时选择按 ID 排序的第一个在线运行器。
+`arguments` 提供默认入参，`mapping` 将工作流输入或可达上游的字段覆盖到同名入参。Node.js 用 `JSON.parse(process.env.AINP_INPUT_JSON)` 读取对象，Python 用 `json.loads(os.environ["AINP_INPUT_JSON"])`。密钥通过租户设置显式授予该工作流，再由 runner 注入环境。脚本可按 `runner_name` 精确指定名称，也可通过 `labels` 要求同一节点具备多项环境能力。两项都填时同时匹配，按 ID 升序选择第一台符合条件的在线运行器。编辑器从 `workflow.node_catalog` 的 `runners` 获取当前租户的名称和标签，按条件显示匹配数量。可手填尚未上线的环境标签，零匹配不阻止保存。详见[运行器标签路由](sandbox-runner.md#运行器标签路由)。
 
 作业从节点开始计时，`timeout_seconds` 默认取沙箱配置上限。非零退出码、超时或取消会使节点失败。节点使用沙箱回执中的已脱敏标准输出（回执摘要上限 8192 字节）。有效 JSON 保留原类型，其余作为文本传给下游。脚本应将结果控制在回执上限内。
 

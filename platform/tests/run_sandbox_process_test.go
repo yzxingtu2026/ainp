@@ -53,7 +53,11 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 		return map[string]any{"id": id, "type": kind, "config": config, "position": map[string]int{"x": 0, "y": 0}}
 	}
 	script := func(id, lang, source, key, path string) map[string]any {
-		return node(id, "script", map[string]any{"runner_name": "workflow-jail", "language": lang, "source": source, "mapping": map[string]string{key: path}, "timeout_seconds": 40})
+		config := map[string]any{"runner_name": "workflow-jail", "language": lang, "source": source, "mapping": map[string]string{key: path}, "timeout_seconds": 40}
+		if id == "py" {
+			config["labels"] = []string{"python", "node"}
+		}
+		return node(id, "script", config)
 	}
 	graph := map[string]any{"schema_version": 1, "nodes": []any{node("start", "trigger.manual", map[string]any{}), script("py", "python", pySource, "value", "$input/value"), script("js", "node", jsSource, "fromPython", "$nodes/py/value")}, "edges": []map[string]string{{"source": "start", "target": "py"}, {"source": "py", "target": "js"}}, "sandbox": map[string]any{"nodes": []string{"py", "js"}, "actions": []string{"system.role_list"}}}
 	const admin = "dev:tenant-a:user-a:*"
@@ -63,7 +67,7 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 		t.Fatalf("create: %s", r.Key)
 	}
 	f.expect(f.post("/api/v1/workflows/publish", admin, map[string]any{"code": w.Code, "revision": w.Revision}), "")
-	runner := exec.Command(filepath.Join(bin, "ainp-sandbox-runner"), "-backend", "jail", "-name", "workflow-jail")
+	runner := exec.Command(filepath.Join(bin, "ainp-sandbox-runner"), "-backend", "jail", "-name", "workflow-jail", "--labels", " python,node,python ")
 	runner.Env = []string{"PATH=" + os.Getenv("PATH"), "AINP_SANDBOX_API_BASE=" + f.server.URL, "AINP_SANDBOX_RUNNER_TOKEN=" + f.secret, "AINP_SANDBOX_ROOTFS_DIR=" + rootfs, "AINP_SANDBOX_STATE_DIR=" + filepath.Join(t.TempDir(), "runner")}
 	runner.Stderr = os.Stderr
 	if err := runner.Start(); err != nil {
@@ -76,7 +80,7 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 			t.Fatal(err)
 		}
 		for _, n := range nodes {
-			if n.Name == "workflow-jail" {
+			if n.Name == "workflow-jail" && strings.Join(n.Labels, ",") == "python,node" {
 				return true
 			}
 		}
@@ -135,9 +139,16 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 				for _, tc := range []struct {
 					code, source, summary string
 					seconds               int
-				}{{"script-exit", "raise SystemExit(7)", "执行失败", 20}, {"script-timeout", "import time; time.sleep(60)", "超时", 2}} {
+				}{
+					{"script-exit", "raise SystemExit(7)", "执行失败", 20},
+					{"script-timeout", "import time; time.sleep(60)", "超时", 2},
+					{"script-unmatched", "print(1)", "missing", 20},
+				} {
 					step := script("failed", "python", tc.source, "value", "$input/value")
 					step["config"].(map[string]any)["timeout_seconds"] = tc.seconds
+					if tc.code == "script-unmatched" {
+						step["config"].(map[string]any)["labels"] = []string{"python", "missing"}
+					}
 					graph["nodes"] = []any{node("start", "trigger.manual", map[string]any{}), step}
 					graph["edges"] = []map[string]string{{"source": "start", "target": "failed"}}
 					graph["sandbox"] = map[string]any{"nodes": []string{"failed"}, "actions": []string{}}
@@ -154,6 +165,12 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 						db := tenant.GuardedDB(f.platform.DB).WithContext(f.ownerCtx)
 						return db.Where("run_id=? AND node_id=?", failed.ID, "failed").First(&nodeRun).Error == nil && nodeRun.Status == studio.Failed && strings.Contains(nodeRun.Error, tc.summary)
 					})
+					if tc.code == "script-unmatched" {
+						var jobs int64
+						if err := f.fresh().Raw("SELECT count(*) FROM sandbox_jobs WHERE workflow_run_id=?", failed.ID).Scan(&jobs).Error; err != nil || jobs != 0 {
+							t.Fatalf("unmatched script enqueued jobs=%d err=%v", jobs, err)
+						}
+					}
 				}
 				return
 			}

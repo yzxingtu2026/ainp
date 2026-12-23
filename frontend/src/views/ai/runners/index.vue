@@ -168,6 +168,7 @@ onScopeDispose(resetView);
         {{ $t('runners.copyScript') }}
       </NButton>
     </NAlert>
+    <p v-if="canCreate" class="mb-12px">{{ $t('runners.labelsHint') }}</p>
     <NScrollbar v-if="nodes.length" x-scrollable>
       <NTable single-line>
         <thead>
@@ -275,6 +276,7 @@ onScopeDispose(resetView);
     </template>
     <template v-else>
       <p>{{ $t('runners.runHint') }}</p>
+      <p>{{ $t('runners.labelsHint') }}</p>
       <NButton @click="copy(script(true))">{{ $t('runners.copyScript') }}</NButton>
     </template>
     <template #footer>

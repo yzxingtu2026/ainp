@@ -120,6 +120,10 @@ func TestSandboxRunTokenAccess(t *testing.T) {
 			if err != nil || job.OwnerType != kind {
 				t.Fatalf("dispatch: %v", err)
 			}
+			replay, err := app.SandboxJobs.Create(ctx, submit)
+			if err != nil || replay.ID != job.ID || replay.RunnerID != job.RunnerID {
+				t.Fatalf("same %s step did not reuse the job: %v", kind, err)
+			}
 			r := f.post(protocol.ClaimPath, f.secret, protocol.Claim{Heartbeat: f.hb, JobID: job.ID})
 			var claim protocol.ClaimedJob
 			if r.Code != 0 || json.Unmarshal(r.Data, &claim) != nil || claim.Env["AINP_TOKEN"] == "" {

@@ -131,6 +131,7 @@ describe('runner governance', () => {
     const page = renderPage();
     await flushPromises();
     expect(page.text()).toContain('runners.newHint');
+    expect(page.text()).toContain('runners.labelsHint');
     await click(page, 'runners.copyScript');
     expect(copyPlainText).toHaveBeenLastCalledWith(expect.stringContaining('read -rsp'));
     await click(page, 'runners.generate');

@@ -2211,7 +2211,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                   : {}
             "
             :catalog="
-              ['trigger.action_event', 'branch', 'aggregate', 'agent'].includes(selected.type) ? catalog : undefined
+              ['trigger.action_event', 'branch', 'aggregate', 'agent', 'script'].includes(selected.type) ? catalog : undefined
             "
             :value="selected.config"
             :disabled="!editable"

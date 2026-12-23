@@ -46,6 +46,7 @@ func run(ctx context.Context) error {
 		root = "/var/lib/ainp-sandbox"
 	}
 	hostname, _ := os.Hostname()
+	rawLabels := flag.String("labels", "", "逗号分隔的环境标签，最多 32 个，每个最多 64 个字符")
 	name := flag.String("name", hostname, "节点名称")
 	heartbeat := flag.Duration("heartbeat", 30*time.Second, "心跳间隔")
 	retain := flag.Duration("retention", 0, "启动时清理闲置超过此期限的用户目录，零为永久保留")
@@ -71,6 +72,10 @@ func run(ctx context.Context) error {
 	}
 	if !filepath.IsAbs(root) || *heartbeat <= 0 || *retain < 0 || limits.CPUSeconds <= 0 || limits.PIDs <= 0 || limits.MemoryBytes <= 0 || limits.DiskBytes <= 0 || *name == "" || len(*name) > 128 || flag.NArg() != 0 || (*cgroupRoot != "" && !filepath.IsAbs(*cgroupRoot)) {
 		return errors.New("节点配置无效，请检查名称、路径、心跳和资源预算")
+	}
+	labels, err := client.ParseLabels(*rawLabels)
+	if err != nil {
+		return err
 	}
 	secret, err := token()
 	if err != nil {
@@ -134,7 +139,7 @@ func run(ctx context.Context) error {
 	if err := dirs.Prune(time.Now()); err != nil {
 		return err
 	}
-	return (client.Node{Client: c, Name: *name, Dirs: dirs, Limits: limits, Heartbeat: *heartbeat, Executor: executor}).Run(ctx)
+	return (client.Node{Client: c, Name: *name, Labels: labels, Dirs: dirs, Limits: limits, Heartbeat: *heartbeat, Executor: executor}).Run(ctx)
 }
 
 func main() {

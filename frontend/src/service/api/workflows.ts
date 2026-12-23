@@ -94,6 +94,7 @@ export interface AgentCatalog {
   tools: { key: string; title: string }[];
 }
 export interface Catalog {
+  runners?: { name: string; labels: string[] }[];
   agent?: AgentCatalog;
   media_models?: GenerationModel[];
   previews?: Record<string, Capability[]>;

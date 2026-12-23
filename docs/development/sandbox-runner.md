@@ -2,6 +2,20 @@
 
 租户管理员从 AI → AI运行器签发凭据，每个节点使用独立凭据。页面先创建待领取记录，再由创建者领取一次明文。此后平台仅保存 SHA-256 摘要和掩码前缀。若领取时断网且明文已发出，请吊销原凭据并生成新密钥。
 
+## 运行器标签路由
+
+`sandbox.exec` 和工作流 `script` 配置都接受可选的 `labels` 字符串数组，最多 32 项，每项 1 至 64 个字符。按 runs-on 的 AND 语义精确匹配，区分大小写。省略或传 `[]` 时不限标签。脚本的 `runner_name` 继续按名称精确匹配，与标签条件同时生效。平台用 `sandboxrunner.SelectRunner` 选取当前租户符合条件且 ID 最小的在线节点，不按容量分配。
+
+例如，工具参数 `{"command":"python3 --version","labels":["cuda12.4.1","playwright"]}` 要求同一台节点同时具备两个标签。模型描述只显示在线标签的去重并集，分别出现在两台机器上的标签不能组合派发。无在线节点时隐藏工具。工作流编辑器通过 `workflow.node_catalog` 获取 `runners` 数组，每项仅含 `name` 和 `labels`，无需运维列表权限。目录是打开编辑器时的快照，可以手填尚未上线的标签并保存。派发前会重新查询，找不到匹配节点时报告请求条件，工具返回 `runner_unavailable`，脚本节点失败，均不入队、不自动重试。
+
+官方节点可用 `ainp-sandbox-runner --labels "cuda12.4.1,playwright"` 启动，安装器可用 `--start --labels "cuda12.4.1,playwright"`。按逗号拆分，去除每项首尾空白，按首次出现顺序去重后计数。空项、无效 UTF-8 或超限会在注册前报错。用相同凭据重新启动会替换声明，省略参数可清空标签。
+
+第三方执行器在 v2 Declare 中直接传 `"labels":["windows-latest","playwright"]`。建议用约定的小写环境名，区分滚动系统名称（`windows-latest`）、固定版本（`cuda12.4.1`）和已安装工具（`playwright`）。声明应对应实际环境，不要填写凭据、地址或私有标识。标签仅用于路由，不提供安全隔离、授权、软件安装或命令适配。工作流脚本仍使用 POSIX 命令。租户、身份、工作目录、作业归属及重放绑定校验保持不变。
+
+### 升级与回退
+
+沿用既有节点标签列、协议 v2 和工作流图 v1，无数据库迁移。先升级 API 与 worker，再启用编辑器和启动参数。回退前暂停依赖标签的调用与触发器，等待在途作业结束。将含 `labels` 的脚本恢复到兼容版本或删去该字段后重新发布，核对剩余名称约束能否选中合适环境。旧平台无法保证按标签选派，不能安全省略条件的流程保持停用。回退 runner 时移除 `--labels`，用原凭据重启。
+
 ## 节点协议 v2
 
 客户端与 Host 共用 `platform/framework/sandboxrunner`。在部署的 HTTPS API 基地址上发起 POST，请求头携带 `Authorization: Bearer <节点凭据>`。租户身份来自凭据哈希查出的有效租户。可选 `tenant_id` 用于核对绑定。服务端使用平台收包时间记录心跳。
@@ -87,9 +101,9 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 `builtin:sandbox_exec`（`platform/modules/ai/experience/sandboxexec`）是编译期注册的 RuntimeSlot，列入 `system.operations` Contract 的 RequiredToolSelectors。**在线才可见**是投影期自然结果：`Project` 按 `RunnerDirectory.OnlineRunners` 过滤，目录查询失败按不可见处理；Registry 每轮搜索/加载/投影前刷新，slot 定义静态存在，上下线不做 register/unregister，`ai.tool_catalog_rebuild` 幂等且容忍工具消失。无在线 runner 时执行返回稳定中文引导（`runner_unavailable`），不产生悬空作业。exec 不进 MCP 工具目录（MCP 仅投影 SourceAction）。
 
-输入契约：`command`（必填，≤65536 字节）、`timeout_seconds`（可选，缺省 `exec_default_timeout`，超过 `exec_max_timeout` 拒绝）、`workdir`（可选相对路径，规则同作业派发）。元数据 Risk=medium、SideEffect=external、RequiresConfirmation=true，#110 三档语义原样适用：ask 弹确认、auto/full 免逐次确认，不给 shell 特判。
+输入契约：`command`（必填，≤65536 字节）、`labels`（可选，见[运行器标签路由](#运行器标签路由)）、`timeout_seconds`（可选，缺省 `exec_default_timeout`，超过 `exec_max_timeout` 拒绝）、`workdir`（可选相对路径，规则同作业派发）。元数据 Risk=medium、SideEffect=external、RequiresConfirmation=true，#110 三档语义原样适用：ask 弹确认、auto/full 免逐次确认，不给 shell 特判。
 
-执行链路：确认后的 `Execute` 经 `App.SandboxJobs.Create` 派发（runner 取在线列表首个），交付方式由可选布尔参数 `async` 决定。
+执行链路：确认后的 `Execute` 经 `App.SandboxJobs.Create` 派发（按标签筛选后取 ID 最小的在线节点），交付方式由可选布尔参数 `async` 决定。
 
 | 调用方式 | 对话与结果交付 |
 | --- | --- |
