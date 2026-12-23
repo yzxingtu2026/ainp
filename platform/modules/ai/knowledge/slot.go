@@ -37,13 +37,12 @@ func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirec
 func (*Slot) Metadata() aitool.RuntimeMetadata {
 	return aitool.RuntimeMetadata{
 		WorkflowInput: workflow.KnowledgeInput, StepType: "tool_search", InvocationClass: "knowledge_retrieval",
-		BudgetCategory: "knowledge", MaxCallsPerRun: 4,
 		Observations: []aitool.RuntimeObservation{
 			{Field: "candidate_count", Source: "result_data"}, {Field: "returned_count", Source: "result_data"},
 			{Field: "citation_count", Source: "resource_ref_count"}, {Field: "duration_ms", Source: "result_data"},
 			{Field: "degraded", Source: "result_data"}, {Field: "degrade_reason", Source: "result_data"}, {Field: "cache_hit", Source: "result_data"},
 		},
-		FailureCategories: []string{"invalid_request", "knowledge_budget_exhausted", "authorization_changed", "knowledge_scope_denied", "retriever_failed", "embedding_provenance"},
+		FailureCategories: []string{"invalid_request", "authorization_changed", "knowledge_scope_denied", "retriever_failed", "embedding_provenance"},
 	}
 }
 

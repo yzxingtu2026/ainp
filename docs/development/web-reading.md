@@ -33,7 +33,7 @@ page, err := webreader.New().Read(ctx, webreader.Request{
 
 ## 工具与助手
 
-`builtin:web.read` / 模型名 `web.read` 是 owner `experience/webreading` 的 RuntimeSlot，经 `tooling.RegisterBuiltins` 聚合。遵循知识工具模式：可选绑定、conditional loading、direct discovery；运营助手 Contract 将其列为必选 selector，其他 Agent 需显式绑定并发布新版本。只对当前租户、主体、realm、auth version 一致且关联 Agent Run 的 Scope 投影；复用 Handle、Scope、执行重鉴权、调用事实及工具结果脱敏预算。每 Run 最多四次。内置为低风险只读。选择阿里云时按 medium/paid 投影，ask 每次确认，auto/full 自动放行。即使暂缺密钥也按所选供应商判断。旧的免费投影不能直接升级为付费调用。既有 Conversation 固定 Agent Version，不因升级漂移；新建会话取得包含新工具的 reconciled 版本，租户自定义 Agent 保留原选择。
+`builtin:web.read` / 模型名 `web.read` 是 owner `experience/webreading` 的 RuntimeSlot，经 `tooling.RegisterBuiltins` 聚合。遵循知识工具模式：可选绑定、conditional loading、direct discovery；运营助手 Contract 将其列为必选 selector，其他 Agent 需显式绑定并发布新版本。只对当前租户、主体、realm、auth version 一致且关联 Agent Run 的 Scope 投影；复用 Handle、Scope、执行重鉴权、调用事实及工具结果脱敏预算。内置为低风险只读。选择阿里云时按 medium/paid 投影，ask 每次确认，auto/full 自动放行。即使暂缺密钥也按所选供应商判断。旧的免费投影不能直接升级为付费调用。既有 Conversation 固定 Agent Version，不因升级漂移；新建会话取得包含新工具的 reconciled 版本，租户自定义 Agent 保留原选择。
 
 阅读核心不再对 Markdown 设硬上限：正文在抓取响应上限内完整保留（UTF-8 安全），元信息分别有界。抓取响应上限由租户设置 `ai.web_search.read_max_response_mib` 以 MiB 整数控制（默认 8，范围 1–32，代码内部换算为字节），内置与阿里云两条路径共用；超过上限报 `response_too_large` 而非截断。模型可见大小与截断标记统一由 Tool Runtime 的租户工具结果预算（通用 `truncation`）表达，`truncated` 字段保留为输出契约兼容位。正文只进入受治理的工具结果，Outbox/审计/Step 摘要不包含正文或完整抓取参数。请求禁止凭据参数，但调用方仍不得向工具提交任何秘密；平台会话事实会保留用户和模型实际提交的工具调用。
 
@@ -55,7 +55,7 @@ page, err := webreader.New().Read(ctx, webreader.Request{
 - MIME 白名单仅 `text/html`、`application/xhtml+xml`；与音频下载守卫相同地校验声明长度和有界流读取，HTML 采用更小的 8 MiB 上限（包含自动解压后的响应及字符集解码后字节），DOM 最多 100,000 节点，表格 rowspan/colspan 总展开单元格上限 20,000。中文编码由 `x/net/html/charset` 处理。
 - `NewWithClient` 仅供受信 Host/测试注入；自定义 Transport 必须自行保证实际拨号的公网限制。生产入口全部使用 `New()`。离线 `Extract` 不执行网络操作，供拥有安全抓取边界的受信导入器使用。
 
-稳定失败分类：`invalid_request,unsafe_url,fetch_failed,redirect_limit,http_status,unsupported_content,response_too_large,empty_content,extraction_failed`；Slot 另有授权和调用预算分类。不返回原始网络错误、上游错误正文、响应头或 Set-Cookie。
+稳定失败分类：`invalid_request,unsafe_url,fetch_failed,redirect_limit,http_status,unsupported_content,response_too_large,empty_content,extraction_failed`；Slot 另有授权失败分类。不返回原始网络错误、上游错误正文、响应头或 Set-Cookie。
 
 ## 可选 JavaScript 渲染（#346）
 

@@ -38,8 +38,8 @@ func (*Slot) Definition() aitool.Definition {
 
 func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 func (*Slot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "web_search", BudgetCategory: "web_search", MaxCallsPerRun: 4,
-		FailureCategories: []string{"invalid_request", "authorization_changed", "settings_unavailable", "not_configured", "provider_failed", "rate_limited", "timeout", "web_search_budget_exhausted"}}
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "web_search",
+		FailureCategories: []string{"invalid_request", "authorization_changed", "settings_unavailable", "not_configured", "provider_failed", "rate_limited", "timeout"}}
 }
 
 func (*Slot) Project(ctx context.Context, scope aitool.RuntimeScope, d aitool.Definition) (aitool.Definition, bool, error) {

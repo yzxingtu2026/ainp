@@ -19,7 +19,6 @@ const (
 	AttachmentResourceType = "ai.page_capture"
 	AttachmentField        = "capture"
 	FulfillmentKind        = "page.capture"
-	DefaultMaxCallsPerRun  = 3
 	DefaultTimeoutSeconds  = 30
 )
 
@@ -67,8 +66,6 @@ func (*Slot) Metadata() aitool.RuntimeMetadata {
 	return aitool.RuntimeMetadata{
 		StepType:                 "tool_execute",
 		InvocationClass:          "page_capture",
-		BudgetCategory:           "page_capture",
-		MaxCallsPerRun:           DefaultMaxCallsPerRun,
 		ClientFulfillment:        true,
 		FulfillmentTimeoutSecond: DefaultTimeoutSeconds,
 		Observations: []aitool.RuntimeObservation{
@@ -76,7 +73,6 @@ func (*Slot) Metadata() aitool.RuntimeMetadata {
 		},
 		FailureCategories: []string{
 			"invalid_request",
-			"page_capture_budget_exhausted",
 			"authorization_changed",
 			"capability_not_supported",
 			"capture_timeout",

@@ -140,7 +140,7 @@ Host 在内置 AI 与全部下游模块注册后统一应用 contribution，再�
 
 ### 贡献内置级工具
 
-需要动态投影、专用预算或观测的下游工具由 Module 实现可选的 `host.ToolSlotProvider`，返回 `[]aitool.RuntimeSlot`。Host 在所有模块 `Register` 后按 Module ID 顺序调用 `ToolSlots()`，通过 `tooling.RegisterBuiltins` 注册，再刷新工具目录、应用 Agent Contract contribution、验证 capability 并 Reconcile 租户 Catalog。API 和 Worker 共用此流程；Setup 不运行工具，因此不注册 Slot。示例见 `platform/examples/downstream/modules/orders/catalog/summary_slot.go` 与该模块的 `ToolSlots()`。
+需要动态投影或观测的下游工具由 Module 实现可选的 `host.ToolSlotProvider`，返回 `[]aitool.RuntimeSlot`。Host 在所有模块 `Register` 后按 Module ID 顺序调用 `ToolSlots()`，通过 `tooling.RegisterBuiltins` 注册，再刷新工具目录、应用 Agent Contract contribution、验证 capability 并 Reconcile 租户 Catalog。API 和 Worker 共用此流程；Setup 不运行工具，因此不注册 Slot。示例见 `platform/examples/downstream/modules/orders/catalog/summary_slot.go` 与该模块的 `ToolSlots()`。
 
 下游 Slot 的 Definition Source 仅允许 `builtin`、`plugin`、`http`；`meta` 和 `action` 由平台 Provider 专属。Tool ID 或 RuntimeRef 与内置工具、其他下游 Slot 冲突会使启动失败，错误包含贡献模块 ID；不能覆盖或禁用内置工具。Definition 仍须完整声明风险、权限、绑定、加载和运行元数据，`Project` 只能收紧可用性。暴露的 capability 必须由可达 Agent Contract 覆盖，例如同时实现 `AgentContractContributionProvider` 向 `system.operations@1.0.0` 贡献 `AllowedToolCapabilities`；Host 不自动扩权。示例 Slot 使用可选绑定，需经已授权的 Agent Tool Binding 将其精确加入 Scope 后才能发现。
 

@@ -66,7 +66,7 @@ func (*Slot) Definition() aitool.Definition {
 func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 
 func (*Slot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "video_generation", BudgetCategory: "video_generation", MaxCallsPerRun: 4, FailureCategories: []string{"invalid_request", "attachment_unavailable", "model_unavailable", "generation_failed", "timeout"}}
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "video_generation", FailureCategories: []string{"invalid_request", "attachment_unavailable", "model_unavailable", "generation_failed", "timeout"}}
 }
 
 func (s *Slot) alias(ctx context.Context, tenant string) string {

@@ -38,9 +38,8 @@ func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirec
 func (*Slot) Metadata() aitool.RuntimeMetadata {
 	return aitool.RuntimeMetadata{
 		StepType: "tool_search", InvocationClass: "navigation_retrieval",
-		BudgetCategory: "navigation", MaxCallsPerRun: 4,
 		Observations:      []aitool.RuntimeObservation{{Field: "returned_count", Source: "result_data"}},
-		FailureCategories: []string{"invalid_request", "navigation_budget_exhausted", "authorization_changed", "navigation_search_failed"},
+		FailureCategories: []string{"invalid_request", "authorization_changed", "navigation_search_failed"},
 	}
 }
 

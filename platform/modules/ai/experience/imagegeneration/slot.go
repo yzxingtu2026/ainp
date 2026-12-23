@@ -76,7 +76,7 @@ func (s *Slot) CompatibilityAliases() []aitool.Definition {
 
 func (*Slot) DiscoveryMode() aitool.DiscoveryMode { return aitool.DiscoveryDirect }
 func (*Slot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "image_generation", BudgetCategory: "image_generation", MaxCallsPerRun: 4, FailureCategories: []string{"invalid_request", "attachment_unavailable", "model_unavailable", "generation_failed"}}
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "image_generation", FailureCategories: []string{"invalid_request", "attachment_unavailable", "model_unavailable", "generation_failed"}}
 }
 
 func (s *Slot) configured(ctx context.Context, tenant string) bool {

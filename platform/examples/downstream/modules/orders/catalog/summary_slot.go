@@ -34,7 +34,7 @@ func (SummarySlot) Project(_ context.Context, _ aitool.RuntimeScope, definition 
 }
 
 func (SummarySlot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "orders_summary", BudgetCategory: "orders_summary", MaxCallsPerRun: 3, FailureCategories: []string{"summary_failed"}}
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "orders_summary", FailureCategories: []string{"summary_failed"}}
 }
 
 func (SummarySlot) Execute(context.Context, aitool.LoadedTool, json.RawMessage) (*aitool.Result, error) {

@@ -162,9 +162,7 @@ func (s workflowReadSlot) Definition() aitool.Definition {
 	return d
 }
 func (s workflowReadSlot) Metadata() aitool.RuntimeMetadata {
-	m := s.fakeRuntimeSlot.Metadata()
-	m.MaxCallsPerRun = 0
-	return m
+	return s.fakeRuntimeSlot.Metadata()
 }
 
 func TestWorkflowAgentPermissionAndCapabilities(t *testing.T) {

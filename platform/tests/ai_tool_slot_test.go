@@ -30,7 +30,7 @@ func (s *fakeRuntimeSlot) Project(_ context.Context, scope aitool.RuntimeScope, 
 	return d, s.visible, nil
 }
 func (s *fakeRuntimeSlot) Metadata() aitool.RuntimeMetadata {
-	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "fake", BudgetCategory: "fake", MaxCallsPerRun: 2, Observations: []aitool.RuntimeObservation{{Field: "count", Source: "result_data"}}, FailureCategories: []string{"fake_failed"}}
+	return aitool.RuntimeMetadata{StepType: "tool_execute", InvocationClass: "fake", Observations: []aitool.RuntimeObservation{{Field: "count", Source: "result_data"}}, FailureCategories: []string{"fake_failed"}}
 }
 func (s *fakeRuntimeSlot) Execute(context.Context, aitool.LoadedTool, json.RawMessage) (*aitool.Result, error) {
 	return &aitool.Result{Status: "completed", Summary: "done"}, nil
@@ -72,7 +72,7 @@ func TestRuntimeToolSlotsAreStableComposableAndExecutable(t *testing.T) {
 		t.Fatalf("slot execution failed: %#v %v", result, err)
 	}
 	metadata, ok := r.SlotMetadata(a.id)
-	if !ok || metadata.MaxCallsPerRun != 2 || metadata.Observations[0].Field != "count" {
+	if !ok || metadata.Observations[0].Field != "count" {
 		t.Fatalf("slot metadata mismatch: %#v", metadata)
 	}
 }

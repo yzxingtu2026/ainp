@@ -32,9 +32,7 @@ func (l *longLookup) Definition() aitool.Definition {
 }
 
 func (l *longLookup) Metadata() aitool.RuntimeMetadata {
-	meta := l.fakeRuntimeSlot.Metadata()
-	meta.MaxCallsPerRun = 0
-	return meta
+	return l.fakeRuntimeSlot.Metadata()
 }
 func (l *longLookup) Execute(context.Context, aitool.LoadedTool, json.RawMessage) (*aitool.Result, error) {
 	l.calls.Add(1)
