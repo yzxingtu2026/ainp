@@ -19,13 +19,34 @@ import (
 )
 
 const (
-	Article          = "article"
-	Full             = "full"
-	MaxResponseBytes = 8 << 20
-	MaxMarkdownBytes = 12000
-	Timeout          = 20 * time.Second
-	MaxRedirects     = 5
+	Article                 = "article"
+	Full                    = "full"
+	MaxResponseBytes        = 8 << 20
+	MinResponseBytes        = 1 << 20
+	ResponseBytesCeiling    = 32 << 20
+	Timeout                 = 20 * time.Second
+	MaxRedirects            = 5
+	ReadMaxResponseBytesKey = "read_max_response_bytes"
 )
+
+type responseLimitKey struct{}
+
+// WithResponseLimit carries the tenant-configured fetch ceiling for one read.
+// Model-visible size is bounded separately by the tool result budget.
+func WithResponseLimit(ctx context.Context, n int64) context.Context {
+	return context.WithValue(ctx, responseLimitKey{}, n)
+}
+
+func responseLimit(ctx context.Context) int64 {
+	n, _ := ctx.Value(responseLimitKey{}).(int64)
+	if n < MinResponseBytes {
+		return MaxResponseBytes
+	}
+	if n > ResponseBytesCeiling {
+		return ResponseBytesCeiling
+	}
+	return n
+}
 
 // Request deliberately has no headers, cookies, credentials or browser options.
 type Request struct {
@@ -236,14 +257,15 @@ func (r *Reader) Read(ctx context.Context, input Request) (result Result, err er
 	if parseErr != nil || typ != "text/html" && typ != "application/xhtml+xml" {
 		return result, failure("unsupported_content")
 	}
-	if resp.ContentLength > MaxResponseBytes {
+	limit := responseLimit(ctx)
+	if resp.ContentLength > limit {
 		return result, failure("response_too_large")
 	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBytes+1))
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if readErr != nil {
 		return result, failure("fetch_failed")
 	}
-	if len(body) > MaxResponseBytes {
+	if int64(len(body)) > limit {
 		return result, failure("response_too_large")
 	}
 	finalURL := req.URL
@@ -254,7 +276,7 @@ func (r *Reader) Read(ctx context.Context, input Request) (result Result, err er
 		return result, failure("fetch_failed")
 	}
 	if r.chromium == "" {
-		result, err = Extract(body, resp.Header.Get("Content-Type"), finalURL, input.Mode)
+		result, err = extract(ctx, body, resp.Header.Get("Content-Type"), finalURL, input.Mode, nil)
 	} else {
 		result, err = r.readWithFallback(ctx, finalURL, body, resp.Header, input.Mode)
 	}

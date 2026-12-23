@@ -455,6 +455,7 @@ func registerVisibilityDemoSetting(a *app.App) error {
 
 func registerWebSearchSetting(a *app.App) error {
 	one, maxResults, maxTimeout := 1.0, float64(websearch.MaxResults), float64(websearch.MaxTimeoutSeconds)
+	minResp, maxResp, stepResp := float64(webreader.MinResponseBytes), float64(webreader.ResponseBytesCeiling), float64(1<<20)
 	return a.RegisterSettingDefinition(setting.Definition{
 		Key: websearch.SettingKey, CategoryKey: "ai", GroupKey: "web_search", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, Permission: ActionSettingList, SchemaVersion: 1,
 		Title: "联网搜索", TitleKey: "setting.definition.ai.web_search.title",
@@ -470,6 +471,7 @@ func registerWebSearchSetting(a *app.App) error {
 			{Key: "aliyun_api_key", Type: setting.FieldSecret, Label: "阿里云 CleverSee API Key", LabelKey: "setting.field.ai.web_search.aliyun_api_key.label", MaxLength: intPtr(1024), VisibleWhen: &setting.VisibleWhen{AnyOf: []setting.VisibilityCondition{{Field: "provider", Eq: websearch.Aliyun}, {Field: webreader.ReadProviderKey, Eq: webreader.ProviderAliyun}}}},
 			{Key: "max_results", Type: setting.FieldNumber, Label: "最大结果条数", LabelKey: "setting.field.ai.web_search.max_results.label", Required: true, Default: 5, Min: &one, Max: &maxResults, Step: &one},
 			{Key: "timeout_seconds", Type: setting.FieldNumber, Label: "总超时（秒）", LabelKey: "setting.field.ai.web_search.timeout_seconds.label", Required: true, Default: 30, Min: &one, Max: &maxTimeout, Step: &one},
+			{Key: webreader.ReadMaxResponseBytesKey, Type: setting.FieldNumber, Label: "网页读取响应上限（字节）", LabelKey: "setting.field.ai.web_search.read_max_response_bytes.label", Required: true, Default: float64(webreader.MaxResponseBytes), Min: &minResp, Max: &maxResp, Step: &stepResp},
 		},
 	})
 }

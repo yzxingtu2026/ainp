@@ -207,7 +207,7 @@ func TestWebReaderBrowserSPA(t *testing.T) {
 		t.Fatalf("SPA not loaded: %+v %v requests=%d", result, err, requests.Load())
 	}
 	page := result.Data.(webreader.Result)
-	if !page.Fallback || !page.Untrusted || !page.Truncated || page.Mode != "full" || page.Title != "动态资料" || !strings.Contains(page.Warning, "JavaScript rendered") || !strings.HasPrefix(page.Markdown, "UNTRUSTED WEB REFERENCE") || !strings.Contains(page.Markdown, "| 动态单元格") || strings.Contains(page.Markdown, "hidden-sentinel") || len(page.Markdown) > webreader.MaxMarkdownBytes {
+	if !page.Fallback || !page.Untrusted || page.Mode != "full" || page.Title != "动态资料" || !strings.Contains(page.Warning, "JavaScript rendered") || !strings.HasPrefix(page.Markdown, "UNTRUSTED WEB REFERENCE") || !strings.Contains(page.Markdown, "| 动态单元格") || strings.Contains(page.Markdown, "hidden-sentinel") {
 		t.Fatalf("incorrect rendered result: bytes=%d fallback=%v title=%q", len(page.Markdown), page.Fallback, page.Title)
 	}
 	assertNoBrowserFiles(t, tmp)

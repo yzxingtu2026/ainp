@@ -235,7 +235,7 @@ func testWebReaderWorkflowWorker(t *testing.T, expected string, paid bool) {
 					if paid && (page.Fallback || strings.Contains(string(row.OutputJSON), "worker-fixture")) {
 						t.Fatal("paid provider missing or secret leaked")
 					}
-					if os.Getenv("AINP_WEB_READER_WORKER_SPA") == "1" && (!page.Fallback || !page.Truncated || !strings.Contains(page.Warning, "JavaScript rendered")) {
+					if os.Getenv("AINP_WEB_READER_WORKER_SPA") == "1" && (!page.Fallback || !strings.Contains(page.Warning, "JavaScript rendered")) {
 						t.Fatal("worker did not use bounded rendering fallback")
 					}
 					return

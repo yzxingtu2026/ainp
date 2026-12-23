@@ -57,7 +57,7 @@ func checkSearchSecrets(t *testing.T, svc *settings.SettingService, ctx, other c
 		}
 	}
 	eff, err := svc.Provider().GetFresh(other, "tenant-b", websearch.SettingKey)
-	if err != nil || eff.Revision != 0 || len(eff.Values) != 4 || eff.Values["read_provider"] != "builtin" {
+	if err != nil || eff.Revision != 0 || len(eff.Values) != 5 || eff.Values["read_provider"] != "builtin" {
 		t.Fatal("tenant isolation")
 	}
 }

@@ -94,10 +94,10 @@ func TestWebReaderExtraction(t *testing.T) {
 			}
 		}
 	})
-	t.Run("bounded_UTF8", func(t *testing.T) {
+	t.Run("full_content_utf8", func(t *testing.T) {
 		got, err := webreader.Extract([]byte(`<meta charset="utf-8"><p>`+strings.Repeat("中文", 20000)+`</p>`), "text/html", u, "full")
-		if err != nil || !got.Truncated || !utf8.ValidString(got.Markdown) || len(got.Markdown) > webreader.MaxMarkdownBytes {
-			t.Fatalf("unbounded output: %d %v", len(got.Markdown), err)
+		if err != nil || got.Truncated || !utf8.ValidString(got.Markdown) || !strings.Contains(got.Markdown, strings.Repeat("中文", 20000)) {
+			t.Fatalf("clipped or invalid output: %d %v", len(got.Markdown), err)
 		}
 	})
 	t.Run("multiline_table_and_span_budget", func(t *testing.T) {

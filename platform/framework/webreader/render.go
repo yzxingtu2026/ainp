@@ -28,7 +28,7 @@ var browserSlots = sync.OnceValue(func() chan struct{} { return make(chan struct
 
 func (r *Reader) readWithFallback(ctx context.Context, u *url.URL, body []byte, headers http.Header, mode string) (Result, error) {
 	var shell bool
-	static, err := extract(body, headers.Get("Content-Type"), u, mode, &shell)
+	static, err := extract(ctx, body, headers.Get("Content-Type"), u, mode, &shell)
 	var safe *Error
 	if err != nil {
 		if !errors.As(err, &safe) || (safe.Category != "empty_content" && safe.Category != "extraction_failed") {
@@ -43,7 +43,7 @@ func (r *Reader) readWithFallback(ctx context.Context, u *url.URL, body []byte, 
 	html, renderErr := r.renderPage(ctx, u.String(), body, headers)
 	if renderErr == nil {
 		// CDP serializes the DOM in UTF-8 even if the source declared GBK.
-		rendered, extractErr := Extract([]byte(html), "text/html; charset=utf-8", u, mode)
+		rendered, extractErr := extract(ctx, []byte(html), "text/html; charset=utf-8", u, mode, nil)
 		if extractErr == nil && rendered.Markdown != static.Markdown {
 			rendered.Fallback = true
 			rendered.Warning = trustWarning + " JavaScript rendered in an isolated browser; content may be incomplete."

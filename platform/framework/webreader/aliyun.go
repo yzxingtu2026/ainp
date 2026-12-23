@@ -96,14 +96,15 @@ func (r *AliyunReader) call(ctx context.Context, req Request, key, tier string) 
 		return Result{}, &Error{Category: "fetch_failed"}
 	}
 	defer res.Body.Close()
-	if res.ContentLength > MaxResponseBytes {
+	limit := responseLimit(ctx)
+	if res.ContentLength > limit {
 		return Result{}, &Error{Category: "response_too_large"}
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, MaxResponseBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || ctx.Err() != nil {
 		return Result{}, &Error{Category: "fetch_failed"}
 	}
-	if len(raw) > MaxResponseBytes {
+	if int64(len(raw)) > limit {
 		return Result{}, &Error{Category: "response_too_large"}
 	}
 	var reply struct {

@@ -13,7 +13,7 @@ go test ./tests -run '^Test(WebReader|WebSearch|SettingVisibleWhen|SettingAction
 (cd ../frontend && corepack pnpm install --frozen-lockfile && corepack pnpm typecheck && corepack pnpm exec vitest run tests/setting-visibility.test.ts src/views/system/settings/secret-state.test.ts)
 ```
 
-核对 Basic、full 直达 Scrape、空白正文与失败升级、密钥隔离、重定向拒绝、错误分类与有界脱敏、UTF-8 截断、公网守卫、回退、四种供应商组合、旧配置、付费确认和授权切换。空筛选只验证编译。
+核对 Basic、full 直达 Scrape、空白正文与失败升级、密钥隔离、重定向拒绝、错误分类与有界脱敏、UTF-8 正文完整保留（无硬截断）、可配置响应上限超限报 `response_too_large`、公网守卫、回退、四种供应商组合、旧配置、付费确认和授权切换。空筛选只验证编译。
 
 ## 审查实测
 

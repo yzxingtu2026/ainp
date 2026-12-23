@@ -22,6 +22,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
 	"github.com/yzxingtu2026/ainp/platform/framework/prompt"
 	"github.com/yzxingtu2026/ainp/platform/framework/setting"
+	"github.com/yzxingtu2026/ainp/platform/framework/webreader"
 	"github.com/yzxingtu2026/ainp/platform/framework/websearch"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
@@ -50,7 +51,7 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 		t.Fatal(err)
 	}
 	def, ok := a.Settings.GetDefinition(websearch.SettingKey)
-	if !ok || def.Scope != setting.ScopeTenant || def.GroupKey != "web_search" || len(def.Fields) != 6 {
+	if !ok || def.Scope != setting.ScopeTenant || def.GroupKey != "web_search" || len(def.Fields) != 7 {
 		t.Fatal("missing tenant web search definition")
 	}
 	for _, field := range def.Fields {
@@ -69,7 +70,7 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 		}
 	}
 	values := setting.DefaultValues(def)
-	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 4 || values["read_provider"] != "builtin" {
+	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 5 || values["read_provider"] != "builtin" || values[webreader.ReadMaxResponseBytesKey] != float64(webreader.MaxResponseBytes) {
 		t.Fatal("unsafe or missing defaults")
 	}
 	cipher, err := credential.NewAESGCMCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))
@@ -157,7 +158,7 @@ func TestWebSearchGuardedContent(t *testing.T) {
 		t.Fatalf("read guards: %v %d", err, reads)
 	}
 	page := got.Items[2]
-	if !strings.Contains(page.Content, "中文语义") || strings.Contains(page.Title, "bocha-fixture") || !page.Truncated || !utf8.ValidString(page.Snippet) || len(page.Snippet) > 1200 {
+	if !strings.Contains(page.Content, "中文语义") || strings.Contains(page.Title, "bocha-fixture") || !utf8.ValidString(page.Snippet) || len(page.Snippet) > 1200 {
 		t.Fatal("unbounded or unsafe content")
 	}
 }

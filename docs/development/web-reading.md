@@ -35,7 +35,7 @@ page, err := webreader.New().Read(ctx, webreader.Request{
 
 `builtin:web.read` / 模型名 `web.read` 是 owner `experience/webreading` 的 RuntimeSlot，经 `tooling.RegisterBuiltins` 聚合。遵循知识工具模式：可选绑定、conditional loading、direct discovery；运营助手 Contract 将其列为必选 selector，其他 Agent 需显式绑定并发布新版本。只对当前租户、主体、realm、auth version 一致且关联 Agent Run 的 Scope 投影；复用 Handle、Scope、执行重鉴权、调用事实及工具结果脱敏预算。每 Run 最多四次。内置为低风险只读。选择阿里云时按 medium/paid 投影，ask 每次确认，auto/full 自动放行。即使暂缺密钥也按所选供应商判断。旧的免费投影不能直接升级为付费调用。既有 Conversation 固定 Agent Version，不因升级漂移；新建会话取得包含新工具的 reconciled 版本，租户自定义 Agent 保留原选择。
 
-返回的 Markdown 上限为 12,000 UTF-8 字节，元信息分别有界；Tool Runtime 仍可按租户预算进一步裁剪，`truncated` 是阅读核心自身的截断标志，Runtime 截断另看通用 `truncation`。正文只进入受治理的工具结果，Outbox/审计/Step 摘要不包含正文或完整抓取参数。请求禁止凭据参数，但调用方仍不得向工具提交任何秘密；平台会话事实会保留用户和模型实际提交的工具调用。
+阅读核心不再对 Markdown 设硬上限：正文在抓取响应上限内完整保留（UTF-8 安全），元信息分别有界。抓取响应上限由租户设置 `ai.web_search.read_max_response_bytes` 控制（默认 8 MiB，范围 1–32 MiB），内置与阿里云两条路径共用；超过上限报 `response_too_large` 而非截断。模型可见大小与截断标记统一由 Tool Runtime 的租户工具结果预算（通用 `truncation`）表达，`truncated` 字段保留为输出契约兼容位。正文只进入受治理的工具结果，Outbox/审计/Step 摘要不包含正文或完整抓取参数。请求禁止凭据参数，但调用方仍不得向工具提交任何秘密；平台会话事实会保留用户和模型实际提交的工具调用。
 
 ## 工作流节点
 

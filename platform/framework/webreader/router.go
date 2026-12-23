@@ -43,14 +43,21 @@ func NewRouterWithAliyun(settings *setting.Provider, builtin Service, aliyun *Al
 	return &Router{settings: settings, builtin: builtin, aliyun: aliyun}
 }
 
-func (r *Router) config(ctx context.Context) (paid bool, key string) {
+func (r *Router) config(ctx context.Context) (paid bool, key string, limit int64) {
 	ac := auth.MustFromContext(ctx)
 	if r.settings == nil || ac.TenantID == "" {
-		return false, ""
+		return false, "", MaxResponseBytes
 	}
 	eff, err := r.settings.GetFresh(ctx, ac.TenantID, SettingKey)
-	if err != nil || eff.Values[ReadProviderKey] != ProviderAliyun {
-		return false, ""
+	if err != nil {
+		return false, "", MaxResponseBytes
+	}
+	limit = MaxResponseBytes
+	if n, ok := eff.Values[ReadMaxResponseBytesKey].(float64); ok && n >= MinResponseBytes {
+		limit = int64(n)
+	}
+	if eff.Values[ReadProviderKey] != ProviderAliyun {
+		return false, "", limit
 	}
 	for _, field := range eff.Definition.Fields {
 		if field.Key == "aliyun_api_key" && field.Type == setting.FieldSecret {
@@ -58,7 +65,7 @@ func (r *Router) config(ctx context.Context) (paid bool, key string) {
 			break
 		}
 	}
-	return true, strings.TrimSpace(key)
+	return true, strings.TrimSpace(key), limit
 }
 
 func (r *Router) RequiresPayment(ctx context.Context) bool {
@@ -79,7 +86,8 @@ func (r *Router) ReadAuthorized(ctx context.Context, req Request, authorized boo
 	if !ac.Authenticated || ac.Realm != auth.RealmTenant || ac.PrincipalID == "" || ac.TenantID == "" {
 		return Result{}, failure("authorization_changed")
 	}
-	paid, key := r.config(ctx)
+	paid, key, limit := r.config(ctx)
+	ctx = WithResponseLimit(ctx, limit)
 	if !paid {
 		return r.builtin.Read(ctx, req)
 	}

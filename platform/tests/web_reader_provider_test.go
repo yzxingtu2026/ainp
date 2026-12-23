@@ -127,7 +127,7 @@ func TestWebReaderReadPageErrors(t *testing.T) {
 		}
 	}
 	got, err := reader.Read(t.Context(), webreader.Request{URL: webTestURL}, "aliyun-fixture")
-	if err != nil || !got.Truncated || !utf8.ValidString(got.Markdown) || len(got.Markdown) > webreader.MaxMarkdownBytes || strings.Contains(got.Markdown+got.Title, "fixture") {
+	if err != nil || !utf8.ValidString(got.Markdown) || strings.Contains(got.Markdown+got.Title, "fixture") {
 		t.Fatal("unsafe result")
 	}
 }
@@ -267,6 +267,9 @@ func TestWebReaderSettingVisibility(t *testing.T) {
 		if field.Key == "read_provider" && (field.Type != setting.FieldSelect || len(field.Options) != 2 || field.Options[0].Value != "builtin" || field.Options[1].Value != "aliyun") {
 			t.Fatal("unsupported reader")
 		}
+		if field.Key == webreader.ReadMaxResponseBytesKey && (field.Type != setting.FieldNumber || field.Default != float64(webreader.MaxResponseBytes) || field.Min == nil || *field.Min != float64(webreader.MinResponseBytes) || field.Max == nil || *field.Max != float64(webreader.ResponseBytesCeiling)) {
+			t.Fatal("response limit field contract")
+		}
 	}
 	for _, s := range []string{"bocha", "aliyun"} {
 		for _, r := range []string{"builtin", "aliyun"} {
@@ -275,6 +278,27 @@ func TestWebReaderSettingVisibility(t *testing.T) {
 				t.Fatal("incorrect key visibility", s, r)
 			}
 		}
+	}
+}
+
+func TestWebReaderResponseLimitSetting(t *testing.T) {
+	p, v := searchSettings(t)
+	ctx := webActor()
+	big := "<html><body><p>" + strings.Repeat("中文", 400000) + "</p></body></html>"
+	router := webreader.NewRouterWithAliyun(p, webFixture(func(r *http.Request) (*http.Response, error) {
+		return webResponse(r, "text/html; charset=utf-8", big), nil
+	}), webreader.NewAliyunReader(nil))
+	v["read_provider"] = "builtin"
+	v[webreader.ReadMaxResponseBytesKey] = float64(webreader.MinResponseBytes)
+	_, err := router.Read(ctx, webreader.Request{URL: webTestURL})
+	var safe *webreader.Error
+	if !errors.As(err, &safe) || safe.Category != "response_too_large" {
+		t.Fatalf("configured cap not enforced: %v", err)
+	}
+	v[webreader.ReadMaxResponseBytesKey] = float64(webreader.MaxResponseBytes)
+	got, err := router.Read(ctx, webreader.Request{URL: webTestURL, Mode: "full"})
+	if err != nil || got.Truncated || !strings.Contains(got.Markdown, strings.Repeat("中文", 400000)) {
+		t.Fatalf("full content clipped at default cap: %d %v", len(got.Markdown), err)
 	}
 }
 
