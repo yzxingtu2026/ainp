@@ -310,7 +310,7 @@ function finalizeRunGroupMeta(group: RenderedRunItem) {
 /**
  * 按 run 分组渲染：同一次 run 的 assistant 消息归为一个消息块（共用一个头像）。
  * 运行中（live）按消息顺序穿插「文本段 / 工具操作段」，工具调用随会话位置实时展示；
- * 结束后（settled）合并为折叠的思考/叙述面板（按原时序）+ 一个文本段 + 一个工具汇总组（「已处理 N 个操作」）。
+ * 结束后（settled）聚合为单个折叠的思考/叙述面板（原文按原时序拼接）+ 一个文本段 + 一个工具汇总组（「已处理 N 个操作」）。
  * user 消息单独渲染；system 为内部运行时事件，仅入模型上下文，不对用户展示。
  */
 const renderedItems = computed<RenderedItem[]>(() => {
@@ -466,7 +466,7 @@ const renderedItems = computed<RenderedItem[]>(() => {
     const texts: string[] = [];
     const operations: ToolOperation[] = [];
     const media: RunSegment[] = [];
-    const narration: RunSegment[] = [];
+    const narration: Array<Extract<RunSegment, { kind: 'reasoning' | 'process' }>> = [];
     for (const segment of group.segments) {
       if (segment.kind === 'text') texts.push(segment.text);
       else if (segment.kind === 'operations') operations.push(...segment.operations);
@@ -474,7 +474,13 @@ const renderedItems = computed<RenderedItem[]>(() => {
       else narration.push(segment);
     }
     const merged: RunSegment[] = [];
-    merged.push(...narration);
+    if (narration.length > 0) {
+      merged.push({
+        kind: group.reasoning ? 'reasoning' : 'process',
+        key: `${group.runId}-narration`,
+        text: narration.map(segment => segment.text).join('\n\n')
+      });
+    }
     if (texts.length > 0) merged.push({ kind: 'text', key: `${group.runId}-text`, text: texts.join('\n\n') });
     merged.push(...media);
     if (operations.length > 0) merged.push({ kind: 'operations', key: `${group.runId}-ops`, operations });

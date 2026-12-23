@@ -279,7 +279,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(wrapper.get('.md-stub').attributes('data-streaming')).toBe('false');
   });
 
-  it('keeps reasoning attached to each tool turn and folds historical panels', () => {
+  it('aggregates settled reasoning into one folded panel', async () => {
     const messages = [
       {
         id: 'a',
@@ -323,10 +323,16 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     });
     mounted.push(wrapper);
     const panels = wrapper.findAll('section');
-    expect(panels).toHaveLength(2);
+    expect(panels).toHaveLength(1);
     expect(wrapper.text()).not.toContain('第一轮思考');
+    expect(wrapper.text()).not.toContain('第二轮思考');
     expect(wrapper.text()).toContain('先查工具');
     expect(wrapper.text()).toContain('最终回答');
+    await panels[0].get('button').trigger('click');
+    const panelText = panels[0].text();
+    expect(panelText).toContain('第一轮思考');
+    expect(panelText).toContain('第二轮思考');
+    expect(panelText.indexOf('第一轮思考')).toBeLessThan(panelText.indexOf('第二轮思考'));
   });
 
   it('folds intermediate tool-turn narration out of the settled reply', async () => {
@@ -378,7 +384,7 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(wrapper.text()).toContain('智能体节点被拦截');
   });
 
-  it('collapses a settled reasoning run into folded panels, one reply text, and one operations summary', async () => {
+  it('collapses a settled reasoning run into one folded panel, one reply text, and one operations summary', async () => {
     const messages = [
       {
         id: 'a',
@@ -441,15 +447,9 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     mounted.push(wrapper);
 
     const panels = wrapper.findAll('section');
-    expect(panels.map(panel => panel.get('button').text())).toEqual([
-      'chat.reasoningComplete',
-      'chat.processNarration',
-      'chat.reasoningComplete',
-      'chat.processNarration'
-    ]);
-    for (const panel of panels) {
-      expect(panel.get('button').attributes('aria-expanded')).toBe('false');
-    }
+    expect(panels).toHaveLength(1);
+    expect(panels[0].get('button').text()).toBe('chat.reasoningComplete');
+    expect(panels[0].get('button').attributes('aria-expanded')).toBe('false');
     expect(wrapper.text()).not.toContain('第一轮思考');
     expect(wrapper.text()).not.toContain('第二轮思考');
     expect(wrapper.text()).not.toContain('先查工具');
@@ -464,9 +464,13 @@ describe('ChatMessageList multimodal history, streaming caret, and turn actions'
     expect(operationGroups[0].attributes('data-count')).toBe('2');
 
     await panels[0].get('button').trigger('click');
-    expect(wrapper.text()).toContain('第一轮思考');
-    await panels[1].get('button').trigger('click');
-    expect(wrapper.text()).toContain('先查工具');
+    const panelText = panels[0].text();
+    for (const fragment of ['第一轮思考', '先查工具', '第二轮思考', '再处理一步']) {
+      expect(panelText).toContain(fragment);
+    }
+    expect(panelText.indexOf('第一轮思考')).toBeLessThan(panelText.indexOf('先查工具'));
+    expect(panelText.indexOf('先查工具')).toBeLessThan(panelText.indexOf('第二轮思考'));
+    expect(panelText.indexOf('第二轮思考')).toBeLessThan(panelText.indexOf('再处理一步'));
   });
 });
 
