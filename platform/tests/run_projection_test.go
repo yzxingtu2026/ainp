@@ -67,19 +67,25 @@ func runProjectionFixture(t *testing.T) (*action.Registry, *auth.Context) {
 func TestRunProjectionEligibility(t *testing.T) {
 	r, ac := runProjectionFixture(t)
 	p := action.ProjectRunActions(r, ac)
-	if !slices.Equal(p.IDs(), []string{"demo.authenticated", "demo.shared"}) || !slices.Equal(p.Permissions(), []string{"demo.extra", "demo.view"}) || p[0].PermissionCode != "" || p[1].PermissionCode != "demo.view" {
+	if !slices.Equal(p.IDs(), []string{"demo.authenticated", "demo.public", "demo.shared"}) || !slices.Equal(p.Permissions(), []string{"demo.extra", "demo.view"}) || p[0].PermissionCode != "" || p[1].PermissionCode != "" || p[2].PermissionCode != "demo.view" {
 		t.Fatalf("wrong projection: %v %v", p.IDs(), p.Permissions())
 	}
 	if ac.ClientSurface != auth.TenantConsoleSurface || ac.Principal.Kind != auth.PrincipalKindAccount {
 		t.Fatal("mutated account")
 	}
 	ac.Permissions = []string{"demo.view"}
-	if ids := action.ProjectRunActions(r, ac).IDs(); !slices.Equal(ids, []string{"demo.authenticated"}) {
+	if ids := action.ProjectRunActions(r, ac).IDs(); !slices.Equal(ids, []string{"demo.authenticated", "demo.public"}) {
 		t.Fatalf("missing additional permission: %v", ids)
+	}
+	// Write and confirmation-required actions are projected once the trigger
+	// holds their permission; per-action declarations no longer gate (#371).
+	ac.Permissions = []string{"demo.view", "demo.extra", "demo.write", "demo.confirm"}
+	if ids := action.ProjectRunActions(r, ac).IDs(); !slices.Equal(ids, []string{"demo.authenticated", "demo.confirm", "demo.public", "demo.shared", "demo.write"}) {
+		t.Fatalf("write/confirmation actions missing: %v", ids)
 	}
 	ac.Permissions = []string{"*"}
 	p = action.ProjectRunActions(r, ac)
-	if !slices.Equal(p.IDs(), []string{"demo.authenticated", "demo.denied", "demo.shared"}) || slices.Contains(p.Permissions(), "*") {
+	if !slices.Equal(p.IDs(), []string{"demo.account", "demo.authenticated", "demo.confirm", "demo.console", "demo.denied", "demo.public", "demo.shared", "demo.write"}) || slices.Contains(p.Permissions(), "*") {
 		t.Fatalf("unsafe wildcard projection: %v", p.IDs())
 	}
 	ac.Principal.Kind = auth.PrincipalKindRun
@@ -94,6 +100,16 @@ func TestRunProjectionEligibility(t *testing.T) {
 	ac.Authenticated = false
 	if len(action.ProjectRunActions(r, ac)) != 0 {
 		t.Fatal("anonymous directory")
+	}
+}
+
+func TestRunProjectionNilAIMeta(t *testing.T) {
+	r := action.NewRegistry(permission.NewChecker(), nil)
+	registerRunRead(t, r, "demo.plain", func(m *action.Metadata) { m.AI = nil; m.Access = action.AccessAuthenticated })
+	ac := &auth.Context{Authenticated: true, TenantID: "tenant-a", Realm: auth.RealmTenant, PrincipalID: "operator", Principal: auth.PrincipalRef{Kind: auth.PrincipalKindAccount, ID: "operator"}}
+	p := action.ProjectRunActions(r, ac)
+	if !slices.Equal(p.IDs(), []string{"demo.plain"}) || p[0].Risk != "" || p[0].SideEffect != "" || len(p[0].InputSchema) != 0 {
+		t.Fatalf("nil AI meta projection: %+v", p)
 	}
 }
 
@@ -119,6 +135,7 @@ func TestRunActionDirectoryHTTP(t *testing.T) {
 	}
 	r, ac := runProjectionFixture(t)
 	ac.AuthVersion = 1
+	ac.Permissions = []string{"demo.view", "demo.extra", "demo.write", "demo.confirm"}
 	tokens, err := auth.NewTokenService("run-directory-test-key", "test", time.Hour)
 	if err != nil {
 		t.Fatal(err)
@@ -165,13 +182,16 @@ func TestRunActionDirectoryHTTP(t *testing.T) {
 		}
 		return result.Items
 	}
-	items := page("", 2, "demo.authenticated", "demo.shared")
-	item := items[1]
+	items := page("", 5, "demo.authenticated", "demo.confirm", "demo.public", "demo.shared", "demo.write")
+	item := items[3]
 	if item.Title != "Role list" || item.Description != "List roles in the current tenant" || item.Risk != "medium" || item.SideEffect != "read" || item.PermissionCode != "demo.view" || !strings.Contains(string(item.InputSchema), "page_size") {
 		t.Fatal("missing or incorrect metadata")
 	}
-	page("?page_size=1&page=2", 2, "demo.shared")
-	page("?page=9223372036854775807", 2)
+	if items[4].SideEffect != "write" || items[1].SideEffect != "read" {
+		t.Fatal("write action missing from directory")
+	}
+	page("?page_size=1&page=4", 5, "demo.shared")
+	page("?page=9223372036854775807", 5)
 	for _, query := range []string{"?page=x", "?page_size=101", "?page=-1"} {
 		check(http.MethodGet, query, token, 200, errs.CodeValidation)
 	}
@@ -180,12 +200,13 @@ func TestRunActionDirectoryHTTP(t *testing.T) {
 			t.Fatal("wrong delegated actor")
 		}
 	}
-	for _, id := range []string{"demo.denied", "demo.confirm", "demo.write", "demo.account", "demo.console", "demo.unknown"} {
+	for _, id := range []string{"demo.denied", "demo.account", "demo.console", "demo.interactive", "demo.unknown"} {
 		check(http.MethodPost, "/"+id, token, 403, errs.CodeForbidden)
 	}
 	ac.Permissions = nil
-	page("", 1, "demo.authenticated")
+	page("", 2, "demo.authenticated", "demo.public")
 	check(http.MethodPost, "/demo.shared", token, 403, errs.CodeForbidden)
+	check(http.MethodPost, "/demo.write", token, 403, errs.CodeForbidden)
 	ac.AuthVersion++
 	check(http.MethodGet, "", token, 403, errs.CodeForbidden)
 	check(http.MethodPost, "/demo.authenticated", token, 403, errs.CodeForbidden)
@@ -196,6 +217,7 @@ func TestSandboxRunGuide(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, ac := runProjectionFixture(t)
+	ac.Permissions = append(ac.Permissions, "demo.write")
 	const canary = "private-job-value"
 	t.Setenv("AINP_TOKEN", canary)
 	slot := sandboxexec.New(execDispatchStub{}, nil, 0, 0).WithActions(r)
@@ -211,7 +233,7 @@ func TestSandboxRunGuide(t *testing.T) {
 	for _, locale := range []string{"en", "zh-CN"} {
 		ac.Language = locale
 		text := project()
-		for _, want := range []string{"AINP_TOKEN", "AINP_API_BASE_URL", "GET {base}actions", "POST {base}actions/<id>", "Bearer", "code/message_key/data", "ai.runners", "demo.shared", "demo.authenticated", i18n.T(locale, "action.system.role_list.name"), "2"} {
+		for _, want := range []string{"AINP_TOKEN", "AINP_API_BASE_URL", "GET {base}actions", "POST {base}actions/<id>", "Bearer", "code/message_key/data", "ai.runners", "demo.shared", "demo.authenticated", "demo.write", i18n.T(locale, "action.system.role_list.name"), "4"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("missing %q in %s guide", want, locale)
 			}
@@ -231,7 +253,7 @@ func TestSandboxRunGuide(t *testing.T) {
 		registerRunRead(t, r, fmt.Sprintf("demo.z%03d", i), func(m *action.Metadata) { m.Name = strings.Repeat("读", 32); m.Access = action.AccessAuthenticated })
 	}
 	guidance := project()
-	if !strings.Contains(guidance, "101") || !strings.Contains(guidance, "demo.z000") || strings.Contains(guidance, "demo.z099") || len(guidance) > before+1030 {
+	if !strings.Contains(guidance, "102") || !strings.Contains(guidance, "demo.z000") || strings.Contains(guidance, "demo.z099") || len(guidance) > before+1030 {
 		t.Fatal("preview must be bounded and retain the total")
 	}
 }

@@ -24,10 +24,12 @@ func (s *Service) validateSandbox(ac *auth.Context, grant *workflow.SandboxGrant
 	if !ac.HasPermission(scriptPermission) {
 		return errs.New(errs.CodeForbidden, "缺少工作流脚本执行权限")
 	}
+	// Grant eligibility shares the run projection source: the trigger's live
+	// permissions are the only boundary, not per-action declarations (#371).
+	projected := action.ProjectRunActions(s.app.Actions, ac).IDs()
 	for _, id := range grant.Actions {
-		a, ok := s.app.Actions.Get(id)
-		if !ok || !action.RunSafe(a.Meta) || !slices.Contains(a.Meta.PrincipalKinds, auth.PrincipalKindRun) || !slices.Contains(a.Meta.ClientSurfaces, auth.RunSurface) || !action.AllowsActor(ac, a.Meta, id) {
-			return errs.New(errs.CodeForbidden, "沙箱授权包含不可用或需确认的动作")
+		if !slices.Contains(projected, id) {
+			return errs.New(errs.CodeForbidden, "沙箱授权包含当前用户无权使用的动作")
 		}
 	}
 	return nil

@@ -7,7 +7,6 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/app"
-	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/capability"
 	"github.com/yzxingtu2026/ainp/platform/framework/codeset"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
@@ -50,10 +49,6 @@ func management[Output, Input any](verb, name, effect string, h action.TypedHand
 		ai.Summary = name + "，读取已发布版本的 input_schema 以准备 workflow.run 的参数"
 		ai.HumanDescription = "按当前账号权限查看工作流及其已发布的输入字段"
 		ai.ResultSummary = "返回工作流信息和已发布版本的 input_schema，未定义输入字段时为 null"
-	}
-	if verb == "list" {
-		meta.PrincipalKinds = []auth.PrincipalKind{auth.PrincipalKindAccount, auth.PrincipalKindRun}
-		meta.ClientSurfaces = []string{auth.TenantConsoleSurface, auth.RunSurface}
 	}
 	if mutation {
 		meta.CompletionFields = completionFields(verb)

@@ -59,6 +59,11 @@ func AllowsAccessSurface(ac *auth.Context, meta Metadata) bool {
 	if !ac.Authenticated {
 		return false
 	}
+	// Run principals carry the trigger's live permissions as the only boundary;
+	// per-action kind/surface declarations do not gate the run surface (#371).
+	if ac.Principal.Kind == auth.PrincipalKindRun && ac.ClientSurface == auth.RunSurface {
+		return true
+	}
 	kindAllowed := false
 	for _, kind := range meta.PrincipalKinds {
 		if ac.Principal.Kind == kind {
@@ -96,7 +101,9 @@ func AllowsActor(ac *auth.Context, meta Metadata, actionID string) bool {
 	return true
 }
 
-// RunSafe restricts sandbox and Run API calls to delegable read-only Actions.
+// RunSafe restricts in-process workflow extension scope and workflow agent
+// candidates to delegable read-only Actions. The Run API surface is a full
+// read/write projection bounded only by the trigger's live permissions (#371).
 func RunSafe(meta Metadata) bool {
 	ai := meta.AI
 	return ai != nil && !ai.RequiresConfirmation && (ai.Risk == "low" || ai.Risk == "medium") && (ai.SideEffect == "read" || ai.SideEffect == "none") && meta.AccessMode() != AccessPublic
@@ -106,7 +113,10 @@ func allowsScope(ac *auth.Context, meta Metadata, id string) bool {
 	if ac == nil || (ac.Principal.Kind != auth.PrincipalKindRun && ac.ActionScope == nil) {
 		return true
 	}
-	return RunSafe(meta) && slices.Contains(ac.ActionScope, id)
+	if !slices.Contains(ac.ActionScope, id) {
+		return false
+	}
+	return ac.Principal.Kind == auth.PrincipalKindRun || RunSafe(meta)
 }
 
 func checkInvocationScope(ctx context.Context, ac *auth.Context, a Action, nodePolicy func(context.Context, Metadata) error) error {
