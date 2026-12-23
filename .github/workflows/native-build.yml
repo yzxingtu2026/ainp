@@ -97,6 +97,8 @@ jobs:
           key: mupdf-ubuntu-22.04-amd64-1.28.2-${{ hashFiles('docker/build-mupdf-cjk.sh') }}
       - name: Build pinned MuPDF with CJK
         if: steps.mupdf.outputs.cache-hit != 'true'
+        env:
+          HTTPS_PROXY: http://192.168.31.100:7890
         run: sh docker/build-mupdf-cjk.sh "$GITHUB_WORKSPACE/.cache/mupdf"
       - uses: actions/setup-python@v6
         if: steps.project.outputs.pre-build-hook-config != ''

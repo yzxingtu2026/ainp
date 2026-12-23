@@ -72,5 +72,6 @@ jobs:
             VERSION=${{ inputs.version }}
             COMMIT=${{ steps.identity.outputs.commit }}
             BUILD_TIME=${{ steps.identity.outputs.build_time }}
+            MUPDF_PROXY=http://192.168.31.100:7890
           cache-from: type=registry,ref=ghcr.io/yzxingtu2026/ainp-${{ matrix.image }}:buildcache
           cache-to: type=registry,ref=ghcr.io/yzxingtu2026/ainp-${{ matrix.image }}:buildcache,mode=max

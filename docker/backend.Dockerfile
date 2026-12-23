@@ -4,11 +4,13 @@ FROM ${GO_IMAGE} AS mupdf
 
 ARG MUPDF_VERSION=1.28.2
 ARG MUPDF_SHA256=44075a84e329db55b9bef5f342a70fd26d69e48ad1d33cb89d9664581c641156
+# 仅 MuPDF 下载走局域网代理（runner 同机），apk 等其余步骤保持直连
+ARG MUPDF_PROXY=
 
 RUN apk add --no-cache build-base curl
 COPY docker/build-mupdf-cjk.sh /tmp/build-mupdf-cjk.sh
 RUN chmod +x /tmp/build-mupdf-cjk.sh && \
-    MUPDF_VERSION="${MUPDF_VERSION}" MUPDF_SHA256="${MUPDF_SHA256}" /tmp/build-mupdf-cjk.sh /usr/local
+    HTTPS_PROXY="${MUPDF_PROXY}" MUPDF_VERSION="${MUPDF_VERSION}" MUPDF_SHA256="${MUPDF_SHA256}" /tmp/build-mupdf-cjk.sh /usr/local
 
 FROM ${GO_IMAGE} AS builder
 

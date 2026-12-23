@@ -7,9 +7,9 @@ set -eu
 PREFIX="${1:-/usr/local}"
 MUPDF_VERSION="${MUPDF_VERSION:-1.28.2}"
 MUPDF_SHA256="${MUPDF_SHA256:-44075a84e329db55b9bef5f342a70fd26d69e48ad1d33cb89d9664581c641156}"
-# mupdf.com 与 github.com 直连均不通，主源走国内 github 加速；完整性由下方 SHA256 钉死
-MUPDF_URL="${MUPDF_URL:-https://gh-proxy.com/https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/${MUPDF_VERSION}/mupdf-${MUPDF_VERSION}-source.tar.gz}"
-MUPDF_FALLBACK_URL="${MUPDF_FALLBACK_URL-https://mupdf.com/downloads/archive/mupdf-${MUPDF_VERSION}-source.tar.gz}"
+# 官方源经构建环境注入的 HTTPS_PROXY 走局域网代理（runner 直连 github/mupdf.com 均不稳）；无代理时回退国内加速源，完整性由下方 SHA256 钉死
+MUPDF_URL="${MUPDF_URL:-https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/${MUPDF_VERSION}/mupdf-${MUPDF_VERSION}-source.tar.gz}"
+MUPDF_FALLBACK_URL="${MUPDF_FALLBACK_URL-https://gh-proxy.com/https://github.com/ArtifexSoftware/mupdf-downloads/releases/download/${MUPDF_VERSION}/mupdf-${MUPDF_VERSION}-source.tar.gz}"
 MUPDF_CONNECT_TIMEOUT="${MUPDF_CONNECT_TIMEOUT:-15}"
 MUPDF_MAX_TIME="${MUPDF_MAX_TIME:-300}"
 JOBS="${MUPDF_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
