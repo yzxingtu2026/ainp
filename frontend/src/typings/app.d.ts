@@ -1034,6 +1034,7 @@ declare namespace App {
           contentType: string;
           preview: string;
           ingestionStatus: string;
+          embeddingMissing: string;
           retry: string;
           reindex: string;
           retryRequested: string;

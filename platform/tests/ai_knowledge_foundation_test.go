@@ -167,6 +167,7 @@ func TestKnowledgeMigrationModelsActionsAndI18n(t *testing.T) {
 		"action.ai.knowledge_retrieval_test.name",
 		"action.ai.knowledge_citation_resolve.name",
 		"ai.knowledge.embedding_required",
+		"ai.knowledge.embedding_required_for_ingestion",
 		"ai.knowledge.retrieval_requires_enabled",
 		"ai.knowledge.retrieval_index_not_ready",
 	} {

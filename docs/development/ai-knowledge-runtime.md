@@ -61,6 +61,9 @@ Worker 将选择范围绑定到当前 AgentRun。工具投影和执行复核节�
 ## 摄取与索引发布
 
 - Document 创建、更新、重试与删除只在业务事务内写版本化 Outbox 事件；Dispatcher 再生成幂等 JobRun，禁止业务事务直连 Redis/Asynq。
+- 草稿 Knowledge Base 仍允许不配置 Embedding Alias，启用闸保持不变。创建文档、替换来源和手动重试要求非空 Alias；先按当前 actor 鉴权，再返回 `10001 / ai.knowledge.embedding_required_for_ingestion`（zh/en），拒绝时不修改 Document/附件链接、不写摄取事件。事务内持 Base 锁重读配置，防止请求预检与入队之间配置被清空。
+- 删除 Document 不要求 Embedding Alias：正常解绑、软删除并写独立清理事件；Alias 为空时跳过对剩余文档的级联摄取。
+- Worker 每次读取最新 Base。入队后 Alias 被清空时以 permanent、`embedding_missing / knowledge.embedding` 收口，Document 的 `ingestion_error_category` 可查，管理页失败状态提示先配置向量模型。此失败发生在真实 Deployment 解析和版本预留之前，因此不制造无 Deployment 的失败 IndexVersion，也不改写历史已发布版本；预留后的失败仍由 `failVersion` 同步版本和文档分类。配置补齐后可手动重试，正常清空旧分类并发布索引。
 - Outbox/Job payload 仅携带 Document ID、source revision、document revision 和受控 operation，不得包含正文、Chunk、向量、路径或供应商错误。
 - Worker 必须按 JobRun ID 重新加载可信 tenant/realm/actor/payload，再读取当前 Document、附件授权和 revision；队列 Envelope 不是资源事实源。
 - 每次构建冻结整库活动 Document revision 并使用独立 IndexVersion；解析和 Embedding 在发布事务外完成，只有完整 Chunk/pgvector 数据落库且 Base 配置未变化后，才能在同一事务原子更新所有 Document/Base 指针。

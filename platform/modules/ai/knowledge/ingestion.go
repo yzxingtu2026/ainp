@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,7 @@ const (
 	KnowledgeCleanupRequestedEvent   = "ai.knowledge_cleanup_requested.v1"
 	KnowledgeIngestionJobType        = "ai.knowledge_ingestion"
 	knowledgeIngestionHandler        = "ai.enqueue_knowledge_ingestion"
+	knowledgeEmbeddingMissing        = "embedding_missing"
 )
 
 var errStaleKnowledgeIngestion = errors.New("knowledge ingestion revision became stale")
@@ -146,6 +148,9 @@ func (s *KnowledgeIngestionService) Process(ctx context.Context, payload Knowled
 	var base KnowledgeBase
 	if err := s.db.WithContext(ctx).Where("id=?", document.KnowledgeBaseID).First(&base).Error; err != nil {
 		return job.Permanent(errors.New("knowledge base unavailable"))
+	}
+	if strings.TrimSpace(base.EmbeddingAlias) == "" {
+		return job.ClassifiedPermanent(knowledgeEmbeddingMissing, "knowledge.embedding", "knowledge base has no embedding model", nil)
 	}
 	var documents []KnowledgeDocument
 	if err := s.db.WithContext(ctx).Where("knowledge_base_id=?", base.ID).Order("id").Find(&documents).Error; err != nil {
