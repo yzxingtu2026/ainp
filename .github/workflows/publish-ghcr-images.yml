@@ -40,7 +40,12 @@ jobs:
           echo "short_sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
           echo "build_time=$(git show -s --format=%cI HEAD | xargs -I{} date -u -d {} +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
+      # docker.io 直连不通，基础镜像走国内加速源；buildkit 按序尝试，全失败才回退 docker.io
       - uses: docker/setup-buildx-action@v3
+        with:
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["docker.m.daocloud.io", "docker.1ms.run", "dockerproxy.net"]
 
       # Gitea 内置 GITHUB_TOKEN 无法认证 ghcr.io，须用 GitHub PAT（write:packages）
       - uses: docker/login-action@v3
