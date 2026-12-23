@@ -20,7 +20,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@iconify/vue', async original => ({
   ...(await original<typeof import('@iconify/vue')>()),
-  Icon: { render: () => null }
+  Icon: { name: 'Icon', props: ['icon'], render: () => null }
 }));
 vi.mock('@/composition/runtime', async () => {
   const { workflowNodes } = await import('../../examples/workflow-admin/nodes');
@@ -1019,12 +1019,19 @@ it('keeps the palette collapsed by default, expands it as an overlay inside the 
   try {
     await flushPromises();
     expect(wrapper.find('.palette').exists()).toBe(false);
-    wrapper.get('.canvas [data-testid="palette-expand"]');
+    const rail = wrapper.get('.canvas [data-testid="palette-expand"]');
+    expect(rail.attributes('title')).toBe('workflow.paletteExpand');
+    expect(rail.attributes('aria-label')).toBe('workflow.paletteExpand');
+    expect(rail.getComponent({ name: 'Icon' }).props('icon')).toBe('mdi:chevron-double-down');
     await wrapper.get('[data-testid="palette-expand"]').trigger('click');
     const canvas = wrapper.get('.canvas');
     expect(canvas.find('[data-testid="palette-panel"]').exists()).toBe(true);
     expect(canvas.find('.palette-search').exists()).toBe(true);
     expect(wrapper.find('[data-testid="palette-expand"]').exists()).toBe(false);
+    const collapse = wrapper.get('[data-testid="palette-collapse"]');
+    expect(collapse.attributes('title')).toBe('workflow.paletteCollapse');
+    expect(collapse.attributes('aria-label')).toBe('workflow.paletteCollapse');
+    expect(collapse.getComponent({ name: 'Icon' }).props('icon')).toBe('mdi:chevron-double-up');
     await wrapper.get('[data-testid="palette-collapse"]').trigger('click');
     expect(wrapper.find('.palette').exists()).toBe(false);
     await wrapper.get('[data-testid="palette-expand"]').trigger('click');

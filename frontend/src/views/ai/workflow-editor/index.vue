@@ -2074,7 +2074,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 :aria-label="$t('workflow.paletteExpand')"
                 @click="paletteOpen = true"
               >
-                <Icon icon="mdi:chevron-double-right" />
+                <Icon icon="mdi:chevron-double-down" />
               </button>
               <aside v-else key="panel" class="palette" data-testid="palette-panel" @dragover.stop @drop.stop>
                 <div class="palette-head">
@@ -2087,7 +2087,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :aria-label="$t('workflow.paletteCollapse')"
                     @click="paletteOpen = false"
                   >
-                    <Icon icon="mdi:chevron-double-left" />
+                    <Icon icon="mdi:chevron-double-up" />
                   </button>
                 </div>
                 <div class="palette-scroll">
@@ -2668,13 +2668,14 @@ h2.renamable {
 .palette-rail {
   position: absolute;
   top: var(--wf-edge-gap);
-  bottom: var(--wf-edge-gap);
   left: var(--wf-edge-gap);
   z-index: 6;
   display: flex;
+  align-items: center;
   justify-content: center;
   width: 36px;
-  padding: 10px 0;
+  height: 36px;
+  padding: 0;
   color: inherit;
   cursor: pointer;
   transition: box-shadow var(--wf-duration) ease;
@@ -2687,12 +2688,13 @@ h2.renamable {
 .palette {
   position: absolute;
   top: var(--wf-edge-gap);
-  bottom: var(--wf-edge-gap);
   left: var(--wf-edge-gap);
   z-index: 6;
   display: flex;
   flex-direction: column;
   width: 240px;
+  max-height: calc(100% - 2 * var(--wf-edge-gap));
+  overflow: hidden;
 
   @include tokens.workflow-floating-card;
 }
@@ -2718,7 +2720,6 @@ h2.renamable {
   background: rgba(137, 147, 165, 0.16);
 }
 .palette-scroll {
-  flex: 1;
   min-height: 0;
   overflow-y: auto;
   padding: 0 12px 12px;
@@ -2892,6 +2893,7 @@ h2.renamable {
 }
 .wf-panel-enter-active,
 .wf-panel-leave-active {
+  transform-origin: top left;
   transition:
     opacity var(--wf-duration) ease,
     transform var(--wf-duration) ease;
@@ -2899,7 +2901,13 @@ h2.renamable {
 .wf-panel-enter-from,
 .wf-panel-leave-to {
   opacity: 0;
-  transform: translateX(-8px);
+  transform: translateY(-8px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wf-panel-enter-active,
+  .wf-panel-leave-active {
+    transition: none;
+  }
 }
 .header-extra {
   display: flex;
