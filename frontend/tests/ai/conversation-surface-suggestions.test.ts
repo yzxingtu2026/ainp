@@ -74,8 +74,12 @@ function controllerStub() {
   };
 }
 
+let lastController: ReturnType<typeof controllerStub> | null = null;
 vi.mock('@/views/ai/workspace/use-workspace', () => ({
-  useAiConversationController: () => controllerStub()
+  useAiConversationController: () => {
+    lastController = controllerStub();
+    return lastController;
+  }
 }));
 
 const mounted: Array<ReturnType<typeof mount>> = [];
@@ -134,5 +138,17 @@ describe('conversation surface suggestion density', () => {
     const wrapper = mountSurface('workspace');
     await flushPromises();
     expect(wrapper.findAll('.ai-suggestion-card')).toHaveLength(4);
+  });
+
+  it('truncates card preview to 20 characters but sends the full brief on click', async () => {
+    const brief = `刚确认FTP客户端文章已入库无需重复写入，请继续核查知识库中剩余待处理的文章链接，先调用工具读取库内现有文档列表和摄取状态。`;
+    personalSuggestions.value = [{ title: '继续核查其他文章入库', prompt: brief, source_type: 'recent_conversation', target_ref: null }];
+    const wrapper = mountSurface('sidebar');
+    await flushPromises();
+    const preview = wrapper.get('.ai-suggestion-card__prompt');
+    expect(preview.text()).toBe(`${Array.from(brief).slice(0, 20).join('')}…`);
+    expect(preview.text()).not.toContain('先调用工具');
+    await wrapper.get('.ai-suggestion-card').trigger('click');
+    expect(lastController?.input.value).toBe(brief);
   });
 });
