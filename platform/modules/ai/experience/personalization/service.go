@@ -27,7 +27,7 @@ import (
 const AssistantPersonalizationSettingKey = "ai.assistant_personalization"
 const AssistantPersonalizationEvent = "ai.assistant_personalization.refresh_requested.v1"
 const AssistantPersonalizationJobType = "ai.assistant_personalization.generate"
-const assistantPersonalizationPromptVersion = "1.2.1"
+const assistantPersonalizationPromptVersion = "1.3.0"
 
 type PersonalizationSuggestion struct {
 	Title      string  `json:"title"`
@@ -349,8 +349,8 @@ func (s *PersonalizationService) buildContext(ctx context.Context, user, slot st
 		}
 	}
 	if rows, e := tenantdata.TenantRaw[conversationProjection](tdb, `SELECT id,title,revision,last_message_at FROM ai_conversations WHERE tenant_id=? AND owner_user_id=? AND purpose='workspace' AND status='active' AND NOT temporary AND agent_id=? AND memory_project_id IS NULL AND created_at>coalesce(?::timestamptz,'-infinity') AND EXISTS(SELECT 1 FROM ai_agent_versions v WHERE v.tenant_id=ai_conversations.tenant_id AND v.id=ai_conversations.agent_version_id AND v.memory_policy->>'enabled'='true' AND v.memory_policy->>'disable_history_reference' IS DISTINCT FROM 'true') AND last_message_at IS NOT NULL ORDER BY last_message_at DESC LIMIT 1`, user, agentID, ctrl.HistoryCutoff); e == nil && len(rows) == 1 {
-		if records, messageErr := tenantdata.TenantRaw[messageProjection](tdb, `SELECT role,content,sequence FROM ai_messages WHERE tenant_id=? AND conversation_id=? AND status='committed' AND role='user' AND (author_user_id IS NULL OR author_user_id=?) ORDER BY sequence DESC LIMIT 4`, rows[0].ID, user); messageErr == nil {
-			projected := projectConversationEnding(records, 1200)
+		if records, messageErr := tenantdata.TenantRaw[messageProjection](tdb, `SELECT role,content,sequence FROM ai_messages WHERE tenant_id=? AND conversation_id=? AND status='committed' AND role IN ('user','assistant') AND (author_user_id IS NULL OR author_user_id=?) ORDER BY sequence DESC LIMIT 6`, rows[0].ID, user); messageErr == nil {
+			projected := projectConversationEnding(records, 1600)
 			if len(projected) > 0 && aimemory.HistoryTextAllowed(rows[0].Title) {
 				input.RecentConversation = &recentConversationContext{Title: truncateRunes(strings.TrimSpace(rows[0].Title), 120), Messages: projected, Untrusted: true}
 				versions["recent_conversation_revision"] = rows[0].Revision
@@ -373,9 +373,13 @@ func projectConversationEnding(records []messageProjection, budget int) []recent
 		}
 		var text strings.Builder
 		for _, part := range parts {
-			if part.Type != aimodelruntime.PartInputText || part.DerivedSource != nil {
+			if part.DerivedSource != nil {
 				text.Reset()
 				break
+			}
+			// 助手消息含 tool_call/reasoning 等非文本段，跳过即可，保留其正文作为进展证据。
+			if part.Type != aimodelruntime.PartInputText && part.Type != aimodelruntime.PartOutputText {
+				continue
 			}
 			if text.Len() > 0 {
 				text.WriteString("\n")
@@ -584,7 +588,7 @@ func validatePersonalization(g string, ss []PersonalizationSuggestion) error {
 		if x.TargetRef != nil {
 			return fmt.Errorf("target_ref_not_allowed")
 		}
-		if len([]rune(x.Title)) > 40 || len([]rune(x.Prompt)) > 160 {
+		if len([]rune(x.Title)) > 40 || len([]rune(x.Prompt)) > 400 {
 			return fmt.Errorf("suggestion_length")
 		}
 		lower := strings.ToLower(x.Prompt)
@@ -595,5 +599,5 @@ func validatePersonalization(g string, ss []PersonalizationSuggestion) error {
 	return nil
 }
 func personalizationSchema() json.RawMessage {
-	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["greeting","suggestions"],"properties":{"greeting":{"type":"string","maxLength":120},"suggestions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["title","prompt","source_type","target_ref"],"properties":{"title":{"type":"string","maxLength":40},"prompt":{"type":"string","maxLength":160},"source_type":{"type":"string","enum":["general","recent_work","recent_conversation","memory_profile"]},"target_ref":{"type":"null"}}}}}}`)
+	return json.RawMessage(`{"type":"object","additionalProperties":false,"required":["greeting","suggestions"],"properties":{"greeting":{"type":"string","maxLength":120},"suggestions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object","additionalProperties":false,"required":["title","prompt","source_type","target_ref"],"properties":{"title":{"type":"string","maxLength":40},"prompt":{"type":"string","maxLength":400},"source_type":{"type":"string","enum":["general","recent_work","recent_conversation","memory_profile"]},"target_ref":{"type":"null"}}}}}}`)
 }

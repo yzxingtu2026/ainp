@@ -57,19 +57,16 @@ const fallbackSuggestions = computed<BentoSuggestion[]>(() =>
     $t('page.aiWorkspace.suggestionExceptions'),
     $t('page.aiWorkspace.suggestionFeature'),
     $t('page.aiWorkspace.suggestionNext')
-  ]
-    .slice(0, props.density === 'sidebar' ? 3 : 4)
-    .map((prompt, index) => ({
-      key: `fallback-${index}`,
-      prompt,
-      icon: fallbackIcons[index % fallbackIcons.length]
-    }))
+  ].map((prompt, index) => ({
+    key: `fallback-${index}`,
+    prompt,
+    icon: fallbackIcons[index % fallbackIcons.length]
+  }))
 );
 
 const suggestions = computed<BentoSuggestion[]>(() => {
-  const limit = props.density === 'sidebar' ? 3 : 4;
   if (restored.value && !controller.temporary.value && personalization.suggestions.value.length > 0) {
-    return personalization.suggestions.value.slice(0, limit).map((item, index) => ({
+    return personalization.suggestions.value.map((item, index) => ({
       key: `personal-${index}-${item.prompt}`,
       title: item.title && item.title !== item.prompt ? item.title : undefined,
       prompt: item.prompt,

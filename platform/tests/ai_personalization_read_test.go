@@ -80,7 +80,7 @@ func TestPersonalizationReadKeepsFreshSnapshotWithLargeProfileRevision(t *testin
 		Greeting:           "杨总，随时为您效劳。",
 		SuggestionsJSON:    []byte(`[{"title":"继续文章入库核查","prompt":"继续处理文章重复入库核查的相关工作","source_type":"recent_conversation","target_ref":null}]`),
 		SourceVersionsJSON: []byte(`{"memory_epoch":"5","memory_enabled":true,"history_enabled":true,"memory_profile_revision":1797936921260486}`),
-		ModelAlias:         "chat-test", PromptVersion: "1.2.1", Status: "ready", GenerationRevision: 1,
+		ModelAlias:         "chat-test", PromptVersion: "1.3.0", Status: "ready", GenerationRevision: 1,
 		GeneratedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
 	}
 	for _, row := range []any{&profile, &snapshot} {
