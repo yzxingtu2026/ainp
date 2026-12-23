@@ -89,6 +89,42 @@ test('bindPlan keeps existing edges untouched and binds $input without edges', (
   });
 });
 
+test('bindPlan accepts action-bound extension nodes only when the catalog projects their input schema', () => {
+  const read = { id: 'read', type: 'ai.web_read', config: {}, position: { x: 600, y: 0 } };
+  const fixture: Graph = {
+    ...graph,
+    nodes: [...graph.nodes, read],
+    edges: [...graph.edges, { source: 'start', target: 'read' }]
+  };
+  const extended: Catalog = {
+    ...catalog,
+    node_types: [
+      ...catalog.node_types,
+      {
+        id: 'ai.web_read',
+        title: '阅读网页',
+        category: 'action',
+        config_schema: { type: 'object', properties: { arguments: { type: 'object' }, mapping: { type: 'object' } } },
+        input_schema: { type: 'object', required: ['url'], properties: { url: { type: 'string', title: '网页地址' } } },
+        output_schema: { type: 'object', properties: { markdown: { type: 'string' } } }
+      }
+    ]
+  };
+  assert.deepEqual(bindPlan(fixture, '$nodes/echo/ok', { nodeId: 'read', key: 'url' }), {
+    ok: false,
+    reason: 'workflow.bindTargetUnsupported'
+  });
+  assert.deepEqual(bindPlan(fixture, '$nodes/echo/ok', { nodeId: 'read', key: 'url' }, extended), {
+    ok: true,
+    mapping: { url: '$nodes/echo/ok' },
+    edge: { source: 'echo', target: 'read', source_handle: 'default' }
+  });
+  assert.deepEqual(bindPlan(fixture, '$input/data', { nodeId: 'read', key: 'url' }, extended), {
+    ok: true,
+    mapping: { url: '$input/data' }
+  });
+});
+
 test('bindPlan writes the iteration input path and connects its single upstream', () => {
   const loop = {
     id: 'loop',

@@ -2,6 +2,7 @@ import { mediaNodeKind } from '@/utils/workflow/media';
 import { editableRules } from '@/utils/workflow/branch';
 import { isObject, bindingSources, validConnection } from '@/utils/workflow/graph';
 import type { Graph, GraphEdge, Values } from '@/utils/workflow/graph';
+import type { Catalog } from '@/service/api/workflows';
 
 export interface BindTarget {
   nodeId: string;
@@ -21,7 +22,7 @@ export type BindPlan =
   | { ok: true; config: Values; edge?: GraphEdge }
   | { ok: false; reason: BindFailure };
 
-export function bindPlan(graph: Graph, path: string, target: BindTarget): BindPlan {
+export function bindPlan(graph: Graph, path: string, target: BindTarget, catalog?: Catalog): BindPlan {
   const to = graph.nodes.find(n => n.id === target.nodeId);
   if (!to) return { ok: false, reason: 'workflow.bindingNodeMissing' };
   if (to.type.startsWith('trigger.')) return { ok: false, reason: 'workflow.bindTriggerTarget' };
@@ -37,7 +38,8 @@ export function bindPlan(graph: Graph, path: string, target: BindTarget): BindPl
     bound = { ok: true, config: { match: to.config.match ?? 'all', rules } };
   } else {
     const model = to.type === 'agent' || Boolean(mediaNodeKind(to.type));
-    if (to.type !== 'action' && to.type !== 'connector.call' && !model)
+    const extensionInput = catalog?.node_types.find(n => n.id === to.type)?.input_schema;
+    if (to.type !== 'action' && to.type !== 'connector.call' && !model && !extensionInput)
       return { ok: false, reason: 'workflow.bindTargetUnsupported' };
     bound = { ok: true, mapping: { ...(isObject(to.config.mapping) ? to.config.mapping : {}), [target.key]: path } };
   }

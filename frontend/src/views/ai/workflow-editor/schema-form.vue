@@ -20,7 +20,7 @@ const props = defineProps<{
   dragActive?: boolean;
   dropTarget?: { key: string; valid: boolean } | null;
   templateSample?: TemplateSample;
-  referenceOnly?: boolean;
+  noAppend?: boolean;
 }>();
 const emit = defineEmits<{
   fieldValid: [key: string, valid: boolean];
@@ -111,7 +111,7 @@ function dropClass(key: string) {
             :binding="bindings?.[field.key]"
             :options="!templateKeys || templateKeys.includes(field.key) ? sources : undefined"
             :template-only="Boolean(templateKeys)"
-            :reference-only="referenceOnly"
+            :no-append="noAppend"
             :display="display"
             :sample="templateSample"
             :disabled="disabled"

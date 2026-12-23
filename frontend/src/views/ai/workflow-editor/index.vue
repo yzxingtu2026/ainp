@@ -906,7 +906,7 @@ function applyBinding(
   if (!editable.value) return;
   const context = contexts.value.get(target.nodeId);
   if (!context) return;
-  const plan = bindPlan(context.graph, path, { ...target, nodeId: context.node.id });
+  const plan = bindPlan(context.graph, path, { ...target, nodeId: context.node.id }, catalog.value);
   if (!plan.ok) {
     window.$message?.warning($t(plan.reason));
     return;
@@ -970,7 +970,7 @@ function bindingDragMove(event: PointerEvent) {
     const context = contexts.value.get(candidate.nodeId);
     const plan =
       context && context.parent === state.sourceParent
-        ? bindPlan(context.graph, state.path, { ...candidate, nodeId: context.node.id })
+        ? bindPlan(context.graph, state.path, { ...candidate, nodeId: context.node.id }, catalog.value)
         : { ok: false, reason: 'workflow.invalidEdge' };
     target = { ...candidate, valid: plan.ok, reason: plan.ok ? undefined : plan.reason };
   }
@@ -2168,7 +2168,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :template-sample="templateSample"
             :drag-active="Boolean(bindDrag)"
             :drop-target="bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null"
-            :reference-only="Boolean(spec?.type?.input_schema) && !argumentTemplateNode(selected.type)"
+            :no-append="!argumentTemplateNode(selected.type)"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
             @to-template="convertBinding"
             @bind="(key, path) => applyBinding(path, { nodeId: selectedId, key })"

@@ -268,21 +268,23 @@ describe('workflow schema rendering', () => {
     await path.get('input').trigger('keydown.enter');
     expect(path.emitted('convert')).toEqual([['$nodes/a/output']]);
   });
-  it('keeps the source picker but drops template insertion in reference-only forms', async () => {
+  it('keeps the source picker but drops template insertion when append is disabled', async () => {
     const form = mount(SchemaForm, {
       global,
       props: {
         value: { url: 'https://example.com' },
         mapping: {},
         sources,
-        referenceOnly: true,
+        noAppend: true,
         nodeId: 'read',
         schema: { properties: { url: { type: 'string', title: '网页地址' } } }
       }
     });
     expect(form.find('.smart-pick').exists()).toBe(true);
     expect(form.find('.smart-insert').exists()).toBe(false);
-    await form.setProps({ referenceOnly: false });
+    await form.get('[data-field-key="url"] input').setValue('https://example.org/docs');
+    expect(form.emitted('change')).toEqual([[{ url: 'https://example.org/docs' }]]);
+    await form.setProps({ noAppend: false });
     expect(form.find('.smart-insert').exists()).toBe(true);
   });
   it('warns on binding issues with a localized reason and offers rebind', async () => {
