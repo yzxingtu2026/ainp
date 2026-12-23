@@ -3,8 +3,8 @@ package studio
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -64,17 +64,24 @@ func (x *nodeRunner) script(ctx context.Context, n workflow.Node, row WorkflowNo
 	if err != nil {
 		return nil, fmt.Errorf("无法查询租户运行器")
 	}
-	sort.Slice(online, func(i, j int) bool { return online[i].ID < online[j].ID })
 	name, _ := n.Config["runner_name"].(string)
-	var runnerID string
-	for _, r := range online {
-		if name == "" || r.Name == name {
-			runnerID = r.ID
-			break
+	var labels []string
+	if raw, ok := n.Config["labels"]; ok {
+		data, err := json.Marshal(raw)
+		if err != nil || json.Unmarshal(data, &labels) != nil {
+			return nil, fmt.Errorf("运行器标签配置无效")
 		}
 	}
+	runnerID := protocol.SelectRunner(online, name, labels)
 	if runnerID == "" {
-		return nil, fmt.Errorf("租户没有匹配的在线运行器")
+		message := "租户没有满足条件的在线运行器"
+		if name != "" {
+			message += fmt.Sprintf("，要求名称 %q", name)
+		}
+		if len(labels) > 0 {
+			message += fmt.Sprintf("，要求标签 %v", labels)
+		}
+		return nil, errors.New(message)
 	}
 	receipt, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: runnerID, WorkflowRunID: x.run.ID, NodeRunID: row.ID, Command: command, Timeout: time.Duration(seconds) * time.Second})
 	if err != nil {

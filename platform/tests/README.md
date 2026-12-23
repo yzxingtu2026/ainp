@@ -185,3 +185,18 @@ go test ./tests -run '^TestWorkflow(ApplySandboxStorage|ApplyAdmissionParityStor
 3. 撤销脚本执行权限后重新登录。确认目录隐藏 script，已有草稿的预检返回 permission，指出 workflow.script_execute。不要将缺少图绑定、权限不足和运行器离线混为一谈。
 
 Issue #342 语音/音频 instruction 的编码与环境验收步骤见 [`audio-instruction-342.md`](audio-instruction-342.md)。
+
+## #361 沙箱运行器标签
+
+在 `platform/` 执行下面的命令。第一组使用内存目录，第二组要求隔离的 PostgreSQL + pgvector（`AINP_TEST_DATABASE_DSN`）和 Redis（`AINP_TEST_REDIS_ADDR`）。分进程用例在支持非特权用户命名空间的 Linux 主机运行，`AINP_TEST_SANDBOX_RUNNER_BIN_DIR` 指向本次构建的 bin 目录，包含 runner 和安装器，`AINP_TEST_ROOTFS` 指向已验证的工具链。跳过的用例另列。
+
+```sh
+go test ./tests -run '^Test(SandboxRunnerLabelSelection|SandboxExecLabels|SandboxLabelSchemasAndCatalog)$' -count=1 -v
+go test ./tests -run '^Test(SandboxExecLabelDispatchPostgres|SandboxExecGuardsAndDispatchAuthorization|SandboxRunnerGovernance|SandboxJobs|SandboxRunTokenAccess|WorkflowSandboxJailAcrossProcesses)$' -count=1 -v
+```
+
+在 `runner/` 运行 `go test ./... -count=1 -v`。在 `frontend/` 运行 `pnpm test:runners && pnpm test:workflow`。浏览器和实际助手验收使用两个独立节点凭据，分别启动无标签节点和声明 `--labels "cuda12.4.1,playwright"` 的对应环境节点。
+
+1. 在 AI运行器列表核对声明。重启第二台并更新标签，核对节点 ID 不变，编辑器重新加载后候选也更新。复原标签。
+2. 仅授予编辑者必要的工作流权限（含 node_catalog、script_execute），不授予运维权限。中英文分别检查脚本标签候选、手填和清空。选两个标签时命中 1 台，指定另一台名称后告警。保存并重开草稿，确认配置保留。手填缺失标签时允许保存，运行失败并列出缺失标签，作业表无对应记录。
+3. 在租户运营助手中检查真实工具描述和确认后的作业归属。请求 cuda12.4.1 仅派到第二台，省略标签取最小 ID，大小写不匹配时报告 runner_unavailable。两台均离线后开启新一轮，工具应隐藏。核对重放同一 invocation 或 node_run 只产生一条作业，工作目录限制和输出脱敏不变。

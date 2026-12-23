@@ -35,6 +35,7 @@ export function nodeScript(apiBase: string, token = '') {
       : "read -rsp '请输入节点密钥：' AINP_SANDBOX_RUNNER_TOKEN </dev/tty",
     'export AINP_SANDBOX_RUNNER_TOKEN',
     'fi',
+    '# 可选环境标签：按节点实际环境在下一行末尾追加 --labels "cuda12.4.1,playwright"；不填则不声明标签。',
     'exec ainp-sandbox-runner',
     'AINP_RUNNER'
   ].join('\n');

@@ -44,6 +44,8 @@ function prepare() {
   state.query = { conversation: 'conversation-a', run: 'historical-run' };
   state.workspace = {
     slot: ref(null),
+    busy: ref(false),
+    newTemporaryConversation: vi.fn(),
     conversation: ref(null),
     activeConversations: ref([]),
     archivedConversations: ref([]),

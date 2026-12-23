@@ -374,6 +374,13 @@ func TestSandboxExecGuardsAndDispatchAuthorization(t *testing.T) {
 		t.Fatalf("dangling job without runner: count=%d err=%v", jobs, err)
 	}
 	f.online(t)
+	result = registryExecutor(`{"command":"pwd","labels":["missing"]}`)
+	if result.ErrorCategory != "runner_unavailable" || !strings.Contains(result.Summary, "missing") {
+		t.Fatalf("missing label guidance: %#v", result)
+	}
+	if err := f.platform.DB.Raw("SELECT count(*) FROM sandbox_jobs").Scan(&jobs).Error; err != nil || jobs != 0 {
+		t.Fatalf("unmatched labels created jobs: count=%d err=%v", jobs, err)
+	}
 	for _, args := range []string{
 		`{"command":""}`,
 		`{"command":"printf x","workdir":"/absolute"}`,

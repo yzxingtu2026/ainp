@@ -28,7 +28,15 @@ type ActionNode struct {
 	EventFields           action.CompletionFields `json:"event_fields" title:"可映射事件字段"`
 	EventTriggerCandidate bool                    `json:"event_trigger_candidate" title:"可用作事件触发器"`
 }
+
+// RunnerOption intentionally excludes operational metadata from the editor.
+type RunnerOption struct {
+	Name   string   `json:"name" title:"运行器名称"`
+	Labels []string `json:"labels" title:"运行器标签"`
+}
+
 type Catalog struct {
+	Runners     []RunnerOption                   `json:"runners" title:"在线运行器选项"`
 	Agent       workflow.AgentCatalog            `json:"agent" title:"智能体配置选项"`
 	MediaModels []aimodelruntime.GenerationModel `json:"media_models" title:"可用生成模型"`
 	NodeTypes   []workflow.NodeType              `json:"node_types" title:"节点类型"`
@@ -57,7 +65,22 @@ func localized(ctx context.Context, key, fallback string) string {
 
 func catalog(a *app.App) action.TypedHandler[struct{}] {
 	return func(ctx context.Context, _ struct{}) (any, error) {
-		return readCatalog(ctx, a)
+		out, err := readCatalog(ctx, a)
+		if err != nil {
+			return nil, err
+		}
+		out.Runners = []RunnerOption{}
+		ac := auth.MustFromContext(ctx)
+		if a.RunnerDirectory != nil && ac.Authenticated && auth.NormalizeRealm(ac.Realm) == auth.RealmTenant && ac.TenantID != "" {
+			online, err := a.RunnerDirectory.OnlineRunners(ctx, ac.TenantID)
+			if err != nil {
+				return nil, err
+			}
+			for _, r := range online {
+				out.Runners = append(out.Runners, RunnerOption{Name: r.Name, Labels: append([]string{}, r.Labels...)})
+			}
+		}
+		return out, nil
 	}
 }
 
@@ -80,6 +103,9 @@ func readCatalog(ctx context.Context, a *app.App) (Catalog, error) {
 	}
 	ac := auth.MustFromContext(ctx)
 	for i, n := range out.NodeTypes {
+		if n.ID == "script" {
+			out.NodeTypes[i].ConfigSchema = localizeInputSchema(ctx, n.ConfigSchema)
+		}
 		out.NodeTypes[i].Title = localized(ctx, n.TitleKey, n.Title)
 		out.NodeTypes[i].Description = localized(ctx, n.DescriptionKey, n.Description)
 		if e, ok := a.WorkflowNodes.Extension(n.ID); ok && e.ActionID != "" {

@@ -3,7 +3,9 @@ package client
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/logging"
 	p "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
@@ -14,10 +16,34 @@ import (
 type Node struct {
 	Client    *Client
 	Name      string
+	Labels    []string
 	Dirs      workdir.Store
 	Limits    exec.Limits
 	Heartbeat time.Duration
 	Executor  exec.Executor
+}
+
+// ParseLabels preserves the first occurrence and case of each declared label.
+func ParseLabels(raw string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var labels []string
+	seen := make(map[string]bool)
+	for part := range strings.SplitSeq(raw, ",") {
+		label := strings.TrimSpace(part)
+		if label == "" || !utf8.ValidString(label) || utf8.RuneCountInString(label) > 64 {
+			return nil, errors.New("--labels 的每个标签须为 1 至 64 个有效字符")
+		}
+		if !seen[label] {
+			seen[label] = true
+			labels = append(labels, label)
+			if len(labels) > 32 {
+				return nil, errors.New("--labels 最多允许 32 个不同的标签")
+			}
+		}
+	}
+	return labels, nil
 }
 
 type output func([]byte) (int, error)
@@ -30,7 +56,7 @@ func (n Node) Run(shutdown context.Context) error {
 	h := p.Handshake{ProtocolVersion: p.ProtocolVersion}
 	var ack p.Acknowledgement
 	if err := retry(shutdown, func() error {
-		return n.Client.post(shutdown, p.DeclarePath, p.Declare{Handshake: h, Name: n.Name, Capacity: 1}, &ack)
+		return n.Client.post(shutdown, p.DeclarePath, p.Declare{Handshake: h, Name: n.Name, Capacity: 1, Labels: n.Labels}, &ack)
 	}); err != nil {
 		return err
 	}
