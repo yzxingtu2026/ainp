@@ -1181,6 +1181,7 @@ const local: App.I18n.Schema = {
         auto: '仅在执行破坏性操作前询问。',
         full: '破坏性操作也会直接执行。'
       },
+      permissionSaveFailed: '权限模式保存失败，已恢复为上次保存的选择',
       reasoningEffort: '推理强度',
       effortDefault: '默认',
       effortOff: '关闭',
