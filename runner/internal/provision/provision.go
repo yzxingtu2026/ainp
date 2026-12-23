@@ -33,17 +33,7 @@ func validTree(dir, digest string) bool {
 		return false
 	}
 	data, err := os.ReadFile(filepath.Join(dir, marker))
-	return err == nil && string(data) == digest && toolsPresent(dir)
-}
-
-func toolsPresent(dir string) bool {
-	for _, name := range required {
-		info, err := os.Lstat(filepath.Join(dir, "bin", name))
-		if err != nil || !info.Mode().IsRegular() || info.Mode()&0100 == 0 {
-			return false
-		}
-	}
-	return true
+	return err == nil && string(data) == digest && CheckTools(dir) == nil
 }
 
 // CheckTools applies the same required-tool contract to local and downloaded rootfs trees.
@@ -53,6 +43,12 @@ func CheckTools(dir string) error {
 		info, err := os.Lstat(entry)
 		if err != nil || !info.Mode().IsRegular() || info.Mode()&0100 == 0 {
 			return errors.New("rootfs 目录 " + dir + " 缺少可执行入口 bin/" + name)
+		}
+	}
+	for _, name := range []string{"ainp_io.py", "ainp_io.js"} {
+		info, err := os.Lstat(filepath.Join(dir, "lib", "ainp", name))
+		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0400 == 0 || info.Size() == 0 {
+			return errors.New("rootfs 目录 " + dir + " 缺少可读模块 lib/ainp/" + name + "，请用新版构造脚本在新目录重建")
 		}
 	}
 	return nil
@@ -162,7 +158,7 @@ func Ensure(ctx context.Context, root, rawURL, digest string) (string, error) {
 	if _, err = file.Seek(0, io.SeekStart); err != nil {
 		return "", invalid
 	}
-	if err = unpack(file, stage); err != nil || !toolsPresent(stage) {
+	if err = unpack(file, stage); err != nil || CheckTools(stage) != nil {
 		return "", invalid
 	}
 	if err = os.WriteFile(filepath.Join(stage, marker), []byte(digest), 0400); err != nil {

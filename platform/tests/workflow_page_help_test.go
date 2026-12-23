@@ -41,7 +41,7 @@ func workflowHelpExample(t *testing.T, a *app.App) json.RawMessage {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, term := range []string{"sandbox.nodes", "sandbox.actions", "workflow.script_execute", "在线运行器"} {
+	for _, term := range []string{"sandbox.nodes", "sandbox.actions", "workflow.script_execute", "在线运行器", "from ainp_io import arguments", "require('ainp_io')", "8 KiB", "output_schema"} {
 		if !strings.Contains(rendered, term) {
 			t.Fatalf("missing sandbox guidance in model projection: %s", term)
 		}

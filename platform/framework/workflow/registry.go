@@ -245,6 +245,11 @@ func (r *Registry) validateConfig(n Node, scope *ItemScope, lang string) error {
 			return fmt.Errorf("节点 %s：%w", n.ID, err)
 		}
 	}
+	if id == "script" {
+		if _, err := scriptOutputSchema(n, lang); err != nil {
+			return err
+		}
+	}
 	if id == "trigger.manual" {
 		if _, err := manualSchema(n); err != nil {
 			return err

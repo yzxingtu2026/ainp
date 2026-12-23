@@ -126,6 +126,10 @@ if [ -n "${AINP_SANDBOX_ROOTFS_DIR:-}" ]; then
     entry="$AINP_SANDBOX_ROOTFS_DIR/bin/$tool"
     [ -f "$entry" ] && [ -x "$entry" ] || { echo "rootfs 目录 $AINP_SANDBOX_ROOTFS_DIR 缺少可执行入口 bin/$tool" >&2; exit 1; }
   done
+  for helper in ainp_io.py ainp_io.js; do
+    entry="$AINP_SANDBOX_ROOTFS_DIR/lib/ainp/$helper"
+    [ -f "$entry" ] && [ ! -L "$entry" ] && [ -r "$entry" ] && [ -s "$entry" ] || { echo "rootfs 缺少 lib/ainp/$helper，请用新版构造脚本在新目录重建" >&2; exit 1; }
+  done
   unset AINP_SANDBOX_ROOTFS_URL AINP_SANDBOX_ROOTFS_SHA256
 elif [ -n "${AINP_SANDBOX_ROOTFS_URL:-}" ]; then
   # 集中式覆盖：URL+SHA 须成对提供，节点自行下载校验。

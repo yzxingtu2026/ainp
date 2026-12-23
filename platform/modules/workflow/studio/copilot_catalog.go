@@ -263,12 +263,18 @@ func (s *Service) CatalogDescribe(ctx context.Context, req CatalogDescribeReques
 			return nil, errs.NewKey(errs.CodeNotFound, "workflow.copilot.unavailable", "资源不存在或当前不可用")
 		}
 		d := CatalogDescription{CatalogItem: e.item, InputSchema: e.input, ActionInputSchema: e.actionInput, OutputSchema: e.output, MinimalConfig: e.config, Constraints: e.constraints, ExampleStatus: "unknown", ReferencePaths: []string{"$nodes/<node_id>"}, Notices: []string{localized(ctx, "workflow.copilot.discovery_only", "候选须在执行时重新鉴权，示例只校验配置结构与语义，未授权付费或外部调用。")}}
+		// For scripts the output shape belongs to the instance. Project the
+		// example's own contract and paths alongside its minimal config.
+		if e.nodeType == "script" {
+			d.OutputSchema, _ = json.Marshal(e.config["output_schema"])
+			d.Notices = append(d.Notices, localized(ctx, "workflow.node.script.example", "total 仅为示例。实际输出字段由各脚本的 output_schema 声明。"))
+		}
 		valid := e.config != nil && s.nodes.ValidateConfig(e.nodeType, e.config) == nil
 		if valid && e.item.Kind == "model" {
 			valid = s.app.WorkflowMedia != nil && s.app.WorkflowMedia.Validate(ctx, workflow.Node{Type: e.nodeType, Config: e.config}) == nil
 		}
 		var output struct{ Properties map[string]json.RawMessage }
-		if json.Unmarshal(e.output, &output) == nil {
+		if json.Unmarshal(d.OutputSchema, &output) == nil {
 			for _, key := range slices.Sorted(maps.Keys(output.Properties)) {
 				d.ReferencePaths = append(d.ReferencePaths, "$nodes/<node_id>/"+pointerPart(key))
 			}
@@ -318,6 +324,13 @@ func nodeExample(id string) map[string]any {
 		return map[string]any{"waive_confirmation": false, "arguments": map[string]any{kind.InputField: "Hello"}}
 	}
 	switch id {
+	case "script":
+		return map[string]any{
+			"language":      "python",
+			"source":        "from ainp_io import arguments, emit\nemit({'total': arguments['a'] + arguments['b']})",
+			"arguments":     map[string]any{"a": 12, "b": 4},
+			"output_schema": map[string]any{"type": "object", "properties": map[string]any{"total": map[string]any{"type": "integer"}}, "required": []any{"total"}, "additionalProperties": false},
+		}
 	case "trigger.manual", "end", "iteration.break", "iteration.continue":
 		return map[string]any{}
 	case "agent":

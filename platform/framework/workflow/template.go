@@ -13,6 +13,17 @@ import (
 
 var expression = regexp.MustCompile(`\$\{([^{}]+)\}`)
 
+// Script arguments historically accepted arbitrary shell-style placeholders.
+// Only workflow references opt into interpolation. Never parse script source.
+var scriptExpression = regexp.MustCompile(`\$\{(\$(?:input|nodes|item|index|vars)(?:/[^{}]*)?)\}`)
+
+func templateExpression(n Node) *regexp.Regexp {
+	if n.Type == "script" {
+		return scriptExpression
+	}
+	return expression
+}
+
 type TemplateNullPolicy int
 
 const (
@@ -28,6 +39,18 @@ func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
 	var keys []string
 	policy := TemplateNullEmpty
 	switch {
+	case n.Type == "script":
+		// A mapping completely replaces the corresponding argument, even if its
+		// stored default points to a field that is no longer reachable.
+		args, _ := n.Config["arguments"].(map[string]any)
+		mapping, _ := n.Config["mapping"].(map[string]any)
+		if len(mapping) > 0 {
+			args = maps.Clone(args)
+			for key := range mapping {
+				delete(args, key)
+			}
+		}
+		fields["arguments"] = args
 	case n.Type == "action" || n.Type == "connector.call" || n.Type == "agent" || IsMediaNode(n):
 		keys = []string{"arguments"}
 	case n.Type == "http":
@@ -56,13 +79,16 @@ func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
 // HasTemplate reports whether a field contains a runtime template expression.
 func HasTemplate(text string) bool { return expression.MatchString(text) }
 
+// HasArgumentTemplate distinguishes a workflow binding from a script literal.
+func (n Node) HasArgumentTemplate(text string) bool { return templateExpression(n).MatchString(text) }
+
 // TemplateReferencesNode examines only the fields the executor interpolates.
 func TemplateReferencesNode(n Node, id string) bool {
 	var contains func(any) bool
 	contains = func(v any) bool {
 		switch value := v.(type) {
 		case string:
-			for _, m := range expression.FindAllStringSubmatch(value, -1) {
+			for _, m := range templateExpression(n).FindAllStringSubmatch(value, -1) {
 				if source, ok := PathSource(m[1]); ok && source == id {
 					return true
 				}
@@ -91,7 +117,7 @@ func rightField(index int) string { return fmt.Sprintf("rules[%d].right", index)
 func (b *NodeBindings) resolveTemplateFields(n Node, input json.RawMessage, parents Outputs, scope ...*ItemScope) (map[string]any, error) {
 	fields, policy := templateFields(n)
 	for key, value := range fields {
-		resolved, err := b.ResolveTemplateValue(value, input, parents, policy, scope...)
+		resolved, err := b.resolveTemplateValue(templateExpression(n), value, input, parents, policy, scope...)
 		if err != nil {
 			return nil, err
 		}
@@ -103,11 +129,15 @@ func (b *NodeBindings) resolveTemplateFields(n Node, input json.RawMessage, pare
 // ResolveTemplateValue makes a fresh tree and never expands substituted data.
 // A sole expression preserves its original JSON type, including null.
 func (b *NodeBindings) ResolveTemplateValue(value any, input json.RawMessage, parents Outputs, policy TemplateNullPolicy, scope ...*ItemScope) (any, error) {
+	return b.resolveTemplateValue(expression, value, input, parents, policy, scope...)
+}
+
+func (b *NodeBindings) resolveTemplateValue(pattern *regexp.Regexp, value any, input json.RawMessage, parents Outputs, policy TemplateNullPolicy, scope ...*ItemScope) (any, error) {
 	switch v := value.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, item := range v {
-			x, err := b.ResolveTemplateValue(item, input, parents, policy, scope...)
+			x, err := b.resolveTemplateValue(pattern, item, input, parents, policy, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -117,7 +147,7 @@ func (b *NodeBindings) ResolveTemplateValue(value any, input json.RawMessage, pa
 	case []any:
 		out := make([]any, len(v))
 		for i, item := range v {
-			x, err := b.ResolveTemplateValue(item, input, parents, policy, scope...)
+			x, err := b.resolveTemplateValue(pattern, item, input, parents, policy, scope...)
 			if err != nil {
 				return nil, err
 			}
@@ -125,7 +155,7 @@ func (b *NodeBindings) ResolveTemplateValue(value any, input json.RawMessage, pa
 		}
 		return out, nil
 	case string:
-		matches := expression.FindAllStringSubmatchIndex(v, -1)
+		matches := pattern.FindAllStringSubmatchIndex(v, -1)
 		if len(matches) == 0 {
 			return v, nil
 		}
@@ -194,7 +224,7 @@ func validateTemplatePaths(n Node, parents map[string]bool, scope *ItemScope, sc
 	visit = func(field string, value any) error {
 		switch v := value.(type) {
 		case string:
-			for _, m := range expression.FindAllStringSubmatch(v, -1) {
+			for _, m := range templateExpression(n).FindAllStringSubmatch(v, -1) {
 				path := m[1]
 				source, mapped := PathSource(path)
 				if !scopedBindings && !(path == "$index" || path == "$item" || strings.HasPrefix(path, "$item/")) {

@@ -69,9 +69,20 @@ func (r *Registry) OutputSchema(n Node, actions ActionSchema) (map[string]any, e
 		return map[string]any{"type": "boolean"}, nil
 	}
 	var raw json.RawMessage
-	// Scripts and connectors have no declared result shape. An action may
-	// likewise omit its AI output schema.
-	if n.Type == "script" || n.Type == "connector.call" {
+	// A script exposes the stdout object directly, without a wrapper field.
+	if n.Type == "script" {
+		// Configuration validation compiles the contract once. Inspect may query
+		// many paths in the same schema, so projection only needs its shape.
+		if _, declared := n.Config["output_schema"]; !declared {
+			return map[string]any{}, nil
+		}
+		schema, _ := n.Config["output_schema"].(map[string]any)
+		if schema["type"] != "object" {
+			return nil, invalidScriptSchema("")
+		}
+		return schema, nil
+	}
+	if n.Type == "connector.call" {
 		return map[string]any{}, nil
 	}
 	if n.Type == "action" && actions != nil {

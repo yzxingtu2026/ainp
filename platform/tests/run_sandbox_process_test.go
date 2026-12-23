@@ -43,6 +43,9 @@ func TestWorkflowSandboxJailAcrossProcesses(t *testing.T) {
 	}
 
 	const pySource = `import json, os, urllib.request
+from ainp_io import arguments, input
+assert arguments is input and arguments == json.loads(os.environ["AINP_INPUT_JSON"])
+assert arguments["mixed"] == "input:run-api-ok" and arguments["value"] == "run-api-ok"
 base = os.environ["AINP_API_BASE_URL"]
 headers = {"Authorization": "Bearer " + os.environ["AINP_TOKEN"], "Content-Type": "application/json"}
 with urllib.request.urlopen(urllib.request.Request(base + "actions", headers=headers), timeout=8) as response:
@@ -56,7 +59,10 @@ for action_id in ("system.role_list", "workflow.list"):
     with urllib.request.urlopen(request, timeout=8) as response:
         assert json.load(response)["code"] == 0
 print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "credential": os.environ["AINP_TOKEN"]}))`
-	const jsSource = `const data = JSON.parse(process.env.AINP_INPUT_JSON); console.log(JSON.stringify({result:data.fromPython}))`
+	const jsSource = `const data = JSON.parse(process.env.AINP_INPUT_JSON);
+const { arguments: args, input, emit } = require('ainp_io');
+if (args !== input || args.fromPython !== data.fromPython || args.mixed !== 'py:' + args.fromPython) throw Error('script input');
+emit({result:data.fromPython})`
 	node := func(id, kind string, config map[string]any) map[string]any {
 		return map[string]any{"id": id, "type": kind, "config": config, "position": map[string]int{"x": 0, "y": 0}}
 	}
@@ -64,6 +70,11 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 		config := map[string]any{"runner_name": "workflow-jail", "language": lang, "source": source, "mapping": map[string]string{key: path}, "timeout_seconds": 40}
 		if id == "py" {
 			config["labels"] = []string{"python", "node"}
+			config["arguments"] = map[string]any{"mixed": "input:${$input/value}", "value": "overridden"}
+			config["output_schema"] = map[string]any{"type": "object", "properties": map[string]any{"value": map[string]any{"type": "string"}}, "required": []string{"value"}}
+		} else if id == "js" {
+			config["arguments"] = map[string]any{"mixed": "py:${$nodes/py/value}"}
+			config["output_schema"] = map[string]any{"type": "object", "properties": map[string]any{"result": map[string]any{"type": "string"}}, "required": []string{"result"}}
 		}
 		return node(id, "script", config)
 	}
@@ -162,12 +173,16 @@ print(json.dumps({"value": json.loads(os.environ["AINP_INPUT_JSON"])["value"], "
 					code, source, summary string
 					seconds               int
 				}{
+					{"script-schema", `print('{"total":"wrong"}')`, "output_schema", 20},
 					{"script-exit", "raise SystemExit(7)", "执行失败", 20},
 					{"script-timeout", "import time; time.sleep(60)", "超时", 2},
 					{"script-unmatched", "print(1)", "missing", 20},
 				} {
 					step := script("failed", "python", tc.source, "value", "$input/value")
 					step["config"].(map[string]any)["timeout_seconds"] = tc.seconds
+					if tc.code == "script-schema" {
+						step["config"].(map[string]any)["output_schema"] = map[string]any{"type": "object", "properties": map[string]any{"total": map[string]any{"type": "integer"}}, "required": []string{"total"}}
+					}
 					if tc.code == "script-unmatched" {
 						step["config"].(map[string]any)["labels"] = []string{"python", "missing"}
 					}
