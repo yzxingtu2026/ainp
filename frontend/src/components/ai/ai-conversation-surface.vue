@@ -9,7 +9,7 @@ import { useAiConversationController } from '@/views/ai/workspace/use-workspace'
 
 defineOptions({ name: 'AiConversationSurface' });
 
-const props = withDefaults(defineProps<{ density?: 'workspace' | 'sidebar' }>(), { density: 'workspace' });
+withDefaults(defineProps<{ density?: 'workspace' | 'sidebar' }>(), { density: 'workspace' });
 const emit = defineEmits<{ openRun: [runId: string] }>();
 
 const authStore = useAuthStore();
@@ -34,7 +34,14 @@ interface BentoSuggestion {
   key: string;
   title?: string;
   prompt: string;
+  preview: string;
   icon: string;
+}
+
+/** 卡片只展示前 20 字预览，点击仍发送完整简报 */
+function suggestionPreview(prompt: string) {
+  const runes = Array.from(prompt);
+  return runes.length > 20 ? `${runes.slice(0, 20).join('')}…` : prompt;
 }
 
 const fallbackIcons = [
@@ -57,22 +64,21 @@ const fallbackSuggestions = computed<BentoSuggestion[]>(() =>
     $t('page.aiWorkspace.suggestionExceptions'),
     $t('page.aiWorkspace.suggestionFeature'),
     $t('page.aiWorkspace.suggestionNext')
-  ]
-    .slice(0, props.density === 'sidebar' ? 3 : 4)
-    .map((prompt, index) => ({
-      key: `fallback-${index}`,
-      prompt,
-      icon: fallbackIcons[index % fallbackIcons.length]
-    }))
+  ].map((prompt, index) => ({
+    key: `fallback-${index}`,
+    prompt,
+    preview: suggestionPreview(prompt),
+    icon: fallbackIcons[index % fallbackIcons.length]
+  }))
 );
 
 const suggestions = computed<BentoSuggestion[]>(() => {
-  const limit = props.density === 'sidebar' ? 3 : 4;
   if (restored.value && !controller.temporary.value && personalization.suggestions.value.length > 0) {
-    return personalization.suggestions.value.slice(0, limit).map((item, index) => ({
+    return personalization.suggestions.value.map((item, index) => ({
       key: `personal-${index}-${item.prompt}`,
       title: item.title && item.title !== item.prompt ? item.title : undefined,
       prompt: item.prompt,
+      preview: suggestionPreview(item.prompt),
       icon: suggestionIconFor(item.source_type, index)
     }));
   }
@@ -203,7 +209,7 @@ onBeforeUnmount(() => {
               </span>
               <span class="ai-suggestion-card__content">
                 <strong v-if="item.title" class="ai-suggestion-card__title">{{ item.title }}</strong>
-                <span class="ai-suggestion-card__prompt">{{ item.prompt }}</span>
+                <span class="ai-suggestion-card__prompt">{{ item.preview }}</span>
               </span>
               <SvgIcon icon="mdi:arrow-up-right" class="ai-suggestion-card__arrow" aria-hidden="true" />
             </button>
@@ -280,10 +286,10 @@ onBeforeUnmount(() => {
         :can-send="controller.canSend.value"
         :active="Boolean(controller.activeRunId.value)"
         :queued-messages="controller.queuedMessages.value"
-        @withdraw="controller.withdrawQueuedMessage"
-        @interject="controller.interjectQueuedMessage"
         :draft-key="controller.conversation.value?.id || 'new'"
         :density="density"
+        @withdraw="controller.withdrawQueuedMessage"
+        @interject="controller.interjectQueuedMessage"
         @send="controller.send"
         @stop="controller.stop"
       />

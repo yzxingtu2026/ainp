@@ -1236,6 +1236,7 @@ declare namespace App {
           toolPermissions: string;
           permissionMode: Record<Api.AI.ToolPermissionMode, string>;
           permissionHint: Record<Api.AI.ToolPermissionMode, string>;
+          permissionSaveFailed: string;
           reasoningEffort: string;
           effortDefault: string;
           effortOff: string;

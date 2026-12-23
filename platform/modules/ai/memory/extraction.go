@@ -17,6 +17,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/aiconversation"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
+	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/diagnostic"
 	"github.com/yzxingtu2026/ainp/platform/framework/einoadapter"
@@ -141,45 +142,45 @@ func directReason(kind aimemory.ItemType) string {
 // SaveDirect commits assistant-authored items as derived observations without
 // a second extraction model hop. Receipt requires committed evidence for the
 // Run, exactly like the immediate extraction path.
-func (s *MemoryExtractionService) SaveDirect(ctx context.Context, runID string, items []DirectItem) (bool, error) {
+func (s *MemoryExtractionService) SaveDirect(ctx context.Context, runID string, items []DirectItem) (*aitool.Result, error) {
 	if len(items) == 0 || len(items) > 8 {
-		return false, errs.New(errs.CodeValidation, "invalid save items")
+		return nil, errs.New(errs.CodeValidation, "invalid save items")
 	}
 	db := s.db.WithContext(ctx)
 	var run AgentRun
 	if err := db.Where("id=?", runID).First(&run).Error; err != nil {
-		return false, err
+		return nil, err
 	}
 	if run.WorkflowRunID != nil {
-		return false, nil
+		return nil, nil
 	}
 	ac := auth.MustFromContext(ctx)
 	if ac.PrincipalID != run.UserID {
-		return false, aimemory.ErrUnauthorized
+		return nil, aimemory.ErrUnauthorized
 	}
 	approved := run.Status == "waiting_confirmation" && ac.ToolInvocationID != ""
 	if run.Status != "running" && !approved {
-		return false, errs.New(errs.CodeValidation, "run is not running")
+		return nil, errs.New(errs.CodeValidation, "run is not running")
 	}
 	var trigger ConversationMessage
 	if err := db.Where("id=? AND conversation_id=? AND status='committed' AND role='user'", run.TriggerMessageID, run.ConversationID).First(&trigger).Error; err != nil {
-		return false, errs.New(errs.CodeValidation, "eligible trigger message missing")
+		return nil, errs.New(errs.CodeValidation, "eligible trigger message missing")
 	}
 	if trigger.AuthorUserID != nil && *trigger.AuthorUserID != run.UserID {
-		return false, aimemory.ErrUnauthorized
+		return nil, aimemory.ErrUnauthorized
 	}
 	tdb, err := s.db.Tenant(ctx)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	versions, err := tenantdata.TenantRaw[agentVersionProjection](tdb, `SELECT id,agent_id,memory_policy FROM ai_agent_versions WHERE tenant_id=? AND id=? LIMIT 1`, run.AgentVersionID)
 	if err != nil || len(versions) != 1 {
-		return false, errs.New(errs.CodeValidation, "agent version missing")
+		return nil, errs.New(errs.CodeValidation, "agent version missing")
 	}
 	version := versions[0]
 	var policy aimemory.Policy
 	if err := frozenPolicy(version.MemoryPolicy, &policy); err != nil || policy.Validate() != nil || !policy.Enabled {
-		return false, nil
+		return nil, nil
 	}
 	source := trigger.CreatedAt
 	if trigger.CommittedAt != nil {
@@ -187,12 +188,13 @@ func (s *MemoryExtractionService) SaveDirect(ctx context.Context, runID string, 
 	}
 	n, _, err := checkRun(ctx, db, run, version.AgentID, source)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	now := time.Now().UTC()
 	body, _ := json.Marshal(items)
 	hash := sha256Hex(body)
 	accepted := 0
+	var conflicts []map[string]any
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockOwner(ctx, tx, run.UserID); err != nil {
 			return err
@@ -217,6 +219,18 @@ func (s *MemoryExtractionService) SaveDirect(ctx context.Context, runID string, 
 				continue
 			}
 			item := MemoryItem{ID: uuid.NewString(), UserID: run.UserID, AgentID: memoryAgent(n, policy), ProjectID: n.ProjectID, MemoryClass: string(memoryClass(c)), Inferred: true, Type: c.Kind, Status: aimemory.StatusActive, Summary: c.Summary, Content: c.Content, Confidence: c.Confidence, Sensitivity: c.Sensitivity, Importance: c.Importance, Revision: 1, OccurredTimezone: run.Timezone, DatePrecision: c.DatePrecision, ObservedAt: now, RecordedAt: now, EvaluationID: &evalID, AgentVersionID: &version.ID, PolicyJSON: version.MemoryPolicy, PromptVersion: policy.PromptVersion, SchemaVersion: policy.SchemaVersion, ArgumentsHash: hash, AttributeKey: c.AttributeKey, AttributeValue: c.AttributeValue}
+			// 派生观察无权取代同键既有事实；静默丢弃会让模型原地重试，
+			// 这里把冲突事实回传给调用方改走 memory.update 纠正链。
+			match, err := matchHistory(tx, item, false)
+			if err != nil {
+				return err
+			}
+			if len(match.previous) > 0 {
+				for _, old := range match.previous {
+					conflicts = append(conflicts, map[string]any{"id": old.ID, "revision": old.Revision, "attribute_key": old.AttributeKey})
+				}
+				continue
+			}
 			if err := s.form(ctx, tx, &item, run, version, "", sha256Hex([]byte(c.Summary+"\x00"+c.Content)), c.Reason, "assistant_direct_save"); err != nil {
 				return err
 			}
@@ -225,11 +239,20 @@ func (s *MemoryExtractionService) SaveDirect(ctx context.Context, runID string, 
 		return tx.Model(&MemoryEvaluation{}).Where("id=?", evalID).Update("candidate_count", gorm.Expr("candidate_count + ?", accepted)).Error
 	})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	rows, err := tenantdata.TenantRaw[struct{ ID string }](tdb, `SELECT i.id FROM ai_memory_items i JOIN ai_memory_evidence e ON e.tenant_id=i.tenant_id AND e.user_id=i.user_id AND e.item_id=i.id
  WHERE i.tenant_id=? AND i.user_id=? AND e.run_id=? AND e.revoked_at IS NULL AND i.status IN ('active','observing') LIMIT 1`, ac.PrincipalID, runID)
-	return len(rows) == 1, err
+	if err != nil {
+		return nil, err
+	}
+	data := map[string]any{"saved": len(rows) == 1}
+	summary := "memory save checked"
+	if len(conflicts) > 0 {
+		data["conflicts"] = conflicts
+		summary = "memory save checked: existing keyed facts must be corrected with builtin:memory.update"
+	}
+	return &aitool.Result{Status: "completed", Summary: summary, Data: data}, nil
 }
 
 func (s *MemoryExtractionService) immediate(ctx context.Context, runID string, fromTool bool) (bool, error) {
@@ -574,19 +597,19 @@ func (s *MemoryExtractionService) persistCandidates(ctx context.Context, run Age
 			}
 			occurred, err := parseOptionalTime(c.OccurredAt)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			end, err := parseOptionalTime(c.OccurredEndAt)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			validFrom, err := parseOptionalTime(c.ValidFrom)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			validTo, err := parseOptionalTime(c.ValidTo)
 			if err != nil {
-				return jobPermanent(err)
+				return err
 			}
 			if end != nil && occurred == nil || c.DatePrecision == aimemory.DateRange && (occurred == nil || end == nil) || occurred == nil && c.DatePrecision != aimemory.DateUnknown {
 				return jobPermanent(fmt.Errorf("invalid occurred precision"))
@@ -643,14 +666,14 @@ func parseOptionalTime(v *string) (*time.Time, error) {
 	if v == nil {
 		return nil, nil
 	}
-	t, err := time.Parse(time.RFC3339, *v)
-	if err != nil {
-		t, err = time.Parse("2006-01-02", *v)
+	// 模型常抖出空格分隔/无时区/斜杠等常见写法，先归一化再判废，
+	// 避免一次格式抖动 permanently 杀掉整轮自动学习。
+	for _, layout := range []string{time.RFC3339, "2006-01-02", "2006-01-02 15:04:05", "2006-01-02T15:04:05", "2006-01-02 15:04", "2006/01/02", "2006/01/02 15:04:05"} {
+		if t, err := time.Parse(layout, *v); err == nil {
+			return &t, nil
+		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("invalid memory time")
-	}
-	return &t, nil
+	return nil, fmt.Errorf("invalid memory time")
 }
 func candidateLocalDate(occurred *time.Time, candidateTimezone, runtimeTimezone string) (*time.Time, string, error) {
 	if occurred == nil {

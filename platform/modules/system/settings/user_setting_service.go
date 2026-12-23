@@ -30,6 +30,7 @@ type RuntimePreferences struct {
 	TimeFormat               string `json:"time_format"`
 	HistoryReferenceEnabled  bool   `json:"history_reference_enabled"`
 	AutoMemoryEnabled        bool   `json:"auto_memory_enabled"`
+	ToolPermissionMode       string `json:"tool_permission_mode"`
 }
 
 type userSettingStore struct{ db *gorm.DB }
@@ -170,7 +171,8 @@ func (s *UserSettingService) Update(ctx context.Context, input json.RawMessage) 
 	// privacy choices under the same expected revision used by store.put.
 	_, hasHistory := req.Values["history_reference_enabled"]
 	_, hasMemory := req.Values["auto_memory_enabled"]
-	if !hasHistory || !hasMemory {
+	_, hasPermission := req.Values["tool_permission_mode"]
+	if !hasHistory || !hasMemory || !hasPermission {
 		current, err := s.effective(ctx)
 		if err != nil {
 			return nil, err
@@ -180,6 +182,9 @@ func (s *UserSettingService) Update(ctx context.Context, input json.RawMessage) 
 		}
 		if !hasMemory {
 			req.Values["auto_memory_enabled"] = current.Values["auto_memory_enabled"]
+		}
+		if !hasPermission {
+			req.Values["tool_permission_mode"] = current.Values["tool_permission_mode"]
 		}
 	}
 	if tz, _ := req.Values["timezone"].(string); tz != "" {
@@ -242,6 +247,7 @@ func RegisterRuntimePreferencesSetting(a interface {
 		{Key: "time_format", Type: setting.FieldSelect, Label: "时间格式", Required: true, Default: "24h", Options: []setting.FieldOption{{Value: "24h", Label: "24 小时"}, {Value: "12h", Label: "12 小时"}}},
 		{Key: "history_reference_enabled", Type: setting.FieldBoolean, Label: "历史会话参考", Default: true},
 		{Key: "auto_memory_enabled", Type: setting.FieldBoolean, Label: "自动记忆", Default: true},
+		{Key: "tool_permission_mode", Type: setting.FieldSelect, Label: "工具权限", Required: true, Default: "ask", Options: []setting.FieldOption{{Value: "ask", Label: "每次询问"}, {Value: "auto", Label: "自动审批"}, {Value: "full", Label: "完全访问"}}},
 	}})
 }
 

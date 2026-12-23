@@ -27,6 +27,12 @@ const testState = vi.hoisted(() => {
 });
 
 vi.mock('@/service/api/ai', () => ({ fetchAvailableChatModels: async () => ({ data: [] }) }));
+vi.mock('@/service/api/profile', () => ({
+  fetchUserPreferences: async () => ({
+    data: { key: 'profile.runtime_preferences', revision: 0, values: { tool_permission_mode: 'ask' } }
+  }),
+  updateUserPreferences: async () => ({ data: undefined })
+}));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@/service/api', () => ({
   fetchAIAgentSlot: async () => ({ data: { healthy: true } }),

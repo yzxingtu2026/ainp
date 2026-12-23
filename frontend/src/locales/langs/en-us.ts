@@ -1206,6 +1206,7 @@ const local: App.I18n.Schema = {
         auto: 'Ask only before destructive operations.',
         full: 'Even destructive operations run without confirmation.'
       },
+      permissionSaveFailed: 'Failed to save the permission mode; restored the last saved choice',
       reasoningEffort: 'Reasoning',
       effortDefault: 'Default',
       effortOff: 'Off',

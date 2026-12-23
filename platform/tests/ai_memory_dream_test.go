@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yzxingtu2026/ainp/platform/framework/aiagentruntime"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimemory"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodel"
 	"github.com/yzxingtu2026/ainp/platform/framework/aimodelruntime"
@@ -373,6 +374,43 @@ func TestMemoryDreamSchedule(t *testing.T) {
 	e.ActorID = "wrong"
 	if err := consumer.Handle(context.Background(), e); err != nil || len(q.jobs) != 6 {
 		t.Fatal("cross-user scheduling")
+	}
+}
+
+func TestMemoryProjectionRebuildsAfterRunTerminal(t *testing.T) {
+	q := &dreamQueue{}
+	a := &app.App{Jobs: &job.Runtime{Registry: job.NewRegistry(), Enqueuer: q, Enabled: true}, Outbox: &outbox.Runtime{Definitions: outbox.NewDefinitionRegistry(), Handlers: outbox.NewHandlerRegistry()}}
+	if err := memory.RegisterMemoryGovernance(a, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	consumer, ok := a.Outbox.Handlers.Get("ai.enqueue_memory_projection")
+	if !ok {
+		t.Fatal("missing projection consumer")
+	}
+	ctx := context.Background()
+	terminal := outbox.Envelope{ID: "ev-term", TenantID: "t", ActorID: "u", Realm: auth.RealmTenant, EventType: aiagentruntime.EventRunTerminal, AggregateType: "ai_agent_run", AggregateID: "run-1", Payload: json.RawMessage(`{"run_id":"run-1","status":"completed"}`)}
+	if err := consumer.Handle(ctx, terminal); err != nil || len(q.jobs) != 1 {
+		t.Fatalf("completed run must rebuild projection: %d %v", len(q.jobs), err)
+	}
+	if q.jobs[0].Type != memory.MemoryProjectionJobType {
+		t.Fatalf("unexpected job type %s", q.jobs[0].Type)
+	}
+	raw, _ := json.Marshal(q.jobs[0].Payload)
+	if !strings.Contains(string(raw), `"u"`) {
+		t.Fatalf("projection payload must carry the run owner: %s", raw)
+	}
+	terminal.ID = "ev-failed"
+	terminal.Payload = json.RawMessage(`{"run_id":"run-1","status":"failed"}`)
+	if err := consumer.Handle(ctx, terminal); err != nil || len(q.jobs) != 1 {
+		t.Fatalf("failed run must not rebuild projection: %d %v", len(q.jobs), err)
+	}
+	evidence := outbox.Envelope{ID: "ev-evidence", TenantID: "t", ActorID: "u", Realm: auth.RealmTenant, EventType: memory.MemoryItemChangedEvent, AggregateType: "ai_memory_evidence", Payload: json.RawMessage(`{"user_id":"u","item_id":"i"}`)}
+	if err := consumer.Handle(ctx, evidence); err != nil || len(q.jobs) != 1 {
+		t.Fatalf("evidence aggregate must not double-enqueue projection: %d %v", len(q.jobs), err)
+	}
+	changed := outbox.Envelope{ID: "ev-changed", TenantID: "t", ActorID: "u", Realm: auth.RealmTenant, EventType: memory.MemoryItemChangedEvent, AggregateType: "ai_memory_item", Payload: json.RawMessage(`{"user_id":"u","item_id":"i"}`)}
+	if err := consumer.Handle(ctx, changed); err != nil || len(q.jobs) != 2 {
+		t.Fatalf("item change must keep enqueueing projection: %d %v", len(q.jobs), err)
 	}
 }
 

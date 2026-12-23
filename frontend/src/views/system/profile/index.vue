@@ -283,6 +283,11 @@ const optionMap: Record<string, Array<{ label: string; value: string }>> = {
   time_format: [
     { label: '24 小时', value: '24h' },
     { label: '12 小时', value: '12h' }
+  ],
+  tool_permission_mode: [
+    { label: '每次询问', value: 'ask' },
+    { label: '自动审批', value: 'auto' },
+    { label: '完全访问', value: 'full' }
   ]
 };
 
@@ -340,6 +345,9 @@ onMounted(load);
             </NFormItem>
             <NFormItem label="回答风格">
               <AppSelect v-model:value="values.response_style" :options="optionMap.response_style" />
+            </NFormItem>
+            <NFormItem label="工具权限" feedback="AI 助手执行工具操作时的确认策略，对所有会话生效">
+              <AppSelect v-model:value="values.tool_permission_mode" :options="optionMap.tool_permission_mode" />
             </NFormItem>
             <div class="grid gap-16px sm:grid-cols-2">
               <NFormItem label="日期格式">
