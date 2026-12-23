@@ -14,7 +14,7 @@
 | `aliyun_api_key` | [阿里云 CleverSee UnifiedSearch](https://help.aliyun.com/zh/document_detail/3062218.html) 的 API Key，使用国内极速版 CNLiteBasic。请勿填写百炼密钥或 AK/SK。搜索或读取任一选择阿里云时显示，ReadPage 共用此密钥 |
 | `max_results` | 1–20 的整数，默认 5，同时是省略条数时的返回上限 |
 | `timeout_seconds` | 1–60 的整数，默认 30，搜索请求和可选回读共用截止时间 |
-| `read_max_response_bytes` | 网页读取抓取响应上限（字节），默认 8388608（8 MiB），范围 1048576–33554432（1–32 MiB），步长 1 MiB；内置与阿里云读取共用，超限报 `response_too_large`。模型可见大小另由工具结果预算控制 |
+| `read_max_response_mib` | 网页读取抓取响应上限（MiB 整数），默认 8，范围 1–32，步长 1；代码内部换算为字节，内置与阿里云读取共用，超限报 `response_too_large`。模型可见大小另由工具结果预算（KiB）控制 |
 
 分组为 `web_search`，定义为 tenant scope 的 `ai.web_search`。两个可选 Secret 初始均未配置。使用现有 `CREDENTIAL_ENCRYPTION_KEY` 和 CredentialCipher，API、Worker 须共享根密钥。配置更新经 `system.setting_secret_update` 做 revision 校验并加密写入。密钥留空保留，明确清除才移除，管理端只投影 `secret_configured`。执行时通过 `GetFresh` 读取已提交值。只把当前密钥交给对应适配器，未配置时给出设置入口，解密失败时关闭调用。切换供应商不会清除另一把密钥，也不会在失败时回退扣费。
 

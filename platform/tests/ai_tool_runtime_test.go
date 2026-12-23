@@ -111,7 +111,7 @@ func toolSettingProvider(t *testing.T, alias string) *setting.Provider {
 	if err := registry.RegisterDefinition(setting.Definition{Key: aitool.SettingKeySearch, CategoryKey: "ai", Title: "Tool search", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldModelAlias, Type: setting.FieldText, Label: "Embedding Model Alias", Default: ""}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := registry.RegisterDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", Title: "Tool result", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "Budget", Default: float64(aitool.DefaultResultBudgetBytes)}}}); err != nil {
+	if err := registry.RegisterDefinition(setting.Definition{Key: aitool.SettingKeyResult, CategoryKey: "ai", Title: "Tool result", Scope: setting.ScopeTenant, Surface: auth.RealmTenant, SchemaVersion: 1, Fields: []setting.Field{{Key: aitool.SettingFieldResultBudget, Type: setting.FieldNumber, Label: "Budget", Default: float64(aitool.DefaultResultBudgetKiB)}}}); err != nil {
 		t.Fatal(err)
 	}
 	return setting.NewProvider(registry, fakeToolSettingStore{alias: alias})

@@ -267,7 +267,7 @@ func TestWebReaderSettingVisibility(t *testing.T) {
 		if field.Key == "read_provider" && (field.Type != setting.FieldSelect || len(field.Options) != 2 || field.Options[0].Value != "builtin" || field.Options[1].Value != "aliyun") {
 			t.Fatal("unsupported reader")
 		}
-		if field.Key == webreader.ReadMaxResponseBytesKey && (field.Type != setting.FieldNumber || field.Default != float64(webreader.MaxResponseBytes) || field.Min == nil || *field.Min != float64(webreader.MinResponseBytes) || field.Max == nil || *field.Max != float64(webreader.ResponseBytesCeiling)) {
+		if field.Key == webreader.ReadMaxResponseMiBKey && (field.Type != setting.FieldNumber || field.Default != float64(webreader.ReadDefaultMiB) || field.Min == nil || *field.Min != float64(webreader.ReadMinMiB) || field.Max == nil || *field.Max != float64(webreader.ReadMaxMiB)) {
 			t.Fatal("response limit field contract")
 		}
 	}
@@ -289,13 +289,13 @@ func TestWebReaderResponseLimitSetting(t *testing.T) {
 		return webResponse(r, "text/html; charset=utf-8", big), nil
 	}), webreader.NewAliyunReader(nil))
 	v["read_provider"] = "builtin"
-	v[webreader.ReadMaxResponseBytesKey] = float64(webreader.MinResponseBytes)
+	v[webreader.ReadMaxResponseMiBKey] = float64(webreader.ReadMinMiB)
 	_, err := router.Read(ctx, webreader.Request{URL: webTestURL})
 	var safe *webreader.Error
 	if !errors.As(err, &safe) || safe.Category != "response_too_large" {
 		t.Fatalf("configured cap not enforced: %v", err)
 	}
-	v[webreader.ReadMaxResponseBytesKey] = float64(webreader.MaxResponseBytes)
+	v[webreader.ReadMaxResponseMiBKey] = float64(webreader.ReadDefaultMiB)
 	got, err := router.Read(ctx, webreader.Request{URL: webTestURL, Mode: "full"})
 	if err != nil || got.Truncated || !strings.Contains(got.Markdown, strings.Repeat("中文", 400000)) {
 		t.Fatalf("full content clipped at default cap: %d %v", len(got.Markdown), err)

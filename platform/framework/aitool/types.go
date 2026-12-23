@@ -24,10 +24,13 @@ const (
 	SettingKeySearch                                  = "ai.tool_search"
 	SettingFieldModelAlias                            = "embedding_model_alias"
 	SettingKeyResult                                  = "ai.tool_result"
-	SettingFieldResultBudget                          = "model_result_budget_bytes"
+	SettingFieldResultBudget                          = "model_result_budget_kib"
 	DefaultResultBudgetBytes                          = 16 << 10
 	MinResultBudgetBytes                              = 4 << 10
 	MaxResultBudgetBytes                              = 64 << 10
+	DefaultResultBudgetKiB                            = 16
+	MinResultBudgetKiB                                = 4
+	MaxResultBudgetKiB                                = 64
 	SourceMeta                            Source      = "meta"
 	SourceAction                          Source      = "action"
 	SourceBuiltin                         Source      = "builtin"

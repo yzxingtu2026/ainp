@@ -53,8 +53,8 @@ func (r *Router) config(ctx context.Context) (paid bool, key string, limit int64
 		return false, "", MaxResponseBytes
 	}
 	limit = MaxResponseBytes
-	if n, ok := eff.Values[ReadMaxResponseBytesKey].(float64); ok && n >= MinResponseBytes {
-		limit = int64(n)
+	if n, ok := eff.Values[ReadMaxResponseMiBKey].(float64); ok && n >= ReadMinMiB && n <= ReadMaxMiB {
+		limit = int64(n) << 20
 	}
 	if eff.Values[ReadProviderKey] != ProviderAliyun {
 		return false, "", limit

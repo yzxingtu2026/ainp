@@ -70,7 +70,7 @@ func searchSettings(t *testing.T) (*setting.Provider, map[string]any) {
 		}
 	}
 	values := setting.DefaultValues(def)
-	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 5 || values["read_provider"] != "builtin" || values[webreader.ReadMaxResponseBytesKey] != float64(webreader.MaxResponseBytes) {
+	if values["provider"] != "bocha" || values["max_results"] != float64(5) || values["timeout_seconds"] != float64(30) || len(values) != 5 || values["read_provider"] != "builtin" || values[webreader.ReadMaxResponseMiBKey] != float64(webreader.ReadDefaultMiB) {
 		t.Fatal("unsafe or missing defaults")
 	}
 	cipher, err := credential.NewAESGCMCipher(base64.StdEncoding.EncodeToString(make([]byte, 32)))

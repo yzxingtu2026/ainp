@@ -19,14 +19,17 @@ import (
 )
 
 const (
-	Article                 = "article"
-	Full                    = "full"
-	MaxResponseBytes        = 8 << 20
-	MinResponseBytes        = 1 << 20
-	ResponseBytesCeiling    = 32 << 20
-	Timeout                 = 20 * time.Second
-	MaxRedirects            = 5
-	ReadMaxResponseBytesKey = "read_max_response_bytes"
+	Article               = "article"
+	Full                  = "full"
+	MaxResponseBytes      = 8 << 20
+	MinResponseBytes      = 1 << 20
+	ResponseBytesCeiling  = 32 << 20
+	Timeout               = 20 * time.Second
+	MaxRedirects          = 5
+	ReadMaxResponseMiBKey = "read_max_response_mib"
+	ReadDefaultMiB        = 8
+	ReadMinMiB            = 1
+	ReadMaxMiB            = 32
 )
 
 type responseLimitKey struct{}
