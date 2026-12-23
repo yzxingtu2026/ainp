@@ -89,9 +89,8 @@ watch(
         <SvgIcon icon="mdi:map-search-outline" class="tool-activity__summary-icon" />
         <span>{{ $t('chat.navigationProcessed', { count: navigationOperations.length }) }}</span>
         <SvgIcon
-          icon="mdi:chevron-right"
+          :icon="navigationExpanded ? 'mdi:chevron-down' : 'mdi:chevron-right'"
           class="tool-activity__summary-chevron"
-          :class="{ 'tool-activity__summary-chevron--open': navigationExpanded }"
         />
       </button>
       <div v-else-if="active" class="tool-activity__live">
@@ -154,9 +153,8 @@ watch(
         </span>
       </span>
       <SvgIcon
-        icon="mdi:chevron-right"
+        :icon="expanded ? 'mdi:chevron-down' : 'mdi:chevron-right'"
         class="tool-activity__summary-chevron"
-        :class="{ 'tool-activity__summary-chevron--open': expanded }"
       />
     </button>
 
@@ -313,11 +311,6 @@ watch(
   flex: none;
   font-size: 15px;
   opacity: 0.78;
-  transition: transform 0.2s ease;
-}
-
-.tool-activity__summary-chevron--open {
-  transform: rotate(90deg);
 }
 
 .tool-activity__live {
@@ -417,7 +410,6 @@ watch(
 
 @media (prefers-reduced-motion: reduce) {
   .tool-activity__summary,
-  .tool-activity__summary-chevron,
   .tool-activity-expand-enter-active,
   .tool-activity-expand-leave-active {
     transition: none;
