@@ -80,7 +80,7 @@ func (s *Service) createDraftAction() action.Action {
 	return a
 }
 func (s *Service) applyAction() action.Action {
-	a := copilotWrite(management[ApplyResult]("apply", "批量编辑工作流草稿", "write", s.Apply), "使用 workflow.inspect 的 code、revision 和目录发现的配置。一次提交有序 operations，可引用前面创建的 alias。dry_run 仅预览，auto_layout=all 显式重新布局；校验失败按索引修正，冲突重新 inspect。", "返回修订号、别名、变更计数、基础校验诊断和编辑入口")
+	a := copilotWrite(management[ApplyResult]("apply", "批量编辑工作流草稿", "write", s.Apply), "使用 workflow.inspect 的 code、revision 和目录发现的配置。一次提交有序 operations，可引用前面创建的 alias。dry_run 仅预览，auto_layout=all 显式重新布局；校验失败按索引修正，冲突重新 inspect。编写 script 前用 workflow.catalog_describe 查询 script 的 ainp_io 导入与 output_schema 约定，不要假设已注入全局变量。", "返回修订号、别名、变更计数、基础校验诊断和编辑入口")
 	a.Meta.Permission = "workflow.update"
 	a.Meta.AdditionalPermissions = []string{"workflow.get"}
 	a.Meta.Idempotency.Mode = "required"

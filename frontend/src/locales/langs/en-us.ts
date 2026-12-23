@@ -329,6 +329,7 @@ const local: App.I18n.Schema = {
     agentMediaInvalid: 'Too many images for this model or more than 4 attachments. Remove items or switch models.',
     agentSwitch:
       'Switching keeps the message, attachments, their bindings and output configuration. Other settings are cleared.',
+    scriptOutputHint: 'Optional. Infer required fields from a sample or edit the object JSON Schema. Use emit once for JSON stdout. The platform checks the receipt (8 KiB limit). Clear the schema for free-form JSON or text.',
     agentOutputMode: 'Output mode',
     agentText: 'Plain text',
     agentStructured: 'Structured output',

@@ -159,6 +159,50 @@ echo "正在安装 pnpm（$registry）…" >&2
     install -g pnpm --prefix "$target"
 ) >&2 || { echo "pnpm 安装失败，可设 AINP_ROOTFS_NPM_REGISTRY 换源" >&2; exit 1; }
 
+# The builder is also distributed as a standalone release asset. Keep the
+# dependency-free modules here so the pinned builder always installs both.
+install_ainp_io() {
+  mkdir -p "$target/lib/ainp"
+  cat > "$target/lib/ainp/ainp_io.py" <<'PYTHON'
+"""Workflow script input and JSON stdout."""
+import json
+import os
+import sys
+
+try:
+    arguments = json.loads(os.environ["AINP_INPUT_JSON"])
+    if not isinstance(arguments, dict):
+        raise ValueError
+except (KeyError, ValueError, RecursionError):
+    raise ValueError("ainp_io: AINP_INPUT_JSON must contain a JSON object / 脚本入参必须是 JSON 对象") from None
+
+input = arguments
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n")
+PYTHON
+  cat > "$target/lib/ainp/ainp_io.js" <<'NODE'
+'use strict';
+let args;
+try {
+  args = JSON.parse(process.env.AINP_INPUT_JSON);
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw new TypeError();
+} catch {
+  throw new TypeError('ainp_io: AINP_INPUT_JSON must contain a JSON object / 脚本入参必须是 JSON 对象');
+}
+
+function emit(obj) {
+  const json = JSON.stringify(obj);
+  if (json === undefined) throw new TypeError('ainp_io: emit requires a JSON value / 请输出 JSON 值');
+  process.stdout.write(json + '\n');
+}
+
+module.exports = { arguments: args, input: args, emit };
+NODE
+}
+install_ainp_io
+
 # pip 入口（deb 提供 pip3）。
 if [ -f "$target/bin/pip3" ] && [ ! -e "$target/bin/pip" ]; then
   printf '#!/bin/sh\nexec /bin/python3 -m pip "$@"\n' > "$target/bin/pip"

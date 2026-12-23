@@ -45,8 +45,8 @@ func installSandboxStub(t *testing.T, bin, base, token string) *sandboxStubProce
 	var archive bytes.Buffer
 	gz := gzip.NewWriter(&archive)
 	tw := tar.NewWriter(gz)
-	for _, name := range []string{"python3", "pip", "node", "npm", "pnpm", "git", "curl"} {
-		if err := tw.WriteHeader(&tar.Header{Name: "bin/" + name, Typeflag: tar.TypeReg, Mode: 0700, Size: 1}); err != nil {
+	for _, name := range []string{"bin/python3", "bin/pip", "bin/node", "bin/npm", "bin/pnpm", "bin/git", "bin/curl", "lib/ainp/ainp_io.py", "lib/ainp/ainp_io.js"} {
+		if err := tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0700, Size: 1}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := tw.Write([]byte{0}); err != nil {

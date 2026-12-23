@@ -154,9 +154,11 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 ### 准备与验证 rootfs
 
-工具链维护者须将固定版本的 python3、pip、node、npm、pnpm、git、curl 及其所需库打包，并保留各工具版本与压缩包摘要的对应记录。包根使用 `bin/<工具名>`；七个入口均须为带执行位的普通文件。归档可包含目录和普通文件。制作便携包时须展开链接。压缩包最大 1 GiB，展开最大 4 GiB。二进制发布包和工具链对象单独分发。
+工具链维护者须将固定版本的 python3、pip、node、npm、pnpm、git、curl 及其所需库打包，并保留各工具版本与压缩包摘要的对应记录。包根使用 `bin/<工具名>`；七个入口均须为带执行位的普通文件。另需 `lib/ainp/ainp_io.py` 和 `lib/ainp/ainp_io.js` 两个可读非空普通文件。独立发布的 `build-sandbox-rootfs.sh` 自带两份模块，jail 内通过 `PYTHONPATH` 和 `NODE_PATH` 加载只读的 `/usr/lib/ainp`。用法见[沙箱脚本节点](workflow.md#沙箱脚本节点)。归档可包含目录和普通文件。制作便携包时须展开链接。压缩包最大 1 GiB，展开最大 4 GiB。二进制发布包和工具链对象单独分发。
 
 `jail` 后端额外要求 `bin/sh` 为带执行位的普通文件（静态或自包含 shell），作为作业命令的解释器；缺失时节点启动即 fail-closed 中文引导。jail 把整个 rootfs 只读绑定为 `/usr`，并建立 `bin→usr/bin`、`lib→usr/lib`、`lib64→usr/lib64` 等 merged-usr 链接，因此工具链须按 FHS 布局携带各工具及其共享库（含 ELF 解释器），脚本 shebang 建议指向 `/usr/bin/env` 或 `/bin/sh`。`stub` 后端不执行命令，无此要求。
+
+**从旧工具链升级**。旧目录缺少模块时，新安装器和节点会拒绝使用。不要覆盖在用目录。先用配套版本 `sh bin/build-sandbox-rootfs.sh "$HOME/ainp-rootfs-367"` 在全新路径构造，排空作业并停止节点，保留旧二进制、配置与目录。重新安装时显式传 `AINP_SANDBOX_ROOTFS_DIR="$HOME/ainp-rootfs-367"`，或为新归档同时配置不可变 URL 和 SHA256。核对已保存的 node.env 指向新版本后重启。回退先恢复兼容旧契约的图，再停节点、还原旧二进制及配置和对应工具树。
 
 首启先下载、校验压缩字节，再在私有临时目录解包、核对入口，最后同文件系统原子安装到 `rootfs/<SHA256>`。只有成功后才注册节点。热启动复用完整版本目录，可离线复用；首次下载失败、摘要不符或缺少工具时会给出中文提示。排查对象地址、内网路由、签名有效期及摘要后重启。若本地缓存损坏，停节点并将该摘要对应的目录移出缓存，再从同一已核实对象安装。
 

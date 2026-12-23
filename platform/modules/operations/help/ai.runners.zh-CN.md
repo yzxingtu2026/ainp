@@ -1,11 +1,12 @@
 ---
 menu_id: ai.runners
-version: 1.2.0
+version: 1.3.0
 locale: zh-CN
 use_cases:
   - 查看节点在线状态
   - 吊销节点凭据
   - 在沙箱中发现并调用平台动作
+  - 工作流脚本输入输出
 permission_refs:
   - operations.runner_list
 ---
@@ -47,3 +48,7 @@ run_api -H 'Content-Type: application/json' -d '{"page":1,"page_size":20}' \
 | 403 | 10003 | 无权调用或授权版本已变更，核对触发者权限，勿借用他人凭据 |
 
 手动运行使用触发者权限，无人值守运行由工作流所有者触发。目录只含当前可用且无需确认的安全只读动作。作业结束、租约失效或超过 deadline 即停止调用，超时或断线后先核对执行结果。令牌随作业结束作废，勿写入日志、文件、对话或工具输出，勿向其他地址发送。禁止开启 shell 跟踪或 curl 详细日志。
+
+## 工作流脚本输入输出
+
+Python 用 from ainp_io import arguments, input, emit，Node 用 const { arguments: args, input, emit } = require('ainp_io')。arguments 和 input 均为 AINP_INPUT_JSON 解析的入参对象。arguments 支持 ${$input/a}、${$nodes/id/b} 和文本插值，同名 mapping 优先。emit(obj) 向 stdout 写一次 JSON，回执上限 8 KiB。可选 output_schema 声明对象结构，校验失败则节点失败，下游直接取 $nodes/id/字段。

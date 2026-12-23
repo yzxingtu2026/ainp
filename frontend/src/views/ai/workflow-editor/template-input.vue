@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onBeforeUnmount, ref, render, watch, watchEffect } from 'vue';
+import { computed, h, inject, nextTick, onBeforeUnmount, ref, render, watch, watchEffect } from 'vue';
 import { Icon } from '@iconify/vue';
 import { $t } from '@/locales';
 import {
   barePath,
+  scriptTemplateKey,
   normalizeNewlines,
   renderTemplatePreview,
   templateParts,
@@ -16,6 +17,7 @@ import { pickerLabel, resolveTypedPath } from './labels';
 import type { BindingDisplay, PickerOption } from './labels';
 import SourceCascade from './source-cascade.vue';
 
+const script = inject(scriptTemplateKey, false);
 const props = withDefaults(
   defineProps<{
     value: string;
@@ -68,7 +70,7 @@ function resolveBindingDisplay(path: string): BindingDisplay {
   };
 }
 const parts = computed(() =>
-  (props.literal ? [{text:text.value,path:undefined}] : templateParts(text.value)).map(part => ({
+  (props.literal ? [{text:text.value,path:undefined}] : templateParts(text.value, script)).map(part => ({
     ...part,
     binding: part.path ? resolveBindingDisplay(part.path) : undefined
   }))
@@ -249,7 +251,7 @@ function commit(value: string, shouldSettle = false, caret?: { start: number; en
     }
     text.value = templateReference(path);
   } else {
-    text.value = templateParts(value)
+    text.value = templateParts(value, script)
       .map(part => {
         if (!part.path) return part.text;
         const path = resolveTypedPath(props.options, part.path);
@@ -258,7 +260,8 @@ function commit(value: string, shouldSettle = false, caret?: { start: number; en
       .join('');
   }
   record(caret);
-  if (warning.value || parts.value.some(part => !part.binding && part.text.includes('${'))) {
+  const marker = script ? '${$' : '${';
+  if (warning.value || parts.value.some(part => !part.binding && part.text.includes(marker))) {
     hint.value = shouldSettle || Boolean(warning.value);
     return;
   }

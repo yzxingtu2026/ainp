@@ -316,6 +316,7 @@ const local: App.I18n.Schema = {
       '按顺序读取，合计最多 4 个，每个至多 10 MiB。当前模型最多 {count} 张图片，支持 PDF、DOCX、XLSX、TXT、MD。变量展开后重新校验。',
     agentMediaInvalid: '图片数量超过模型能力或素材总数超过 4 个，请减少素材或更换模型。',
     agentSwitch: '切换时保留消息、素材、相应绑定与输出结构，其他配置将清空。',
+    scriptOutputHint: '可选。粘贴示例推导必填字段，或直接编辑对象 JSON Schema。emit 只向标准输出写一个 JSON 值，平台按声明校验，回执上限 8 KiB。清除结构后可返回任意 JSON 或文本。',
     agentOutputMode: '输出模式',
     agentText: '普通文本',
     agentStructured: '结构化输出',

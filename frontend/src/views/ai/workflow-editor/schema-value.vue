@@ -350,6 +350,7 @@ function empty() {
         <NInput
           type="textarea"
           class="json-source"
+          :disabled="disabled"
           :value="jsonText"
           :status="json.status === 'invalid' ? 'error' : undefined"
           :placeholder="kind === 'array' ? '[]' : '{}'"

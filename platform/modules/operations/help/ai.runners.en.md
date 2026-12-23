@@ -1,11 +1,12 @@
 ---
 menu_id: ai.runners
-version: 1.2.0
+version: 1.3.0
 locale: en
 use_cases:
   - Check runner status
   - Revoke a runner credential
   - Discover and call platform actions in a sandbox
+  - Workflow script input and output
 permission_refs:
   - operations.runner_list
 ---
@@ -46,3 +47,7 @@ Check `code`, `message_key` and `data` in every response. Keep the `request_id` 
 | 403 | 10003 | Check the triggering user's current permissions and authorization version. Never borrow credentials. |
 
 Manual jobs use the triggering user's permissions. The workflow owner triggers unattended runs. Only safe read-only actions that require no confirmation are available. Stop on lease expiry, deadline or job termination. The token expires with the job. Never print, log, save or share it in a conversation or tool result. Send it only to the injected API base. Keep shell tracing and verbose curl logs disabled.
+
+## Workflow script input and output
+
+Python: from ainp_io import arguments, input, emit. Node: const { arguments: args, input, emit } = require('ainp_io'). arguments and input alias the object parsed from AINP_INPUT_JSON. Use ${$input/a} or ${$nodes/id/b} in arguments, alone or in text. Same-key mapping wins. Call emit(obj) once for JSON stdout (8 KiB receipt). Optional object output_schema is enforced by the platform. Bind $nodes/id/field directly.

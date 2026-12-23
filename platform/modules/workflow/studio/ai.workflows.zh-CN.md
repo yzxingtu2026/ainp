@@ -1,6 +1,6 @@
 ---
 menu_id: ai.workflows
-version: 1.2.0
+version: 1.3.0
 locale: zh-CN
 use_cases:
   - 查找租户工作流
@@ -8,6 +8,7 @@ use_cases:
   - 查询节点、动作、智能体、生成模型和连接器配置
   - 检查草稿中的局部节点与可引用输出
   - 创建与编辑工作流草稿
+  - 配置沙箱脚本输入输出
   - 绑定上游生成的图片和视频素材
   - 从一句话生成分镜、首帧和视频
 permission_refs:
@@ -15,31 +16,27 @@ permission_refs:
 ---
 # 工作流
 
-按编码查找租户工作流。编辑已发布图会另存草稿。查看、发布、删除各需相应权限。删除前先取消排队和运行中的任务。删除不可恢复，保留运行历史。
+按编码查找，编辑发布版另存草稿。删除前取消排队和运行中任务。删除不可恢复，保留历史。
 
 ## 从创建到保存
 
-1. 新建才调用 `workflow.create`，例如 `{"code":"video_test","name":"一句话生成视频"}`，得到停用空草稿。改造已有流程先 inspect。
-2. `workflow.inspect` 传 `{"code":"video_test","view":"outline"}`，记录 **revision**、节点 ID 和边，再按 ID 钻取局部。核对可引用输出、参数和素材。草稿与已发布输入结构分开返回。
-3. 先用 `workflow.catalog_search` 搜索，再用 `workflow.catalog_describe` 取 Schema，确认模型、权限和付费授权后编排。
-4. `workflow.apply` 需 workflow.get 和 workflow.update。传 `code`、`revision` 及 1–64 条有序 `operations`，先用 `"dry_run":true` 检查摘要、`preflight.valid` 和警告。修正后重新预览，符合意图后改为 `false` 保存并按要求确认。冲突时重新 inspect 并重算 operations。
-5. 保存后用新 revision 调 `workflow.validate`，检查 `valid`、`errors`、`warnings`、`deferred`。draft 可有未连通警告，试运行或发布前分别用 `run` 或 `publish` 预检。校验不执行、发布或启用流程。
-
-### 发现配置与钻取
-
-`workflow.catalog_search` 的 `query` 可填中文名称、用途或逻辑编码，`kinds` 可选 `node`、`action`、`agent`、`model`、`connector`。每页默认 20 项，最多 50 项。将 `next_cursor` 传入下一页的 `cursor`。查询、租户或权限变化后重新搜索。
-
-`workflow.catalog_describe` 每次查同类最多 8 项，如 `{"kind":"node","ids":["trigger.manual","end"]}`。节点配置看 `input_schema`，动作或连接器参数看 `action_input_schema`，输出看 `output_schema`。`example_status=validated` 仅表示配置校验通过，`unknown` 须补值或核实能力。目录不授予执行权限。
-
-截断时用单个 ID 钻取，如 `{"kind":"node","ids":["video.generate"],"schema_path":"/input_schema/properties/arguments/properties/references/items"}`。图片和智能体素材同路径，可追加 `/properties/path`。JSON Pointer 用 `~0` 表示 ~，`~1` 表示 /。
+1. 新建用 `workflow.create` 得到停用草稿。已有流程用 `workflow.inspect` 传 `{"code":"video_test","view":"outline"}` 查 revision、节点和边，按 ID 钻取。区分草稿和发布版输入。
+2. 用 `workflow.catalog_search` 按名称、用途或编码查 node/action/agent/model/connector，每页默认 20，最多 50。下页传 `cursor=next_cursor`，查询、租户或权限改变时重查。
+3. `workflow.catalog_describe` 每次同类最多 8 项。配置、业务参数、输出分别见 `input_schema`、`action_input_schema`、`output_schema`。example_status=validated 仅表示配置通过，unknown 须核实。截断时用单个 ID 和 `schema_path` 钻取，如 `/input_schema/properties/arguments/properties/references/items`。
+4. 核对模型、权限与付费授权。`workflow.apply` 需 workflow.get 和 workflow.update。传 code、revision、1–64 条有序 operations。先用 dry_run=true 看摘要、preflight.valid 和警告，修正再预览，确认后用 false 保存。冲突重查重算。
+5. 新 revision 调 `workflow.validate` 检查 valid、errors、warnings 和 deferred。draft 可有未连通警告，试跑或发布前用 run 或 publish 预检。校验不会执行或启用。
 
 ### 沙箱脚本节点
+
+Python 用 `from ainp_io import arguments, input, emit`，Node 用 `const { arguments: args, input, emit } = require('ainp_io')`。两者的 `arguments` 与 `input` 指向同一个入参对象，兼容读取 `AINP_INPUT_JSON`。例如 `arguments={"a":"${$input/a}","b":"${$nodes/prev/b}"}`，单个模板保留类型，拼接文本只插入标量，同名顶层 mapping 优先。源码不插值。
+
+用 `emit(obj)` 向 stdout 写一个 JSON 值，回执上限 **8 KiB**。可选 `output_schema={"type":"object","properties":{"total":{"type":"integer"}},"required":["total"]}`，不符则节点失败。下游用 `$nodes/calc/total`。未声明时可直接输出 JSON 或文本。
 
 `type=script` 的 config 必填 `language`（python 或 node）和 `source`。在线运行器可用 `runner_name` 与 `labels`（≤32 项×64 字符）匹配，标签须全满足、区分大小写、空不限，无匹配不派发。
 
 `workflow.apply` 添加、插入或复制脚本时自动写入根图 `sandbox.nodes`。循环仅绑定容器 ID。删除时自动清理，最后一个脚本移除后解除对应绑定。新增脚本沿用 `sandbox.actions`，助手不能修改。请维护者到编辑器核对草稿，通过保存接口 `workflow.update` 配置清单。
 
-“缺少显式沙箱授权”表示图缺少绑定。操作者和所有者都须有 `workflow.script_execute`。无此权限时目录隐藏脚本节点。
+操作者和所有者均需 `workflow.script_execute`，无权限时目录隐藏脚本。
 
 ## 选择绑定方式
 
@@ -48,7 +45,7 @@ permission_refs:
 | mode | 适用场景与写法 |
 | --- | --- |
 | mapping（默认） | 来源值整体传给参数并保留类型，适用于 action、connector.call、script、agent 和媒体生成节点。例：`mapping.message="$input/idea"`，优先于同名 arguments。 |
-| template | 仅 action、connector.call、agent 和媒体生成节点。参数写成单一模板并清掉同名 mapping。要拼接文字，用 set_input 设置完整字符串。 |
+| template | 仅 action、connector.call、script、agent 和媒体生成节点。参数写成单一模板并清掉同名 mapping。要拼接文字，用 set_input 设置完整字符串。 |
 | media | 仅 agent、image.generate、video.generate。编辑 `arguments.references` 的单个素材槽并清掉 references 的 mapping。**field 是从 0 开始的数字字符串**，已有下标替换，下标等于长度时追加，不可跳号。删除用同模式 remove_binding，后面的槽前移。 |
 
 下例用 `"field":"0"` 绑定视频首帧，保存为 `{"path":"$nodes/draw/media","role":"first_frame"}`。动态槽运行时解析素材，无需预填 attachment_id。固定附件才填 `attachment_id`、`revision`、`media_type`，两种写法互斥。首帧优先取生图节点的 media 对象并保留附件版本。

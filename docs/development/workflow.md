@@ -52,7 +52,7 @@
 
 | 内置 ID | 配置 |
 | --- | --- |
-| script | 必填 language（node/python）和 source，可映射脚本入参 |
+| script | 必填 language（node/python）和 source，arguments 可用模板，mapping 同名覆盖，可选 output_schema |
 | http | 必填 method 和 url，可引用租户凭据并映射上游数据 |
 | action | 必填 action_id，可选 arguments 对象 |
 | end | 可选的唯一结束输出节点，通过 mapping 将字段名映射到运行输入或可达上游 |
@@ -125,9 +125,39 @@ HTTP 入口为 `POST /api/v1/workflows/<动词>`。预览使用编辑权限 work
 
 在画布添加脚本节点后，选择 Node.js 或 Python，在 Monaco 编辑器填写源码。画布将新增的节点 ID 写入图的 `sandbox.nodes`。已有 `sandbox.actions` 对该授权清单中的所有节点生效。使用 API 创建图时须显式列出可派发的节点。
 
-`arguments` 提供默认入参，`mapping` 将工作流输入或可达上游的字段覆盖到同名入参。Node.js 用 `JSON.parse(process.env.AINP_INPUT_JSON)` 读取对象，Python 用 `json.loads(os.environ["AINP_INPUT_JSON"])`。密钥通过租户设置显式授予该工作流，再由 runner 注入环境。脚本可按 `runner_name` 精确指定名称，也可通过 `labels` 要求同一节点具备多项环境能力。两项都填时同时匹配，按 ID 升序选择第一台符合条件的在线运行器。编辑器从 `workflow.node_catalog` 的 `runners` 获取当前租户的名称和标签，按条件显示匹配数量。可手填尚未上线的环境标签，零匹配不阻止保存。详见[运行器标签路由](sandbox-runner.md#运行器标签路由)。
+脚本入参沿用动作的模板语法。编辑器在字符串值中键入 `@` 选择工作流输入或上游字段，或直接写 `${$input/a}`、`${$nodes/prev/b}`。对象和数组内的单个模板保留原类型，混排文本只能插入标量，null 插为空串。顶层 `mapping` 优先，被覆盖的默认值不求值。循环内沿用循环作用域。源码、键名、`${HOME}` 和 JSON 中的裸路径字符串保持原文。助手可用 `set_binding` 的 template 模式或 `set_input` 写入模板。
 
-作业从节点开始计时，`timeout_seconds` 默认取沙箱配置上限。非零退出码、超时或取消会使节点失败。节点使用沙箱回执中的已脱敏标准输出（回执摘要上限 8192 字节）。有效 JSON 保留原类型，其余作为文本传给下游。脚本应将结果控制在回执上限内。
+派发前解析得到的入参对象同时作为节点输入快照和 `AINP_INPUT_JSON`。请显式导入零依赖模块，`arguments` 和 `input` 是同一对象，无额外的 arguments 包装层。以下配置片段在运行输入 a=12、上游 b=4 时输出 `{"total":16}`。
+
+```json
+{
+  "arguments": {"a": "${$input/a}", "b": "${$nodes/prev/b}"},
+  "output_schema": {
+    "type": "object",
+    "properties": {"total": {"type": "integer", "title": "总计"}},
+    "required": ["total"],
+    "additionalProperties": false
+  }
+}
+```
+
+```python
+from ainp_io import arguments, input, emit
+emit({"total": arguments["a"] + arguments["b"]})
+```
+
+```js
+const { arguments: args, input, emit } = require('ainp_io')
+emit({total: args.a + args.b})
+```
+
+`emit(obj)` 只向标准输出写 JSON。请调用一次，诊断写 stderr。声明 `output_schema` 时根必须为 `type: object`，平台离线编译，不加载外部引用。可从 JSON 对象示例推导必填、禁止额外字段的结构，也可编辑 Schema 原文定义可选字段和约束。平台校验脱敏后的回执，非法 JSON、额外日志或不符合约束都会使节点失败。下游从 `$nodes/calc/total` 直接取值，无 structured 包装。目录中的 total 仅是示例，实际字段以该节点配置为准。详见[可导入的中英文知识库条目](../guides/workflow-script-io.md)。
+
+存量脚本仍可直接读取环境变量并打印结果。Node.js 用 `JSON.parse(process.env.AINP_INPUT_JSON)` 读取对象，Python 用 `json.loads(os.environ["AINP_INPUT_JSON"])`。密钥通过租户设置显式授予该工作流，再由 runner 注入环境。脚本可按 `runner_name` 精确指定名称，也可通过 `labels` 要求同一节点具备多项环境能力。两项都填时同时匹配，按 ID 升序选择第一台符合条件的在线运行器。编辑器从 `workflow.node_catalog` 的 `runners` 获取当前租户的名称和标签，按条件显示匹配数量。可手填尚未上线的环境标签，零匹配不阻止保存。详见[运行器标签路由](sandbox-runner.md#运行器标签路由)。
+
+作业从节点开始计时，`timeout_seconds` 默认取沙箱配置上限。非零退出码、超时或取消会使节点失败。节点使用沙箱回执中的已脱敏标准输出（回执摘要上限 8192 字节）。未声明输出结构时，有效 JSON 保留原类型，其余作为文本传给下游。请将 emit 的 UTF-8 输出（含换行）控制在 8 KiB 内。超限可能截断，本契约不提供全量留存。
+
+**升级与回退**。沿用图版本 1，不改数据库，不重写历史快照。先按[工具链升级](sandbox-runner.md#准备与验证-rootfs)更新全部运行器，再同步升级 API、Worker 和前端。核对旧图中形如 `${$input/a}` 的字符串，升级后它们按工作流模板求值。回退前暂停触发并排空在途任务，切回不依赖模板、辅助模块和 output_schema 的已发布版本，或将整值引用改用 mapping、改用环境变量读写并移除声明，复核下游绑定后重新发布。再回退应用和运行器。
 
 ## 字段映射与分支
 
@@ -193,7 +223,7 @@ action 的 timeout_seconds 默认为 60，可设 1 至 600；retries 默认为 0
 
 模板沿用 `schema_version=1` 和 HTTP 的 `${path}` 语法。例如将角色描述写成 `由工作流批量更新-测试${$item/id}`，循环项为 `{"id":42}` 时得到「由工作流批量更新-测试42」。编译与执行共用 `platform/framework/workflow/template.go` 的字段清单。
 
-- 动作、连接器、智能体、图像和视频节点在 `arguments` 的对象与数组中递归处理字符串值，包括 `message` 和 `prompt`。分支支持 `rules[].right` 文本和旧版 `condition` 的布尔模板。HTTP 仅处理 `url`、`body`、`headers`、`query`。
+- 动作、沙箱脚本、连接器、智能体、图像和视频节点在 `arguments` 的对象与数组中递归处理字符串值，包括 `message` 和 `prompt`。分支支持 `rules[].right` 文本和旧版 `condition` 的布尔模板。HTTP 仅处理 `url`、`body`、`headers`、`query`。
 - 单个表达式占满整个字符串时保留原 JSON 类型，包括对象、数组和 null。部分插值可拼接文本、数字和布尔值。null 或被跳过的上游在部分插值中产生空串，HTTP 仍报错。已执行来源的字段缺失、数组越界或部分插值引用对象、数组都会失败。替换结果只解析一次。
 - 主图可引用 `$input` 和沿连线可达的上游。循环体可引用 `$item`、从 0 开始的 `$index` 和体内直接上游。映射、分支左值与右侧路径引用、聚合来源和迭代输出仍按整值路径读取。标识符、脚本源码与手动触发默认值不参与插值。
 

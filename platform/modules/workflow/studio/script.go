@@ -10,6 +10,7 @@ import (
 
 	"github.com/yzxingtu2026/ainp/platform/framework/action"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 )
@@ -94,8 +95,5 @@ func (x *nodeRunner) script(ctx context.Context, n workflow.Node, row WorkflowNo
 	if err != nil || result.Status != protocol.Completed || result.ExitCode == nil || *result.ExitCode != 0 {
 		return nil, fmt.Errorf("沙箱脚本执行失败")
 	}
-	if json.Valid([]byte(result.Stdout)) {
-		return json.RawMessage(result.Stdout), nil
-	}
-	return json.Marshal(result.Stdout)
+	return workflow.ParseScriptOutput(n, result.Stdout, i18n.FromCtx(ctx))
 }

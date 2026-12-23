@@ -190,7 +190,7 @@ func editBinding(n *workflow.Node, op DraftOperation) error {
 		}
 		return setEntry(n.Config, group, op.Field, path, remove)
 	case "template":
-		if n.Type != "action" && n.Type != "agent" && n.Type != "connector.call" && !workflow.IsMediaNode(*n) {
+		if n.Type != "script" && n.Type != "action" && n.Type != "agent" && n.Type != "connector.call" && !workflow.IsMediaNode(*n) {
 			return fmt.Errorf("unsupported argument template")
 		}
 		if !remove {
@@ -199,7 +199,7 @@ func editBinding(n *workflow.Node, op DraftOperation) error {
 		} else {
 			args, _ := n.Config["arguments"].(map[string]any)
 			text, _ := args[op.Field].(string)
-			if !workflow.HasTemplate(text) {
+			if !n.HasArgumentTemplate(text) {
 				return fmt.Errorf("field has no template binding")
 			}
 		}

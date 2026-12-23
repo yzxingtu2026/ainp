@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { editor } from 'monaco-editor/esm/vs/editor/editor.api';
 import 'monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution';
 import 'monaco-editor/esm/vs/basic-languages/python/python.contribution';
@@ -10,16 +10,23 @@ import AppSelect from '@/components/common/app-select.vue';
 import type { Catalog } from '@/service/api/workflows';
 import { isObject, matches } from '@/utils/workflow/graph';
 import type { Schema, Values } from '@/utils/workflow/graph';
-import type { PickerOption } from './labels';
+import { scriptTemplateKey } from '@/utils/workflow/template';
+import type { TemplateSample } from '@/utils/workflow/template';
+import type { BindingDisplay, PickerOption } from './labels';
+import AgentOutput from './agent-output.vue';
 import SourceSelect from './source-select.vue';
 import SchemaForm from './schema-form.vue';
 
+provide(scriptTemplateKey, true);
 const props = defineProps<{
   schema: Schema;
   catalog?: Catalog;
   value: Values;
   disabled?: boolean;
-  mappingSources?: PickerOption[];
+  sources?: PickerOption[];
+  templateKeys?: string[];
+  display?: (path: string) => BindingDisplay;
+  templateSample?: TemplateSample;
 }>();
 const emit = defineEmits<{ change: [value: Values] }>();
 const host = ref<HTMLDivElement>();
@@ -28,7 +35,7 @@ const path = ref<string | null>(null);
 const otherFields = computed(() => ({
   ...props.schema,
   properties: Object.fromEntries(
-    Object.entries(props.schema.properties ?? {}).filter(([k]) => k !== 'source' && k !== 'labels')
+    Object.entries(props.schema.properties ?? {}).filter(([k]) => !['source', 'labels', 'output_schema'].includes(k))
   )
 }));
 const runners = computed(() => props.catalog?.runners ?? []);
@@ -97,7 +104,16 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <SchemaForm :schema="otherFields" :value="value" :disabled="disabled" @change="v => emit('change', v)" />
+  <SchemaForm
+    :schema="otherFields"
+    :value="value"
+    :sources="sources"
+    :template-keys="templateKeys ?? ['arguments']"
+    :display="display"
+    :template-sample="templateSample"
+    :disabled="disabled"
+    @change="v => emit('change', v)"
+  />
   <NFormItem v-if="schema.properties?.labels" :label="schema.properties.labels.title" label-placement="top">
     <div class="w-full">
       <AppSelect
@@ -123,7 +139,7 @@ onBeforeUnmount(() => {
     <NInput v-model:value="field" :placeholder="$t('workflow.keyLabel')" :disabled="disabled" />
     <SourceSelect
       v-model:value="path"
-      :options="mappingSources ?? []"
+      :options="sources ?? []"
       :placeholder="$t('workflow.source')"
       :disabled="disabled"
     />
@@ -132,6 +148,22 @@ onBeforeUnmount(() => {
     </NButton>
   </NSpace>
   <NFormItem :label="schema.properties?.source?.title" required>
-    <div ref="host" class="h-260px w-full" />
+    <div class="w-full">
+      <code class="block mb-2 break-all">
+        {{
+          language === 'python'
+            ? 'from ainp_io import arguments, input, emit'
+            : "const { arguments: args, input, emit } = require('ainp_io')"
+        }}
+      </code>
+      <div ref="host" class="h-260px w-full" />
+    </div>
   </NFormItem>
+  <AgentOutput
+    v-if="schema.properties?.output_schema"
+    script
+    :value="value"
+    :disabled="disabled"
+    @change="v => emit('change', v)"
+  />
 </template>
