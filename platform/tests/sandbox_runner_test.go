@@ -23,12 +23,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/database"
+	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/httpserver"
 	"github.com/yzxingtu2026/ainp/platform/framework/job"
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 	"github.com/yzxingtu2026/ainp/platform/framework/state"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/host"
+	"github.com/yzxingtu2026/ainp/platform/modules/operations/runners"
 )
 
 type runnerReply struct {
@@ -181,6 +183,35 @@ func TestSandboxRunnerGovernance(t *testing.T) {
 		}
 	}
 	online(1)
+	detail := func() runners.NodeDetail {
+		t.Helper()
+		reply := post(base+"get", "dev:tenant-a:ops:operations.runner_list", map[string]string{"id": node})
+		expect(reply, "")
+		var got runners.NodeDetail
+		if json.Unmarshal(reply.Data, &got) != nil || got.ID != node || got.Name != declare.Name ||
+			got.Capacity != declare.Capacity || !slices.Equal(got.Labels, declare.Labels) ||
+			got.CurrentProtocolVersion != protocol.ProtocolVersion || got.Credential.Prefix != secret[:11] {
+			t.Fatal("incorrect runner detail or credential prefix")
+		}
+		var wire struct {
+			Credential map[string]any `json:"credential"`
+		}
+		if json.Unmarshal(reply.Data, &wire) != nil || len(wire.Credential) != 2 ||
+			bytes.Contains(reply.Data, []byte(secret)) || bytes.Contains(reply.Data, []byte(tokenID)) ||
+			bytes.Contains(reply.Data, []byte("token_hash")) || bytes.Contains(reply.Data, []byte("command_full")) {
+			t.Fatal("runner detail violated disclosure contract")
+		}
+		return got
+	}
+	if got := detail(); got.Status != protocol.Online || got.Credential.RevokedAt != nil || got.Stats != (runners.JobStats{}) {
+		t.Fatal("newly registered runner must be online with empty statistics")
+	}
+	if r := post(base+"get", other, map[string]string{"id": node}); r.Code != errs.CodeNotFound {
+		t.Fatalf("cross-tenant runner detail code=%d", r.Code)
+	}
+	if r := post(base+"get", "dev:tenant-a:ops:operations.runner_job_list", map[string]string{"id": node}); r.Code != errs.CodeForbidden {
+		t.Fatalf("runner detail without list grant code=%d", r.Code)
+	}
 	if _, err := a.RunnerDirectory.OnlineRunners(ctx, "tenant-b"); err == nil {
 		t.Fatal("cross-tenant directory access")
 	}
@@ -194,6 +225,9 @@ func TestSandboxRunnerGovernance(t *testing.T) {
 		t.Fatal(err)
 	}
 	online(0)
+	if got := detail(); got.Status != protocol.Offline || got.RevokedAt != nil {
+		t.Fatal("expired heartbeat must be offline before the worker sweep")
+	}
 	t.Run("separate_ai_worker", func(t *testing.T) {
 		addr := os.Getenv("AINP_TEST_REDIS_ADDR")
 		if addr == "" {
@@ -246,6 +280,9 @@ func TestSandboxRunnerGovernance(t *testing.T) {
 	online(1)
 	expect(post(base+"tokens/revoke", admin, map[string]string{"id": tokenID}), "")
 	online(0)
+	if got := detail(); got.Status != protocol.Offline || got.RevokedAt == nil || got.Credential.RevokedAt == nil {
+		t.Fatal("revoked credential and runner must both be visible")
+	}
 	expect(post(protocol.HeartbeatPath, secret, hb), protocol.RevokedToken)
 	expect(post(protocol.DeclarePath, secret, declare), protocol.RevokedToken)
 	_, secret = mint(admin)
@@ -307,6 +344,9 @@ func TestSandboxRunnerGovernance(t *testing.T) {
 		}
 		if !slices.ContainsFunc(search("运行器列表"), func(c aitool.Candidate) bool { return c.ID == "action:operations.runner_list" }) {
 			t.Fatal("permitted runner tool missing")
+		}
+		if !slices.ContainsFunc(search("执行器详情"), func(c aitool.Candidate) bool { return c.ID == "action:operations.runner_get" }) {
+			t.Fatal("runner detail tool unreachable with list permission")
 		}
 		if slices.ContainsFunc(search("凭据列表"), func(c aitool.Candidate) bool { return c.ID == "action:operations.runner_token_list" }) {
 			t.Fatal("credential tool visible without permission")

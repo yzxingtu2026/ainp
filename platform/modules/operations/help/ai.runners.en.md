@@ -1,6 +1,6 @@
 ---
 menu_id: ai.runners
-version: 1.4.0
+version: 1.5.0
 locale: en
 use_cases:
   - Check runner status
@@ -14,7 +14,7 @@ permission_refs:
 
 ## Check runner status
 
-Check the node name, last heartbeat, capacity and protocol version. A missed heartbeat marks the node offline until its next heartbeat. With job history access, open the node's job records for status, duration, exit code, failure details and links to the conversation run. Check the actual outcome after a timeout or disconnection. Commands are never retried automatically.
+Check the node name, last heartbeat, capacity and protocol version. A missed heartbeat marks the node offline until its next heartbeat. Select a runner name or Details to see its configuration, heartbeat and lifetime statistics. Use Refresh to update the page. With job history access, review the ten latest jobs or filter and page through Job history. Expand a row to inspect the script, raw command and output. Raw text can contain sensitive data. Assistant jobs link to their conversation. Check the actual outcome after a timeout or disconnection. Commands are never retried automatically.
 
 ## Revoke a runner credential
 

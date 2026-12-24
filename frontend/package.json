@@ -47,7 +47,7 @@
     "test:menu": "tsx --test src/store/modules/route/shared.test.ts src/utils/menu-zone.test.ts src/layouts/modules/global-menu/modules/vertical-menu-options.test.ts && vitest run --config vitest.config.ts src/layouts/modules/global-sider/index.test.ts src/layouts/modules/global-menu/modules/vertical-menu-render.test.ts",
     "test:redirect-auth": "tsx --test src/utils/auth-redirect.test.ts",
     "test:request-error-boundary": "tsx --test src/service/request/error.test.ts && node --test scripts/check-request-error-boundary.test.mjs && node scripts/check-request-error-boundary.mjs",
-    "test:runners": "vitest run tests/ai/runners.test.ts tests/ai/runner-jobs.test.ts tests/ai/code-viewer.test.ts tests/ai/runner-job-run-link.test.ts && tsx --test tests/ai/runner-script.node.test.ts",
+    "test:runners": "vitest run tests/ai/runner-detail.test.ts tests/ai/runners.test.ts tests/ai/runner-jobs.test.ts tests/ai/code-viewer.test.ts tests/ai/runner-job-run-link.test.ts && tsx --test tests/ai/runner-script.node.test.ts",
     "test:select": "vitest run --config vitest.config.ts src/components/common/app-select.test.ts",
     "test:service-url": "tsx --test src/utils/service.test.ts",
     "test:status-tag": "vitest run --config vitest.config.ts tests/status-tag.test.ts && node --test scripts/check-status-tag.test.mjs && node scripts/check-status-tag.mjs",

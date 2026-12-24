@@ -35,7 +35,7 @@
 
 | 权限组 | Action |
 | --- | --- |
-| 沙箱节点运维 | `operations.runner_list`（菜单绑定）、`operations.runner_force_offline` |
+| 沙箱节点运维 | `operations.runner_list`（含详情）、`operations.runner_job_list`、`operations.runner_force_offline`、`operations.runner_delete` |
 | 沙箱节点配置 | `operations.runner_token_list`、`operations.runner_token_create`、`operations.runner_token_revoke` |
 
 管理端请求前缀为 `/api/v1/operations/runners/`。创建调用 `tokens/create`（名称、必需的 Idempotency-Key），领取调用 `tokens/issue`（记录 ID、同一创建者和创建权限）。复制的启动脚本使用节点 PATH 中已安装的 `ainp-sandbox-runner` 和 `flock`，通过进程环境提供 API 地址与凭据。同一账号重复启动时保留已有进程。节点二进制与安装包由 #114 提供。
@@ -110,9 +110,24 @@ stdout/stderr 持久化为顺序事件并由 worker 转发 `run.sandbox_output`�
 
 可选设置 `ai.sandbox_env` 通过统一 Settings Provider 读取。secret 字段 `variables` 保存变量名到值的 JSON，`grants` 字段保存租户管理员为每个工作流或单次 Agent Run 授予的变量名列表。例如 `{"workflow:<workflow_id>":["REPORT_KEY"],"agent:<run_id>":["API_TOKEN"]}`。缺少 Definition 或授权列表时，仅提供平台运行变量。变量集合最多 64 项、单个值最多 8 KiB、变量 JSON 最大 64 KiB。平台保留 `AINP_TOKEN` 与 `AINP_API_BASE_URL`。工作流 HTTP 凭据仍只由绑定目标源的 HTTP 执行器解析。
 
-### 记录与验证
+### 执行器详情与任务记录（#402）
 
-「AI运行器」行操作的「作业记录」需 `operations.runner_job_list` 权限，分页 drawer 使用统一 CodeTag 展示 queued/running/completed/failed/cancelled、耗时、中文失败摘要、退出码与会话 Run 链接。会话详情继续执行 owner/visibility 鉴权。
+从「AI运行器」的名称或「详情」进入隐藏路由 `/ai/runners/:id`。路由和只读 Action `operations.runner_get` 复用 `operations.runner_list`。向 `POST /api/v1/operations/runners/get` 提交 `{"id":"<执行器 UUID>"}`，得到与列表同口径的节点、`current_protocol_version`、`credential`（仅前缀与吊销时间）和 `stats`。节点被强制下线与凭据被吊销分别展示。节点不存在、已删除或属于其他租户时均返回资源不存在。
+
+`stats` 按认证租户和执行器聚合全部历史，任务表的状态筛选不影响统计。
+
+| 字段 | 口径 |
+| --- | --- |
+| `total` | 含取消、排队和进行中的全部任务 |
+| `success_rate` | 百分数，100 × completed / (completed + failed)，无结果时为 null |
+| `failed` | failed 数量 |
+| `running`、`queued` | 分别计数，在同一卡片展示 |
+| `average_duration_ms` | 起止时间有效的任务取结束减开始的平均毫秒数，无样本时为 null |
+| `last_started_at` | 最近一次实际开始时间，未开始过为 null |
+
+在详情页还需具备 `operations.runner_job_list` 权限才能查看最近十条任务和分页记录。接口 `jobs/list` 接受可选 `status`，按 `operations.sandbox_job_status` 过滤后计数和分页，按创建时间倒序、ID 升序排列。工作流运行按租户关联当前工作流名称，助手任务或工作流已不可用时 `workflow_name` 为空。原始记录 ID 仅用于取数、关联和会话跳转，界面不渲染这些字段。会话继续执行 owner/visibility 鉴权。列表和详情共用强制下线与删除确认逻辑，详见 [删除与历史留存](issue-401-runner-deletion.md)。
+
+详情页手动刷新，无后台轮询。此次沿用 0116、0117 及既有索引，不新增数据库迁移、环境变量或 runner 协议。前端和 API 应在同一发布窗口配套更新或回退，避免旧前端不识别新菜单组件。回退时恢复上一版前端和 API，保留历史任务与迁移账本，无需回退数据库、worker 或 runner。
 
 ### 作业原文留存与 0116 迁移
 
@@ -126,7 +141,7 @@ Agent 作业以 `agent_command` 展示 shell 命令，追溯调用、运行和 A
 
 在 `platform/` 下执行 `go test ./tests -run 'TestSandboxJobs|TestSandboxRunner|TestTenantDataAccessArchitecture' -v -count=1`，必须提供 `AINP_TEST_DATABASE_DSN` 和 `AINP_TEST_REDIS_ADDR`。`TestSandboxJobs/separate_worker_dispatch_env_events` 真实启动独立 ai-worker 子进程，在该进程创建作业，API 进程承载 HTTP claim/stream/terminal，验证加密设置下发、跨分片脱敏、Run 事件与终态审计去重。其他用例覆盖跨租户、并发 claim、租约与超时、断线不重试。缺少夹具时测试跳过，不算完成集成验收。
 
-前端执行 `pnpm test:runners`（Vitest + Node 两套 runner）、`pnpm typecheck`、`pnpm build`。UI 最终由用户逐项自查验收。
+前端执行 `pnpm test:runners`（Vitest + Node 两套 runner）、`pnpm typecheck`、`pnpm build`。审查验收步骤见 [平台测试说明](../../platform/tests/README.md#402-执行器详情)。
 
 ## exec 内置工具（#113、#127）
 

@@ -184,6 +184,7 @@ type JobRecord struct {
 	SourceAvailable  bool   `json:"source_available"`
 	NodeID           string `json:"node_id"`
 	WorkflowID       string `json:"workflow_id"`
+	WorkflowName     string `json:"workflow_name"`
 	VersionID        string `json:"version_id"`
 	TriggerSource    string `json:"trigger_source"`
 }

@@ -182,7 +182,7 @@ emit({result:data.fromPython})`
 					if record.NodeID == "js" {
 						wantSource, wantLanguage = jsSource, "javascript"
 					}
-					if record.ScriptKind != "workflow_source" || !record.SourceAvailable || record.ScriptSource != wantSource || record.ScriptLanguage != wantLanguage || record.VersionID != run.VersionID || record.WorkflowRunID != run.ID || record.TriggerSource != "manual" || !record.CommandAvailable || !strings.Contains(record.CommandFull, "AINP_INPUT_JSON=") {
+					if w.Name == "" || record.WorkflowName != w.Name || record.ScriptKind != "workflow_source" || !record.SourceAvailable || record.ScriptSource != wantSource || record.ScriptLanguage != wantLanguage || record.VersionID != run.VersionID || record.WorkflowRunID != run.ID || record.TriggerSource != "manual" || !record.CommandAvailable || !strings.Contains(record.CommandFull, "AINP_INPUT_JSON=") {
 						t.Fatal("workflow source, command or trace mismatch")
 					}
 					if record.NodeID == "py" && (!strings.Contains(record.Stdout, "[REDACTED]") || strings.Contains(record.StdoutFull, "[REDACTED]") || len(record.StdoutFull) <= len(record.Stdout)) {

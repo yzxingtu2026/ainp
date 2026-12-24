@@ -3,17 +3,46 @@ import { flushPromises, mount } from '@vue/test-utils';
 import type { VueWrapper } from '@vue/test-utils';
 import { nextTick } from 'vue';
 import {
-  NAlert, NButton, NCard, NDataTable, NDrawer, NDrawerContent, NEmpty, NFormItem, NInput,
-  NList, NListItem, NModal, NPagination, NPopconfirm, NSpace, NThing, NTooltip
+  NAlert,
+  NButton,
+  NCard,
+  NDataTable,
+  NDrawer,
+  NDrawerContent,
+  NEmpty,
+  NFormItem,
+  NInput,
+  NList,
+  NListItem,
+  NModal,
+  NPagination,
+  NPopconfirm,
+  NSpace,
+  NThing,
+  NTooltip
 } from 'naive-ui';
 import Runners from '@/views/ai/runners/index.vue';
 import { useAuthStore } from '@/store/modules/auth';
 import type { Runner } from '@/service/api/runners';
 
-const api = vi.hoisted(() => ({ listNodes: vi.fn(), listCredentials: vi.fn(), deleteRunner: vi.fn(), forceOffline: vi.fn() }));
-vi.mock('@/service/api/runners', () => ({ ...api, createCredential: vi.fn(), issueCredential: vi.fn(), revokeCredential: vi.fn() }));
+const api = vi.hoisted(() => ({
+  listNodes: vi.fn(),
+  listCredentials: vi.fn(),
+  deleteRunner: vi.fn(),
+  forceOffline: vi.fn()
+}));
+vi.mock('@/service/api/runners', () => ({
+  ...api,
+  createCredential: vi.fn(),
+  issueCredential: vi.fn(),
+  revokeCredential: vi.fn()
+}));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
-vi.mock('@/views/ai/runners/job-records.vue', () => ({ default: { template: '<div />' } }));
+const push = vi.hoisted(() => vi.fn());
+vi.mock('vue-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRouter: () => ({ push })
+}));
 vi.mock('@/store/modules/auth', async () => {
   const { reactive } = await import('vue');
   const store = reactive({ userInfo: { buttons: ['*'], tenantId: 'a', userId: 'u' } });
@@ -21,17 +50,50 @@ vi.mock('@/store/modules/auth', async () => {
 });
 vi.mock('@/hooks/business/auth', async () => {
   const { useAuthStore: store } = await import('@/store/modules/auth');
-  return { useAuth: () => ({ hasAuth: (permission: string) => store().userInfo.buttons.some(p => p === '*' || p === permission) }) };
+  return {
+    useAuth: () => ({
+      hasAuth: (permission: string) => store().userInfo.buttons.some(p => p === '*' || p === permission)
+    })
+  };
 });
 
-const row: Runner = { id: 'r1', name: 'alpha', status: 'offline', labels: ['cpu'], capacity: 1, protocol_version: 1, created_at: '', last_heartbeat_at: '', revoked_at: null };
+const row: Runner = {
+  id: 'r1',
+  name: 'alpha',
+  status: 'offline',
+  labels: ['cpu'],
+  capacity: 1,
+  protocol_version: 1,
+  created_at: '',
+  last_heartbeat_at: '',
+  revoked_at: null
+};
 const mounted: VueWrapper[] = [];
 async function mountPage(node = row, total = 1) {
-  api.listNodes.mockResolvedValue({ data: { items: [node], total, protocol_version: 1, has_online: node.status === 'online', has_credentials: true } });
+  api.listNodes.mockResolvedValue({
+    data: { items: [node], total, protocol_version: 1, has_online: node.status === 'online', has_credentials: true }
+  });
   const wrapper = mount(Runners, {
     global: {
-      components: { NAlert, NButton, NCard, NDataTable, NDrawer, NDrawerContent, NEmpty, NFormItem, NInput, NList, NListItem, NModal, NPagination, NPopconfirm, NSpace, NThing },
-      stubs: { SvgIcon: true }
+      components: {
+        NAlert,
+        NButton,
+        NCard,
+        NDataTable,
+        NDrawer,
+        NDrawerContent,
+        NEmpty,
+        NFormItem,
+        NInput,
+        NList,
+        NListItem,
+        NModal,
+        NPagination,
+        NPopconfirm,
+        NSpace,
+        NThing
+      },
+      stubs: { SvgIcon: true, RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' } }
     }
   });
   mounted.push(wrapper);
@@ -53,11 +115,22 @@ describe('runner deletion', () => {
   it('uses shared actions and hides delete / the whole column as permission changes', async () => {
     const wrapper = await mountPage();
     expect(wrapper.getComponent(NDataTable).props('columns')?.at(-1)).toMatchObject({ key: 'actions', fixed: 'right' });
-    expect(wrapper.findAll('.table-actions__link').map(button => button.text())).toEqual(['runners.jobRecords', 'runners.disconnect', 'common.delete']);
+    expect(wrapper.findAll('.table-actions__link').map(button => button.text())).toEqual([
+      'runners.details',
+      'runners.disconnect',
+      'common.delete'
+    ]);
     useAuthStore().userInfo.buttons = ['operations.runner_list', 'operations.runner_job_list'];
     await nextTick();
-    expect(wrapper.findAll('.table-actions__link').map(button => button.text())).toEqual(['runners.jobRecords']);
+    expect(wrapper.findAll('.table-actions__link').map(button => button.text())).toEqual(['runners.details']);
     useAuthStore().userInfo.buttons = ['operations.runner_list'];
+    await nextTick();
+    expect(wrapper.findAll('.table-actions__link').map(button => button.text())).toEqual(['runners.details']);
+    expect(wrapper.get('a').attributes('href')).toBe('/ai/runners/r1');
+    expect(wrapper.get('a').text()).toBe('alpha');
+    await wrapper.get('.table-actions__link').trigger('click');
+    expect(push).toHaveBeenCalledWith('/ai/runners/r1');
+    useAuthStore().userInfo.buttons = [];
     await nextTick();
     expect(wrapper.getComponent(NDataTable).props('columns')).toHaveLength(7);
   });
@@ -119,8 +192,11 @@ describe('runner deletion', () => {
     expect(api.listNodes).toHaveBeenLastCalledWith({ page: 1, page_size: 20 });
   });
 
-  it('hides force-offline for revoked runners while retaining delete and jobs', async () => {
+  it('hides force-offline for revoked runners while retaining delete and details', async () => {
     const wrapper = await mountPage({ ...row, revoked_at: '2026-12-24T00:00:00Z' });
-    expect(wrapper.findAll('.table-actions__link').map(button => button.text())).toEqual(['runners.jobRecords', 'common.delete']);
+    expect(wrapper.findAll('.table-actions__link').map(button => button.text())).toEqual([
+      'runners.details',
+      'common.delete'
+    ]);
   });
 });

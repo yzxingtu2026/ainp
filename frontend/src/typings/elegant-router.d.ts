@@ -27,6 +27,7 @@ declare module "@elegant-router/types" {
     "ai_knowledge": "/ai/knowledge";
     "ai_models": "/ai/models";
     "ai_providers": "/ai/providers";
+    "ai_runner-detail": "/ai/runners/:id";
     "ai_runners": "/ai/runners";
     "ai_workflow-editor": "/ai/workflows/:code/edit";
     "ai_workflows": "/ai/workflows";
@@ -136,6 +137,7 @@ declare module "@elegant-router/types" {
     | "ai_knowledge"
     | "ai_models"
     | "ai_providers"
+    | "ai_runner-detail"
     | "ai_runners"
     | "ai_workflow-editor"
     | "ai_workflows"

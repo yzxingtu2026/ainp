@@ -28,6 +28,7 @@ export const views: Record<LastLevelRouteKey, RouteComponent | (() => Promise<Ro
   ai_knowledge: () => import("@/views/ai/knowledge/index.vue"),
   ai_models: () => import("@/views/ai/models/index.vue"),
   ai_providers: () => import("@/views/ai/providers/index.vue"),
+  "ai_runner-detail": () => import("@/views/ai/runner-detail/index.vue"),
   ai_runners: () => import("@/views/ai/runners/index.vue"),
   "ai_workflow-editor": () => import("@/views/ai/workflow-editor/index.vue"),
   ai_workflows: () => import("@/views/ai/workflows/index.vue"),

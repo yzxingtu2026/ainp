@@ -173,6 +173,7 @@ const routeMap: RouteMap = {
   "ai_knowledge": "/ai/knowledge",
   "ai_models": "/ai/models",
   "ai_providers": "/ai/providers",
+  "ai_runner-detail": "/ai/runners/:id",
   "ai_runners": "/ai/runners",
   "ai_workflow-editor": "/ai/workflows/:code/edit",
   "ai_workflows": "/ai/workflows",

@@ -249,4 +249,33 @@ go test ./... -count=1
 
 - `TestSandboxJobs` 验证 64 KiB 命令、跨帧环境值、混合换行、NUL、分流、1 MiB 边界与超限、失败终态、重复帧和载荷销毁。模拟旧数据时，两处事件各缺一部分，检查重组及旧版标记。用权限缺失、跨租户和具体授权账号核对响应。
 - 工作流分进程用例核对 Python 与 JavaScript 源码、包裹命令、运行与版本引用、原始回显和实时流脱敏。另手动运行草稿、节点调试和含同名子节点的迭代，随后修改草稿，核对记录来自当时图快照。空库反复应用 0116、down、up，另在有原文的隔离副本验证 down 报错且三列仍在。
-- `frontend/` 执行 `pnpm test:runners`、`pnpm typecheck`、`pnpm build`。浏览器打开 AI运行器 → 作业记录 → 查看详情，切换执行脚本、stdout、stderr 和源码/命令，确认只读、复制、换行、行号、高亮及长行和多行内部滚动。在 zh-CN/en-US、明暗主题、窄窗口、翻页、刷新及身份切换下复查。用满额输出的 20 条记录检查响应时间和内存，确认同一时间只挂载选中的查看器。
+- `frontend/` 执行 `pnpm test:runners`、`pnpm typecheck`、`pnpm build`。浏览器打开 AI运行器 → 详情 → 任务记录 → 展开行，切换执行脚本、stdout、stderr 和源码/命令，确认只读、复制、换行、行号、高亮及长行和多行内部滚动。在 zh-CN/en-US、明暗主题、窄窗口、翻页、刷新及身份切换下复查。用满额输出的 20 条记录检查响应时间和内存，确认同一时间只挂载选中的查看器。
+
+### #402 执行器详情
+
+沿用 #366 的测试环境与真实 jail runner。无需 LLM，使用工作流脚本节点生成真实任务。只在隔离租户用无敏感内容的样例截图，原文对比只记录长度和相等性。
+
+```sh
+# platform/
+go test ./tests -count=1 -v -run '^Test(RunnerDetailReusesListPermission|SandboxRunnerGovernance|SandboxJobs|WorkflowSandboxJailAcrossProcesses)$' -timeout 20m
+# frontend/
+pnpm test:runners && pnpm test:table-actions && pnpm test:visual-contract
+pnpm typecheck && pnpm lint && pnpm build
+```
+
+1. 分进程启动 API、独立 ai-worker 和真实 runner。分别点名称和「详情」进入同一隐藏页面。手动运行、草稿调试生成超过 20 个任务，包含成功、失败和排队情况。让独立 worker 在节点断开后写入失败终态，再刷新核对统计和失败列表。确认无常驻请求。自动用例 `TestSandboxJobs/delete_guard_and_history/separate_worker_sweep` 在同进程补扫之前检查两接口。
+2. 对照下方 SQL 和详情响应，确认配置、运行、六项统计和最近 10 条任务。任务记录按状态筛选、清空均回到第一页，切换页面后重复。中英文、明暗主题下分别截取两页签，核对相对时间悬停、工作流名称、退出码和摘要。对照接口 ID 集合断言可见文本中没有原始标识。用不含 ID 的样例避免误判原文。
+3. 在两个页签展开任务。分别复制源码、原始命令、stdout、stderr，与 API 字段逐字对比，包括空白、长行、混合换行。检查 legacy 提示、无源码回退、助手会话跳转。任务详情的原文约定沿用 #366。
+4. 分别验证无列表权限时直达失败，仅列表权限时没有任务请求，无下线或删除权限时对应操作隐藏。对比列表与页头的确认文案。取消时无请求，在线删除禁用，强制下线后刷新状态，删除成功返回列表，原有任务仍可经授权 API 查询。
+
+```sql
+-- psql 变量 tenant、runner 取自隔离测试夹具
+SELECT count(*) AS total,
+       100.0 * sum((status='completed')::int) / nullif(sum((status IN ('completed','failed'))::int),0) AS success_rate,
+       count(*) FILTER (WHERE status='failed') AS failed,
+       count(*) FILTER (WHERE status='running') AS running,
+       count(*) FILTER (WHERE status='queued') AS queued,
+       avg(extract(epoch FROM finished_at-started_at)*1000) FILTER (WHERE finished_at>=started_at) AS average_duration_ms,
+       max(started_at) AS last_started_at
+FROM sandbox_jobs WHERE tenant_id=:'tenant' AND runner_id=:'runner';
+```

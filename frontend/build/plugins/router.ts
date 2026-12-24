@@ -11,6 +11,7 @@ export function setupElegantRouter() {
     routePathTransformer(routeName, routePath) {
       const key = routeName as RouteKey;
 
+      if (key === 'ai_runner-detail') return '/ai/runners/:id';
       if (key === 'ai_workflow-editor') return '/ai/workflows/:code/edit';
 
       if (key === 'login') {
@@ -43,6 +44,8 @@ export function setupElegantRouter() {
         'operations_notification-deliveries',
         'ai',
         'ai_agents',
+        'ai_runners',
+        'ai_runner-detail',
         'ai_workflows',
         'ai_workflow-editor',
         'ai_agent-builder',
@@ -67,6 +70,8 @@ export function setupElegantRouter() {
         meta.immersive = true;
         meta.activeMenu = 'ai_workflows';
       }
+
+      if (key === 'ai_runner-detail') meta.activeMenu = 'ai_runners';
 
       if (key === 'ai_agent-builder') {
         meta.activeMenu = 'ai_agents' as RouteKey;

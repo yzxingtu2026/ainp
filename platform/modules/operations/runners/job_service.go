@@ -176,11 +176,11 @@ func jobSummary(key string) string {
 
 // The v2 terminal carries only an exit code. An explicit exit can have
 // the same value as a Linux signal, so record the convention as a hint.
-func executionSummary(code int) string {
+func executionSummary(lang string, code int) string {
 	if code > 128 && code <= 128+64 {
-		return fmt.Sprintf(i18n.T(i18n.LangZhCN, "runner.signal_exit"), code, code-128)
+		return fmt.Sprintf(i18n.T(lang, "runner.signal_exit"), code, code-128)
 	}
-	return fmt.Sprintf(i18n.T(i18n.LangZhCN, "runner.nonzero_exit"), code)
+	return fmt.Sprintf(i18n.T(lang, "runner.nonzero_exit"), code)
 }
 
 func (s *Service) jobRepo(ctx context.Context) (*tenant.Repository[Job], error) {
@@ -420,7 +420,7 @@ func (s *Service) finish(ctx context.Context, tx *gorm.DB, row *Job, status, cat
 	row.LeaseExpiresAt = nil
 	row.Summary = "沙箱作业已完成"
 	if category == protocol.ExecutionFailed && exit != nil {
-		row.Summary = executionSummary(*exit)
+		row.Summary = executionSummary(i18n.LangZhCN, *exit)
 	} else if category != "" {
 		row.Summary = jobSummary(category)
 	}
@@ -481,6 +481,7 @@ func (s *Service) finish(ctx context.Context, tx *gorm.DB, row *Job, status, cat
 type JobPageRequest struct {
 	pagination.Request
 	RunnerID string `json:"runner_id" validate:"required,uuid"`
+	Status   string `json:"status,omitempty" validate:"omitempty,oneof=queued running completed failed cancelled"`
 }
 
 func (s *Service) Jobs(ctx context.Context, page JobPageRequest) (pagination.Result[protocol.JobRecord], error) {
@@ -492,6 +493,9 @@ func (s *Service) Jobs(ctx context.Context, page JobPageRequest) (pagination.Res
 		return pagination.Result[protocol.JobRecord]{}, err
 	}
 	repo = repo.Where("runner_id = ?", page.RunnerID)
+	if page.Status != "" {
+		repo = repo.Where("status = ?", page.Status)
+	}
 	total, err := repo.Count()
 	if err != nil {
 		return pagination.Result[protocol.JobRecord]{}, err
