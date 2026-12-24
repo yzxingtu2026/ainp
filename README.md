@@ -36,7 +36,7 @@ AINP 已在元智星图及合作伙伴的多个系统中落地应用，涵盖医
 
 ### 在线演示
 
-- 演示地址：<https://demo.ainp.yzxingtu.com/home>
+- 演示地址：https://demo.ainp.yzxingtu.com/home
 - 用户名：`demo`
 - 密码：`Demo@123`
 
