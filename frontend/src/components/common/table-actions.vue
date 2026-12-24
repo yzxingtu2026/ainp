@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="R">
 import { computed, h, ref } from 'vue';
-import { NButton, NDropdown, NPopconfirm, useThemeVars } from 'naive-ui';
+import { NButton, NDropdown, NPopconfirm, NTooltip, useThemeVars } from 'naive-ui';
 import type { DropdownOption } from 'naive-ui';
 import { $t } from '@/locales';
 import { useAuthStore } from '@/store/modules/auth';
@@ -47,6 +47,10 @@ function actionLabel(action: TableAction<R>) {
 
 function actionDisabled(action: TableAction<R>) {
   return Boolean(action.disabled?.(props.row));
+}
+
+function disabledReason(action: TableAction<R>) {
+  return actionDisabled(action) ? action.disabledReason?.(props.row) || '' : '';
 }
 
 function buttonType(action: TableAction<R>) {
@@ -105,31 +109,38 @@ function cancelPendingDanger() {
   <div v-if="visibleActions.length" class="table-actions">
     <template v-for="(action, index) in layout.inline" :key="action.key">
       <span v-if="index > 0" class="table-actions__divider" />
-      <NPopconfirm
-        v-if="action.kind === 'danger'"
-        :positive-text="confirmPositiveText(action)"
-        :negative-text="confirmNegativeText(action)"
-        :positive-button-props="{ type: 'error' }"
-        @positive-click="runAction(action)"
-      >
+      <NTooltip :disabled="!disabledReason(action)">
         <template #trigger>
-          <NButton text :type="buttonType(action)" :disabled="actionDisabled(action)" class="table-actions__link">
-            {{ actionLabel(action) }}
-          </NButton>
+          <span class="table-actions__item" :tabindex="disabledReason(action) ? 0 : undefined">
+            <NPopconfirm
+              v-if="action.kind === 'danger'"
+              :positive-text="confirmPositiveText(action)"
+              :negative-text="confirmNegativeText(action)"
+              :positive-button-props="{ type: 'error' }"
+              @positive-click="runAction(action)"
+            >
+              <template #trigger>
+                <NButton text :type="buttonType(action)" :disabled="actionDisabled(action)" class="table-actions__link">
+                  {{ actionLabel(action) }}
+                </NButton>
+              </template>
+              <div v-if="action.confirm?.title" class="table-actions__confirm-title">{{ action.confirm.title }}</div>
+              {{ confirmContent(action) }}
+            </NPopconfirm>
+            <NButton
+              v-else
+              text
+              :type="buttonType(action)"
+              :disabled="actionDisabled(action)"
+              class="table-actions__link"
+              @click="runAction(action)"
+            >
+              {{ actionLabel(action) }}
+            </NButton>
+          </span>
         </template>
-        <div v-if="action.confirm?.title" class="table-actions__confirm-title">{{ action.confirm.title }}</div>
-        {{ confirmContent(action) }}
-      </NPopconfirm>
-      <NButton
-        v-else
-        text
-        :type="buttonType(action)"
-        :disabled="actionDisabled(action)"
-        class="table-actions__link"
-        @click="runAction(action)"
-      >
-        {{ actionLabel(action) }}
-      </NButton>
+        {{ disabledReason(action) }}
+      </NTooltip>
     </template>
     <template v-if="layout.overflow.length">
       <span v-if="layout.inline.length" class="table-actions__divider" />
@@ -186,6 +197,7 @@ function cancelPendingDanger() {
   height: 14px;
   background-color: v-bind('themeVars.dividerColor');
 }
+.table-actions__item,
 .table-actions__more-trigger {
   display: inline-flex;
   align-items: center;

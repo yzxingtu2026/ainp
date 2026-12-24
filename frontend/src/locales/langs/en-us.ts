@@ -896,6 +896,8 @@ const local: App.I18n.Schema = {
     offline: 'Offline',
     disconnect: 'Force offline',
     disconnectConfirm: 'Disconnect this node? Reconnecting requires a new credential.',
+    deleteOnlineHint: 'Force this runner offline before deleting it',
+    deleteConfirm: 'Deleting this runner also revokes its credential. Job history is retained. Workflows pinned to this runner by name will no longer dispatch to it. Delete this runner?',
     noTokens: 'No credentials',
     revoked: 'Revoked',
     active: 'Active',

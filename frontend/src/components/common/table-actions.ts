@@ -18,6 +18,7 @@ export interface TableAction<R> {
   confirm?: TableActionConfirm;
   visible?: (row: R) => boolean;
   disabled?: (row: R) => boolean;
+  disabledReason?: (row: R) => string;
 }
 
 export const TABLE_ACTIONS_MAX_VISIBLE = 3;

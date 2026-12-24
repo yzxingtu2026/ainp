@@ -27,6 +27,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/state"
 	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/host"
+	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai/tooling"
 	"github.com/yzxingtu2026/ainp/platform/modules/operations/runners"
@@ -103,6 +104,11 @@ func TestSandboxJobs(t *testing.T) {
 	cfg.SandboxRunner.LeaseTTL = time.Second
 	p, err := host.OpenInstalled(context.Background(), cfg)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if migration, err := migrations.Find(117); err != nil {
+		t.Fatal(err)
+	} else if err := p.DB.Exec(migration.SQL).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.App.Outbox = nil; p.Close() })
@@ -707,6 +713,101 @@ func TestSandboxJobs(t *testing.T) {
 			t.Fatal("disconnect did not fail closed", err)
 		}
 	})
+	t.Run("delete_guard_and_history", func(t *testing.T) {
+		const base = "/api/v1/operations/runners/"
+		const admin = "dev:tenant-a:user-a:*"
+		var nodeIDs, jobIDs []string
+		for _, jobStatus := range []string{protocol.Queued, protocol.Running} {
+			credential := mint("tenant-a")
+			r := post(protocol.DeclarePath, credential, protocol.Declare{Handshake: h, Name: "delete-" + jobStatus, Capacity: 1})
+			expect(r, "")
+			var ack protocol.Acknowledgement
+			if err := json.Unmarshal(r.Data, &ack); err != nil {
+				t.Fatal(err)
+			}
+			row, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: ack.RunnerID, RunID: runID, InvocationID: newInvocation(), Command: "printf retained"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if jobStatus == protocol.Running {
+				expect(post(protocol.ClaimPath, credential, protocol.Claim{Heartbeat: protocol.Heartbeat{Handshake: h, RunnerID: ack.RunnerID}, JobID: row.ID}), "")
+			}
+			body := map[string]string{"id": ack.RunnerID}
+			expect(post(base+"force-offline", admin, body), "")
+			expect(post(base+"delete", admin, body), "runner.delete_active_jobs")
+			// Rejection must roll back credential revocation, including with a revoked node.
+			var revoked bool
+			if err := p.DB.Raw("SELECT t.revoked_at IS NOT NULL FROM sandbox_runner_tokens t JOIN sandbox_runners r ON r.token_id=t.id WHERE r.id=?", ack.RunnerID).Scan(&revoked).Error; err != nil || revoked {
+				t.Fatalf("delete guard revoked credential: revoked=%v err=%v", revoked, err)
+			}
+			nodeIDs = append(nodeIDs, ack.RunnerID)
+			jobIDs = append(jobIDs, row.ID)
+		}
+		t.Run("separate_worker_sweep", func(t *testing.T) {
+			addr := os.Getenv("AINP_TEST_REDIS_ADDR")
+			if addr == "" {
+				t.Skip("Redis fixture required for independent worker")
+			}
+			enabled := true
+			path := filepath.Join(t.TempDir(), "state.yaml")
+			if err := state.Save(path, &state.State{Installed: true, Redis: state.Redis{Addr: addr}, Jobs: state.Jobs{Enabled: &enabled}}); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(os.Args[0], "-test.run=^TestSandboxRunnerWorkerProcess$")
+			cmd.Env = append(os.Environ(), "RUNNER_TEST_STATE="+path, "RUNNER_TEST_SCHEMA="+schema)
+			input, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd.Stderr = os.Stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				input.Close()
+				timer := time.AfterFunc(10*time.Second, func() { _ = cmd.Process.Kill() })
+				defer timer.Stop()
+				if err := cmd.Wait(); err != nil {
+					t.Errorf("worker shutdown: %v", err)
+				}
+			}()
+			deadline := time.Now().Add(20 * time.Second)
+			for {
+				var pending int64
+				if err := p.DB.Raw("SELECT count(*) FROM sandbox_jobs WHERE id IN ? AND status IN ('queued','running')", jobIDs).Scan(&pending).Error; err != nil {
+					t.Fatal(err)
+				}
+				if pending == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("independent worker did not sweep both jobs")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+		// Also exercise the public sweep path when the subprocess fixture is absent.
+		if err := a.SweepRunners(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for i, nodeID := range nodeIDs {
+			job, err := a.SandboxJobs.GetJob(ctx, jobIDs[i])
+			if err != nil || job.Status != protocol.Failed || job.FailureCategory != protocol.RunnerDisconnected {
+				t.Fatalf("swept job=%+v err=%v", job, err)
+			}
+			expect(post(base+"delete", admin, map[string]string{"id": nodeID}), "")
+			r := post(base+"jobs/list", admin, map[string]any{"runner_id": nodeID, "page": 1, "page_size": 20})
+			expect(r, "")
+			var records struct {
+				Items []protocol.JobRecord `json:"items"`
+				Total int64                `json:"total"`
+			}
+			if err := json.Unmarshal(r.Data, &records); err != nil || records.Total != 1 || len(records.Items) != 1 || records.Items[0].ID != jobIDs[i] || records.Items[0].Status != protocol.Failed {
+				t.Fatalf("job history lost after deletion: %s err=%v", r.Data, err)
+			}
+		}
+	})
+
 	var invalidAudit int64
 	if err := p.DB.Raw("SELECT count(*) FROM audit_logs WHERE action_id='operations.runner_job_terminal' AND (result NOT IN ('success','failure') OR request_id='' OR agent_run_id IS NULL OR tool_invocation_id IS NULL)").Scan(&invalidAudit).Error; err != nil || invalidAudit != 0 {
 		t.Fatalf("invalid job terminal audit metadata count=%d err=%v", invalidAudit, err)

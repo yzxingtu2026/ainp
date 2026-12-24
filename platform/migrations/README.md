@@ -70,3 +70,5 @@
 - `0115_audio_generation.sql` 补齐部署类型与调用模式约束并加入字符数和音频毫秒数。升级和保护性回退见[模型治理](../../docs/development/ai-model-providers.md#0115-升级和保护性回退)。
 
 - `0116_sandbox_job_retention.sql` 为沙箱作业增加三列原文留存。权限、旧记录重组与保护性回退见[运行器开发契约](../../docs/development/sandbox-runner.md#作业原文留存与-0116-迁移)。
+
+- `0117_runner_job_history_retention.sql` 移除作业历史到可删除执行器的外键，保留 runner ID、事件与作业记录。回滚仅恢复 `NOT VALID` 外键，既有孤儿历史继续保留，新写入重新受约束；详见[执行器删除与历史作业保留](../../docs/development/issue-401-runner-deletion.md)。

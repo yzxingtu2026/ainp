@@ -46,3 +46,6 @@
 - [容器部署基线](../deployment/containers.md)
 
 新增或调整公共能力时，请同步更新本目录或 `.agents/rules/`、`.agents/skills/`、`.agents/team/`，运行 `agent-rules sync`，并在 Issue/PR 中说明规范位置。
+
+
+- [执行器删除与历史作业保留（#401）](issue-401-runner-deletion.md) — 删除守卫、凭据撤销、审计原子性与历史记录约束。

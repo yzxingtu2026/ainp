@@ -43,6 +43,8 @@ export const createCredential = (name: string, key: string) =>
 export const issueCredential = (id: string) =>
   request<{ token: string }>({ url: root + '/tokens/issue', method: 'post', data: { id } });
 export const revokeCredential = (id: string) => request({ url: root + '/tokens/revoke', method: 'post', data: { id } });
+export const deleteRunner = (id: string, key: string) =>
+  request<{ id: string }>({ url: root + '/delete', method: 'post', data: { id }, headers: { 'Idempotency-Key': key } });
 export const forceOffline = (id: string) => request({ url: root + '/force-offline', method: 'post', data: { id } });
 
 export interface RunnerJob {

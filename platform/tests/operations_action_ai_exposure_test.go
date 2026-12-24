@@ -79,3 +79,22 @@ func TestOperationsActionsExposeGovernedAIContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerDeleteGovernanceContract(t *testing.T) {
+	application := app.New(&config.Config{}, nil, nil, nil)
+	if err := operations.Register(application, nil); err != nil {
+		t.Fatal(err)
+	}
+	registered, ok := application.Actions.Get("operations.runner_delete")
+	if !ok {
+		t.Fatal("missing runner delete Action")
+	}
+	m := registered.Meta
+	if m.HTTP == nil || m.HTTP.Method != "POST" || m.HTTP.Path != "/api/v1/operations/runners/delete" || !m.ShouldAudit() || m.PermissionCode(registered.ID) != registered.ID {
+		t.Fatalf("incorrect governance metadata: %+v", m)
+	}
+	if m.AI == nil || !m.AI.ExposeTool || m.AI.SideEffect != "destructive" || m.AI.Risk != "high" || !m.AI.RequiresConfirmation {
+		t.Fatalf("unsafe AI metadata: %+v", m.AI)
+	}
+	assertSchemaRequired(t, m.AI.InputSchema, "id")
+}

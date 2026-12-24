@@ -5,7 +5,7 @@ Issue #390 引入的框架共享行操作列工厂与渲染组件，是列表页
 ## 样式契约（owner 12-24 已确认基线）
 
 - 主/次操作为无边框文字链接（`NButton text`；`kind: 'primary'` 用品牌色），危险操作为红字文字链接，不再使用红色实心按钮。
-- 动作间细分隔线 + 8px 等间距，行内垂直居中；明暗模式跟随 Naive UI 主题 token（分隔线 `dividerColor`、危险红 `errorColor`、focus 环 `primaryColor`）。
+- 动作间细分隔线 + 8px 等间距，行内垂直居中；disabled 动作可选通过 Tooltip 提供禁用原因；明暗模式跟随 Naive UI 主题 token（分隔线 `dividerColor`、危险红 `errorColor`、focus 环 `primaryColor`）。
 - 危险操作点击触发 Popconfirm 二次确认，气泡内确认按钮保留红色实心（`positiveButtonProps.type = 'error'`）；未确认不执行 `onClick`。
 - 可见动作数超过 `maxVisible`（默认 3）时，展示前 `maxVisible - 1` 个文字链接 + "⋯"下拉收纳其余；下拉内危险项红字，选中后同样走 Popconfirm 确认（锚定 ⋯ 按钮）。
 - 工具栏"新建/导入"等主按钮不在本契约内，保持实心 primary。

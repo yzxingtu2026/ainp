@@ -51,7 +51,7 @@
     "test:select": "vitest run --config vitest.config.ts src/components/common/app-select.test.ts",
     "test:service-url": "tsx --test src/utils/service.test.ts",
     "test:status-tag": "vitest run --config vitest.config.ts tests/status-tag.test.ts && node --test scripts/check-status-tag.test.mjs && node scripts/check-status-tag.mjs",
-    "test:table-actions": "vitest run --config vitest.config.ts tests/table-actions.test.ts tests/table-actions-migration.test.ts",
+    "test:table-actions": "vitest run --config vitest.config.ts tests/table-actions.test.ts tests/table-actions-migration.test.ts tests/runners.test.ts",
     "test:theme-contract": "vitest run --config vitest.config.ts tests/theme-contract.test.ts && node --test scripts/check-theme-contract.test.mjs && node scripts/check-theme-contract.mjs",
     "test:visual-contract": "node --test tests/visual-contract.node.test.mjs scripts/check-status-tag.test.mjs scripts/check-theme-contract.test.mjs && node scripts/check-visual-contract.mjs && vitest run tests/visual-contract.test.ts tests/table-actions.test.ts tests/table-actions-migration.test.ts tests/status-tag.test.ts tests/theme-contract.test.ts",
     "test:workflow": "vitest run tests/workflow && tsx --test tests/workflow/*.node.test.ts && node scripts/check-workflow.mjs",

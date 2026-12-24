@@ -7,6 +7,7 @@ const frontendRoot = resolve(process.cwd());
 const viewsRoot = join(frontendRoot, 'src', 'views');
 
 const migratedPages = [
+  'ai/runners/index.vue',
   'ai/providers/index.vue',
   'ai/models/index.vue',
   'ai/knowledge/index.vue',
