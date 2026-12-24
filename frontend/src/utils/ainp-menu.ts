@@ -1,5 +1,6 @@
 import type { ElegantConstRoute } from '@elegant-router/types';
 import { assertRegisteredPage, getAdminApplication } from '@/composition';
+import { compareByZoneOrder, normalizeMenuZone } from '@/utils/menu-zone';
 
 /** 将后端 component 路径转为 elegant view key，如 view.notification_list → notification_list，demo/hello → demo_hello */
 export function toViewKey(component?: string, id?: string): string {
@@ -56,7 +57,7 @@ export function transformAinPMenusToRoutes(items: Api.Route.AinPMenu[]): Elegant
     byParent.set(pid, list);
   });
 
-  byParent.forEach(list => list.sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)));
+  byParent.forEach(list => list.sort((a, b) => compareByZoneOrder(a, b) || a.id.localeCompare(b.id)));
 
   function build(parentId: string, parentFirstLevel?: string): ElegantConstRoute[] {
     const children = byParent.get(parentId) || [];
@@ -82,6 +83,7 @@ export function transformAinPMenusToRoutes(items: Api.Route.AinPMenu[]): Elegant
             i18nKey: titles.i18nKey as App.I18n.I18nKey | null,
             icon: item.icon || import.meta.env.VITE_MENU_ICON,
             order: item.order,
+            zone: normalizeMenuZone(item.zone),
             hideInMenu: Boolean(item.hide_in_menu),
             shellPlacement: item.placement || null,
             immersive: Boolean(item.immersive),
@@ -112,6 +114,7 @@ export function transformAinPMenusToRoutes(items: Api.Route.AinPMenu[]): Elegant
               i18nKey: titles.i18nKey as App.I18n.I18nKey | null,
               icon: item.icon || import.meta.env.VITE_MENU_ICON,
               order: item.order,
+              zone: normalizeMenuZone(item.zone),
               hideInMenu: Boolean(item.hide_in_menu),
               keepAlive: Boolean(item.keep_alive),
               shellPlacement: item.placement || null,
@@ -130,6 +133,7 @@ export function transformAinPMenusToRoutes(items: Api.Route.AinPMenu[]): Elegant
             i18nKey: titles.i18nKey as App.I18n.I18nKey | null,
             icon: item.icon || import.meta.env.VITE_MENU_ICON,
             order: item.order,
+            zone: normalizeMenuZone(item.zone),
             hideInMenu: Boolean(item.hide_in_menu)
           },
           children: [
@@ -142,6 +146,7 @@ export function transformAinPMenusToRoutes(items: Api.Route.AinPMenu[]): Elegant
                 i18nKey: titles.i18nKey as App.I18n.I18nKey | null,
                 icon: item.icon || import.meta.env.VITE_MENU_ICON,
                 order: item.order,
+                zone: normalizeMenuZone(item.zone),
                 hideInMenu: Boolean(item.hide_in_menu),
                 keepAlive: Boolean(item.keep_alive),
                 shellPlacement: item.placement || null,
@@ -162,6 +167,7 @@ export function transformAinPMenusToRoutes(items: Api.Route.AinPMenu[]): Elegant
           i18nKey: titles.i18nKey as App.I18n.I18nKey | null,
           icon: item.icon || import.meta.env.VITE_MENU_ICON,
           order: item.order,
+          zone: normalizeMenuZone(item.zone),
           hideInMenu: Boolean(item.hide_in_menu),
           keepAlive: Boolean(item.keep_alive),
           shellPlacement: item.placement || null,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import type { GlobalThemeOverrides } from 'naive-ui';
 import { SimpleScrollbar } from '@sa/materials';
 import { GLOBAL_SIDER_MENU_ID } from '@/constants/app';
 import { useAppStore } from '@/store/modules/app';
@@ -8,6 +9,7 @@ import { useThemeStore } from '@/store/modules/theme';
 import { useRouteStore } from '@/store/modules/route';
 import { useRouterPush } from '@/hooks/common/router';
 import { useMenu } from '../context';
+import { transformMenusToVerticalOptions } from './vertical-menu-options';
 
 defineOptions({
   name: 'VerticalMenu'
@@ -21,6 +23,13 @@ const { routerPushByKeyWithMetaQuery } = useRouterPush();
 const { selectedKey } = useMenu();
 
 const inverted = computed(() => !themeStore.darkMode && themeStore.sider.inverted);
+
+const menuOptions = computed(() => transformMenusToVerticalOptions(routeStore.menus, appStore.siderCollapse));
+
+const menuThemeOverrides = computed<GlobalThemeOverrides['Menu']>(() => ({
+  itemHeight: '44px',
+  borderRadius: '8px'
+}));
 
 const expandedKeys = ref<string[]>([]);
 
@@ -46,18 +55,48 @@ watch(
     <SimpleScrollbar>
       <NMenu
         v-model:expanded-keys="expandedKeys"
+        class="vertical-group-menu"
         mode="vertical"
         :value="selectedKey"
         :collapsed="appStore.siderCollapse"
         :collapsed-width="themeStore.sider.collapsedWidth"
         :collapsed-icon-size="22"
-        :options="routeStore.menus"
+        :options="menuOptions"
         :inverted="inverted"
         :indent="18"
+        :theme-overrides="menuThemeOverrides"
         @update:value="routerPushByKeyWithMetaQuery"
       />
     </SimpleScrollbar>
   </Teleport>
 </template>
 
-<style scoped></style>
+<style scoped>
+.vertical-group-menu :deep(.n-menu-item-group-title) {
+  height: 28px;
+  margin-top: 16px;
+  font-size: 12px;
+}
+
+.vertical-group-menu :deep(.n-menu-item-group:first-child .n-menu-item-group-title) {
+  margin-top: 4px;
+}
+
+.vertical-group-menu :deep(.n-menu-item-content--selected::after) {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 25%;
+  height: 50%;
+  width: 3px;
+  border-radius: 2px;
+  background-color: var(--n-item-text-color-active);
+  pointer-events: none;
+}
+
+.vertical-group-menu :deep(.n-menu-item-content:focus-visible) {
+  outline: 2px solid var(--n-item-text-color-active);
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+</style>

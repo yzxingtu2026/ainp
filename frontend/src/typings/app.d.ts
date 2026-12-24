@@ -227,6 +227,8 @@ declare namespace App {
       routePath: RoutePath;
       /** The menu icon */
       icon?: () => VNode;
+      /** The menu zone used for top-level grouping and ordering */
+      zone?: UnionKey.MenuZone;
       /** The menu children */
       children?: Menu[];
     };

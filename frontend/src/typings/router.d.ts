@@ -46,6 +46,8 @@ declare module 'vue-router' {
     iconFontSize?: number;
     /** Router order */
     order?: number | null;
+    /** Menu zone from the backend Menu Registry; defaults to business when absent */
+    zone?: UnionKey.MenuZone | null;
     /** The outer link of the route */
     href?: string | null;
     /** Whether to hide the route in the menu */

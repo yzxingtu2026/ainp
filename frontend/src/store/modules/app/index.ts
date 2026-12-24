@@ -23,7 +23,11 @@ export const useAppStore = defineStore(SetupStoreId.App, () => {
   const { bool: reloadFlag, setBool: setReloadFlag } = useBoolean(true);
   const { bool: fullContent, toggle: toggleFullContent } = useBoolean();
   const { bool: contentXScrollable, setBool: setContentXScrollable } = useBoolean();
-  const { bool: siderCollapse, setBool: setSiderCollapse, toggle: toggleSiderCollapse } = useBoolean();
+  const {
+    bool: siderCollapse,
+    setBool: setSiderCollapse,
+    toggle: toggleSiderCollapse
+  } = useBoolean(localStg.get('siderCollapse') === 'Y');
   const {
     bool: mixSiderFixed,
     setBool: setMixSiderFixed,
@@ -131,9 +135,12 @@ export const useAppStore = defineStore(SetupStoreId.App, () => {
     });
   });
 
-  // cache mixSiderFixed
+  // cache mixSiderFixed / siderCollapse
   useEventListener(window, 'beforeunload', () => {
     localStg.set('mixSiderFixed', mixSiderFixed.value ? 'Y' : 'N');
+    if (!isMobile.value) {
+      localStg.set('siderCollapse', siderCollapse.value ? 'Y' : 'N');
+    }
   });
 
   /** On scope dispose */

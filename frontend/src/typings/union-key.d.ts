@@ -15,6 +15,16 @@ declare namespace UnionKey {
   type ThemeScheme = 'light' | 'dark' | 'auto';
 
   /**
+   * The menu zone from the backend Menu Registry contract
+   *
+   * - overview: pinned to the top (home)
+   * - business: default zone for downstream menus
+   * - platform: built-in framework groups, pinned below business
+   * - demo: showcase-only group, always last and collapsed by default
+   */
+  type MenuZone = 'overview' | 'business' | 'platform' | 'demo';
+
+  /**
    * The layout mode
    *
    * - vertical: the vertical menu in left

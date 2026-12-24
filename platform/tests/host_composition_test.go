@@ -125,6 +125,8 @@ func TestHostDemoSelectionControlsRegistriesAndSeedData(t *testing.T) {
 				t.Fatal("production default registered Demo page help")
 			}
 
+			assertHostMenuZoneOrdering(t, platform, test.demoEnabled)
+
 			var tenants int64
 			if err := platform.DB.Table("tenants").Count(&tenants).Error; err != nil {
 				t.Fatal(err)
@@ -136,6 +138,49 @@ func TestHostDemoSelectionControlsRegistriesAndSeedData(t *testing.T) {
 				t.Fatalf("production default wrote %d Demo tenants", tenants)
 			}
 		})
+	}
+}
+
+// assertHostMenuZoneOrdering 验证 zone 契约：内置三组 platform、演示 demo，
+// 下游新顶级菜单默认 business 且排在 platform 之上。
+func assertHostMenuZoneOrdering(t *testing.T, platform *host.Platform, demoEnabled bool) {
+	t.Helper()
+	if err := platform.App.RegisterMenu(menu.Menu{ID: "orders.root", Title: "订单", Icon: "mdi:cart-outline", Type: menu.TypeDirectory, Module: "orders", Order: 90}); err != nil {
+		t.Fatal(err)
+	}
+	if err := platform.App.RegisterMenu(menu.Menu{ID: "orders.list", ParentID: "orders.root", Title: "订单列表", Icon: "mdi:file-document-outline", Type: menu.TypeMenu, Path: "/orders/list", Component: "orders/list", Module: "orders", Order: 1}); err != nil {
+		t.Fatal(err)
+	}
+	zones := make(map[string]string)
+	position := make(map[string]int)
+	for _, item := range platform.App.Menus.List() {
+		zones[item.ID] = item.Zone
+		if item.ParentID == "" {
+			if _, ok := position[item.ID]; !ok {
+				position[item.ID] = len(position)
+			}
+		}
+	}
+	for _, id := range []string{"ai.root", "operations.root", "system.root"} {
+		if zones[id] != menu.ZonePlatform {
+			t.Fatalf("built-in group %s must stay platform zone: %s", id, zones[id])
+		}
+	}
+	if zones["orders.root"] != menu.ZoneBusiness || zones["orders.list"] != menu.ZoneBusiness {
+		t.Fatalf("downstream menus must default to business: %v", zones)
+	}
+	if demoEnabled && zones["demo.root"] != menu.ZoneDemo {
+		t.Fatalf("demo root must stay demo zone: %s", zones["demo.root"])
+	}
+	ordered := []string{"orders.root", "ai.root", "operations.root", "system.root"}
+	if demoEnabled {
+		ordered = append(ordered, "demo.root")
+	}
+	for i := 1; i < len(ordered); i++ {
+		prev, next := ordered[i-1], ordered[i]
+		if position[prev] >= position[next] {
+			t.Fatalf("top-level order violated: %s must precede %s (positions %v)", prev, next, position)
+		}
 	}
 }
 

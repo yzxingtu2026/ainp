@@ -51,7 +51,7 @@ const headerProps = computed(() => {
     vertical: {
       showLogo: false,
       showMenu: false,
-      showMenuToggler: true
+      showMenuToggler: appStore.isMobile
     },
     'vertical-mix': {
       showLogo: false,
