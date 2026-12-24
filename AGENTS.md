@@ -3,8 +3,8 @@
 ## 仓库信息
 
 - **项目名称**：`ainp`
-- **代码平台**：自建 Gitea（用 gt）
 - **远端仓库**：`https://gitea.yzxingtu.cn/yzxingtu/ainp`
+- **镜像仓库**：`https://github.com/yzxingtu2026/ainp`
 - **默认分支**：`main`（受保护，仅接受 PR 合入）
 - **团队规则**：`.agents/rules/main.md`（通用协作）及其关联规则
 
