@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { DataTableColumns } from 'naive-ui';
 import {
@@ -20,6 +20,7 @@ import {
   NTabs,
 } from 'naive-ui';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { $t } from '@/locales';
 import { fetchLogDetail, fetchLogQuery, fetchLogSources } from '@/service/api';
 import { formatDateTime } from '@/utils/datetime';
@@ -54,6 +55,14 @@ const levelOptions = computed(() =>
     sources.value.find(s => s.name === activeSource.value)?.capabilities.levels || ['debug', 'info', 'warn', 'error']
   ).map(value => ({ value, label: value.toUpperCase() }))
 );
+const logActions = useTableActions<Api.Operations.LogEntry>([
+  {
+    key: 'detail',
+    i18nKey: 'common.detail',
+    kind: 'primary',
+    onClick: row => openDetail(row.id)
+  }
+]);
 const columns = computed<DataTableColumns<Api.Operations.LogEntry>>(() => [
   { title: $t('logCenter.timestamp'), key: 'timestamp', width: 180, render: r => formatDateTime(r.timestamp) },
   {
@@ -69,13 +78,7 @@ const columns = computed<DataTableColumns<Api.Operations.LogEntry>>(() => [
   { title: $t('logCenter.component'), key: 'component', width: 140, ellipsis: { tooltip: true } },
   { title: $t('logCenter.message'), key: 'message', minWidth: 360, ellipsis: { tooltip: true } },
   { title: 'Request ID', key: 'request_id', width: 180, ellipsis: { tooltip: true } },
-  {
-    title: $t('common.action'),
-    key: 'action',
-    width: 90,
-    fixed: 'right',
-    render: r => h(NButton, { size: 'small', onClick: () => openDetail(r.id) }, { default: () => $t('common.detail') })
-  }
+  logActions.column
 ]);
 function payload(): Api.Operations.LogQuery {
   return {

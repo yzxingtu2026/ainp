@@ -7,6 +7,7 @@ import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 import { CODESET_KEYS } from '@/constants/codeset';
 import { SYSTEM_ACTIONS } from '@/constants/system';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { $t } from '@/locales';
 import { formatDateTime } from '@/utils/datetime';
 import {
@@ -17,14 +18,12 @@ import {
 } from '@/hooks/business/attachment';
 import { deleteAttachment, fetchAttachment, fetchAttachmentList } from '@/service/api';
 import { getStandaloneErrorMessage } from '@/service/request';
-import { useAuthStore } from '@/store/modules/auth';
 import { pageAfterDelete } from '@/hooks/common/table';
 
 defineOptions({ name: 'SystemAttachments' });
 
 const loading = ref(false);
 const route = useRoute();
-const authStore = useAuthStore();
 const records = ref<Api.Attachment.Item[]>([]);
 const total = ref(0);
 const query = reactive<{
@@ -53,13 +52,40 @@ watch(detailVisible, visible => {
   }
 });
 
-function can(permission: string) {
-  return authStore.userInfo.buttons.includes(permission) || authStore.userInfo.buttons.includes('*');
-}
-
 function uploaderLabel(row: Pick<Api.Attachment.Item, 'uploader_id' | 'uploader_name'>) {
   return row.uploader_name || row.uploader_id || '-';
 }
+
+const attachmentActions = useTableActions<Api.Attachment.Item>([
+  {
+    key: 'detail',
+    i18nKey: 'common.detail',
+    kind: 'primary',
+    onClick: row => openDetail(row.id)
+  },
+  {
+    key: 'preview',
+    i18nKey: 'page.attachment.preview',
+    kind: 'primary',
+    visible: canPreviewAttachment,
+    onClick: handlePreview
+  },
+  {
+    key: 'download',
+    i18nKey: 'page.attachment.download',
+    kind: 'primary',
+    visible: row => row.status === 'ready',
+    onClick: handleDownload
+  },
+  {
+    key: 'delete',
+    i18nKey: 'common.delete',
+    kind: 'danger',
+    permission: SYSTEM_ACTIONS.attachmentDelete,
+    confirm: { i18nKey: 'page.attachment.confirmDelete' },
+    onClick: removeAttachment
+  }
+]);
 
 const columns = computed<DataTableColumns<Api.Attachment.Item>>(() => [
   { title: $t('page.attachment.fileName'), key: 'original_name', minWidth: 180, ellipsis: { tooltip: true } },
@@ -89,40 +115,7 @@ const columns = computed<DataTableColumns<Api.Attachment.Item>>(() => [
     width: 170,
     render: row => formatDateTime(row.created_at)
   },
-  {
-    title: $t('common.action'),
-    key: 'actions',
-    width: 300,
-    fixed: 'right',
-    render: row =>
-      h(NSpace, null, {
-        default: () =>
-          [
-            h(NButton, { size: 'small', onClick: () => openDetail(row.id) }, { default: () => $t('common.detail') }),
-            canPreviewAttachment(row)
-              ? h(
-                  NButton,
-                  { size: 'small', onClick: () => handlePreview(row) },
-                  { default: () => $t('page.attachment.preview') }
-                )
-              : null,
-            row.status === 'ready'
-              ? h(
-                  NButton,
-                  { size: 'small', onClick: () => handleDownload(row) },
-                  { default: () => $t('page.attachment.download') }
-                )
-              : null,
-            can(SYSTEM_ACTIONS.attachmentDelete)
-              ? h(
-                  NButton,
-                  { size: 'small', type: 'error', secondary: true, onClick: () => handleDelete(row) },
-                  { default: () => $t('common.delete') }
-                )
-              : null
-          ].filter(Boolean)
-      })
-  }
+  ...(attachmentActions.isEmpty.value ? [] : [attachmentActions.column])
 ]);
 
 async function loadData() {
@@ -170,21 +163,13 @@ async function handleDownload(row: Api.Attachment.Item) {
   }
 }
 
-function handleDelete(row: Api.Attachment.Item) {
-  window.$dialog?.warning({
-    title: $t('common.warning'),
-    content: $t('page.attachment.confirmDelete'),
-    positiveText: $t('common.confirm'),
-    negativeText: $t('common.cancel'),
-    onPositiveClick: async () => {
-      const { error } = await deleteAttachment(row.id);
-      if (error) {
-        return;
-      }
-      query.page = pageAfterDelete(query.page, records.value.length);
-      await loadData();
-    }
-  });
+async function removeAttachment(row: Api.Attachment.Item) {
+  const { error } = await deleteAttachment(row.id);
+  if (error) {
+    return;
+  }
+  query.page = pageAfterDelete(query.page, records.value.length);
+  await loadData();
 }
 
 onMounted(loadData);

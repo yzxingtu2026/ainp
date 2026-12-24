@@ -828,6 +828,7 @@ declare namespace App {
         delete: string;
         deleteSuccess: string;
         confirmDelete: string;
+        confirmDisable: string;
         detail: string;
         edit: string;
         export: string;
