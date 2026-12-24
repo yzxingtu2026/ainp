@@ -542,6 +542,7 @@ const local: App.I18n.Schema = {
     lookForward: '敬请期待',
     modify: '修改',
     modifySuccess: '修改成功',
+    more: '更多',
     noData: '无数据',
     next: '下一步',
     operate: '操作',

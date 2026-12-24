@@ -7,6 +7,7 @@
 - 通用 Markdown 富文本编辑统一使用 `MarkdownEditor`（Milkdown Crepe，值为纯 Markdown）；禁用图片直传/base64，附件接入另走统一附件体系。
 - 租户业务设置见 `settings-system`（动态表单由协议驱动，禁止第二套设置表）。
 - CRUD/运维分页表格复用 `hooks/common/table.ts`，API 统一 `page/page_size` 与 `items/total/page/page_size`；筛选变化回第一页。
+- 列表页"操作"列统一经 `useTableActions`/`TableActions`（文字链接+分隔线+⋯收纳+红字 Popconfirm，内置权限/确认/溢出），禁止业务页手写行操作 render；动作模型为兼容契约 → `docs/development/frontend-table-actions.md`
 - 页面语义只经统一 Page Context Provider Registry 注册；全局 AI 禁止读取 DOM/组件实例或按路由维护业务分支，Provider 禁止上传表单草稿和敏感状态。
 - 全局 AI Sidebar 与 Workspace 必须复用单例 Conversation controller 和共享 Surface；壳级 Store 只管理开关/视图，禁止复制发送、SSE、恢复或确认逻辑。
 - 智能体头像统一使用 `AgentAvatar`，只传 attachment ID、名称和尺寸；禁止业务页直接拼图片 URL，加载必须去重、限并发并回收 Object URL。

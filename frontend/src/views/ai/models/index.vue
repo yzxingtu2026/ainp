@@ -2,9 +2,10 @@
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { DataTableColumns } from 'naive-ui';
-import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NSpace, NTag } from 'naive-ui';
 import { $t } from '@/locales';
 import { useRevisionForm } from '@/hooks/common/useRevisionForm';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { audioCapabilities, executionTypes, preferredProtocol, protocolOptions, selectedTypes } from './protocols';
 import {
   AI_ACTIONS,
@@ -356,6 +357,32 @@ async function removeAlias(code: string) {
   const { error } = await deleteAIAlias(code);
   if (!error) await load();
 }
+const modelActions = useTableActions<Api.AI.Deployment>([
+  { key: 'edit', i18nKey: 'common.edit', permission: AI_ACTIONS.deploymentUpdate, onClick: openEditor },
+  { key: 'bindAlias', i18nKey: 'aiModel.bindAlias', permission: AI_ACTIONS.aliasUpsert, onClick: openAlias },
+  {
+    key: 'disable',
+    i18nKey: 'aiModel.disabled',
+    permission: AI_ACTIONS.deploymentStatus,
+    visible: row => row.status === 'enabled',
+    onClick: toggle
+  },
+  {
+    key: 'enable',
+    i18nKey: 'aiModel.enabled',
+    permission: AI_ACTIONS.deploymentStatus,
+    visible: row => row.status !== 'enabled',
+    onClick: toggle
+  },
+  {
+    key: 'delete',
+    i18nKey: 'common.delete',
+    kind: 'danger',
+    permission: AI_ACTIONS.deploymentDelete,
+    confirm: { i18nKey: 'aiModel.deleteConfirm' },
+    onClick: removeDeployment
+  }
+]);
 const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
   { title: '代码', key: 'code', minWidth: 120 },
   { title: '远端模型', key: 'remote_model_id', minWidth: 180 },
@@ -415,42 +442,7 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
     render: r =>
       h(NTag, { type: r.status === 'enabled' ? 'success' : 'default' }, { default: () => $t(`aiModel.${r.status}`) })
   },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 310,
-    render: r =>
-      h(NSpace, null, {
-        default: () =>
-          [
-            can(AI_ACTIONS.deploymentUpdate)
-              ? h(NButton, { size: 'small', onClick: () => openEditor(r) }, { default: () => $t('common.edit') })
-              : null,
-            can(AI_ACTIONS.aliasUpsert)
-              ? h(NButton, { size: 'small', onClick: () => openAlias(r) }, { default: () => $t('aiModel.bindAlias') })
-              : null,
-            can(AI_ACTIONS.deploymentStatus)
-              ? h(
-                  NButton,
-                  { size: 'small', onClick: () => toggle(r) },
-                  {
-                    default: () => $t(`aiModel.${r.status === 'enabled' ? 'disabled' : 'enabled'}`)
-                  }
-                )
-              : null,
-            can(AI_ACTIONS.deploymentDelete)
-              ? h(
-                  NPopconfirm,
-                  { onPositiveClick: () => removeDeployment(r) },
-                  {
-                    trigger: () => h(NButton, { size: 'small', type: 'error' }, { default: () => $t('common.delete') }),
-                    default: () => $t('aiModel.deleteConfirm')
-                  }
-                )
-              : null
-          ].filter(Boolean)
-      })
-  }
+  ...(modelActions.isEmpty.value ? [] : [modelActions.column])
 ]);
 onMounted(load);
 watch(
