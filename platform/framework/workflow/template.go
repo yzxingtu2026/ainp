@@ -31,9 +31,11 @@ const (
 	TemplateNullEmpty
 )
 
-// templateFields is the allowlist shared by compilation and execution.
-// Agent messages and media prompts live inside arguments. A branch is
-// decoded separately because only literal operands are template fields.
+// templateFields is shared by compilation and execution. Any node exposing an
+// arguments object (built-in action/connector/agent/media and extensions such as
+// ai.web_search / ai.web_read) interpolates workflow templates. Agent messages and
+// media prompts live inside arguments. A branch is decoded separately because only
+// literal operands are template fields.
 func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
 	fields := make(map[string]any)
 	var keys []string
@@ -51,8 +53,6 @@ func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
 			}
 		}
 		fields["arguments"] = args
-	case n.Type == "action" || n.Type == "connector.call" || n.Type == "agent" || IsMediaNode(n):
-		keys = []string{"arguments"}
 	case n.Type == "http":
 		keys = []string{"url", "body", "headers", "query"}
 		policy = TemplateNullStrict
@@ -67,6 +67,8 @@ func templateFields(n Node) (map[string]any, TemplateNullPolicy) {
 				fields[rightField(i)] = text
 			}
 		}
+	default:
+		keys = []string{"arguments"}
 	}
 	for _, key := range keys {
 		if value, ok := n.Config[key]; ok {
