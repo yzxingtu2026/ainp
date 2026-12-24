@@ -34,6 +34,12 @@ AINP 已在元智星图及合作伙伴的多个系统中落地应用，涵盖医
 - 📺 [哔哩哔哩（国内推荐）](https://www.bilibili.com/video/BV1tcS4zcEMq/)
 - 🌏 [YouTube（海外）](https://www.youtube.com/watch?v=08PJ3qn0v-s)
 
+### 在线演示
+
+- 演示地址：https://demo.ainp.yzxingtu.com/home
+- 用户名：`demo`
+- 密码：`Demo@123`
+
 ## 核心特性
 
 - **常驻 AI Workspace**：AI 工作区与业务工作区长期并存，在当前业务上下文中对话、发起任务、检查 Tool Call、处理审批。
