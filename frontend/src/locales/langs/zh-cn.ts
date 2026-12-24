@@ -603,17 +603,39 @@ const local: App.I18n.Schema = {
         success: '成功色',
         warning: '警告色',
         error: '错误色',
-        followPrimary: '跟随主色'
+        followPrimary: '跟随主色',
+        semanticTitle: '语义色',
+        semanticLocked: '已锁定',
+        semanticLockedDesc: '统一语义 token，随品牌预设整套切换，不可单色修改'
       },
       themeRadius: {
-        title: '主题圆角'
+        title: '主题圆角',
+        lockedDesc: '圆角由设计系统锁定，随品牌预设整套切换'
       },
       recommendColor: '应用推荐算法的颜色',
       recommendColorDesc: '推荐颜色的算法参照',
       preset: {
         title: '主题预设',
+        brandTitle: '品牌预设包',
         apply: '应用',
         applySuccess: '预设应用成功',
+        applyFailed: '预设包校验未通过，未应用',
+        packDefault: {
+          name: '星图默认',
+          desc: '默认品牌主色 + 受控语义整套，明暗双态 AA 达标'
+        },
+        packOcean: {
+          name: '海洋蓝',
+          desc: '蓝色品牌主色 + 受控语义整套，明暗双态 AA 达标'
+        },
+        packForest: {
+          name: '松林绿',
+          desc: '绿色品牌主色 + 受控语义整套，明暗双态 AA 达标'
+        },
+        packMagenta: {
+          name: '绛红',
+          desc: '绛红品牌主色 + 受控语义整套，明暗双态 AA 达标'
+        },
         default: {
           name: '默认预设',
           desc: 'AINP 默认主题预设'
@@ -677,6 +699,7 @@ const local: App.I18n.Schema = {
         inverted: '深色侧边栏',
         width: '侧边栏宽度',
         collapsedWidth: '侧边栏折叠宽度',
+        widthLockedDesc: '侧边栏宽度由布局契约锁定（展开 232 / 收起 64）',
         mixWidth: '混合布局侧边栏宽度',
         mixCollapsedWidth: '混合布局侧边栏折叠宽度',
         mixChildMenuWidth: '混合布局子菜单宽度',

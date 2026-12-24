@@ -2,15 +2,15 @@
   "name": "Azir's Preset",
   "desc": "It is a cold and elegant preset that Azir likes",
   "i18nkey": "theme.appearance.preset.azir",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "themeScheme": "light",
   "recommendColor": true,
   "themeColor": "#78a878",
   "otherColor": {
-    "info": "#89b989",
-    "success": "#99c299",
-    "warning": "#d4bb9d",
-    "error": "#c49a9a"
+    "info": "#2080f0",
+    "success": "#52c41a",
+    "warning": "#faad14",
+    "error": "#f5222d"
   },
   "isInfoFollowPrimary": true,
   "tokens": {
@@ -37,16 +37,11 @@
   },
   "naiveui": {
     "Alert": {
-      "borderRadiusMedium": "12px",
       "fontWeightStrong": "600",
       "paddingMedium": "0 20px"
     },
     "Card": {
-      "borderRadius": "16px",
       "paddingMedium": "24px"
-    },
-    "Input": {
-      "borderRadius": "10px"
     }
   }
 }

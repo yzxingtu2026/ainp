@@ -38,3 +38,20 @@ html.dark {
   --status-tag-processing-color: 54 207 201;
   --status-tag-processing-text-color: 92 219 211;
 }
+
+.dark-mode-container--inverted {
+  --status-tag-tint-alpha: 0.18;
+
+  --status-tag-success-color: 115 209 61;
+  --status-tag-success-text-color: 149 222 100;
+  --status-tag-warning-color: 255 197 61;
+  --status-tag-warning-text-color: 255 214 102;
+  --status-tag-info-color: 64 150 255;
+  --status-tag-info-text-color: 145 202 255;
+  --status-tag-danger-color: 255 77 79;
+  --status-tag-danger-text-color: 255 163 158;
+  --status-tag-neutral-color: 140 140 140;
+  --status-tag-neutral-text-color: 217 217 217;
+  --status-tag-processing-color: 54 207 201;
+  --status-tag-processing-text-color: 92 219 211;
+}

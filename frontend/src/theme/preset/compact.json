@@ -2,7 +2,7 @@
   "name": "Compact Preset",
   "desc": "Compact layout preset for small screens",
   "i18nkey": "theme.appearance.preset.compact",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "themeRadius": 6,
   "header": {
     "height": 48,
@@ -25,8 +25,8 @@
   },
   "sider": {
     "inverted": false,
-    "width": 180,
-    "collapsedWidth": 48,
+    "width": 232,
+    "collapsedWidth": 64,
     "mixWidth": 80,
     "mixCollapsedWidth": 48,
     "mixChildMenuWidth": 180

@@ -2,9 +2,13 @@ import { computed, effectScope, onScopeDispose, ref, toRefs, watch } from 'vue';
 import type { Ref } from 'vue';
 import { useDateFormat, useEventListener, useNow, usePreferredColorScheme } from '@vueuse/core';
 import { defineStore } from 'pinia';
+import { defu } from 'defu';
 import { getPaletteColorByNumber } from '@sa/color';
 import { localStg } from '@/utils/storage';
 import { SetupStoreId } from '@/enum';
+import { themeSettings } from '@/theme/settings';
+import { LOCKED_THEME_RADIUS, isSemanticColorKey, normalizeThemeSettings } from '@/theme/semantic';
+import { getThemePresetPack, validateThemePresetPack } from '@/theme/preset/packs';
 import { useAuthStore } from '../auth';
 import {
   addThemeVarsToGlobal,
@@ -137,10 +141,14 @@ export const useThemeStore = defineStore(SetupStoreId.Theme, () => {
   /**
    * Update theme colors
    *
+   * Only the primary (brand) color is editable; semantic keys are owned by the design system and rejected here.
+   *
    * @param key Theme color key
    * @param color Theme color
    */
   function updateThemeColors(key: App.Theme.ThemeColorKey, color: string) {
+    if (isSemanticColorKey(key)) return;
+
     let colorValue = color;
 
     if (settings.value.recommendColor) {
@@ -151,9 +159,42 @@ export const useThemeStore = defineStore(SetupStoreId.Theme, () => {
 
     if (key === 'primary') {
       settings.value.themeColor = colorValue;
-    } else {
-      settings.value.otherColor[key] = colorValue;
     }
+  }
+
+  /**
+   * Apply a controlled brand preset pack as a whole (primary + semantic set + optional radius)
+   *
+   * @param packId Controlled preset pack id
+   * @returns Whether the pack exists, passes validation and was applied
+   */
+  function applyThemePresetPack(packId: string) {
+    const pack = getThemePresetPack(packId);
+
+    if (!pack || validateThemePresetPack(pack).length > 0) return false;
+
+    settings.value.themeColor = pack.primary;
+    settings.value.otherColor = { ...pack.semantic };
+    settings.value.themeRadius = pack.radius ?? LOCKED_THEME_RADIUS;
+
+    return true;
+  }
+
+  /**
+   * Apply a full theme preset; controlled fields (semantic colors, radius, vertical sider widths) are normalized
+   *
+   * @param preset Partial theme settings from a framework preset
+   */
+  function applyThemePreset(preset: Partial<App.Theme.ThemeSetting>) {
+    const picked = Object.fromEntries(
+      Object.keys(themeSettings)
+        .filter(key => key in preset)
+        .map(key => [key, preset[key as keyof App.Theme.ThemeSetting]])
+    );
+
+    const merged = normalizeThemeSettings(defu(picked, themeSettings) as App.Theme.ThemeSetting);
+
+    Object.assign(settings.value, merged);
   }
 
   /**
@@ -294,6 +335,8 @@ export const useThemeStore = defineStore(SetupStoreId.Theme, () => {
     setThemeScheme,
     toggleThemeScheme,
     updateThemeColors,
+    applyThemePresetPack,
+    applyThemePreset,
     setThemeLayout,
     setWatermarkEnableUserName,
     setWatermarkEnableTime,

@@ -9,7 +9,10 @@ defineProps<Props>();
 </script>
 
 <template>
-  <div class="bg-container text-base-text transition-300" :class="{ 'bg-inverted text-#1f1f1f': inverted }">
+  <div
+    class="dark-mode-container bg-container text-base-text transition-300"
+    :class="{ 'bg-inverted text-#e0e0e0 dark-mode-container--inverted': inverted }"
+  >
     <slot></slot>
   </div>
 </template>

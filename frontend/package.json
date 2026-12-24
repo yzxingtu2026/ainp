@@ -50,8 +50,9 @@
     "test:runners": "vitest run tests/ai/runners.test.ts tests/ai/runner-jobs.test.ts tests/ai/code-viewer.test.ts tests/ai/runner-job-run-link.test.ts && tsx --test tests/ai/runner-script.node.test.ts",
     "test:select": "vitest run --config vitest.config.ts src/components/common/app-select.test.ts",
     "test:service-url": "tsx --test src/utils/service.test.ts",
-    "test:table-actions": "vitest run --config vitest.config.ts tests/table-actions.test.ts",
     "test:status-tag": "vitest run --config vitest.config.ts tests/status-tag.test.ts && node --test scripts/check-status-tag.test.mjs && node scripts/check-status-tag.mjs",
+    "test:table-actions": "vitest run --config vitest.config.ts tests/table-actions.test.ts",
+    "test:theme-contract": "vitest run --config vitest.config.ts tests/theme-contract.test.ts && node --test scripts/check-theme-contract.test.mjs && node scripts/check-theme-contract.mjs",
     "test:workflow": "vitest run tests/workflow && tsx --test tests/workflow/*.node.test.ts && node scripts/check-workflow.mjs",
     "typecheck": "vue-tsc --noEmit --skipLibCheck",
     "update-pkg": "sa update-pkg"
