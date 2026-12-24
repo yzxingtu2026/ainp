@@ -6,6 +6,7 @@ import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import CodeTag from '@/components/common/code-tag.vue';
 import StatusTag from '@/components/common/status-tag.vue';
 import { statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import DateTimeText from '@/components/common/datetime-text.vue';
 import MarkdownEditor from '@/components/common/markdown-editor.vue';
 import { AI_ACTIONS } from '@/constants/ai';
@@ -151,6 +152,49 @@ const baseColumns = computed<DataTableColumns<Api.AI.KnowledgeBase>>(() => [
   }
 ]);
 
+const documentActions = useTableActions<Api.AI.KnowledgeDocument>([
+  {
+    key: 'preview',
+    i18nKey: 'page.knowledge.preview',
+    kind: 'primary',
+    onClick: openDocumentPreview
+  },
+  {
+    key: 'edit',
+    i18nKey: 'common.edit',
+    kind: 'primary',
+    permission: AI_ACTIONS.knowledgeDocumentUpdate,
+    visible: row => Boolean(knowledgeDocumentEditKind(row)),
+    onClick: openDocumentEditor
+  },
+  {
+    key: 'retry',
+    i18nKey: 'page.knowledge.retry',
+    kind: 'primary',
+    permission: AI_ACTIONS.knowledgeDocumentRetry,
+    visible: row => ['pending', 'failed'].includes(row.ingestion_status),
+    disabled: () => loadingDocuments.value,
+    onClick: retryDocument
+  },
+  {
+    key: 'reindex',
+    i18nKey: 'page.knowledge.reindex',
+    kind: 'primary',
+    permission: AI_ACTIONS.knowledgeDocumentRetry,
+    visible: row => row.ingestion_status === 'ready',
+    disabled: () => loadingDocuments.value,
+    onClick: retryDocument
+  },
+  {
+    key: 'delete',
+    i18nKey: 'common.delete',
+    kind: 'danger',
+    permission: AI_ACTIONS.knowledgeDocumentDelete,
+    confirm: { i18nKey: 'page.knowledge.confirmDeleteDocument' },
+    onClick: removeDocument
+  }
+]);
+
 const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() => [
   { title: $t('page.knowledge.documentName'), key: 'original_name', minWidth: 220, ellipsis: { tooltip: true } },
   { title: $t('page.knowledge.contentType'), key: 'content_type', width: 150, ellipsis: { tooltip: true } },
@@ -176,57 +220,7 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
     width: 170,
     render: row => h(DateTimeText, { value: row.updated_at })
   },
-  {
-    title: $t('common.action'),
-    key: 'actions',
-    width: 280,
-    fixed: 'right',
-    render: row =>
-      h(
-        NSpace,
-        { wrap: false },
-        {
-          default: () =>
-            [
-              h(
-                NButton,
-                { size: 'small', secondary: true, type: 'primary', onClick: () => openDocumentPreview(row) },
-                { default: () => $t('page.knowledge.preview') }
-              ),
-              can(AI_ACTIONS.knowledgeDocumentUpdate) && knowledgeDocumentEditKind(row)
-                ? h(
-                    NButton,
-                    { size: 'small', secondary: true, onClick: () => openDocumentEditor(row) },
-                    { default: () => $t('common.edit') }
-                  )
-                : null,
-              ['pending', 'failed', 'ready'].includes(row.ingestion_status) && can(AI_ACTIONS.knowledgeDocumentRetry)
-                ? h(
-                    NButton,
-                    {
-                      size: 'small',
-                      secondary: true,
-                      type: 'warning',
-                      loading: loadingDocuments.value,
-                      onClick: () => retryDocument(row)
-                    },
-                    {
-                      default: () =>
-                        $t(row.ingestion_status === 'ready' ? 'page.knowledge.reindex' : 'page.knowledge.retry')
-                    }
-                  )
-                : null,
-              can(AI_ACTIONS.knowledgeDocumentDelete)
-                ? h(
-                    NButton,
-                    { size: 'small', secondary: true, type: 'error', onClick: () => confirmDeleteDocument(row) },
-                    { default: () => $t('common.delete') }
-                  )
-                : null
-            ].filter(Boolean)
-        }
-      )
-  }
+  ...(documentActions.isEmpty.value ? [] : [documentActions.column])
 ]);
 
 async function loadBases() {
@@ -442,19 +436,11 @@ async function retryDocument(row: Api.AI.KnowledgeDocument) {
   await loadDocuments();
 }
 
-function confirmDeleteDocument(row: Api.AI.KnowledgeDocument) {
-  window.$dialog?.warning({
-    title: $t('common.warning'),
-    content: $t('page.knowledge.confirmDeleteDocument'),
-    positiveText: $t('common.confirm'),
-    negativeText: $t('common.cancel'),
-    onPositiveClick: async () => {
-      const { error } = await deleteKnowledgeDocument(row.id, row.revision);
-      if (error) return;
-      documentQuery.page = pageAfterDelete(documentQuery.page, documents.value.length);
-      await loadDocuments();
-    }
-  });
+async function removeDocument(row: Api.AI.KnowledgeDocument) {
+  const { error } = await deleteKnowledgeDocument(row.id, row.revision);
+  if (error) return;
+  documentQuery.page = pageAfterDelete(documentQuery.page, documents.value.length);
+  await loadDocuments();
 }
 
 function openDocumentPreview(row: Api.AI.KnowledgeDocument) {

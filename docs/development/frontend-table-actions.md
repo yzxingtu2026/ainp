@@ -95,6 +95,22 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
 
 行级互斥动作（如 停用/启用）声明为两个动作并用 `visible(row)` 区分，不使用函数式 label。
 
+## 全量迁移（#391）
+
+主仓全部列表页操作列已经列工厂渲染，不再存在手写操作列 render（`frontend/tests/table-actions-migration.test.ts` 静态回归锁定，#392 门禁兜底）：
+
+- ai/providers、ai/models、ai/knowledge（文档表）
+- system/attachments、system/accounts（账号表 + 外部身份表）、system/roles、system/notification-templates
+- operations/notification-deliveries、jobs、outbox、logs、audit-logs（后四页原 `key:'action'` 统一为工厂 `key:'actions'`）
+
+迁移映射约定：
+
+- 原 `can(...)`/`hasAuth(...)` 门禁映射为动作 `permission`；组合权限（roles 的权限分配需 roleGet + permissionCatalog + rolePermissionsUpdate）以 `permission` 承载主权限、`visible` 叠加其余权限。
+- 危险动作（删除/停用/解绑/重置覆盖/取消任务/重试投递或任务）统一 `kind:'danger'` + Popconfirm；原有二次确认全部保留，原 `window.$dialog` 删除确认改为组件内 Popconfirm。非删除类确认的确认按钮文案用 `confirm.positiveText = $t('common.confirm')`。
+- 启用为恢复性操作，统一 primary 文字链接、不再二次确认（与 ai/models 试点一致）；停用则一律 danger + 确认（`common.confirmDisable`，账号页沿用专属文案）。
+- 供应商删除确认文案不再插值名称（`aiModel.deleteProviderConfirm` 去掉 `{name}`），因 `confirm` 为静态契约、不支持行级插值。
+- 工厂返回列类型收窄为 `DataTableBaseColumn<R> & { key: 'actions' }`（值形状不变，向后兼容），以兼容 `NaiveUI.TableColumn` 的字符串 key 约束（accounts/roles 列设置与导出依赖）。
+
 ## 已定默认与待拍板
 
 - `maxVisible` 默认 3（>3 收前 2 + ⋯），按 Issue 推荐默认执行，可按页覆盖。
@@ -112,3 +128,5 @@ cd frontend && pnpm test:table-actions
 ```
 
 覆盖：权限门禁（含 '*' 与响应式）、行级 visible、danger 确认拦截（未确认不执行、取消不执行）、溢出阈值与 ⋯ 收纳、⋯ 内危险红字 + 确认、全不可见隐藏/占位、i18n label、disabled、列契约。
+
+同一入口还运行 `tests/table-actions-migration.test.ts`：校验 12 个迁移页面均经 `useTableActions` 渲染操作列，且 `src/views` 下不再出现手写 `key: 'actions'` / `key: 'action'` 操作列。

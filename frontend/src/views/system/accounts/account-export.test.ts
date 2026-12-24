@@ -13,5 +13,6 @@ describe('account export column selection', () => {
     const params = buildAccountExportParams({ page: 1, page_size: 20, keyword: 'user01' }, columns, 'csv');
     expect(params).toMatchObject({ keyword: 'user01', format: 'csv', visible_columns: ['username'] });
     expect(params.visible_columns).not.toContain('display_name');
+    expect(params.visible_columns).not.toContain('actions');
   });
 });

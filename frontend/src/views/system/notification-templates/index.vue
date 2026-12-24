@@ -2,9 +2,10 @@
 import { h, onMounted, reactive, ref, computed } from 'vue';
 import type { Component } from 'vue';
 import type { DataTableColumns } from 'naive-ui';
-import { NButton, NCard, NDataTable, NDivider, NFormItem, NInput, NModal, NPopconfirm, NSpace, NSwitch, NTab, NTabPane, NTabs } from 'naive-ui';
+import { NButton, NCard, NDataTable, NDivider, NFormItem, NInput, NModal, NSpace, NSwitch, NTab, NTabPane, NTabs } from 'naive-ui';
 import StatusTag from '@/components/common/status-tag.vue';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { $t } from '@/locales';
 import {
   fetchNotificationTemplates,
@@ -152,6 +153,29 @@ function latestOverrideUpdated(row: MergedRow): string | null {
   return latest || null;
 }
 
+const templateActions = useTableActions<MergedRow>([
+  {
+    key: 'edit',
+    i18nKey: 'common.edit',
+    kind: 'primary',
+    onClick: openEditor
+  },
+  {
+    key: 'reset',
+    i18nKey: 'common.reset',
+    kind: 'danger',
+    visible: anyOverride,
+    confirm: { i18nKey: 'notificationAdmin.resetConfirm', positiveText: $t('common.confirm') },
+    onClick: handleResetAll
+  },
+  {
+    key: 'preview',
+    i18nKey: 'notificationAdmin.preview',
+    kind: 'primary',
+    onClick: openPreview
+  }
+]);
+
 const columns = computed<DataTableColumns<MergedRow>>(() => [
   {
     title: $t('notificationAdmin.colDefinition'),
@@ -211,28 +235,7 @@ const columns = computed<DataTableColumns<MergedRow>>(() => [
       return ts ? formatDateTime(ts) : '—';
     }
   },
-  {
-    title: $t('common.action'),
-    key: 'actions',
-    width: 240,
-    fixed: 'right',
-    render: row => h(NSpace, null, {
-      default: () => [
-        h(NButton, { size: 'small', onClick: () => openEditor(row) }, { default: () => $t('common.edit') }),
-        anyOverride(row)
-          ? h(
-              NPopconfirm,
-              { onPositiveClick: () => handleResetAll(row) },
-              {
-                trigger: () => h(NButton, { size: 'small', type: 'warning' }, { default: () => $t('common.reset') }),
-                default: () => $t('notificationAdmin.resetConfirm')
-              }
-            )
-          : null,
-        h(NButton, { size: 'small', type: 'info', ghost: true, onClick: () => openPreview(row) }, { default: () => $t('notificationAdmin.preview') })
-      ].filter(Boolean)
-    })
-  }
+  ...(templateActions.isEmpty.value ? [] : [templateActions.column])
 ]);
 
 async function loadList() {

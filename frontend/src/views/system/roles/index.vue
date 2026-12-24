@@ -1,8 +1,9 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref } from 'vue';
 import type { FormInst, TreeOption } from 'naive-ui';
-import { NButton, NPopconfirm, NSpace } from 'naive-ui';
+import { NButton, NSpace } from 'naive-ui';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { $t } from '@/locales';
 import { ACTIVATION_STATUS } from '@/constants/codeset';
 import { SYSTEM_ACTIONS } from '@/constants/system';
@@ -141,6 +142,32 @@ function renderPermissionLabel({ option }: { option: TreeOption }) {
   ]);
 }
 
+const roleActions = useTableActions<Api.Role.Record>([
+  {
+    key: 'edit',
+    i18nKey: 'common.edit',
+    kind: 'primary',
+    permission: SYSTEM_ACTIONS.roleUpdate,
+    onClick: openEditor
+  },
+  {
+    key: 'permissions',
+    i18nKey: 'page.role.permissions',
+    kind: 'primary',
+    permission: SYSTEM_ACTIONS.rolePermissionsUpdate,
+    visible: () => can(SYSTEM_ACTIONS.roleGet) && can(SYSTEM_ACTIONS.permissionCatalog),
+    onClick: openPermissions
+  },
+  {
+    key: 'delete',
+    i18nKey: 'common.delete',
+    kind: 'danger',
+    permission: SYSTEM_ACTIONS.roleDelete,
+    disabled: row => row.is_builtin || row.user_count > 0,
+    onClick: handleDelete
+  }
+]);
+
 const columns = computed<NaiveUI.TableColumn<Api.Role.Record>[]>(() => [
   { title: $t('page.role.code'), key: 'code', sortField: 'code', minWidth: 140 },
   { title: $t('page.role.name'), key: 'name', sortField: 'name', minWidth: 140 },
@@ -177,45 +204,7 @@ const columns = computed<NaiveUI.TableColumn<Api.Role.Record>[]>(() => [
     width: 160,
     render: row => formatDateTime(row.updated_at)
   },
-  {
-    title: $t('common.action'),
-    key: 'actions',
-    width: 260,
-    fixed: 'right',
-    render: row =>
-      h(NSpace, null, {
-        default: () =>
-          [
-            can(SYSTEM_ACTIONS.roleUpdate)
-              ? h(NButton, { size: 'small', onClick: () => openEditor(row) }, { default: () => $t('common.edit') })
-              : null,
-            can(SYSTEM_ACTIONS.roleGet) &&
-            can(SYSTEM_ACTIONS.permissionCatalog) &&
-            can(SYSTEM_ACTIONS.rolePermissionsUpdate)
-              ? h(
-                  NButton,
-                  { size: 'small', type: 'primary', ghost: true, onClick: () => openPermissions(row) },
-                  { default: () => $t('page.role.permissions') }
-                )
-              : null,
-            can(SYSTEM_ACTIONS.roleDelete)
-              ? h(
-                  NPopconfirm,
-                  { onPositiveClick: () => handleDelete(row) },
-                  {
-                    trigger: () =>
-                      h(
-                        NButton,
-                        { size: 'small', type: 'error', disabled: row.is_builtin || row.user_count > 0 },
-                        { default: () => $t('common.delete') }
-                      ),
-                    default: () => $t('common.confirmDelete')
-                  }
-                )
-              : null
-          ].filter(Boolean)
-      })
-  }
+  ...(roleActions.isEmpty.value ? [] : [roleActions.column])
 ]);
 
 const { sortableColumns, onUpdateSorter } = useTableSort(columns, async sort => {

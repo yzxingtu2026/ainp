@@ -3,9 +3,10 @@ import { computed, h, onMounted, reactive, ref } from 'vue';
 import type { Component } from 'vue';
 import { useRouter } from 'vue-router';
 import type { DataTableColumns, FormInst } from 'naive-ui';
-import { NButton, NPopconfirm, NSpace } from 'naive-ui';
+import { NButton, NSpace } from 'naive-ui';
 import StatusTag from '@/components/common/status-tag.vue';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { useIdempotentAction } from '@/utils/idempotency';
 import { $t } from '@/locales';
 import { useRevisionForm } from '@/hooks/common/useRevisionForm';
@@ -155,6 +156,51 @@ async function configureDiscoveredModel(model: Api.AI.RemoteModel, queuedModelId
     }
   });
 }
+const providerActions = useTableActions<Api.AI.Provider>([
+  {
+    key: 'edit',
+    i18nKey: 'common.edit',
+    kind: 'primary',
+    permission: AI_ACTIONS.providerUpdate,
+    onClick: edit
+  },
+  {
+    key: 'discover',
+    label: '获取模型',
+    kind: 'primary',
+    permission: AI_ACTIONS.providerDiscover,
+    disabled: row =>
+      row.status !== 'enabled' || !selectedTypes(protocols.value, row.protocols).some(type => type.model_discovery),
+    onClick: discover
+  },
+  {
+    key: 'delete',
+    i18nKey: 'common.delete',
+    kind: 'danger',
+    permission: AI_ACTIONS.providerDelete,
+    visible: row => row.status === 'disabled',
+    disabled: () => deleting.value,
+    confirm: { i18nKey: 'aiModel.deleteProviderConfirm' },
+    onClick: removeProvider
+  },
+  {
+    key: 'disable',
+    i18nKey: 'aiModel.disabled',
+    kind: 'danger',
+    permission: AI_ACTIONS.providerStatus,
+    visible: row => row.status === 'enabled',
+    confirm: { i18nKey: 'common.confirmDisable', positiveText: $t('common.confirm') },
+    onClick: toggle
+  },
+  {
+    key: 'enable',
+    i18nKey: 'aiModel.enabled',
+    kind: 'primary',
+    permission: AI_ACTIONS.providerStatus,
+    visible: row => row.status !== 'enabled',
+    onClick: toggle
+  }
+]);
 const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
   { title: '代码', key: 'code', minWidth: 130 },
   { title: '名称', key: 'name', minWidth: 140 },
@@ -196,59 +242,7 @@ const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
       r => (r.status === 'enabled' ? '启用' : '停用')
     )
   },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 340,
-    render: r =>
-      h(NSpace, null, {
-        default: () =>
-          [
-            can(AI_ACTIONS.providerUpdate)
-              ? h(NButton, { size: 'small', onClick: () => edit(r) }, { default: () => '编辑' })
-              : null,
-            can(AI_ACTIONS.providerDiscover)
-              ? h(
-                  NButton,
-                  {
-                    size: 'small',
-                    disabled:
-                      r.status !== 'enabled' ||
-                      !selectedTypes(protocols.value, r.protocols).some(type => type.model_discovery),
-                    onClick: () => discover(r)
-                  },
-                  { default: () => '获取模型' }
-                )
-              : null,
-            r.status === 'disabled' && can(AI_ACTIONS.providerDelete)
-              ? h(
-                  NPopconfirm,
-                  { onPositiveClick: () => removeProvider(r) },
-                  {
-                    trigger: () =>
-                      h(
-                        NButton,
-                        { size: 'small', type: 'error', disabled: deleting.value },
-                        { default: () => $t('common.delete') }
-                      ),
-                    default: () => $t('aiModel.deleteProviderConfirm', { name: r.name })
-                  }
-                )
-              : null,
-            can(AI_ACTIONS.providerStatus)
-              ? h(
-                  NButton,
-                  {
-                    size: 'small',
-                    type: r.status === 'enabled' ? 'warning' : 'success',
-                    onClick: () => toggle(r)
-                  },
-                  { default: () => (r.status === 'enabled' ? '停用' : '启用') }
-                )
-              : null
-          ].filter(Boolean)
-      })
-  }
+  ...(providerActions.isEmpty.value ? [] : [providerActions.column])
 ]);
 onMounted(async () => {
   const { data } = await fetchProviderTypes();
