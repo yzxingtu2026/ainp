@@ -20,6 +20,7 @@ declare namespace Api {
       icon?: string;
       local_icon?: string;
       order: number;
+      zone?: UnionKey.MenuZone;
       type: 'directory' | 'menu' | 'button';
       path?: string;
       component?: string;

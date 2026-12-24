@@ -249,6 +249,22 @@ AI 模块首批排除智能体创建/更新/复制/状态、版本创建/发布�
 
 目录节点只表达导航结构，原则上不声明额外 permission。目录是否可见由权限过滤后是否仍有可见子菜单决定；无可见子菜单时必须隐藏整个目录。`HideInMenu` 子路由只用于路由注册或应用壳特殊入口，不能单独使父目录出现在侧栏；前端菜单投影必须递归裁剪仅含隐藏子路由的空目录。侧栏最多两级，新增顶层工作区时直接注册其二级页面，不通过系统管理制造三级菜单。
 
+### Zone 分区排序（跨组顺序契约）
+
+跨组顺序由 `Zone` 决定，区内顺序由 `Order` 决定；禁止用"内置组权重设最大"等数值 hack 表达位置语义。
+
+| zone | rank | 用途 |
+|------|------|------|
+| `overview` | 0 | 首页等总览入口，钉顶（前端 home 静态路由声明） |
+| `business` | 1 | 业务/域菜单，**默认值**；下游新顶级菜单不声明即落此区，自动位于内置组之上 |
+| `platform` | 2 | 框架内置组（AI 中心 / 运维 / 系统），相对 business 永远钉底 |
+| `demo` | 3 | 演示，仅 showcase 组合存在，置末且侧栏默认折叠 |
+
+- 注册期校验非法 zone fail-closed；子节点未声明 zone 时沿父链继承（`Registry.List` 输出已解析的有效 zone）。
+- 排序 = zone rank 优先，区内再按 `Order`（同序按 ID）；前端只做"顶级→分组"呈现映射与 zone 排序，不硬编码组名/组顺序。
+- 演示不进下游靠模块组合排除（`host.WithDemo` 显式 opt-in），不靠 `Order` 或 `HideInMenu` 兜底。
+- 管理端侧栏默认 `vertical` 单列分组树：有子项的顶级节点渲染为常展开分组，demo zone 渲染为默认折叠 submenu；左下角 AI Workspace 为框架保留钉底槽，下游不可覆盖或移除。
+
 与 `docs/development/icon-library.md` 一致。
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -260,6 +276,7 @@ AI 模块首批排除智能体创建/更新/复制/状态、版本创建/发布�
 | `icon` | string | 否 | Iconify `collection:name` |
 | `local_icon` | string | 否 | 本地 SVG；有则覆盖 `icon` |
 | `order` | int | 否 | 同级排序 |
+| `zone` | string | 否 | `overview` / `business` / `platform` / `demo`；缺省 `business`，子节点继承父链 |
 | `type` | string | 是 | `directory` \| `menu` \| `button` |
 | `path` | string | 条件 | `menu` 叶子建议必填（前端路由） |
 | `component` | string | 否 | 动态路由组件约定 |

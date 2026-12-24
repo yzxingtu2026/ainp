@@ -40,6 +40,42 @@ const (
 	PlacementGlobalAILauncher = "global_ai_launcher"
 )
 
+// Menu zones partition top-level navigation: overview pins to the top,
+// business is the default for downstream menus, platform holds the built-in
+// framework groups, and demo stays last in showcase builds only.
+const (
+	ZoneOverview = "overview"
+	ZoneBusiness = "business"
+	ZonePlatform = "platform"
+	ZoneDemo     = "demo"
+)
+
+var zoneRanks = map[string]int{
+	ZoneOverview: 0,
+	ZoneBusiness: 1,
+	ZonePlatform: 2,
+	ZoneDemo:     3,
+}
+
+func ValidZone(zone string) bool {
+	_, ok := zoneRanks[zone]
+	return ok
+}
+
+func NormalizeZone(zone string) string {
+	if zone == "" {
+		return ZoneBusiness
+	}
+	return zone
+}
+
+func ZoneRank(zone string) int {
+	if rank, ok := zoneRanks[NormalizeZone(zone)]; ok {
+		return rank
+	}
+	return zoneRanks[ZoneBusiness]
+}
+
 type Menu struct {
 	ID         string              `json:"id"`
 	ParentID   string              `json:"parent_id,omitempty"`
@@ -48,6 +84,7 @@ type Menu struct {
 	Icon       string              `json:"icon,omitempty"`
 	LocalIcon  string              `json:"local_icon,omitempty"`
 	Order      int                 `json:"order"`
+	Zone       string              `json:"zone,omitempty"`
 	Type       string              `json:"type"`
 	Path       string              `json:"path,omitempty"`
 	Component  string              `json:"component,omitempty"`
@@ -91,6 +128,9 @@ func (r *Registry) Register(m Menu) error {
 	}
 	if m.Type == TypeButton && m.Permission == "" && m.BindAction == "" {
 		return fmt.Errorf("button menu requires permission or bind_action: %s", m.ID)
+	}
+	if m.Zone != "" && !ValidZone(m.Zone) {
+		return fmt.Errorf("invalid menu zone: %s", m.Zone)
 	}
 	if m.Icon != "" && !strings.Contains(m.Icon, ":") {
 		return fmt.Errorf("menu icon must be collection:name: %s", m.Icon)
@@ -168,15 +208,41 @@ func hasPathParameters(path string) bool {
 func (r *Registry) List() []Menu {
 	out := make([]Menu, 0, len(r.items))
 	for _, m := range r.items {
+		m.Zone = r.effectiveZone(m)
 		out = append(out, m)
 	}
 	sort.Slice(out, func(i, j int) bool {
+		ri, rj := ZoneRank(out[i].Zone), ZoneRank(out[j].Zone)
+		if ri != rj {
+			return ri < rj
+		}
 		if out[i].Order == out[j].Order {
 			return out[i].ID < out[j].ID
 		}
 		return out[i].Order < out[j].Order
 	})
 	return out
+}
+
+// effectiveZone resolves the nearest declared zone along the parent chain so
+// children inherit their group's zone; undeclared roots default to business.
+func (r *Registry) effectiveZone(m Menu) string {
+	seen := make(map[string]bool)
+	cur := m
+	for {
+		if cur.Zone != "" {
+			return cur.Zone
+		}
+		if cur.ParentID == "" || seen[cur.ID] {
+			return ZoneBusiness
+		}
+		seen[cur.ID] = true
+		parent, ok := r.items[cur.ParentID]
+		if !ok {
+			return ZoneBusiness
+		}
+		cur = parent
+	}
 }
 
 // TreeForUser 返回用户可见菜单节点（过滤 button，保留 HideInMenu 以供前端路由注册）。

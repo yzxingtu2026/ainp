@@ -351,7 +351,8 @@ func Register(a *app.App) error {
 		Icon:     "mdi:cog-outline",
 		Type:     menu.TypeDirectory,
 		Module:   "system",
-		Order:    10,
+		Zone:     menu.ZonePlatform,
+		Order:    30,
 	}); err != nil {
 		return err
 	}

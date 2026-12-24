@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
@@ -50,6 +51,61 @@ func TestRegistryValidatesShellPlacement(t *testing.T) {
 	}
 	if err := r.Register(menu.Menu{ID: "bad-directory", Type: menu.TypeDirectory, Placement: menu.PlacementGlobalAILauncher}); err == nil {
 		t.Fatal("expected directory placement to fail")
+	}
+}
+
+func TestRegistryValidatesZoneAndDefaultsToBusiness(t *testing.T) {
+	r := menu.NewRegistry()
+	if err := r.Register(menu.Menu{ID: "bad-zone", Type: menu.TypeMenu, Zone: "top"}); err == nil {
+		t.Fatal("expected unsupported zone to fail")
+	}
+	for _, zone := range []string{menu.ZoneOverview, menu.ZoneBusiness, menu.ZonePlatform, menu.ZoneDemo} {
+		if err := r.Register(menu.Menu{ID: "zone-" + zone, Type: menu.TypeMenu, Zone: zone}); err != nil {
+			t.Fatalf("zone %s must be accepted: %v", zone, err)
+		}
+	}
+	if err := r.Register(menu.Menu{ID: "default-zone", Type: menu.TypeMenu}); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range r.List() {
+		if item.ID == "default-zone" && item.Zone != menu.ZoneBusiness {
+			t.Fatalf("undeclared zone must default to business: %#v", item)
+		}
+	}
+}
+
+func TestRegistrySortsByZoneRankThenOrder(t *testing.T) {
+	r := menu.NewRegistry()
+	for _, item := range []menu.Menu{
+		{ID: "demo.root", Type: menu.TypeDirectory, Zone: menu.ZoneDemo, Order: 1},
+		{ID: "system.root", Type: menu.TypeDirectory, Zone: menu.ZonePlatform, Order: 30},
+		{ID: "ai.root", Type: menu.TypeDirectory, Zone: menu.ZonePlatform, Order: 10},
+		{ID: "operations.root", Type: menu.TypeDirectory, Zone: menu.ZonePlatform, Order: 20},
+		{ID: "home", Type: menu.TypeMenu, Zone: menu.ZoneOverview, Order: 99},
+		{ID: "orders.root", Type: menu.TypeDirectory, Order: 50},
+		{ID: "orders.child", ParentID: "orders.root", Type: menu.TypeMenu, Order: 1},
+		{ID: "ai.child", ParentID: "ai.root", Type: menu.TypeMenu, Order: 1},
+		{ID: "billing.root", Type: menu.TypeDirectory, Order: 10},
+	} {
+		if err := r.Register(item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var topLevel []string
+	for _, item := range r.List() {
+		if item.ParentID == "" {
+			topLevel = append(topLevel, item.ID)
+		}
+		if item.ID == "ai.child" && item.Zone != menu.ZonePlatform {
+			t.Fatalf("child must inherit parent zone: %#v", item)
+		}
+		if item.ID == "orders.child" && item.Zone != menu.ZoneBusiness {
+			t.Fatalf("downstream child must stay business: %#v", item)
+		}
+	}
+	want := []string{"home", "billing.root", "orders.root", "ai.root", "operations.root", "system.root", "demo.root"}
+	if !slices.Equal(topLevel, want) {
+		t.Fatalf("unexpected top-level order: got %v want %v", topLevel, want)
 	}
 }
 

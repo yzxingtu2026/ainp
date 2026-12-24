@@ -149,6 +149,7 @@ func Register(a *app.App) error {
 		Icon:   "mdi:flask-outline",
 		Type:   menu.TypeDirectory,
 		Module: "demo",
+		Zone:   menu.ZoneDemo,
 		Order:  100,
 	}); err != nil {
 		return err
