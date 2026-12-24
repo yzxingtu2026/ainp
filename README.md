@@ -84,6 +84,22 @@ app.RegisterAction(Action{
 
 字段约定见 [Action / Metadata 注册规范](docs/development/action-metadata.md)。
 
+## 与同类开源项目的定位对比
+
+AINP 与 [Dify](https://github.com/langgenius/dify)、[n8n](https://github.com/n8n-io/n8n)、[NocoBase](https://github.com/nocobase/nocobase) 各有侧重，互不替代：
+
+| 维度 | Dify | n8n | NocoBase | AINP |
+| --- | --- | --- | --- | --- |
+| 核心定位 | LLM 应用开发平台 | 通用工作流自动化 | 低代码业务数据建模 | AI 原生企业业务平台 |
+| AI 的角色 | 应用本身（聊天机器人 / Agent / RAG 管线） | 自动化节点（AI 能力嵌入流程） | 插件化助手能力 | 一级参与者：面向业务能力理解与规划，经标准 Action 执行 |
+| 业务建模 | 以 AI 应用为中心，业务系统靠外部集成 | 以集成与自动化为中心，无业务能力模型 | 数据表 / 表单 / 页面，AI 以插件叠加 | Capability / Action / Metadata 三注册表，业务与 AI 共享同一模型 |
+| 治理边界 | 应用级权限与日志 | 执行级凭据与日志 | 面向数据与页面的角色权限 | 多租户、RBAC、审计、高风险审批内建于运行时，对 AI 同等生效 |
+| 典型场景 | 构建独立 AI 应用 | 连接系统、自动化流程 | 快速组装表单类管理系统 | AI 在治理边界内直接操作企业业务系统 |
+
+一句话概括：Dify 解决「如何构建 AI 应用」，n8n 解决「如何连接系统」，NocoBase 解决「如何快速搭业务系统」，AINP 解决「**如何让 AI 以一级公民身份在治理边界内参与业务**」——HTTP API、工作流、Agent Tool 与 MCP Tool 调用同一个 Action，AI 不绕过业务规则、权限与审计。
+
+选型建议：需要独立 AI 应用或通用自动化，Dify / n8n 更直接；需要以表单和数据为中心快速组装管理系统，NocoBase 更轻量；需要 AI 深度参与业务操作并受企业级治理约束，选 AINP。
+
 ## 整体架构
 
 ```text
