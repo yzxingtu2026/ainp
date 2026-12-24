@@ -520,6 +520,7 @@ func (r *Registry) invoke(ctx context.Context, actionID string, input json.RawMe
 	// Run credentials delegate the trigger: business ownership (attachments,
 	// knowledge, memory) attributes to the delegating account while gates and
 	// platform audit keep the run actor.
+	ctx = r.withTransactionAudit(ctx, a, perm)
 	execCtx := ctx
 	if ac.Principal.Kind == auth.PrincipalKindRun && ac.OnBehalfOf != "" {
 		business := *ac
@@ -654,6 +655,15 @@ func (r *Registry) writeAuditWithReplay(ctx context.Context, a Action, perm, res
 	if r.auditor == nil || (!a.Meta.ShouldAudit() && auth.MustFromContext(ctx).OnBehalfOf == "") {
 		return
 	}
+	if !replay && err == nil && transactionAuditCommitted(ctx) {
+		return
+	}
+	if werr := r.auditor.Write(ctx, actionAuditRecord(ctx, a, perm, result, err, replay)); werr != nil {
+		logging.Error(ctx, "audit write failed", werr, "action_id", a.ID)
+	}
+}
+
+func actionAuditRecord(ctx context.Context, a Action, perm, result string, err error, replay bool) audit.Record {
 	ac := auth.MustFromContext(ctx)
 	principal := ac.Principal
 	if !principal.Valid() && ac.PrincipalID != "" {
@@ -699,9 +709,7 @@ func (r *Registry) writeAuditWithReplay(ctx context.Context, a Action, perm, res
 			rec.Summary = "ok"
 		}
 	}
-	if werr := r.auditor.Write(ctx, rec); werr != nil {
-		logging.Error(ctx, "audit write failed", werr, "action_id", a.ID)
-	}
+	return rec
 }
 
 func optionalAuditValue(value string) *string {

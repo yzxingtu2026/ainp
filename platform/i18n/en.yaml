@@ -1270,3 +1270,8 @@ workflow.node.ai.web_search.title: "Web search"
 workflow.node.ai.web_search.description: "Send a paid query to an external provider and return untrusted references."
 workflow.preflight.paid_extension: "Paid calls have not been authorized for this workflow node."
 workflow.preflight.paid_extension_fix: "After explicit user authorization, enable paid calls (waive_confirmation) on this node."
+
+action.operations.runner_delete.name: "Delete runner"
+action.operations.runner_delete.description: "Delete an offline runner with no active jobs, revoke its credential and retain job history; workflows pinned to its name will stop dispatching"
+runner.delete_online: "Force this runner offline before deleting it"
+runner.delete_active_jobs: "Cancel queued or running jobs, or wait for them to finish before deleting"

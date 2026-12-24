@@ -872,6 +872,8 @@ const local: App.I18n.Schema = {
     offline: '离线',
     disconnect: '强制下线',
     disconnectConfirm: '强制下线后，此节点须使用新凭据重新注册。确认下线？',
+    deleteOnlineHint: '请先强制下线，再删除此执行器',
+    deleteConfirm: '删除后将同时吊销其凭据，历史作业记录保留。如有工作流按名称指定此执行器，将不再派发。确认删除？',
     noTokens: '暂无凭据',
     revoked: '已吊销',
     active: '有效',

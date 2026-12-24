@@ -1272,3 +1272,8 @@ workflow.node.ai.web_search.title: "联网搜索"
 workflow.node.ai.web_search.description: "向外部供应商付费搜索，输出为不可信参考资料。"
 workflow.preflight.paid_extension: "此节点尚未获得工作流付费调用授权。"
 workflow.preflight.paid_extension_fix: "获得用户明确授权后，在节点配置中开启允许付费调用（waive_confirmation）。"
+
+action.operations.runner_delete.name: "删除执行器"
+action.operations.runner_delete.description: "删除离线且无未完成作业的执行器，同时吊销凭据并保留历史作业；按名称指定此执行器的工作流将不再派发"
+runner.delete_online: "请先强制下线，再删除此执行器"
+runner.delete_active_jobs: "此执行器仍有排队或运行中的作业，请先取消或等待结束"

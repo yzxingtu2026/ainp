@@ -1911,6 +1911,8 @@ declare namespace App {
         offline: string;
         disconnect: string;
         disconnectConfirm: string;
+        deleteOnlineHint: string;
+        deleteConfirm: string;
         noTokens: string;
         revoked: string;
         active: string;

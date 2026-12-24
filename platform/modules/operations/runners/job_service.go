@@ -15,6 +15,7 @@ import (
 	"github.com/yzxingtu2026/ainp/platform/framework/auth"
 	"github.com/yzxingtu2026/ainp/platform/framework/config"
 	"github.com/yzxingtu2026/ainp/platform/framework/credential"
+	"github.com/yzxingtu2026/ainp/platform/framework/dblock"
 	"github.com/yzxingtu2026/ainp/platform/framework/errs"
 	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	"github.com/yzxingtu2026/ainp/platform/framework/pagination"
@@ -285,6 +286,18 @@ func (s *Service) Create(ctx context.Context, req protocol.Submit) (protocol.Rec
 	}
 	// A competing Create can only return the original row; it cannot enqueue again.
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serialize dispatch with deletion. Recheck after taking the runner lock:
+		// the directory result above may predate a heartbeat expiry or revocation.
+		if err := dblock.LockForTenant(tx, (Runner{}).TableName(), auth.MustFromContext(ctx).TenantID, req.RunnerID); err != nil {
+			return unavailable()
+		}
+		var node Runner
+		if err := tx.Where("id = ?", req.RunnerID).First(&node).Error; err != nil {
+			return err
+		}
+		if node.RevokedAt != nil || node.Status != protocol.Online || !node.LastHeartbeatAt.After(time.Now().Add(-s.ttl)) {
+			return unavailable()
+		}
 		insert := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "tenant_id"}, {Name: key}}, DoNothing: true})
 		if ownerType == auth.WorkflowRun {
 			insert = insert.Omit("RunID", "InvocationID", "ConversationID")

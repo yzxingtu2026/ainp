@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/yzxingtu2026/ainp/platform/framework/aitool"
 	"github.com/yzxingtu2026/ainp/platform/framework/menu"
+	"github.com/yzxingtu2026/ainp/platform/migrations"
 	"github.com/yzxingtu2026/ainp/platform/modules/ai"
 	"io"
 	"net/http"
@@ -56,6 +57,11 @@ func TestSandboxRunnerGovernance(t *testing.T) {
 	cfg.SandboxRunner.HeartbeatTTL = time.Second
 	platform, err := host.OpenInstalled(context.Background(), cfg)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if migration, err := migrations.Find(117); err != nil {
+		t.Fatal(err)
+	} else if err := platform.DB.Exec(migration.SQL).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { platform.App.Outbox = nil; platform.Close() })
@@ -305,6 +311,100 @@ func TestSandboxRunnerGovernance(t *testing.T) {
 		if slices.ContainsFunc(search("凭据列表"), func(c aitool.Candidate) bool { return c.ID == "action:operations.runner_token_list" }) {
 			t.Fatal("credential tool visible without permission")
 		}
+		if slices.ContainsFunc(search("删除执行器"), func(c aitool.Candidate) bool { return c.ID == "action:operations.runner_delete" }) {
+			t.Fatal("delete tool visible without permission")
+		}
+		actor.Permissions = append(actor.Permissions, "operations.runner_delete")
+		if !slices.ContainsFunc(search("删除执行器"), func(c aitool.Candidate) bool { return c.ID == "action:operations.runner_delete" }) {
+			t.Fatal("permitted delete tool unreachable from operations Contract")
+		}
+
+	})
+	t.Run("delete", func(t *testing.T) {
+		newNode := func() (string, string, string) {
+			t.Helper()
+			token, credential := mint(admin)
+			nodeID := field(post(protocol.DeclarePath, credential, declare), "runner_id")
+			return nodeID, token, credential
+		}
+		update := func(query string, args ...any) {
+			t.Helper()
+			if err := platform.DB.Exec(query, args...).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		deleteNode := func(nodeID, actor string) runnerReply {
+			return post(base+"delete", actor, map[string]string{"id": nodeID})
+		}
+		assertState := func(nodeID, token string, exists, revoked bool) {
+			t.Helper()
+			var count int64
+			if err := platform.DB.Raw("SELECT count(*) FROM sandbox_runners WHERE id=?", nodeID).Scan(&count).Error; err != nil {
+				t.Fatal(err)
+			}
+			if (count == 1) != exists {
+				t.Fatalf("node exists=%v count=%d", exists, count)
+			}
+			var isRevoked bool
+			if err := platform.DB.Raw("SELECT revoked_at IS NOT NULL FROM sandbox_runner_tokens WHERE id=?", token).Scan(&isRevoked).Error; err != nil {
+				t.Fatal(err)
+			}
+			if isRevoked != revoked {
+				t.Fatalf("credential revoked=%v want=%v", isRevoked, revoked)
+			}
+		}
+		id, token, credential := newNode()
+		// Heartbeat age, not the stale status snapshot, is the online delete guard.
+		update("UPDATE sandbox_runners SET last_heartbeat_at=now()+interval '1 hour', status='offline' WHERE id=?", id)
+		expect(deleteNode(id, admin), "runner.delete_online")
+		assertState(id, token, true, false)
+		update("UPDATE sandbox_runners SET last_heartbeat_at=now()-interval '5 minutes' WHERE id=?", id)
+		if r := deleteNode(id, other); r.Code == 0 {
+			t.Fatal("cross-tenant delete succeeded")
+		}
+		if r := deleteNode(id, "dev:tenant-a:reader:operations.runner_list"); r.Code == 0 {
+			t.Fatal("unprivileged delete succeeded")
+		}
+		expect(deleteNode("invalid", admin), "common.validation_failed")
+		assertState(id, token, true, false)
+		expect(deleteNode(id, admin), "")
+		assertState(id, token, false, true)
+		expect(post(protocol.DeclarePath, credential, declare), protocol.RevokedToken)
+		expect(post(protocol.HeartbeatPath, credential, protocol.Heartbeat{Handshake: h, RunnerID: id}), protocol.RevokedToken)
+		var count int64
+		if err := platform.DB.Raw("SELECT count(*) FROM audit_logs WHERE action_id='operations.runner_delete' AND result='success' AND resource_type='sandbox_runner' AND resource_id=? AND tenant_id='tenant-a' AND actor_id='operator' AND request_id<>''", id).Scan(&count).Error; err != nil || count != 1 {
+			t.Fatalf("delete audit count=%d error=%v", count, err)
+		}
+		if r := deleteNode(id, admin); r.Code == 0 {
+			t.Fatal("missing runner delete succeeded")
+		}
+
+		for _, mode := range []string{"force-offline", "tokens/revoke"} {
+			id, token, credential := newNode()
+			target := id
+			if mode == "tokens/revoke" {
+				target = token
+			}
+			expect(post(base+mode, admin, map[string]string{"id": target}), "")
+			expect(deleteNode(id, admin), "")
+			assertState(id, token, false, true)
+			expect(post(protocol.DeclarePath, credential, declare), protocol.RevokedToken)
+		}
+
+		t.Run("audit_failure_rolls_back", func(t *testing.T) {
+			id, token, _ := newNode()
+			update("UPDATE sandbox_runners SET last_heartbeat_at=now()-interval '5 minutes' WHERE id=?", id)
+			update(`CREATE FUNCTION reject_runner_delete_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action_id='operations.runner_delete' AND NEW.result='success' THEN RAISE EXCEPTION 'test audit unavailable'; END IF; RETURN NEW; END $$`)
+			update(`CREATE TRIGGER reject_runner_delete_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_runner_delete_audit()`)
+			t.Cleanup(func() {
+				update("DROP TRIGGER reject_runner_delete_audit ON audit_logs")
+				update("DROP FUNCTION reject_runner_delete_audit()")
+			})
+			if r := deleteNode(id, admin); r.Code == 0 {
+				t.Fatal("audit failure committed deletion")
+			}
+			assertState(id, token, true, false)
+		})
 	})
 
 }

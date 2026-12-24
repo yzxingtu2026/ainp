@@ -111,6 +111,7 @@ func registerRunnerActions(a *app.App) error {
 	}{
 		{"runner_job_list", "jobs/list", "作业记录", "查询当前租户的作业状态、完整执行命令和原始输出", ops, action.JSON(func(ctx context.Context, page runners.JobPageRequest) (any, error) { return svc.Jobs(ctx, page) }), action.InputSchemaFor[runners.JobPageRequest](), action.SchemaFor[pagination.Result[protocol.JobRecord]](), false},
 		{"runner_list", "list", "运行器列表", "查询节点、协议和当前在线状态", ops, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Nodes(ctx, page) }), listSchema, action.SchemaFor[runners.NodePage](), false},
+		{"runner_delete", "delete", "删除执行器", "删除离线且无未完成作业的执行器，同时吊销凭据并保留历史作业；按名称指定此执行器的工作流将不再派发", ops, mutate("sandbox_runner", svc.Delete), idSchema, action.SchemaFor[operationIDResult](), true},
 		{"runner_force_offline", "force-offline", "强制下线", "停止指定节点继续发送心跳", ops, mutate("sandbox_runner", svc.ForceOffline), idSchema, action.SchemaFor[operationIDResult](), true},
 		{"runner_token_list", "tokens/list", "凭据列表", "查询脱敏凭据和吊销状态", credentials, action.JSON(func(ctx context.Context, page pagination.Request) (any, error) { return svc.Tokens(ctx, page) }), listSchema, action.SchemaFor[pagination.Result[runners.Token]](), false},
 		{"runner_token_create", "tokens/create", "生成新密钥", "创建节点凭据，由签发人在后台一次性领取密钥", credentials, create, action.InputSchemaFor[tokenName](), action.SchemaFor[operationIDResult](), true},
@@ -129,6 +130,9 @@ func registerRunnerActions(a *app.App) error {
 		}
 		m := action.Metadata{Capability: "operations", Name: spec.title, NameKey: "action." + id + ".name", Description: spec.description, DescriptionKey: "action." + id + ".description", PermissionGroup: group, PermissionGroupName: groupName, PermissionGroupNameKey: "permission_group." + group, Audit: &spec.write, AI: ai, HTTP: &action.HTTPMeta{Method: "POST", Path: "/api/v1/operations/runners/" + spec.path}}
 		switch spec.id {
+		case "runner_delete":
+			ai.SideEffect = "destructive"
+			m.Idempotency = &action.IdempotencyMeta{Mode: "optional"}
 		case "runner_token_create":
 			m.CompletionFields.Input = []string{"name"}
 			ai.Operation = action.AIOperationCreate
