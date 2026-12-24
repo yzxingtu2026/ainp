@@ -75,6 +75,12 @@ const text = computed(() => props.label ?? (props.i18nKey ? $t(props.i18nKey as 
   --status-tag-text: var(--status-tag-processing-text-color);
 }
 
+.status-tag--tiny {
+  height: 18px;
+  padding: 0 7px;
+  font-size: 12px;
+  gap: 4px;
+}
 .status-tag--small {
   height: 22px;
   padding: 0 9px;

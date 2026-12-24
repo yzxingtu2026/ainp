@@ -124,7 +124,8 @@ export type StatusDomain = keyof typeof STATUS_KIND_MAP;
 /** Resolve a business status/type value to its semantic kind. Unknown values map to `neutral`. */
 export function statusKindOf(domain: StatusDomain, value: string | null | undefined): StatusKind {
   const table = STATUS_KIND_MAP[domain] as Record<string, StatusKind>;
-  return (value != null && table[value]) || 'neutral';
+  if (value == null || !Object.prototype.hasOwnProperty.call(table, value)) return 'neutral';
+  return table[value] || 'neutral';
 }
 
 /** In-progress values rendered with the `processing` kind regardless of backend semantic. */

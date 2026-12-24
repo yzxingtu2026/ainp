@@ -8,7 +8,7 @@ Issue #393 引入的框架共享状态/类型标签组件与语义映射，是�
 - 语义色板 token 化，明/暗两套（`html.dark` 切换）：浅底 = 主色低透明度 tint（明 0.12 / 暗 0.18），文字 = 主色加深/提亮，圆点 = 主色实心。
 - **双通道表意**：圆点 + 文字，不靠颜色单独传达（色盲可达）；圆点 `aria-hidden`，语义由文字承载。
 - **AA 对比度**：每个 kind 的文字色对其 tint 叠加容器背景（明 `#fff` / 暗 `#1c1c1c`）的 WCAG 对比度 ≥ 4.5:1，单元测试逐 kind 校验明暗两态。
-- 尺寸：默认 `small`，`size` 透传 `small/medium/large`；`color/bordered/type` 裸 prop **不开放**给页面。
+- 尺寸：默认 `small`，`size` 透传 `tiny/small/medium/large`（`tiny` 18px/12px/7px 用于通知等紧凑元信息）；`color/bordered/type` 裸 prop **不开放**给页面。
 - 描边变体仅保留给可交互筛选 tag（如 models 别名 closable chip）与代码元信息（code-viewer 语言 tag），状态/类型一律软 pill。
 
 ## 语义色板 token（冻结为兼容契约）
@@ -41,7 +41,7 @@ type StatusTagProps = {
   label?: string;        // 与 i18nKey 二选一，label 优先；支持默认插槽覆盖
   i18nKey?: string;      // 翻译 key（经 $t 解析）
   dot?: boolean;         // 默认 true
-  size?: 'small' | 'medium' | 'large';  // 默认 small
+  size?: 'tiny' | 'small' | 'medium' | 'large';  // 默认 small
   icon?: string;         // 可选 Iconify 图标
 };
 

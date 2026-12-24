@@ -43,8 +43,19 @@ describe('StatusTag rendering', () => {
 
   it('defaults to small size and supports size pass-through', () => {
     expect(mountTag().find('.status-tag--small').exists()).toBe(true);
+    expect(mountTag({ size: 'tiny' }).find('.status-tag--tiny').exists()).toBe(true);
     expect(mountTag({ size: 'medium' }).find('.status-tag--medium').exists()).toBe(true);
     expect(mountTag({ size: 'large' }).find('.status-tag--large').exists()).toBe(true);
+  });
+
+  it('defines CSS metrics for every size variant', () => {
+    const source = readFileSync(
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src/components/common/status-tag.vue'),
+      'utf8'
+    );
+    for (const size of ['tiny', 'small', 'medium', 'large']) {
+      expect(source).toMatch(new RegExp(`\\.status-tag--${size}\\s*\\{[^}]*height:`));
+    }
   });
 
   it('resolves i18nKey through $t when label is absent', () => {
@@ -102,6 +113,9 @@ describe('statusKindOf baseline mapping', () => {
     expect(statusKindOf('activation', 'mystery')).toBe('neutral');
     expect(statusKindOf('activation', null)).toBe('neutral');
     expect(statusKindOf('activation', undefined)).toBe('neutral');
+    expect(statusKindOf('activation', 'toString')).toBe('neutral');
+    expect(statusKindOf('activation', 'constructor')).toBe('neutral');
+    expect(statusKindOf('activation', '__proto__')).toBe('neutral');
   });
 });
 
