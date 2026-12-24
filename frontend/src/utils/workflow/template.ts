@@ -1,11 +1,8 @@
-import { mediaNodeKind } from './media';
 import type { Values } from './graph';
 import { isObject } from './graph';
 
 export const scriptTemplateKey = Symbol('scriptTemplates');
 export const httpTemplateKeys = ['url', 'body', 'headers', 'query'];
-export const argumentTemplateNode = (type: string) =>
-  ['action', 'connector.call', 'agent', 'script'].includes(type) || Boolean(mediaNodeKind(type));
 
 export function templateReference(path: string) {
   return '${' + path + '}';
@@ -113,7 +110,7 @@ export function* templateFields(type: string, config: Values): Generator<[Values
     }
     return;
   }
-  const keys = type === 'http' ? httpTemplateKeys : argumentTemplateNode(type) ? ['arguments'] : [];
+  const keys = type === 'http' ? httpTemplateKeys : ['arguments'];
   for (const key of keys) if (Object.hasOwn(config, key)) yield [config, key];
 }
 

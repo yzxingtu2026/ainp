@@ -18,7 +18,7 @@ import (
 
 func TestWorkflowTemplateArguments(t *testing.T) {
 	input := json.RawMessage(`{"n":9007199254740993,"ok":true,"empty":null,"obj":{"path":"${$input/n}"}}`)
-	for _, kind := range []string{"action", "connector.call", "agent", "script", "image.generate", "video.generate"} {
+	for _, kind := range []string{"action", "connector.call", "agent", "script", "image.generate", "video.generate", "ai.web_search", "ai.web_read"} {
 		t.Run(kind, func(t *testing.T) {
 			args := map[string]any{
 				"mixed":      "单号${$input/n}/${$input/ok}:${$input/empty}",

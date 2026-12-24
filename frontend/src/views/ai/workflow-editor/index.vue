@@ -39,7 +39,7 @@ import {
   withinBody
 } from '@/utils/workflow/iteration';
 import { generationKind } from '@/utils/workflow/media';
-import { argumentTemplateNode, httpTemplateKeys } from '@/utils/workflow/template';
+import { httpTemplateKeys } from '@/utils/workflow/template';
 import { iterationProgress } from '@/utils/workflow/iteration-runs';
 import { newImageArguments } from './image-size';
 import AgentOptions from './agent-options.vue';
@@ -487,7 +487,7 @@ const sourceTree = computed(() => sourcesFor(selectedId.value));
 const configTemplates = computed(() => {
   const kind = selected.value?.type;
   if (kind === 'http') return httpTemplateKeys;
-  if (kind && argumentTemplateNode(kind) && configSchema.value.properties?.arguments) return ['arguments'];
+  if (configSchema.value.properties?.arguments) return ['arguments'];
   return undefined;
 });
 // Chips can still render while the drawer leaves after selection is cleared.
@@ -2242,7 +2242,6 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
             :template-sample="templateSample"
             :drag-active="Boolean(bindDrag)"
             :drop-target="bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null"
-            :no-append="!argumentTemplateNode(selected.type)"
             @change="v => updateConfig({ ...selected!.config, arguments: v })"
             @to-template="convertBinding"
             @bind="(key, path) => applyBinding(path, { nodeId: selectedId, key })"

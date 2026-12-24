@@ -3,7 +3,10 @@ import { test } from 'node:test';
 import {
   normalizeNewlines,
   renderTemplatePreview,
+  rewriteTemplateSources,
+  templateFields,
   templateParts,
+  templateReference,
   templateTextLength
 } from '../../src/utils/workflow/template';
 
@@ -56,4 +59,18 @@ test('renderTemplatePreview unescapes JSON pointer segments and keeps big intege
   const sample = { input: { 'a/b': { '~c': '值' }, big: 9007199254740993n } };
   assert.equal(renderTemplatePreview('${$input/a~1b/~0c}', sample), '值');
   assert.equal(renderTemplatePreview('单号${$input/big}', sample), '单号9007199254740993');
+});
+
+test('argument templates cover extension nodes such as web search and web read', () => {
+  for (const type of ['ai.web_search', 'ai.web_read', 'action', 'agent']) {
+    const config: Record<string, unknown> = {
+      arguments: { query: '今日${$nodes/start/topic}', site: '${$input/domain}' },
+      mapping: {}
+    };
+    assert.deepEqual([...templateFields(type, config)], [[config, 'arguments']]);
+    rewriteTemplateSources(type, config, path => templateReference(path.replace('$nodes/start/', '$nodes/renamed/')));
+    assert.equal((config.arguments as Record<string, string>).query, '今日${$nodes/renamed/topic}');
+  }
+  // Nodes without an arguments object yield nothing.
+  assert.deepEqual([...templateFields('end', { mapping: { out: '$nodes/a/b' } })], []);
 });
