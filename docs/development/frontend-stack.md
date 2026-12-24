@@ -108,6 +108,8 @@ if (result.error) {
 
 列表页"操作"列统一使用 `useTableActions`（`hooks/common/table-actions.ts`）+ `TableActions`（`components/common/table-actions.vue`）：页面只声明动作清单（label/i18nKey、permission、kind、confirm、visible、disabled），列工厂内置权限门禁、危险 Popconfirm、⋯ 溢出收纳与统一列契约；禁止业务页手写行操作 render。样式与 API 详规见 [表格行操作统一契约](./frontend-table-actions.md)。
 
+状态/类型/枚举/健康/风险标签统一使用 `StatusTag`（`components/common/status-tag.vue`）+ `statusKindOf`/`renderStatusTag`/`useStatusTag`（`hooks/common/status-tag.ts`）：软底+前置圆点+同色半粗文字的无边框 pill，语义色板 token 化（明/暗），文字达 AA 对比度，圆点+文字双通道表意；页面经语义映射解析 kind，不传裸 color/bordered/type。CodeSet 标签经 `CodeTag` 内部委托 StatusTag。禁止业务页随手 `NTag` 表状态/类型（门禁 `check-status-tag.mjs`，白名单豁免交互筛选 tag 与代码元信息）。语义映射与 API 详规见 [状态/类型标签统一契约](./frontend-status-tag.md)。
+
 业务页面通过 `src/composables/page-context.ts` 的 `usePageContextProvider()` 注册当前页面的受限语义；全局 AI 发送时只调用 `capturePageContext()` 获取一次快照。禁止全局组件读取 DOM/组件实例或按路由字符串维护业务分支，禁止 Provider 上传未提交表单、密码、Token 或隐藏状态。Provider 必须正确处理 mounted/activated/deactivated/unmount 生命周期。完整协议见 `page-context.md`。
 
 智能体形象统一使用 `AgentAvatar`：只传 `avatar_attachment_id`、名称与稳定尺寸。组件经附件 download prepare/transfer 加载，按 attachment ID 去重并限制并发，在最后一个消费者卸载时回收 Object URL；业务页面禁止直接拼图片地址。

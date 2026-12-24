@@ -4,6 +4,8 @@ import { useAuth } from '@/hooks/business/auth';
 import { toListPageQuery } from '@/hooks/common/table';
 import { copyPlainText } from '@/components/ai/clipboard';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import {
   createCredential,
   forceOffline,
@@ -187,13 +189,17 @@ onScopeDispose(resetView);
           <tr v-for="node in nodes" :key="node.id">
             <td>{{ node.name }}</td>
             <td>
-              <NTag :type="node.status === 'online' ? 'success' : 'default'">
-                {{ $t(node.status === 'online' ? 'runners.online' : 'runners.offline') }}
-              </NTag>
+              <StatusTag
+                :kind="statusKindOf('presence', node.status)"
+                :label="$t(node.status === 'online' ? 'runners.online' : 'runners.offline')"
+              />
             </td>
             <td>{{ formatDateTime(node.last_heartbeat_at) }}</td>
             <td>
-              <NTag :type="node.protocol_version === version ? 'default' : 'warning'">{{ node.protocol_version }}</NTag>
+              <StatusTag
+                :kind="statusKindOf('protocolVersion', node.protocol_version === version ? 'current' : 'outdated')"
+                :label="String(node.protocol_version)"
+              />
             </td>
             <td>{{ node.capacity }}</td>
             <td>{{ node.labels.join(', ') || '—' }}</td>
@@ -230,11 +236,10 @@ onScopeDispose(resetView);
         <NListItem v-for="token in credentials" :key="token.id">
           <NThing :title="token.name">
             <template #header-extra>
-              <NTag>
-                {{
-                  token.revoked_at ? $t('runners.revoked') : token.prefix ? $t('runners.active') : $t('runners.pending')
-                }}
-              </NTag>
+              <StatusTag
+                :kind="statusKindOf('runnerToken', token.revoked_at ? 'revoked' : token.prefix ? 'active' : 'pending')"
+                :label="token.revoked_at ? $t('runners.revoked') : token.prefix ? $t('runners.active') : $t('runners.pending')"
+              />
             </template>
             <code>{{ token.prefix ? token.prefix + '…' : '—' }}</code>
             <div>{{ $t('runners.created') }} · {{ formatDateTime(token.created_at) }}</div>

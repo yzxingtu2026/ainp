@@ -14,6 +14,8 @@ import { describe } from './catalog';
 import NodeDebug from './node-debug.vue';
 import NodeSnapshot from './node-snapshot.vue';
 import CodeTag from '@/components/common/code-tag.vue';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 
 const props = defineProps<{
   code: string;
@@ -195,9 +197,7 @@ onScopeDispose(() => {
       <span v-if="input" class="result-title">{{ $t('workflow.resultPanel.debugTitle') }}</span>
       <span v-else-if="statusLabel" class="result-title">{{ statusLabel }}</span>
       <CodeTag v-if="record?.video" code-set="workflow.video_stage" :value="record.video.stage" />
-      <NTag v-if="sourceTag" size="tiny" :bordered="false" class="result-source">
-        {{ $t(sourceKeys[sourceTag]) }}
-      </NTag>
+      <StatusTag v-if="sourceTag" size="tiny" class="result-source" :kind="statusKindOf('runSource', sourceTag)" :label="$t(sourceKeys[sourceTag])" />
       <small v-if="duration" class="result-duration">{{ duration }}</small>
       <Icon icon="mdi:chevron-down" class="result-arrow" :class="{ open: state === 'expanded' }" />
     </button>

@@ -3,6 +3,7 @@ import { useAssistantPersonalization } from '@/composables/use-assistant-persona
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { FormInst } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
 import {
   bindAttachment,
   fetchAuthSessions,
@@ -365,7 +366,7 @@ onMounted(load);
           <NSpace vertical size="large" class="max-w-680px">
             <NCard size="small" :title="$t('page.memoryWorkbench.currentName')">
               <NText strong>{{ address.value }}</NText>
-              <NTag class="ml-12px">{{ address.source }}</NTag>
+              <StatusTag kind="neutral" class="ml-12px" :label="address.source" />
             </NCard>
             <NCard size="small" :title="$t('page.memoryWorkbench.profileAddress')">{{ profile?.memory_preferred_address || $t('page.memoryWorkbench.noProfile') }}</NCard>
             <div class="flex items-center gap-10px">
@@ -434,15 +435,15 @@ onMounted(load);
             <NDivider title-placement="left">授权范围</NDivider>
             <NSpace vertical :size="10">
               <div>
-                <NTag type="success" class="mr-10px">读取</NTag>
+                <StatusTag kind="success" class="mr-10px" label="读取" />
                 查看当前账号有权访问的数据，默认启用。
               </div>
               <div>
-                <NTag type="warning" class="mr-10px">写入</NTag>
+                <StatusTag kind="warning" class="mr-10px" label="写入" />
                 创建或编辑有权管理的数据，需要主动勾选。
               </div>
               <div>
-                <NTag type="error" class="mr-10px">敏感</NTag>
+                <StatusTag kind="danger" class="mr-10px" label="敏感" />
                 允许发起外部调用、费用或删除操作，执行时仍需逐次确认。
               </div>
             </NSpace>
@@ -467,19 +468,16 @@ onMounted(load);
                 >
                   <template #footer>
                     <NSpace size="small">
-                      <NTag
+                      <StatusTag
                         v-for="scope in grant.scopes"
                         :key="scope"
-                        size="small"
-                        :type="
-                          scope === 'actions:sensitive' ? 'error' : scope === 'actions:write' ? 'warning' : 'success'
-                        "
-                      >
-                        {{ scopeLabel(scope) }}
-                      </NTag>
-                      <NTag size="small" :type="grant.status === 'active' ? 'success' : 'default'">
-                        {{ grant.status === 'active' ? '有效' : grant.status === 'revoked' ? '已撤销' : '已过期' }}
-                      </NTag>
+                        :kind="scope === 'actions:sensitive' ? 'danger' : scope === 'actions:write' ? 'warning' : 'success'"
+                        :label="scopeLabel(scope)"
+                      />
+                      <StatusTag
+                        :kind="grant.status === 'active' ? 'success' : 'neutral'"
+                        :label="grant.status === 'active' ? '有效' : grant.status === 'revoked' ? '已撤销' : '已过期'"
+                      />
                     </NSpace>
                   </template>
                 </NThing>
@@ -556,7 +554,7 @@ onMounted(load);
                   :description="`最近活动：${formatDateTime(session.last_seen_at)}`"
                 />
                 <template #suffix>
-                  <NTag v-if="session.is_current" type="success">当前会话</NTag>
+                  <StatusTag v-if="session.is_current" kind="success" label="当前会话" />
                   <NButton v-else size="small" type="error" ghost @click="revokeSession(session)">撤销</NButton>
                 </template>
               </NListItem>

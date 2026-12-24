@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, watch } from 'vue';
-import { Icon } from '@iconify/vue';
-import type { TagProps } from 'naive-ui';
 import { useCodeSetStore } from '@/store/modules/codeset';
+import { codeSetItemKind } from './status-tag';
+import StatusTag from './status-tag.vue';
 
 defineOptions({ name: 'CodeTag' });
 
@@ -10,12 +10,7 @@ const props = defineProps<{ codeSet: string; value: string; spin?: boolean }>();
 const store = useCodeSetStore();
 
 const item = computed(() => store.get(props.codeSet)?.items.find(candidate => candidate.value === props.value));
-const tagType = computed<TagProps['type']>(() => {
-  const mapping: Record<Api.CodeSet.Semantic, TagProps['type']> = {
-    default: 'default', info: 'info', success: 'success', warning: 'warning', danger: 'error', muted: 'default'
-  };
-  return item.value ? mapping[item.value.semantic] : 'default';
-});
+const kind = computed(() => codeSetItemKind(item.value));
 
 async function ensureLoaded() { await store.load([props.codeSet]); }
 onMounted(ensureLoaded);
@@ -23,8 +18,24 @@ watch(() => props.codeSet, ensureLoaded);
 </script>
 
 <template>
-  <NTag :type="tagType" size="small" :bordered="false" :class="{ 'opacity-60': !item || item.deprecated }">
-    <template v-if="item?.icon" #icon><Icon :icon="item.icon" :class="{ 'animate-spin': spin }" /></template>
-    {{ item?.label || value }}
-  </NTag>
+  <StatusTag
+    :kind="kind"
+    :label="item?.label || value"
+    :icon="item?.icon"
+    :class="{ 'code-tag--deprecated': !item || item.deprecated, 'code-tag--spin': spin && item?.icon }"
+  />
 </template>
+
+<style scoped>
+.code-tag--deprecated {
+  opacity: 0.6;
+}
+.code-tag--spin :deep(.status-tag__icon) {
+  animation: code-tag-spin 1s linear infinite;
+}
+@keyframes code-tag-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+</style>

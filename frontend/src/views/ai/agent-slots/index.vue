@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { AI_ACTIONS } from '@/constants/ai';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import {
   fetchAIAgents,
   fetchAIAgentSlots,
@@ -81,7 +83,9 @@ onMounted(load);
       <div v-else class="grid grid-cols-1 gap-12px lg:grid-cols-2">
         <NCard v-for="row in rows" :key="row.slot.key" size="small">
           <NThing :title="row.slot.title" :description="row.slot.description">
-            <template #header-extra><NTag :type="row.healthy ? 'success' : 'error'">{{ row.healthy ? '健康' : '不可用' }}</NTag></template>
+            <template #header-extra>
+              <StatusTag :kind="statusKindOf('health', row.healthy ? 'healthy' : 'unhealthy')" :label="row.healthy ? '健康' : '不可用'" />
+            </template>
             <div class="grid grid-cols-1 gap-8px text-14px sm:grid-cols-2">
               <div>来源模块：{{ row.slot.module }}</div><div>配置来源：{{ row.source === 'tenant' ? '租户指定' : row.source === 'user' ? '用户偏好' : '系统默认' }}</div>
               <div>当前智能体：{{ row.agent?.name || '不可用' }}</div><div>允许用户选择：{{ row.slot.user_override ? '是' : '否' }}</div>

@@ -9,6 +9,7 @@ import { motionDuration } from '@/utils/workflow/run-motion';
 import { videoErrorKey, videoStageHistory } from '@/utils/workflow/video-stage';
 import { formatDateTime } from '@/utils/datetime';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
 import { bodyOf } from '@/utils/workflow/iteration';
 import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
 import type { GraphNode } from '@/utils/workflow/graph';
@@ -129,7 +130,7 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
     <small v-if="!record.video.finished_at">
       {{ $t('workflow.stageElapsed') }} {{ motionDuration(record.video.stage_elapsed_ms) }}
     </small>
-    <NTag v-if="errorKey && !record.media_failure" size="small" type="error">{{ $t(errorKey) }}</NTag>
+    <StatusTag v-if="errorKey && !record.media_failure" kind="danger" :label="$t(errorKey)" />
   </NSpace>
   <NAlert v-if="record.video?.stage === 'unknown'" type="warning" class="video-unknown">
     {{ $t('workflow.videoUnknownHint') }}
@@ -149,9 +150,9 @@ const showOutput = computed(() => props.level === 'node' || !emptyOutput(props.r
   </details>
   <NSpace v-if="meta" align="center" size="small" class="snapshot-meta">
     <CodeTag v-if="record.status" code-set="workflow.run_status" :value="record.status" />
-    <NTag v-if="source === 'node_debug'" size="small" type="info">{{ $t('workflow.nodeDebug') }}</NTag>
-    <NTag v-else-if="source === 'draft_debug'" size="small" type="warning">{{ $t('workflow.draftRunBadge') }}</NTag>
-    <NTag v-else-if="source" size="small">{{ $t('workflow.published') }}</NTag>
+    <StatusTag v-if="source === 'node_debug'" kind="info" :label="$t('workflow.nodeDebug')" />
+    <StatusTag v-else-if="source === 'draft_debug'" kind="warning" :label="$t('workflow.draftRunBadge')" />
+    <StatusTag v-else-if="source" kind="success" :label="$t('workflow.published')" />
     <small v-if="duration">{{ $t('workflow.nodeDebugDuration') }}: {{ duration }}</small>
   </NSpace>
   <div class="snapshot-head">

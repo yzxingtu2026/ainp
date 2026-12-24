@@ -1,0 +1,40 @@
+/**
+ * StatusTag semantic palette (Issue #393).
+ * Frozen compatibility contract: kind set + token names/values change only via review.
+ * Each kind exposes a base RGB triplet (dot + tint) and a text RGB triplet.
+ * Light/dark switch on the html.dark class; tint alpha differs per scheme.
+ * Text colors are tuned to meet WCAG AA (>= 4.5:1) over the tinted container background.
+ */
+:root {
+  --status-tag-tint-alpha: 0.12;
+
+  --status-tag-success-color: 82 196 26;
+  --status-tag-success-text-color: 35 120 4;
+  --status-tag-warning-color: 250 173 20;
+  --status-tag-warning-text-color: 135 77 0;
+  --status-tag-info-color: 32 128 240;
+  --status-tag-info-text-color: 9 88 217;
+  --status-tag-danger-color: 245 34 45;
+  --status-tag-danger-text-color: 168 7 26;
+  --status-tag-neutral-color: 140 140 140;
+  --status-tag-neutral-text-color: 67 67 67;
+  --status-tag-processing-color: 19 194 194;
+  --status-tag-processing-text-color: 0 109 117;
+}
+
+html.dark {
+  --status-tag-tint-alpha: 0.18;
+
+  --status-tag-success-color: 115 209 61;
+  --status-tag-success-text-color: 149 222 100;
+  --status-tag-warning-color: 255 197 61;
+  --status-tag-warning-text-color: 255 214 102;
+  --status-tag-info-color: 64 150 255;
+  --status-tag-info-text-color: 145 202 255;
+  --status-tag-danger-color: 255 77 79;
+  --status-tag-danger-text-color: 255 163 158;
+  --status-tag-neutral-color: 140 140 140;
+  --status-tag-neutral-text-color: 217 217 217;
+  --status-tag-processing-color: 54 207 201;
+  --status-tag-processing-text-color: 92 219 211;
+}

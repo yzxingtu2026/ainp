@@ -78,6 +78,7 @@
 - `migration-adoption`：一次性历史内嵌分叉受控接管；禁止手工改账本 → `docs/development/migration-adoption.md`
 - `frontend-stack`：前端栈与图标协议 → `docs/development/frontend-stack.md`
 - `frontend-table-actions`：列表行操作统一 `useTableActions`/`TableActions`（文字链接+分隔线+⋯+红字 Popconfirm），动作模型冻结为兼容契约 → `docs/development/frontend-table-actions.md`
+- `frontend-status-tag`：状态/类型/枚举/健康/风险标签统一 `StatusTag`/`renderStatusTag`（软底+圆点+同色文字、明暗 token、AA 对比），kind 集合与色板冻结为兼容契约，CodeTag 经其渲染 → `docs/development/frontend-status-tag.md`
 - `icon-library` → `docs/development/icon-library.md`
 - `frontend-branding`：产品品牌与 Logo 单一源资产 → `docs/development/frontend-branding.md`
 - `frontend-downstream-composition`：管理后台下游编译期装配（仅 Vue 管理后台） → `docs/development/frontend-downstream-composition.md`

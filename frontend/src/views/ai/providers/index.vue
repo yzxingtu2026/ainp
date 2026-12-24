@@ -1,8 +1,11 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref } from 'vue';
+import type { Component } from 'vue';
 import { useRouter } from 'vue-router';
 import type { DataTableColumns, FormInst } from 'naive-ui';
-import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NPopconfirm, NSpace } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { useIdempotentAction } from '@/utils/idempotency';
 import { $t } from '@/locales';
 import { useRevisionForm } from '@/hooks/common/useRevisionForm';
@@ -165,7 +168,7 @@ const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
         { size: 4 },
         {
           default: () =>
-            row.protocols.map(protocol => h(NTag, { size: 'small', key: protocol }, { default: () => protocol }))
+            row.protocols.map(protocol => h(StatusTag as Component, { kind: 'neutral', label: protocol, key: protocol }))
         }
       )
   },
@@ -179,23 +182,19 @@ const columns = computed<DataTableColumns<Api.AI.Provider>>(() => [
     title: '凭证',
     key: 'credential_configured',
     width: 110,
-    render: r =>
-      h(
-        NTag,
-        { type: r.credential_configured ? 'success' : 'warning' },
-        { default: () => (r.credential_configured ? '已配置' : '未配置') }
-      )
+    render: renderStatusTag(
+      r => statusKindOf('credential', r.credential_configured ? 'configured' : 'unconfigured'),
+      r => (r.credential_configured ? '已配置' : '未配置')
+    )
   },
   {
     title: '状态',
     key: 'status',
     width: 90,
-    render: r =>
-      h(
-        NTag,
-        { type: r.status === 'enabled' ? 'success' : 'default' },
-        { default: () => (r.status === 'enabled' ? '启用' : '停用') }
-      )
+    render: renderStatusTag(
+      r => statusKindOf('activation', r.status),
+      r => (r.status === 'enabled' ? '启用' : '停用')
+    )
   },
   {
     title: '操作',

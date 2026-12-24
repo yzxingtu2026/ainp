@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { h, onMounted, reactive, ref, computed } from 'vue';
+import type { Component } from 'vue';
 import type { DataTableColumns } from 'naive-ui';
-import { NButton, NCard, NDataTable, NDivider, NFormItem, NInput, NModal, NPopconfirm, NSpace, NSwitch, NTab, NTabPane, NTag, NTabs } from 'naive-ui';
+import { NButton, NCard, NDataTable, NDivider, NFormItem, NInput, NModal, NPopconfirm, NSpace, NSwitch, NTab, NTabPane, NTabs } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import {
   fetchNotificationTemplates,
@@ -113,13 +116,6 @@ const previewForm = reactive({
   variables: '{}'
 });
 
-const priorityTagType: Record<string, 'default' | 'info' | 'success' | 'warning' | 'error'> = {
-  low: 'default',
-  normal: 'info',
-  high: 'warning',
-  critical: 'error'
-};
-
 // 值 → i18n key 映射
 const priorityI18n: Record<string, string> = {
   low: 'notificationAdmin.priorityLow',
@@ -171,14 +167,17 @@ const columns = computed<DataTableColumns<MergedRow>>(() => [
     title: $t('notificationAdmin.colPriority'),
     key: 'priority',
     width: 100,
-    render: row => h(NTag, { type: priorityTagType[row.priority] || 'default', size: 'small' }, { default: () => $t((priorityI18n[row.priority] || '') as any) || row.priority })
+    render: renderStatusTag(
+      row => statusKindOf('priority', row.priority),
+      row => $t((priorityI18n[row.priority] || '') as any) || row.priority
+    )
   },
   {
     title: $t('notificationAdmin.colLocale'),
     key: 'locales',
     width: 140,
     render: row => h(NSpace, { size: 4 }, {
-      default: () => row.locales.map(l => h(NTag, { size: 'small', bordered: false }, { default: () => l.locale }))
+      default: () => row.locales.map(l => h(StatusTag as Component, { kind: 'neutral', label: l.locale }))
     })
   },
   {
@@ -194,14 +193,13 @@ const columns = computed<DataTableColumns<MergedRow>>(() => [
     width: 110,
     render: row => {
       if (!anyOverride(row)) {
-        return h(NTag, { size: 'small', type: 'default' }, { default: () => $t('notificationAdmin.noOverride') });
+        return h(StatusTag as Component, { kind: 'neutral', label: $t('notificationAdmin.noOverride') });
       }
       const enabledLocales = row.locales.filter(l => l.has_override && l.override?.enabled);
-      return h(
-        NTag,
-        { size: 'small', type: enabledLocales.length > 0 ? 'success' : 'error' },
-        { default: () => enabledLocales.length > 0 ? $t('notificationAdmin.overrideOn') : $t('notificationAdmin.overrideOff') }
-      );
+      return h(StatusTag as Component, {
+        kind: enabledLocales.length > 0 ? 'success' : 'neutral',
+        label: enabledLocales.length > 0 ? $t('notificationAdmin.overrideOn') : $t('notificationAdmin.overrideOff')
+      });
     }
   },
   {

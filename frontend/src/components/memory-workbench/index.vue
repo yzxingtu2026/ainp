@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { useAssistantPersonalization } from '@/composables/use-assistant-personalization';
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -267,9 +269,7 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
             >
               <NThing :title="note.title" :description="note.summary">
                 <template #header-extra>
-                  <NTag size="small" :type="note.kind === 'success' ? 'success' : 'warning'">
-                    {{ tr(experienceKind(note.kind)) }}
-                  </NTag>
+                  <StatusTag :kind="statusKindOf('experienceKind', note.kind)" :label="tr(experienceKind(note.kind))" />
                 </template>
               </NThing>
             </NListItem>
@@ -323,7 +323,7 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
                 <NListItem v-for="item in items" :key="item.id" class="cursor-pointer" @click="show(item)">
                   <NThing :title="item.summary" :description="item.content">
                     <template #header-extra>
-                      <NTag size="small">{{ displayLabel(item.date_precision) }}</NTag>
+                      <StatusTag kind="neutral" :label="displayLabel(item.date_precision)" />
                     </template>
                   </NThing>
                 </NListItem>
@@ -372,9 +372,7 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
             <NListItem v-for="item in store.rows" :key="item.id" class="cursor-pointer" @click="show(item)">
               <NThing :title="item.summary" :description="item.content" />
               <template #suffix>
-                <NTag size="small" :type="item.status === 'active' ? 'success' : 'default'">
-                  {{ statusLabel[item.status] || item.status }}
-                </NTag>
+                <StatusTag :kind="statusKindOf('memoryStatus', item.status)" :label="statusLabel[item.status] || item.status" />
               </template>
             </NListItem>
           </NList>
@@ -396,8 +394,8 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
         <template v-if="store.detail">
           <NSpace vertical size="large">
             <div>
-              <NTag>{{ statusLabel[store.detail.status] }}</NTag>
-              <NTag class="ml-8px">{{ tr(store.detail.type) }}</NTag>
+              <StatusTag :kind="statusKindOf('memoryStatus', store.detail.status)" :label="statusLabel[store.detail.status]" />
+              <StatusTag kind="neutral" class="ml-8px" :label="tr(store.detail.type)" />
               <NText v-if="store.detail.project_id">· {{ tr('project') }} {{ store.detail.project_id }}</NText>
             </div>
             <h2 class="m-0 break-words text-20px">{{ store.detail.summary }}</h2>
@@ -464,10 +462,8 @@ onMounted(() => Promise.all([store.load(), store.loadProfile(), loadPreference()
         <template v-if="experienceDetail">
           <NSpace vertical size="large">
             <div>
-              <NTag :type="experienceDetail.kind === 'success' ? 'success' : 'warning'">
-                {{ tr(experienceKind(experienceDetail.kind)) }}
-              </NTag>
-              <NTag class="ml-8px">{{ tr(experienceConfidence(experienceDetail.confidence)) }}</NTag>
+              <StatusTag :kind="statusKindOf('experienceKind', experienceDetail.kind)" :label="tr(experienceKind(experienceDetail.kind))" />
+              <StatusTag :kind="statusKindOf('confidence', experienceDetail.confidence)" class="ml-8px" :label="tr(experienceConfidence(experienceDetail.confidence))" />
             </div>
             <h2 class="m-0 break-words text-20px">{{ experienceDetail.title }}</h2>
             <NText class="break-words">{{ experienceDetail.summary }}</NText>

@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import type { FormInst, FormRules } from 'naive-ui';
 import { adminApplication } from '@admin-application';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { SYSTEM_ACTIONS } from '@/constants/system';
 import { ATTACHMENT_RESOURCE_TYPES } from '@/constants/attachment';
 import RemoteSelect from '@/components/common/remote-select.vue';
@@ -52,14 +54,6 @@ const isBrandSetting = computed(() => props.definition.key === BRAND_SETTING_KEY
 const indexTranslationKey = computed(() =>
   isToolSearchSetting.value ? 'page.setting.toolIndex' : 'page.setting.navigationIndex'
 );
-const navigationStateType = computed(() => {
-  const state = semanticIndexStatus.value?.state;
-  if (state === 'ready') return 'success';
-  if (state === 'failed') return 'error';
-  if (state === 'pending' || state === 'degraded') return 'warning';
-  return 'default';
-});
-
 function can(permission: string) {
   return authStore.userInfo.buttons.includes(permission) || authStore.userInfo.buttons.includes('*');
 }
@@ -308,9 +302,10 @@ onBeforeUnmount(clearIndexPoll);
       <div class="flex flex-wrap items-center justify-between gap-12px">
         <div class="flex flex-wrap items-center gap-8px">
           <span class="font-500">{{ $t(`${indexTranslationKey}.title`) }}</span>
-          <NTag :type="navigationStateType" size="small">
-            {{ $t(`${indexTranslationKey}.states.${semanticIndexStatus?.state || 'not_indexed'}`) }}
-          </NTag>
+          <StatusTag
+            :kind="statusKindOf('indexState', semanticIndexStatus?.state || 'not_indexed')"
+            :label="$t(`${indexTranslationKey}.states.${semanticIndexStatus?.state || 'not_indexed'}`)"
+          />
           <span v-if="semanticIndexStatus" class="text-12px text-gray-500">
             {{ $t(`${indexTranslationKey}.summary`, semanticIndexStatus) }}
           </span>

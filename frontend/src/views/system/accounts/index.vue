@@ -1,7 +1,8 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref } from 'vue';
 import type { DataTableColumns, FormInst, SelectOption } from 'naive-ui';
-import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NPopconfirm, NSpace } from 'naive-ui';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { REG_PWD, REG_SYSTEM_USERNAME } from '@/constants/reg';
 import { ACTIVATION_STATUS } from '@/constants/codeset';
 import { SYSTEM_ACTIONS } from '@/constants/system';
@@ -109,14 +110,10 @@ const columns = computed<NaiveUI.TableColumn<Api.Account.Record>[]>(() => [
     title: $t('page.account.status'),
     key: 'status',
     width: 100,
-    render: row =>
-      h(
-        NTag,
-        { type: row.status === ACTIVATION_STATUS.enabled ? 'success' : 'default' },
-        {
-          default: () => $t(`page.account.${row.status}`)
-        }
-      )
+    render: renderStatusTag(
+      row => statusKindOf('activation', row.status),
+      row => $t(`page.account.${row.status}`)
+    )
   },
   {
     title: $t('page.account.roles'),

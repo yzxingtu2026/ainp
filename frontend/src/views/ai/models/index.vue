@@ -1,8 +1,11 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref, watch } from 'vue';
+import type { Component } from 'vue';
 import { useRoute } from 'vue-router';
 import type { DataTableColumns } from 'naive-ui';
 import { NButton, NSpace, NTag } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { useRevisionForm } from '@/hooks/common/useRevisionForm';
 import { useTableActions } from '@/hooks/common/table-actions';
@@ -419,7 +422,7 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
         {
           default: () =>
             (r.capabilities_json.features || []).map(x =>
-              h(NTag, { size: 'small' }, { default: () => featureLabel(x) })
+              h(StatusTag as Component, { kind: 'neutral', label: featureLabel(x) })
             )
         }
       )
@@ -453,8 +456,10 @@ const columns = computed<DataTableColumns<Api.AI.Deployment>>(() => [
     title: '状态',
     key: 'status',
     width: 100,
-    render: r =>
-      h(NTag, { type: r.status === 'enabled' ? 'success' : 'default' }, { default: () => $t(`aiModel.${r.status}`) })
+    render: renderStatusTag(
+      r => statusKindOf('activation', r.status),
+      r => $t(`aiModel.${r.status}`)
+    )
   },
   ...(modelActions.isEmpty.value ? [] : [modelActions.column])
 ]);

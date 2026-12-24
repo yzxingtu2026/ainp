@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue';
 import type { DataTableColumns } from 'naive-ui';
-import { NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NPagination, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NPagination, NPopconfirm, NSpace } from 'naive-ui';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { useAuth } from '@/hooks/business/auth';
 import { OPERATIONS_ACTIONS } from '@/constants/operations';
 import { $t } from '@/locales';
@@ -22,7 +23,7 @@ const canCancel = (row: Api.Operations.JobRun) => hasAuth(OPERATIONS_ACTIONS.job
 const canRetry = (row: Api.Operations.JobRun) => hasAuth(OPERATIONS_ACTIONS.jobRetry) && ['failed', 'dead'].includes(row.status);
 const columns = computed<DataTableColumns<Api.Operations.JobRun>>(() => [
   { title: $t('operations.jobType'), key: 'job_type', ellipsis: { tooltip: true } },
-  { title: $t('operations.statusLabel'), key: 'status', width: 130, render: r => h(NTag, { size: 'small' }, { default: () => $t(`operations.status.${r.status}` as any) }) },
+  { title: $t('operations.statusLabel'), key: 'status', width: 130, render: renderStatusTag(r => statusKindOf('run', r.status), r => $t(`operations.status.${r.status}` as any)) },
   { title: $t('operations.progress'), key: 'progress', width: 100, render: r => `${r.progress}%` },
   { title: $t('operations.attempts'), key: 'attempt', width: 100, render: r => `${r.attempt}/${r.max_attempts}` },
   { title: $t('operations.createdAt'), key: 'created_at', width: 180, render: r => formatDateTime(r.created_at) },

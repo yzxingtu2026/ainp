@@ -22,6 +22,8 @@ import IterationTimeline from './iteration-timeline.vue';
 import RunInput from './run-input.vue';
 import NodeSnapshot from './node-snapshot.vue';
 import CodeTag from '@/components/common/code-tag.vue';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import AppSelect from '@/components/common/app-select.vue';
 import ButtonIcon from '@/components/custom/button-icon.vue';
 const props = defineProps<{
@@ -379,10 +381,8 @@ onScopeDispose(() => {
                 <i class="status-dot" />
                 {{ statusLabel(selected.status) }}
               </span>
-              <NTag size="small" :bordered="false">{{ sourceLabel(selected.trigger_source) }}</NTag>
-              <NTag size="small" :bordered="false" :type="version?.status === 'draft' ? 'warning' : 'info'">
-                {{ versionBadge }}
-              </NTag>
+              <StatusTag :kind="statusKindOf('runSource', selected.trigger_source)" :label="sourceLabel(selected.trigger_source)" />
+              <StatusTag :kind="statusKindOf('versionStatus', version?.status === 'draft' ? 'draft' : 'published')" :label="versionBadge" />
               <small>{{ formatDateTime(selected.started_at) }}</small>
               <small v-if="totalDuration">{{ $t('workflow.nodeDebugDuration') }}: {{ totalDuration }}</small>
               <ButtonIcon

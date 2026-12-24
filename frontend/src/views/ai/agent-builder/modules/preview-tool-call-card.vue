@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
 
 defineOptions({ name: 'AgentPreviewToolCallCard' });
 
@@ -33,11 +34,12 @@ const responseCode = computed(() => formatPayload(props.response));
   <NCard size="small" embedded class="preview-tool-card">
     <template #header>
       <div class="min-w-0 flex flex-wrap items-center gap-6px">
-        <NTag size="small" type="info" :bordered="false">{{ $t('page.agentBuilder.toolCall') }}</NTag>
+        <StatusTag kind="info" :label="$t('page.agentBuilder.toolCall')" />
         <span class="break-all font-600">{{ toolName || $t('page.agentBuilder.unknownTool') }}</span>
-        <NTag size="small" :type="hasResponse ? 'success' : 'warning'" :bordered="false">
-          {{ hasResponse ? $t('page.agentBuilder.toolResponseReceived') : $t('page.agentBuilder.waitingToolResponse') }}
-        </NTag>
+        <StatusTag
+          :kind="hasResponse ? 'success' : 'warning'"
+          :label="hasResponse ? $t('page.agentBuilder.toolResponseReceived') : $t('page.agentBuilder.waitingToolResponse')"
+        />
       </div>
     </template>
 

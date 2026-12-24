@@ -18,8 +18,8 @@ import {
   NSpin,
   NTabPane,
   NTabs,
-  NTag
 } from 'naive-ui';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { fetchLogDetail, fetchLogQuery, fetchLogSources } from '@/service/api';
 import { formatDateTime } from '@/utils/datetime';
@@ -54,19 +54,16 @@ const levelOptions = computed(() =>
     sources.value.find(s => s.name === activeSource.value)?.capabilities.levels || ['debug', 'info', 'warn', 'error']
   ).map(value => ({ value, label: value.toUpperCase() }))
 );
-const levelType = (level: string) =>
-  (({ debug: 'default', info: 'info', warn: 'warning', error: 'error' })[level] || 'default') as
-    | 'default'
-    | 'info'
-    | 'warning'
-    | 'error';
 const columns = computed<DataTableColumns<Api.Operations.LogEntry>>(() => [
   { title: $t('logCenter.timestamp'), key: 'timestamp', width: 180, render: r => formatDateTime(r.timestamp) },
   {
     title: $t('logCenter.level'),
     key: 'level',
     width: 90,
-    render: r => h(NTag, { size: 'small', type: levelType(r.level) }, { default: () => r.level.toUpperCase() })
+    render: renderStatusTag(
+      r => statusKindOf('logLevel', r.level),
+      r => r.level.toUpperCase()
+    )
   },
   { title: $t('logCenter.service'), key: 'service', width: 130, ellipsis: { tooltip: true } },
   { title: $t('logCenter.component'), key: 'component', width: 140, ellipsis: { tooltip: true } },

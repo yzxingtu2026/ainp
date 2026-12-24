@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { fetchSetupCheckEnv } from '@/service/api';
 import { getRequestErrorMessage } from '@/service/request';
 
@@ -55,22 +57,19 @@ onMounted(() => {
         <NDescriptionsItem :label="$t('page.setup.goVersion')">{{ envData.go_version }}</NDescriptionsItem>
         <NDescriptionsItem :label="$t('page.setup.os')">{{ envData.os }} / {{ envData.arch }}</NDescriptionsItem>
         <NDescriptionsItem :label="$t('page.setup.dsnSource')">
-          <NTag :type="envData.dsn_present ? 'success' : 'warning'" size="small">
-            {{ envData.dsn_source }}
-          </NTag>
+          <StatusTag :kind="statusKindOf('credential', envData.dsn_present ? 'configured' : 'unconfigured')" :label="envData.dsn_source" />
         </NDescriptionsItem>
         <NDescriptionsItem :label="$t('page.setup.i18nLangs')">{{ envData.i18n_langs }}</NDescriptionsItem>
         <NDescriptionsItem :label="$t('page.setup.i18nKeys')">{{ envData.i18n_keys }}</NDescriptionsItem>
         <NDescriptionsItem :label="$t('page.setup.redisStatus')">
-          <NTag :type="envData.redis_queue_compatible ? 'success' : 'warning'" size="small">
-            {{
-              envData.redis_queue_compatible
-                ? $t('page.setup.redisQueueCompatible')
-                : envData.redis_reachable
-                  ? $t('page.setup.redisReachableQueueIncompatible')
-                  : $t('page.setup.redisUnavailable')
-            }}
-          </NTag>
+          <StatusTag
+            :kind="envData.redis_queue_compatible ? 'success' : 'warning'"
+            :label="envData.redis_queue_compatible
+              ? $t('page.setup.redisQueueCompatible')
+              : envData.redis_reachable
+                ? $t('page.setup.redisReachableQueueIncompatible')
+                : $t('page.setup.redisUnavailable')"
+          />
           <span class="ml-8px text-12px text-gray">{{ envData.redis_addr }}</span>
         </NDescriptionsItem>
       </NDescriptions>

@@ -11,6 +11,7 @@ import {
 } from '@/hooks/business/attachment';
 import { DEFAULT_ATTACHMENT_UPLOAD_POLICY } from '@/constants/attachment';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
 import { useAttachmentThumbStatusPolling } from '@/hooks/business/attachment-thumb-poll';
 
 defineOptions({ name: 'AttachmentPicker' });
@@ -350,9 +351,7 @@ function confirm() {
                         @update:checked="() => toggle(item.id)"
                       />
                     </div>
-                    <NTag v-if="lockedIds.has(item.id)" class="absolute right-8px top-8px" size="small" type="success">
-                      {{ $t('page.attachment.alreadyAssociated') }}
-                    </NTag>
+                    <StatusTag v-if="lockedIds.has(item.id)" class="absolute right-8px top-8px" kind="success" :label="$t('page.attachment.alreadyAssociated')" />
                   </div>
                   <div class="min-w-0 bg-white px-10px py-8px dark:bg-gray-900">
                     <div

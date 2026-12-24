@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { getRequestErrorMessage, request } from '@/service/request';
 import { useAuth } from '@/hooks/business/auth';
 import { localStg } from '@/utils/storage';
+import StatusTag from '@/components/common/status-tag.vue';
 
 defineOptions({ name: 'DemoHello' });
 
@@ -55,8 +56,8 @@ onMounted(() => {
           <NButton type="primary" :loading="loading" :disabled="!hasAuth('demo.hello')" @click="callHello">
             打个招呼
           </NButton>
-          <NTag v-if="hasAuth('demo.hello')" type="success">有按钮权限 demo.hello</NTag>
-          <NTag v-else type="warning">无按钮权限 demo.hello</NTag>
+          <StatusTag v-if="hasAuth('demo.hello')" kind="success" label="有按钮权限 demo.hello" />
+          <StatusTag v-else kind="warning" label="无按钮权限 demo.hello" />
         </NSpace>
         <NAlert v-if="message" type="success" :title="message" />
         <NAlert v-if="error" type="error" :title="error" />

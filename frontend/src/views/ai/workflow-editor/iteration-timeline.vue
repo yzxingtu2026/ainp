@@ -6,6 +6,8 @@ import type { AttachmentUrlSource } from '@/hooks/business/attachment';
 import { bodyOf } from '@/utils/workflow/iteration';
 import { iterationRounds, roundLabels } from '@/utils/workflow/iteration-runs';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { nodeTitle } from './node-title';
 import NodeSnapshot from './node-snapshot.vue';
 
@@ -19,16 +21,6 @@ function toggle(key: string, event: Event) {
   if ((event.currentTarget as HTMLDetailsElement).open) expanded.value.add(key);
   else expanded.value.delete(key);
 }
-const tones = {
-  skipped: 'warning',
-  failed: 'error',
-  continued: 'warning',
-  broken: 'error',
-  running: 'info',
-  cancelled: 'default',
-  pending: 'default',
-  completed: 'success'
-} as const;
 </script>
 
 <template>
@@ -42,7 +34,7 @@ const tones = {
     >
       <summary>
         {{ $t('workflow.iterationRound', { index: round.index + 1 }) }}
-        <NTag size="small" :type="tones[round.status]">{{ $t(roundLabels[round.status]) }}</NTag>
+        <StatusTag :kind="statusKindOf('workflowRound', round.status)" :label="$t(roundLabels[round.status])" />
         <span v-if="round.placeholder">
           {{ $t('workflow.iterationPlaceholder', { reason: $t(roundLabels[round.status]) }) }}
         </span>

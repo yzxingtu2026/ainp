@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { approveAIToolConfirmation, rejectAIToolConfirmation } from '@/service/api';
 
 defineOptions({ name: 'ToolConfirmationCard' });
@@ -60,12 +62,8 @@ async function reject() {
         </div>
       </div>
       <div class="confirmation-card__tags">
-        <NTag :type="isHighRisk ? 'error' : 'warning'" size="small" :bordered="false">
-          {{ $t(`toolConfirmation.risk.${confirmation.risk}` as any) }}
-        </NTag>
-        <NTag size="small" :bordered="false">
-          {{ $t(`toolConfirmation.sideEffect.${confirmation.side_effect}` as any) }}
-        </NTag>
+        <StatusTag :kind="statusKindOf('risk', confirmation.risk)" :label="$t(`toolConfirmation.risk.${confirmation.risk}` as any)" />
+        <StatusTag :kind="statusKindOf('sideEffect', confirmation.side_effect)" :label="$t(`toolConfirmation.sideEffect.${confirmation.side_effect}` as any)" />
       </div>
     </header>
 
