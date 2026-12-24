@@ -1870,13 +1870,32 @@ declare namespace App {
       };
       runners: {
         details: string;
-        jobId: string;
-        runId: string;
-        nodeId: string;
-        versionId: string;
-        invocationId: string;
-        triggerSource: string;
+        overview: string;
+        config: string;
+        runtime: string;
+        recent: string;
+        total: string;
+        successRate: string;
+        successHint: string;
+        failures: string;
+        activeJobs: string;
+        averageDuration: string;
+        lastExecution: string;
+        language: string;
+        summary: string;
+        credential: string;
+        isRevoked: string;
+        back: string;
+        unavailable: string;
+        jobsUnavailable: string;
+        jobRecords: string;
+        noJobs: string;
+        viewRun: string;
         agentCommand: string;
+        concurrency: string;
+        yes: string;
+        no: string;
+        triggerSource: string;
         startedAt: string;
         finishedAt: string;
         executionScript: string;
@@ -1886,12 +1905,8 @@ declare namespace App {
         commandUnavailable: string;
         legacyOutput: string;
 
-        jobRecords: string;
-        noJobs: string;
         duration: string;
         durationSeconds: string;
-        failureCategory: string;
-        viewRun: string;
         exitCode: string;
 
         refresh: string;

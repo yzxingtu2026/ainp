@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
+	"github.com/yzxingtu2026/ainp/platform/framework/tenant"
 	"github.com/yzxingtu2026/ainp/platform/framework/workflow"
 	"gorm.io/gorm"
 )
@@ -12,14 +13,22 @@ import (
 func (s *Service) PopulateJobRecord(ctx context.Context, record *protocol.JobRecord, _ map[int64]protocol.Event) error {
 	record.ScriptKind = "workflow_source"
 	record.ScriptLanguage = ""
-	db := s.db.WithContext(ctx)
-	var run WorkflowRun
-	if err := db.Where("id = ?", record.WorkflowRunID).First(&run).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
+	scoped, err := s.db.Tenant(ctx)
+	if err != nil {
 		return err
 	}
+	runs, err := tenant.TenantRaw[struct {
+		ID, WorkflowID, VersionID, TriggerSource, WorkflowName string
+		GraphSnapshot                                          *workflow.Graph `gorm:"serializer:json"`
+	}](scoped, `SELECT r.id, r.workflow_id, r.version_id, r.trigger_source, r.graph_snapshot, w.name AS workflow_name
+		FROM workflow_runs r LEFT JOIN workflows w ON w.tenant_id = r.tenant_id AND w.id = r.workflow_id AND w.deleted_at IS NULL
+		WHERE r.tenant_id = ? AND r.id = ?`, record.WorkflowRunID)
+	if err != nil || len(runs) == 0 {
+		return err
+	}
+	run := runs[0]
+	record.WorkflowName = run.WorkflowName
+	db := s.db.WithContext(ctx)
 	record.WorkflowID, record.VersionID, record.TriggerSource = run.WorkflowID, run.VersionID, run.TriggerSource
 	var node WorkflowNodeRun
 	if err := db.Where("id = ? AND run_id = ?", record.NodeRunID, run.ID).First(&node).Error; err != nil {

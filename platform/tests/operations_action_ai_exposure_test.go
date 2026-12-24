@@ -98,3 +98,27 @@ func TestRunnerDeleteGovernanceContract(t *testing.T) {
 	}
 	assertSchemaRequired(t, m.AI.InputSchema, "id")
 }
+
+func TestRunnerDetailReusesListPermission(t *testing.T) {
+	application := app.New(&config.Config{}, nil, nil, nil)
+	if err := operations.Register(application, nil); err != nil {
+		t.Fatal(err)
+	}
+	const id = "operations.runner_get"
+	registered, ok := application.Actions.Get(id)
+	m := registered.Meta
+	if !ok || m.HTTP == nil || m.HTTP.Path != "/api/v1/operations/runners/get" || m.HTTP.Method != "POST" ||
+		m.PermissionCode(id) != "operations.runner_list" || m.ShouldAudit() || m.AI == nil || m.AI.SideEffect != "read" {
+		t.Fatal("invalid runner detail metadata")
+	}
+	assertSchemaRequired(t, m.AI.InputSchema, "id")
+	for _, item := range application.Menus.List() {
+		if item.BindAction == id {
+			if item.Path != "/ai/runners/:id" || item.Component != "ai/runner-detail" || !item.HideInMenu || item.Permission != m.PermissionCode(id) {
+				t.Fatal("invalid runner detail route")
+			}
+			return
+		}
+	}
+	t.Fatal("missing hidden runner detail route")
+}

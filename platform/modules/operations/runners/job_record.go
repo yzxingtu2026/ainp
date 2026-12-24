@@ -6,11 +6,25 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/yzxingtu2026/ainp/platform/framework/i18n"
 	protocol "github.com/yzxingtu2026/ainp/platform/framework/sandboxrunner"
 )
 
 func (s *Service) jobRecord(ctx context.Context, row Job) (protocol.JobRecord, error) {
 	record := protocol.JobRecord{Receipt: row.Receipt, ScriptKind: "agent_command", ScriptLanguage: "shell"}
+	// Localize the management projection only. Persisted events and retained
+	// commands, source and output must stay byte-for-byte unchanged.
+	lang := i18n.FromCtx(ctx)
+	switch {
+	case row.FailureCategory == protocol.ExecutionFailed && row.ExitCode != nil:
+		record.Summary = executionSummary(lang, *row.ExitCode)
+	case row.FailureCategory != "":
+		if message := i18n.T(lang, row.FailureCategory); message != row.FailureCategory {
+			record.Summary = message
+		}
+	case row.Status == protocol.Completed:
+		record.Summary = i18n.T(lang, "runner.job_completed")
+	}
 	if row.CommandFull != nil {
 		record.CommandFull, record.CommandAvailable = string(row.CommandFull), true
 	} else if row.PayloadCipher != "" {

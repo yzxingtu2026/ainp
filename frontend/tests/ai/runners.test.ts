@@ -1,5 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils';
 import { defineComponent } from 'vue';
+import { NDataTable } from 'naive-ui';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Runners from '@/views/ai/runners/index.vue';
 import * as api from '@/service/api/runners';
@@ -7,9 +8,14 @@ import { copyPlainText } from '@/components/ai/clipboard';
 
 vi.mock('@/components/common/code-viewer.vue', () => ({ default: { template: '<div/>' } }));
 const grants = new Set<string>();
+const push = vi.hoisted(() => vi.fn());
+vi.mock('vue-router', async importOriginal => ({
+  ...(await importOriginal<typeof import('vue-router')>()),
+  useRouter: () => ({ push })
+}));
 vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: (perm: string) => grants.has(perm) }) }));
 vi.mock('@/store/modules/auth', () => ({
-  useAuthStore: () => ({ userInfo: { userId: 'owner', tenantId: 'tenant' } })
+  useAuthStore: () => ({ userInfo: { userId: 'owner', tenantId: 'tenant', buttons: [...grants] } })
 }));
 vi.mock('@/locales', () => ({ $t: (key: string) => key }));
 vi.mock('@/components/ai/clipboard', () => ({ copyPlainText: vi.fn(async () => true) }));
@@ -62,8 +68,10 @@ const modalButton = { template: '<button><slot/></button>' };
 function renderPage() {
   return mount(Runners, {
     global: {
+      components: { NDataTable },
       mocks: { $t: (key: string) => key },
       stubs: {
+        RouterLink: { props: ['to'], template: '<a :href="to"><slot/></a>' },
         NCard: box,
         NSpace: box,
         NAlert: box,
@@ -82,6 +90,7 @@ function renderPage() {
         NTable: { template: '<table><slot/></table>' },
         NButton: modalButton,
         NPopconfirm: confirm,
+        Popconfirm: confirm,
         NInput: {
           props: ['value'],
           emits: ['update:value'],
@@ -190,18 +199,20 @@ describe('runner governance', () => {
   });
 });
 
-
-it('shows job records only with the job read permission', async () => {
+it('opens details with list permission and never requests job output from the list', async () => {
   vi.mocked(api.listNodes).mockResolvedValue(nodePage([row], true));
+  grants.add('operations.runner_job_list');
   let page = renderPage();
   await flushPromises();
-  expect(page.text()).not.toContain('runners.jobRecords');
+  expect(page.text()).not.toContain('runners.details');
+  expect(api.listRunnerJobs).not.toHaveBeenCalled();
   page.unmount();
-  grants.add('operations.runner_job_list');
-  vi.mocked(api.listRunnerJobs).mockResolvedValue({ data: { items: [], total: 0, page: 1, page_size: 20 }, error: null } as unknown as Awaited<ReturnType<typeof api.listRunnerJobs>>);
+  grants.clear();
+  grants.add('operations.runner_list');
   page = renderPage();
   await flushPromises();
-  await click(page, 'runners.jobRecords');
-  expect(api.listRunnerJobs).toHaveBeenCalledWith({ runner_id: row.id, page: 1, page_size: 20 });
+  await click(page, 'runners.details');
+  expect(push).toHaveBeenCalledWith('/ai/runners/node');
+  expect(api.listRunnerJobs).not.toHaveBeenCalled();
   page.unmount();
 });

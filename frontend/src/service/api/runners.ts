@@ -13,6 +13,20 @@ export interface Runner {
   revoked_at: string | null;
 }
 
+export interface RunnerDetail extends Runner {
+  current_protocol_version: number;
+  credential: Pick<Credential, 'prefix' | 'revoked_at'>;
+  stats: {
+    total: number;
+    success_rate: number | null;
+    failed: number;
+    running: number;
+    queued: number;
+    average_duration_ms: number | null;
+    last_started_at: string | null;
+  };
+}
+
 export interface Credential {
   id: string;
   name: string;
@@ -30,6 +44,7 @@ interface NodePage extends ListPageResult<Runner> {
 }
 
 const root = '/api/v1/operations/runners';
+export const getRunner = (id: string) => request<RunnerDetail>({ url: root + '/get', method: 'post', data: { id } });
 export const listNodes = (data: ListPageQuery) => request<NodePage>({ url: root + '/list', method: 'post', data });
 export const listCredentials = (data: ListPageQuery) =>
   request<ListPageResult<Credential>>({ url: root + '/tokens/list', method: 'post', data });
@@ -62,6 +77,7 @@ export interface RunnerJob {
   source_available: boolean;
   node_id: string;
   workflow_id: string;
+  workflow_name: string;
   version_id: string;
   trigger_source: string;
   id: string;
@@ -80,5 +96,5 @@ export interface RunnerJob {
   failure_category: string;
   summary: string;
 }
-export const listRunnerJobs = (data: ListPageQuery & { runner_id: string }) =>
+export const listRunnerJobs = (data: ListPageQuery & { runner_id: string; status?: string }) =>
   request<ListPageResult<RunnerJob>>({ url: root + '/jobs/list', method: 'post', data });

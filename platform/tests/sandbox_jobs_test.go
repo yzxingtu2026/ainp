@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -123,12 +124,13 @@ func TestSandboxJobs(t *testing.T) {
 	a := p.App
 	server := httptest.NewServer(httpserver.New(httpserver.Options{Mode: "test", Installed: &a.Installed, DevTokenEnabled: true, Tokens: a.Tokens, Authorization: a.Authorization, ClientSurfaces: a.ClientSurfaces, Actions: a.Actions, Menus: a.Menus, OnHTTP: a.OnHTTP}))
 	defer server.Close()
-	post := func(path, token string, body any) runnerReply {
+	postWithLocale := func(path, token string, body any, locale string) runnerReply {
 		t.Helper()
 		raw, _ := json.Marshal(body)
 		req, _ := http.NewRequest(http.MethodPost, server.URL+path, bytes.NewReader(raw))
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept-Language", locale)
 		req.Header.Set("Idempotency-Key", uuid.NewString())
 		response, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -140,6 +142,10 @@ func TestSandboxJobs(t *testing.T) {
 			t.Fatal(err)
 		}
 		return result
+	}
+	post := func(path, token string, body any) runnerReply {
+		t.Helper()
+		return postWithLocale(path, token, body, "")
 	}
 	expect := func(reply runnerReply, key string) {
 		t.Helper()
@@ -458,6 +464,9 @@ func TestSandboxJobs(t *testing.T) {
 		if !strings.Contains(record.Summary, "退出码 7") || strings.Contains(record.Summary, "信号") {
 			t.Fatalf("ordinary exit summary: %q", record.Summary)
 		}
+		if record.WorkflowName != "" {
+			t.Fatal("assistant job must not have a workflow name")
+		}
 		if !record.CommandAvailable || record.OutputLegacy || record.CommandFull != command || record.StdoutFull != stdout || record.StderrFull != stderr || record.ScriptKind != "agent_command" || record.ScriptLanguage != "shell" || record.VersionID != "version-a" {
 			t.Fatal("raw record changed after terminal or replay")
 		}
@@ -523,6 +532,95 @@ func TestSandboxJobs(t *testing.T) {
 			t.Fatal("job cancellation failed", err)
 		}
 		expect(post(protocol.ClaimPath, secret, protocol.Claim{Heartbeat: hb, JobID: row.ID}), protocol.LeaseConflict)
+	})
+	t.Run("detail_statistics_and_job_filter", func(t *testing.T) {
+		const base = "/api/v1/operations/runners/"
+		const reader = "dev:tenant-a:user-a:operations.runner_job_list"
+		// Seed a second runner through the protocol so this test is independent of other subtests.
+		credential := mint("tenant-a")
+		declared := post(protocol.DeclarePath, credential, protocol.Declare{Handshake: h, Name: "stats", Capacity: 2})
+		expect(declared, "")
+		var ack protocol.Acknowledgement
+		if err := json.Unmarshal(declared.Data, &ack); err != nil {
+			t.Fatal(err)
+		}
+		for _, status := range []string{protocol.Completed, protocol.Failed, protocol.Cancelled, protocol.Queued, protocol.Running} {
+			row, err := a.SandboxJobs.Create(ctx, protocol.Submit{RunnerID: ack.RunnerID, RunID: runID, InvocationID: newInvocation(), Command: "printf stats"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status == protocol.Queued {
+				continue
+			}
+			if status == protocol.Cancelled {
+				if err := a.SandboxJobs.CancelJob(ctx, row.ID); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			claim := protocol.Claim{Heartbeat: protocol.Heartbeat{Handshake: h, RunnerID: ack.RunnerID}, JobID: row.ID}
+			reply := post(protocol.ClaimPath, credential, claim)
+			expect(reply, "")
+			var claimed protocol.ClaimedJob
+			if err := json.Unmarshal(reply.Data, &claimed); err != nil {
+				t.Fatal(err)
+			}
+			if status != protocol.Running {
+				terminal := protocol.Terminal{Lease: protocol.Lease{Claim: claim, LeaseID: claimed.LeaseID}, Sequence: 1}
+				if status == protocol.Failed {
+					terminal.ExitCode = 1
+				}
+				expect(post(protocol.TerminalPath, credential, terminal), "")
+			}
+		}
+		var dbStats struct {
+			Total, Completed, Failed, Running, Queued int64
+			Average                                   float64
+			Latest                                    time.Time
+		}
+		err := p.DB.Raw(`SELECT count(*) AS total, sum((status='completed')::int) AS completed, sum((status='failed')::int) AS failed,
+			sum((status='running')::int) AS running, sum((status='queued')::int) AS queued,
+			extract(epoch FROM avg(finished_at - started_at))*1000 AS average, max(started_at) AS latest
+			FROM sandbox_jobs WHERE tenant_id=? AND runner_id=?`, "tenant-a", ack.RunnerID).Scan(&dbStats).Error
+		if err != nil || dbStats.Total != 5 || dbStats.Completed != 1 || dbStats.Failed != 1 || dbStats.Queued != 1 || dbStats.Running != 1 {
+			t.Fatalf("invalid statistics fixture: %+v %v", dbStats, err)
+		}
+		reply := post(base+"get", "dev:tenant-a:user-a:operations.runner_list", map[string]string{"id": ack.RunnerID})
+		expect(reply, "")
+		var got runners.NodeDetail
+		if err := json.Unmarshal(reply.Data, &got); err != nil {
+			t.Fatal(err)
+		}
+		s := got.Stats
+		if s.Total != dbStats.Total || s.Failed != dbStats.Failed || s.Running != dbStats.Running || s.Queued != dbStats.Queued ||
+			s.SuccessRate == nil || *s.SuccessRate != 50 || s.LastStartedAt == nil || !s.LastStartedAt.Equal(dbStats.Latest) ||
+			s.AverageDurationMS == nil || math.Abs(*s.AverageDurationMS-dbStats.Average) > 0.001 {
+			t.Fatalf("detail stats disagree with persisted records: %+v vs %+v", s, dbStats)
+		}
+		query := map[string]any{"runner_id": ack.RunnerID, "status": protocol.Failed, "page_size": 1}
+		filtered := post(base+"jobs/list", reader, query)
+		expect(filtered, "")
+		var result struct {
+			Total int64                `json:"total"`
+			Items []protocol.JobRecord `json:"items"`
+		}
+		if json.Unmarshal(filtered.Data, &result) != nil || result.Total != 1 || len(result.Items) != 1 ||
+			result.Items[0].Status != protocol.Failed || !bytes.Contains(filtered.Data, []byte(`"workflow_name":""`)) {
+			t.Fatal("status filter must apply before count and pagination and preserve assistant jobs")
+		}
+		english := postWithLocale(base+"jobs/list", reader, query, "en-US")
+		expect(english, "")
+		if !bytes.Contains(english.Data, []byte("exit code 1")) || !bytes.Contains(english.Data, []byte("printf stats")) {
+			t.Fatal("localized record must preserve the original command")
+		}
+		query["status"] = "unknown"
+		if reply := post(base+"jobs/list", reader, query); reply.Code != errs.CodeValidation {
+			t.Fatalf("invalid status code=%d", reply.Code)
+		}
+		expect(post(base+"force-offline", "dev:tenant-a:user-a:*", map[string]string{"id": ack.RunnerID}), "")
+		if err := a.SweepRunners(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	})
 	t.Run("job_record_permissions", func(t *testing.T) {
 		path := "/api/v1/operations/runners/jobs/list"
@@ -778,6 +876,24 @@ func TestSandboxJobs(t *testing.T) {
 					t.Fatal(err)
 				}
 				if pending == 0 {
+					for i, nodeID := range nodeIDs {
+						reply := post(base+"get", admin, map[string]string{"id": nodeID})
+						expect(reply, "")
+						var detail runners.NodeDetail
+						if json.Unmarshal(reply.Data, &detail) != nil || detail.Stats.Total != 1 || detail.Stats.Failed != 1 || detail.Stats.Running+detail.Stats.Queued != 0 {
+							t.Fatal("independent worker terminal status missing from refreshed runner stats")
+						}
+						jobs := post(base+"jobs/list", admin, map[string]any{"runner_id": nodeID, "status": protocol.Failed})
+						expect(jobs, "")
+						var history struct {
+							Total int64                `json:"total"`
+							Items []protocol.JobRecord `json:"items"`
+						}
+						if json.Unmarshal(jobs.Data, &history) != nil || history.Total != 1 || len(history.Items) != 1 ||
+							history.Items[0].ID != jobIDs[i] || history.Items[0].Status != protocol.Failed {
+							t.Fatal("independent worker terminal status missing from filtered history")
+						}
+					}
 					break
 				}
 				if time.Now().After(deadline) {
@@ -796,6 +912,9 @@ func TestSandboxJobs(t *testing.T) {
 				t.Fatalf("swept job=%+v err=%v", job, err)
 			}
 			expect(post(base+"delete", admin, map[string]string{"id": nodeID}), "")
+			if reply := post(base+"get", admin, map[string]string{"id": nodeID}); reply.Code != errs.CodeNotFound {
+				t.Fatal("deleted node still has a detail page")
+			}
 			r := post(base+"jobs/list", admin, map[string]any{"runner_id": nodeID, "page": 1, "page_size": 20})
 			expect(r, "")
 			var records struct {

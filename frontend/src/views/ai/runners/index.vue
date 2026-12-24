@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { computed, h, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { RouterLink, useRouter } from 'vue-router';
 import type { DataTableColumns } from 'naive-ui';
 import { useTableActions } from '@/hooks/common/table-actions';
 import { renderStatusTag } from '@/hooks/common/status-tag';
@@ -9,29 +10,20 @@ import { copyPlainText } from '@/components/ai/clipboard';
 import { $t } from '@/locales';
 import StatusTag from '@/components/common/status-tag.vue';
 import { statusKindOf } from '@/hooks/common/status-tag';
-import {
-  createCredential,
-  forceOffline,
-  deleteRunner,
-  issueCredential,
-  listCredentials,
-  listNodes,
-  revokeCredential
-} from '@/service/api/runners';
+import { createCredential, issueCredential, listCredentials, listNodes, revokeCredential } from '@/service/api/runners';
 import type { Credential, Runner } from '@/service/api/runners';
 import { useAuthStore } from '@/store/modules/auth';
 import { formatDateTime } from '@/utils/datetime';
-import { generateIdempotencyKey, useIdempotentAction } from '@/utils/idempotency';
+import { useIdempotentAction } from '@/utils/idempotency';
 import { nodeScript } from './node-script';
-import JobRecords from './job-records.vue';
+import { useRunnerActions } from './runner-actions';
 
 const { hasAuth } = useAuth();
 const auth = useAuthStore();
 const canCreate = computed(() => hasAuth('operations.runner_token_create'));
 const canList = computed(() => hasAuth('operations.runner_token_list'));
 const canRevoke = computed(() => hasAuth('operations.runner_token_revoke'));
-const canJobs = computed(() => hasAuth('operations.runner_job_list'));
-const jobsRunner = ref<string | null>(null);
+const router = useRouter();
 const nodePage = ref(1);
 const tokenPage = ref(1);
 const nodes = ref<Runner[]>([]);
@@ -114,62 +106,56 @@ async function submit(id?: string) {
     if (current === generation) busy.value = false;
   }
 }
-async function disconnect(id: string) {
-  const { error } = await forceOffline(id);
-  if (!error) await loadNodes();
-}
-const deleting = ref(new Set<string>());
-async function removeRunner(row: Runner) {
-  if (row.status === 'online' || deleting.value.has(row.id)) return;
-  deleting.value.add(row.id);
-  try {
-    const { error } = await deleteRunner(
-      row.id,
-      generateIdempotencyKey('operations.runner_delete', { id: row.id, intent: crypto.randomUUID() })
-    );
-    if (error) return;
-    if (nodes.value.length === 1 && nodePage.value > 1) nodePage.value--;
-    else await loadNodes();
-    await loadCredentials();
-  } finally {
-    deleting.value.delete(row.id);
-  }
+function detailPath(row: Runner) {
+  return `/ai/runners/${encodeURIComponent(row.id)}`;
 }
 const runnerActions = useTableActions<Runner>([
   {
-    key: 'jobs',
-    i18nKey: 'runners.jobRecords',
+    key: 'details',
+    i18nKey: 'runners.details',
     kind: 'primary',
-    permission: 'operations.runner_job_list',
-    onClick: row => { jobsRunner.value = row.id; }
+    permission: 'operations.runner_list',
+    onClick: row => {
+      void router.push(detailPath(row));
+    }
   },
-  {
-    key: 'disconnect',
-    i18nKey: 'runners.disconnect',
-    kind: 'danger',
-    permission: 'operations.runner_force_offline',
-    visible: row => !row.revoked_at,
-    confirm: { i18nKey: 'runners.disconnectConfirm', get positiveText() { return $t('common.confirm'); } },
-    onClick: row => { void disconnect(row.id); }
-  },
-  {
-    key: 'delete',
-    i18nKey: 'common.delete',
-    kind: 'danger',
-    permission: 'operations.runner_delete',
-    disabled: row => row.status === 'online' || deleting.value.has(row.id),
-    disabledReason: row => row.status === 'online' ? $t('runners.deleteOnlineHint') : '',
-    confirm: { i18nKey: 'runners.deleteConfirm' },
-    onClick: row => { void removeRunner(row); }
-  }
+  ...useRunnerActions(loadNodes, async () => {
+    if (nodes.value.length === 1 && nodePage.value > 1) nodePage.value--;
+    else await loadNodes();
+    await loadCredentials();
+  })
 ]);
 const columns = computed<DataTableColumns<Runner>>(() => [
-  { key: 'name', title: $t('runners.name'), minWidth: 140 },
-  { key: 'status', title: $t('runners.status'), width: 100,
-    render: renderStatusTag(row => statusKindOf('presence', row.status), row => $t(row.status === 'online' ? 'runners.online' : 'runners.offline')) },
-  { key: 'last_heartbeat_at', title: $t('runners.heartbeat'), width: 180, render: row => formatDateTime(row.last_heartbeat_at) },
-  { key: 'protocol_version', title: $t('runners.protocol'), width: 110,
-    render: renderStatusTag(row => statusKindOf('protocolVersion', row.protocol_version === version.value ? 'current' : 'outdated'), row => String(row.protocol_version)) },
+  {
+    key: 'name',
+    title: $t('runners.name'),
+    minWidth: 140,
+    render: row => h(RouterLink, { to: detailPath(row), class: 'text-primary hover:underline' }, () => row.name)
+  },
+  {
+    key: 'status',
+    title: $t('runners.status'),
+    width: 100,
+    render: renderStatusTag(
+      row => statusKindOf('presence', row.status),
+      row => $t(row.status === 'online' ? 'runners.online' : 'runners.offline')
+    )
+  },
+  {
+    key: 'last_heartbeat_at',
+    title: $t('runners.heartbeat'),
+    width: 180,
+    render: row => formatDateTime(row.last_heartbeat_at)
+  },
+  {
+    key: 'protocol_version',
+    title: $t('runners.protocol'),
+    width: 110,
+    render: renderStatusTag(
+      row => statusKindOf('protocolVersion', row.protocol_version === version.value ? 'current' : 'outdated'),
+      row => String(row.protocol_version)
+    )
+  },
   { key: 'capacity', title: $t('runners.capacity'), width: 90 },
   { key: 'labels', title: $t('runners.labels'), minWidth: 160, render: row => row.labels.join(', ') || '—' },
   { key: 'created_at', title: $t('runners.registered'), width: 180, render: row => formatDateTime(row.created_at) },
@@ -196,7 +182,6 @@ function resetView() {
   nodes.value = [];
   credentials.value = [];
   drawer.value = false;
-  jobsRunner.value = null;
   nodePage.value = 1;
   tokenPage.value = 1;
 }
@@ -231,7 +216,13 @@ onScopeDispose(resetView);
         </NButton>
       </NAlert>
       <p v-if="canCreate" class="mb-12px">{{ $t('runners.labelsHint') }}</p>
-      <NDataTable :columns="columns" :data="nodes" :row-key="(row: Runner) => row.id" :loading="loading" :scroll-x="1240" />
+      <NDataTable
+        :columns="columns"
+        :data="nodes"
+        :row-key="(row: Runner) => row.id"
+        :loading="loading"
+        :scroll-x="1240"
+      />
       <NPagination
         v-if="nodeTotal > size"
         v-model:page="nodePage"
@@ -241,8 +232,6 @@ onScopeDispose(resetView);
       />
     </NCard>
 
-    <JobRecords v-if="canJobs" :runner-id="jobsRunner" @close="jobsRunner = null" />
-
     <NDrawer v-model:show="drawer" :width="540" class="max-w-100vw">
       <NDrawerContent :title="$t('runners.credentials')" closable>
         <NEmpty v-if="!credentials.length" :description="$t('runners.noTokens')" />
@@ -251,8 +240,16 @@ onScopeDispose(resetView);
             <NThing :title="token.name">
               <template #header-extra>
                 <StatusTag
-                  :kind="statusKindOf('runnerToken', token.revoked_at ? 'revoked' : token.prefix ? 'active' : 'pending')"
-                  :label="token.revoked_at ? $t('runners.revoked') : token.prefix ? $t('runners.active') : $t('runners.pending')"
+                  :kind="
+                    statusKindOf('runnerToken', token.revoked_at ? 'revoked' : token.prefix ? 'active' : 'pending')
+                  "
+                  :label="
+                    token.revoked_at
+                      ? $t('runners.revoked')
+                      : token.prefix
+                        ? $t('runners.active')
+                        : $t('runners.pending')
+                  "
                 />
               </template>
               <code>{{ token.prefix ? token.prefix + '…' : '—' }}</code>
@@ -260,7 +257,12 @@ onScopeDispose(resetView);
               <div>{{ $t('runners.lastUsed') }} · {{ formatDateTime(token.last_used_at) }}</div>
               <template #footer>
                 <NSpace>
-                  <NButton v-if="canCreate && token.can_collect" size="small" :disabled="busy" @click="submit(token.id)">
+                  <NButton
+                    v-if="canCreate && token.can_collect"
+                    size="small"
+                    :disabled="busy"
+                    @click="submit(token.id)"
+                  >
                     {{ $t('runners.collect') }}
                   </NButton>
                   <NPopconfirm v-if="canRevoke && !token.revoked_at" @positive-click="revoke(token.id)">

@@ -179,10 +179,8 @@ func (s *Service) Nodes(ctx context.Context, page pagination.Request) (NodePage,
 		return NodePage{}, err
 	}
 	cutoff := time.Now().Add(-s.ttl)
-	for i, r := range rows.Items {
-		if r.RevokedAt != nil || !r.LastHeartbeatAt.After(cutoff) {
-			rows.Items[i].Status = protocol.Offline
-		}
+	for i := range rows.Items {
+		rows.Items[i].applyHeartbeatCutoff(cutoff)
 	}
 	db, err := s.db.Tenant(ctx)
 	if err != nil {
