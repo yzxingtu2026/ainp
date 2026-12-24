@@ -367,8 +367,14 @@ describe('inverted sider contrast', () => {
     const wrapper = mount(DarkModeContainer, { props: { inverted: true } });
     expect(wrapper.classes()).toContain('dark-mode-container--inverted');
     expect(wrapper.classes()).toContain('text-#e0e0e0');
+    expect(wrapper.classes()).not.toContain('text-base-text');
     expect(getContrastRatio('#e0e0e0', invertedBackground)).toBeGreaterThanOrEqual(4.5);
     wrapper.unmount();
+
+    const normal = mount(DarkModeContainer, { props: { inverted: false } });
+    expect(normal.classes()).toContain('text-base-text');
+    expect(normal.classes()).not.toContain('text-#e0e0e0');
+    normal.unmount();
   });
 
   it('brand primaries keep UI-component contrast on the inverted background', () => {
