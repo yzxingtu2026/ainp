@@ -77,6 +77,7 @@
 - 下游平台资源服务契约：只经 `framework/platformresource`，禁止深层 system 导入 → `downstream-composition` / `attachments` / `identity-contract` / `notifications`
 - `migration-adoption`：一次性历史内嵌分叉受控接管；禁止手工改账本 → `docs/development/migration-adoption.md`
 - `frontend-stack`：前端栈与图标协议 → `docs/development/frontend-stack.md`
+- `frontend-table-actions`：列表行操作统一 `useTableActions`/`TableActions`（文字链接+分隔线+⋯+红字 Popconfirm），动作模型冻结为兼容契约 → `docs/development/frontend-table-actions.md`
 - `icon-library` → `docs/development/icon-library.md`
 - `frontend-branding`：产品品牌与 Logo 单一源资产 → `docs/development/frontend-branding.md`
 - `frontend-downstream-composition`：管理后台下游编译期装配（仅 Vue 管理后台） → `docs/development/frontend-downstream-composition.md`

@@ -840,6 +840,7 @@ declare namespace App {
         lookForward: string;
         modify: string;
         modifySuccess: string;
+        more: string;
         noData: string;
         next: string;
         operate: string;

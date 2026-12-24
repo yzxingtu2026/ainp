@@ -560,6 +560,7 @@ const local: App.I18n.Schema = {
     lookForward: 'Coming soon',
     modify: 'Modify',
     modifySuccess: 'Modify Success',
+    more: 'More',
     noData: 'No Data',
     next: 'Next',
     operate: 'Operate',
