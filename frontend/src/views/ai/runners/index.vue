@@ -123,7 +123,10 @@ async function removeRunner(row: Runner) {
   if (row.status === 'online' || deleting.value.has(row.id)) return;
   deleting.value.add(row.id);
   try {
-    const { error } = await deleteRunner(row.id, generateIdempotencyKey('operations.runner_delete', { id: row.id }));
+    const { error } = await deleteRunner(
+      row.id,
+      generateIdempotencyKey('operations.runner_delete', { id: row.id, intent: crypto.randomUUID() })
+    );
     if (error) return;
     if (nodes.value.length === 1 && nodePage.value > 1) nodePage.value--;
     else await loadNodes();

@@ -94,16 +94,18 @@ describe('runner deletion', () => {
     expect(api.listCredentials).toHaveBeenCalledTimes(tokenCalls + 1);
   });
 
-  it('keeps the list on API failure and allows retry', async () => {
+  it('keeps the list on API failure and allows retry with a fresh key', async () => {
     const wrapper = await mountPage();
     api.deleteRunner.mockResolvedValueOnce({ error: { code: 1 } });
     const calls = api.listNodes.mock.calls.length;
-    deleteConfirm(wrapper).vm.$emit('positive-click');
+    const confirm = deleteConfirm(wrapper);
+    confirm.vm.$emit('positive-click');
     await flushPromises();
     expect(api.listNodes).toHaveBeenCalledTimes(calls);
-    deleteConfirm(wrapper).vm.$emit('positive-click');
+    confirm.vm.$emit('positive-click');
     await flushPromises();
     expect(api.deleteRunner).toHaveBeenCalledTimes(2);
+    expect(api.deleteRunner.mock.calls[0][1]).not.toBe(api.deleteRunner.mock.calls[1][1]);
     expect(api.listNodes).toHaveBeenCalledTimes(calls + 1);
   });
 
