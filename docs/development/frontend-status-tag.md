@@ -15,6 +15,8 @@ Issue #393 引入的框架共享状态/类型标签组件与语义映射，是�
 
 token 落于 `frontend/src/styles/css/status-tag.css`（`:root` 明 / `html.dark` 暗），命名为 `--status-tag-{kind}-color`（圆点+tint 基色 RGB 三元组）与 `--status-tag-{kind}-text-color`（文字 RGB 三元组），tint 透明度 `--status-tag-tint-alpha`。
 
+自 #394 起，`.dark-mode-container--inverted`（深色侧边栏等 inverted 容器）追加与 `html.dark` 逐项一致的暗色板作用域，保证 inverted 下 AA 对比；主题面语义色收敛与门禁见 `docs/development/frontend-theme-contract.md`。
+
 | kind | 明基色 | 明文字 | 暗基色 | 暗文字 |
 |---|---|---|---|---|
 | success | `#52c41a` | `#237804` | `#73d13d` | `#95de64` |

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { defu } from 'defu';
 import { useThemeStore } from '@/store/modules/theme';
-import { themeSettings } from '@/theme/settings';
+import { THEME_PRESET_PACKS } from '@/theme/preset/packs';
+import type { ThemePresetPack } from '@/theme/preset/packs';
+import { SEMANTIC_COLOR_KEYS } from '@/theme/semantic';
 import { $t } from '@/locales';
 
 defineOptions({
@@ -81,35 +82,62 @@ const getPresetDesc = (preset: ThemePreset): string => {
 };
 
 const applyPreset = (preset: ThemePreset): void => {
-  const mergedPreset = defu(preset, themeSettings);
-  const { themeScheme, grayscale, colourWeakness, layout, watermark, naiveui, ...rest } = mergedPreset;
-  themeStore.setThemeScheme(themeScheme);
-  themeStore.setGrayscale(grayscale);
-  themeStore.setColourWeakness(colourWeakness);
-  themeStore.setThemeLayout(layout.mode);
-  themeStore.setWatermarkEnableUserName(watermark.enableUserName);
-  themeStore.setWatermarkEnableTime(watermark.enableTime);
-
-  Object.assign(themeStore, {
-    ...rest,
-    layout: { ...themeStore.layout, scrollMode: layout.scrollMode },
-    page: { ...rest.page },
-    header: { ...rest.header },
-    tab: { ...rest.tab },
-    sider: { ...rest.sider },
-    footer: { ...rest.footer },
-    watermark: { ...watermark },
-    tokens: { ...rest.tokens }
-  });
-
-  // Apply NaiveUI theme overrides if present
-  themeStore.setNaiveThemeOverrides(naiveui);
+  themeStore.applyThemePreset(preset);
+  themeStore.setNaiveThemeOverrides(preset.naiveui);
 
   window.$message?.success($t('theme.appearance.preset.applySuccess'));
+};
+
+const getPackText = (pack: ThemePresetPack, field: 'name' | 'desc'): string => {
+  const key = `${pack.i18nkey}.${field}` as App.I18n.I18nKey;
+  const translated = $t(key);
+  return translated !== key ? translated : pack.name;
+};
+
+const applyPack = (pack: ThemePresetPack): void => {
+  if (themeStore.applyThemePresetPack(pack.id)) {
+    window.$message?.success($t('theme.appearance.preset.applySuccess'));
+  } else {
+    window.$message?.error($t('theme.appearance.preset.applyFailed'));
+  }
 };
 </script>
 
 <template>
+  <NDivider>{{ $t('theme.appearance.preset.brandTitle') }}</NDivider>
+
+  <div class="flex flex-col gap-3">
+    <div
+      v-for="pack in THEME_PRESET_PACKS"
+      :key="pack.id"
+      class="brand-pack border border-primary/10 rounded-lg border-solid bg-white/5 p-3 backdrop-blur-10 transition-all duration-300 hover:(shadow-md -translate-y-0.5)"
+      :data-pack-id="pack.id"
+    >
+      <div class="mb-2 flex items-center justify-between">
+        <h5 class="m-0 truncate text-sm text-primary font-600">{{ getPackText(pack, 'name') }}</h5>
+        <NButton type="primary" size="tiny" ghost round class="ml-2 flex-shrink-0" @click="applyPack(pack)">
+          {{ $t('theme.appearance.preset.apply') }}
+        </NButton>
+      </div>
+      <p class="line-clamp-2 mb-3 text-xs text-gray-500 leading-4">{{ getPackText(pack, 'desc') }}</p>
+      <div class="flex items-center gap-1">
+        <div
+          class="h-4 w-4 border border-white/30 rounded-full ring-1 ring-primary/50"
+          :style="{ backgroundColor: pack.primary }"
+          :title="`primary ${pack.primary}`"
+        />
+        <div
+          v-for="key in SEMANTIC_COLOR_KEYS"
+          :key="key"
+          class="h-3 w-3 border border-white/30 rounded-full"
+          :style="{ backgroundColor: pack.semantic[key] }"
+          :title="`${key} ${pack.semantic[key]}`"
+        />
+        <SvgIcon icon="mdi:lock-outline" class="ml-1 text-icon-small opacity-60" />
+      </div>
+    </div>
+  </div>
+
   <NDivider>{{ $t('theme.appearance.preset.title') }}</NDivider>
 
   <div class="flex flex-col gap-3">

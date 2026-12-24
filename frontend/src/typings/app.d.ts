@@ -895,16 +895,22 @@ declare namespace App {
           themeColor: {
             title: string;
             followPrimary: string;
+            semanticTitle: string;
+            semanticLocked: string;
+            semanticLockedDesc: string;
           } & Record<Theme.ThemeColorKey, string>;
           recommendColor: string;
           recommendColorDesc: string;
           themeRadius: {
             title: string;
+            lockedDesc: string;
           };
           preset: {
             title: string;
+            brandTitle: string;
             apply: string;
             applySuccess: string;
+            applyFailed: string;
             [key: string]:
               | {
                   name: string;
@@ -940,6 +946,7 @@ declare namespace App {
             inverted: string;
             width: string;
             collapsedWidth: string;
+            widthLockedDesc: string;
             mixWidth: string;
             mixCollapsedWidth: string;
             mixChildMenuWidth: string;

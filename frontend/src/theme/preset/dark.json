@@ -2,7 +2,7 @@
   "name": "Dark Preset",
   "desc": "Dark theme preset for night time usage",
   "i18nkey": "theme.appearance.preset.dark",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "themeScheme": "dark",
   "grayscale": false,
   "colourWeakness": false,
@@ -47,7 +47,7 @@
   "fixedHeaderAndTab": true,
   "sider": {
     "inverted": false,
-    "width": 220,
+    "width": 232,
     "collapsedWidth": 64,
     "mixWidth": 90,
     "mixCollapsedWidth": 64,

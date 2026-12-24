@@ -622,17 +622,40 @@ const local: App.I18n.Schema = {
         success: 'Success',
         warning: 'Warning',
         error: 'Error',
-        followPrimary: 'Follow Primary'
+        followPrimary: 'Follow Primary',
+        semanticTitle: 'Semantic Colors',
+        semanticLocked: 'Locked',
+        semanticLockedDesc:
+          'Unified semantic tokens switch with brand preset packs as a whole; single colors cannot be modified'
       },
       themeRadius: {
-        title: 'Theme Radius'
+        title: 'Theme Radius',
+        lockedDesc: 'Radius is locked by the design system and switches with brand preset packs'
       },
       recommendColor: 'Apply Recommended Color Algorithm',
       recommendColorDesc: 'The recommended color algorithm refers to',
       preset: {
         title: 'Theme Presets',
+        brandTitle: 'Brand Preset Packs',
         apply: 'Apply',
         applySuccess: 'Preset applied successfully',
+        applyFailed: 'Preset pack failed validation and was not applied',
+        packDefault: {
+          name: 'Stellar Default',
+          desc: 'Default brand primary + controlled semantic set, AA compliant in light and dark'
+        },
+        packOcean: {
+          name: 'Ocean Blue',
+          desc: 'Blue brand primary + controlled semantic set, AA compliant in light and dark'
+        },
+        packForest: {
+          name: 'Forest Green',
+          desc: 'Green brand primary + controlled semantic set, AA compliant in light and dark'
+        },
+        packMagenta: {
+          name: 'Magenta',
+          desc: 'Magenta brand primary + controlled semantic set, AA compliant in light and dark'
+        },
         default: {
           name: 'Default Preset',
           desc: 'Default theme preset with balanced settings'
@@ -699,6 +722,7 @@ const local: App.I18n.Schema = {
         inverted: 'Dark Sider',
         width: 'Sider Width',
         collapsedWidth: 'Sider Collapsed Width',
+        widthLockedDesc: 'Sider widths are locked by the layout contract (232 expanded / 64 collapsed)',
         mixWidth: 'Mix Sider Width',
         mixCollapsedWidth: 'Mix Sider Collapse Width',
         mixChildMenuWidth: 'Mix Child Menu Width',
