@@ -1,7 +1,8 @@
 <script setup lang="tsx">
 import { computed, h, onMounted, reactive, ref } from 'vue';
 import type { FormInst, TreeOption } from 'naive-ui';
-import { NButton, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NPopconfirm, NSpace } from 'naive-ui';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { ACTIVATION_STATUS } from '@/constants/codeset';
 import { SYSTEM_ACTIONS } from '@/constants/system';
@@ -147,19 +148,19 @@ const columns = computed<NaiveUI.TableColumn<Api.Role.Record>[]>(() => [
     title: $t('page.role.status'),
     key: 'status',
     width: 100,
-    render: row =>
-      h(
-        NTag,
-        { type: row.status === ACTIVATION_STATUS.enabled ? 'success' : 'default' },
-        { default: () => $t(`page.role.${row.status}`) }
-      )
+    render: renderStatusTag(
+      row => statusKindOf('activation', row.status),
+      row => $t(`page.role.${row.status}`)
+    )
   },
   {
     title: $t('page.role.type'),
     key: 'is_builtin',
     width: 110,
-    render: row =>
-      row.is_builtin ? h(NTag, { type: 'warning' }, { default: () => $t('page.role.builtin') }) : $t('page.role.custom')
+    render: renderStatusTag(
+      row => statusKindOf('source', row.is_builtin ? 'builtin' : 'custom'),
+      row => $t(row.is_builtin ? 'page.role.builtin' : 'page.role.custom')
+    )
   },
   { title: $t('page.role.userCount'), key: 'user_count', width: 100 },
   { title: $t('page.role.description'), key: 'description', ellipsis: { tooltip: true }, minWidth: 180 },

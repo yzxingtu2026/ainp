@@ -1,7 +1,7 @@
 <script setup lang="tsx">
 import { computed, h, ref, watch } from 'vue';
-import { NTag } from 'naive-ui';
 import type { DataTableColumns } from 'naive-ui';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { MODEL_FEATURES, MODEL_MODALITIES, MODEL_TYPES, STRUCTURED_OUTPUT_STRATEGIES } from '@/constants/ai';
 import { importAIDeployments } from '@/service/api';
@@ -151,17 +151,10 @@ const candidateColumns: DataTableColumns<Api.AI.RemoteModel> = [
   {
     title: '来源',
     key: 'metadata_source',
-    render: model =>
-      h(
-        NTag,
-        {
-          size: 'small',
-          type: model.metadata_source === 'openrouter' ? 'success' : model.metadata_source ? 'warning' : 'default'
-        },
-        {
-          default: () => metadataSourceLabel(model.metadata_source)
-        }
-      )
+    render: renderStatusTag(
+      model => statusKindOf('metadataSource', model.metadata_source),
+      model => metadataSourceLabel(model.metadata_source)
+    )
   },
   {
     title: '上下文 / 最大输出',

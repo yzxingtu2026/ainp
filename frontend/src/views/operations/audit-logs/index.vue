@@ -13,8 +13,8 @@ import {
   NInput,
   NPagination,
   NSpace,
-  NTag
 } from 'naive-ui';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { fetchAuditLogDetail, fetchAuditLogList } from '@/service/api';
 import { formatDateTime } from '@/utils/datetime';
@@ -77,12 +77,10 @@ const columns = computed<DataTableColumns<Api.Operations.AuditLog>>(() => [
     title: $t('auditLog.result'),
     key: 'result',
     width: 100,
-    render: r =>
-      h(
-        NTag,
-        { type: r.result === 'success' ? 'success' : 'error', size: 'small' },
-        { default: () => $t(`auditLog.${r.result}` as any) }
-      )
+    render: renderStatusTag(
+      r => statusKindOf('auditResult', r.result),
+      r => $t(`auditLog.${r.result}` as any)
+    )
   },
   {
     title: $t('auditLog.resource'),

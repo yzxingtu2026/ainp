@@ -5,6 +5,8 @@ import { decideMCPConfirmation, fetchMCPConfirmation } from '@/service/api';
 import { localStg } from '@/utils/storage';
 import { formatDateTime } from '@/utils/datetime';
 import { getStandaloneErrorMessage } from '@/service/request';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 
 defineOptions({ name: 'MCPConfirm' });
 
@@ -79,7 +81,7 @@ onMounted(
               <h1 class="m-0 text-22px font-600">确认敏感操作</h1>
               <p class="mb-0 mt-6px text-#667085">{{ confirmation.client_name }} 请求通过 AINP 执行操作</p>
             </div>
-            <NTag type="error">{{ confirmation.side_effect }}</NTag>
+            <StatusTag :kind="statusKindOf('sideEffect', confirmation.side_effect)" :label="confirmation.side_effect" />
           </div>
           <NAlert type="error" title="仅批准这一次调用" class="mb-20px">
             批准只对当前参数有效，链接过期、参数变化、权限变化或授权撤销后均无法执行。

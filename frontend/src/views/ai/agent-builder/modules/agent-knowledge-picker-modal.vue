@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
-import { NButton, NEmpty, NInput, NList, NListItem, NModal, NSpace, NSpin, NTag, NThing } from 'naive-ui';
+import { NButton, NEmpty, NInput, NList, NListItem, NModal, NSpace, NSpin, NThing } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { fetchKnowledgeBases } from '@/service/api';
 
@@ -91,8 +93,8 @@ function close() {
             <NThing :title="base.name" :description="base.description || $t('page.agentBuilder.noKnowledgeDescription')">
               <template #header-extra>
                 <NSpace align="center">
-                  <NTag size="small">{{ base.visibility }}</NTag>
-                  <NTag size="small" type="success">{{ $t('page.agentBuilder.indexReady') }}</NTag>
+                  <StatusTag :kind="statusKindOf('visibility', base.visibility)" :label="base.visibility" />
+                  <StatusTag kind="success" :label="$t('page.agentBuilder.indexReady')" />
                   <NButton
                     size="small"
                     type="primary"

@@ -9,9 +9,10 @@ import {
   NModal,
   NSpace,
   NSpin,
-  NTag,
   NThing
 } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { searchAIAgentTools } from '@/service/api';
 
@@ -63,12 +64,6 @@ async function onBind(toolId: string) {
   }
 }
 
-function riskType(risk: string): 'error' | 'warning' | 'success' {
-  if (risk === 'high' || risk === 'critical') return 'error';
-  if (risk === 'medium') return 'warning';
-  return 'success';
-}
-
 function close() {
   emit('update:show', false);
 }
@@ -102,19 +97,11 @@ function close() {
             <NThing :title="tool.name" :description="tool.summary">
               <template #header-extra>
                 <NSpace align="center">
-                  <NTag size="small">{{ tool.source }}</NTag>
-                  <NTag v-if="tool.binding_group === 'tool_discovery'" size="small" type="info">
-                    {{ $t('page.agentBuilder.toolDiscovery') }}
-                  </NTag>
-                  <NTag v-if="tool.loading_mode === 'conditional'" size="small" type="info">
-                    {{ $t('page.agentBuilder.conditionalLoading') }}
-                  </NTag>
-                  <NTag size="small" :type="riskType(tool.risk)">
-                    {{ $t(`toolConfirmation.risk.${tool.risk}` as App.I18n.I18nKey) }}
-                  </NTag>
-                  <NTag size="small">
-                    {{ $t(`toolConfirmation.sideEffect.${tool.side_effect}` as App.I18n.I18nKey) }}
-                  </NTag>
+                  <StatusTag :kind="statusKindOf('source', tool.source)" :label="tool.source" />
+                  <StatusTag v-if="tool.binding_group === 'tool_discovery'" kind="info" :label="$t('page.agentBuilder.toolDiscovery')" />
+                  <StatusTag v-if="tool.loading_mode === 'conditional'" kind="info" :label="$t('page.agentBuilder.conditionalLoading')" />
+                  <StatusTag :kind="statusKindOf('risk', tool.risk)" :label="$t(`toolConfirmation.risk.${tool.risk}` as App.I18n.I18nKey)" />
+                  <StatusTag :kind="statusKindOf('sideEffect', tool.side_effect)" :label="$t(`toolConfirmation.sideEffect.${tool.side_effect}` as App.I18n.I18nKey)" />
                   <NButton
                     size="small"
                     type="primary"

@@ -4,6 +4,8 @@ import type { DataTableColumns, FormInst, FormRules } from 'naive-ui';
 import { NButton, NSpace, NTooltip } from 'naive-ui';
 import AttachmentPreview from '@/components/common/attachment-preview.vue';
 import CodeTag from '@/components/common/code-tag.vue';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import DateTimeText from '@/components/common/datetime-text.vue';
 import MarkdownEditor from '@/components/common/markdown-editor.vue';
 import { AI_ACTIONS } from '@/constants/ai';
@@ -837,14 +839,10 @@ onMounted(() => {
                       <div class="flex flex-wrap items-center justify-between gap-8px">
                         <div class="min-w-0 break-words font-500">{{ item.citation.title }}</div>
                         <NSpace align="center">
-                          <NTag
-                            size="small"
-                            :type="
-                              item.citation.stale || citationLookups[item.citation.chunk_id]?.stale ? 'warning' : 'info'
-                            "
-                          >
-                            {{ Math.round(item.score * 100) }}%
-                          </NTag>
+                          <StatusTag
+                            :kind="statusKindOf('citation', (item.citation.stale || citationLookups[item.citation.chunk_id]?.stale) ? 'stale' : 'fresh')"
+                            :label="`${Math.round(item.score * 100)}%`"
+                          />
                           <NButton size="tiny" secondary @click="resolveCitation(item)">
                             {{ $t('page.knowledge.previewCitation') }}
                           </NButton>

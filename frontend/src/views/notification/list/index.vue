@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { NButton, NCard, NEmpty, NPagination, NSpace, NSpin, NTag } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
 import { useRouter } from 'vue-router';
 import { $t } from '@/locales';
 import {
@@ -185,9 +186,7 @@ onMounted(loadList);
               <div class="item-summary">{{ item.summary }}</div>
               <div class="item-meta">
                 <span class="item-time">{{ formatDateTime(item.created_at) }}</span>
-                <NTag v-if="item.archived_at" size="tiny" type="default" :bordered="false">
-                  {{ $t('notification.archived') }}
-                </NTag>
+                <StatusTag v-if="item.archived_at" size="tiny" kind="neutral" :label="$t('notification.archived')" />
               </div>
             </div>
             <div class="item-actions">

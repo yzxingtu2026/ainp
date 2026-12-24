@@ -5,6 +5,8 @@ import {
   NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDivider,
   NDrawer, NDrawerContent, NEmpty, NPagination, NPopconfirm, NSpace, NTag
 } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { $t } from '@/locales';
 import { useAuth } from '@/hooks/business/auth';
 import { OPERATIONS_ACTIONS } from '@/constants/operations';
@@ -23,15 +25,6 @@ const query = reactive({ page: 1, page_size: 20, status: '', channel: '' });
 const drawerVisible = ref(false);
 const drawerLoading = ref(false);
 const detail = ref<Api.Operations.DeliveryDetail | null>(null);
-
-const statusTagType: Record<string, 'error' | 'warning' | 'success' | 'default'> = {
-  failed: 'error',
-  dead: 'error',
-  pending: 'warning',
-  queued: 'warning',
-  sent: 'success',
-  delivered: 'success'
-};
 
 const channelI18n: Record<string, string> = {
   in_app: 'notificationAdmin.channelInApp',
@@ -85,12 +78,10 @@ const columns = computed<DataTableColumns<Api.Operations.DeliveryItem>>(() => [
     title: $t('notificationAdmin.colStatus'),
     key: 'status',
     width: 100,
-    render: row =>
-      h(
-        NTag,
-        { type: statusTagType[row.status] || 'default', size: 'small' },
-        { default: () => $t((statusI18n[row.status] || row.status) as any) || row.status }
-      )
+    render: renderStatusTag(
+      row => statusKindOf('delivery', row.status),
+      row => $t((statusI18n[row.status] || row.status) as any) || row.status
+    )
   },
   {
     title: $t('notificationAdmin.colAttempts'),
@@ -227,9 +218,10 @@ function handleFilterChange() {
           <!-- Basic Info -->
           <NDescriptions :column="1" label-placement="left" bordered size="small">
             <NDescriptionsItem :label="$t('notificationAdmin.colStatus')">
-              <NTag :type="statusTagType[detail.status] || 'default'" size="small">
-                {{ $t((statusI18n[detail.status] || detail.status) as any) || detail.status }}
-              </NTag>
+              <StatusTag
+                :kind="statusKindOf('delivery', detail.status)"
+                :label="$t((statusI18n[detail.status] || detail.status) as any) || detail.status"
+              />
             </NDescriptionsItem>
             <NDescriptionsItem :label="$t('notificationAdmin.colChannel')">
               {{ $t((channelI18n[detail.channel] || detail.channel) as any) || detail.channel }}

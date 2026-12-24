@@ -7,6 +7,8 @@ import { useRouteStore } from '@/store/modules/route';
 import { useTabStore } from '@/store/modules/tab';
 import { formatDateTime } from '@/utils/datetime';
 import { $t } from '@/locales';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import { useAssistantPersonalization } from '@/composables/use-assistant-personalization';
 import HomeRobot from './modules/home-robot.vue';
 
@@ -133,12 +135,6 @@ function riskLabel(risk?: string) {
   return $t('page.home.riskLow');
 }
 
-function riskType(risk?: string) {
-  if (risk === 'high') return 'error';
-  if (risk === 'medium') return 'warning';
-  return 'info';
-}
-
 function openItem(item: ContinueItem) {
   void router.push(item.path);
 }
@@ -241,9 +237,7 @@ onBeforeUnmount(() => {
             <span class="continue-item__copy">
               <span class="continue-item__title-line">
                 <strong>{{ item.title }}</strong>
-                <NTag v-if="item.kind === 'confirmation'" size="small" :type="riskType(item.risk)">
-                  {{ riskLabel(item.risk) }}
-                </NTag>
+                <StatusTag v-if="item.kind === 'confirmation'" :kind="statusKindOf('risk', item.risk)" :label="riskLabel(item.risk)" />
               </span>
               <small>{{ item.description }}</small>
             </span>

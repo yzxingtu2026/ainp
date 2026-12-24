@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, h, onMounted, reactive, ref } from 'vue';
 import type { DataTableColumns } from 'naive-ui';
-import { NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NPagination, NPopconfirm, NSpace, NTag } from 'naive-ui';
+import { NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NPagination, NPopconfirm, NSpace } from 'naive-ui';
+import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
 import { useAuth } from '@/hooks/business/auth';
 import { OPERATIONS_ACTIONS } from '@/constants/operations';
 import { $t } from '@/locales';
@@ -21,7 +22,7 @@ const statusOptions = computed(() => statuses.map(value => ({ value, label: $t(`
 const columns = computed<DataTableColumns<Api.Operations.OutboxEvent>>(() => [
   { title: $t('operations.eventType'), key: 'event_type', ellipsis: { tooltip: true } },
   { title: $t('operations.aggregate'), key: 'aggregate_id', ellipsis: { tooltip: true }, render: r => `${r.aggregate_type || '-'}/${r.aggregate_id || '-'}` },
-  { title: $t('operations.statusLabel'), key: 'status', width: 120, render: r => h(NTag, { size: 'small' }, { default: () => $t(`operations.status.${r.status}` as any) }) },
+  { title: $t('operations.statusLabel'), key: 'status', width: 120, render: renderStatusTag(r => statusKindOf('run', r.status), r => $t(`operations.status.${r.status}` as any)) },
   { title: $t('operations.attempts'), key: 'attempts', width: 90 },
   { title: $t('operations.occurredAt'), key: 'occurred_at', width: 180, render: r => formatDateTime(r.occurred_at) },
   { title: $t('common.action'), key: 'action', width: 170, render: r => h(NSpace, null, { default: () => [

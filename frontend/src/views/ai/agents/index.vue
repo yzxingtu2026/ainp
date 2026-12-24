@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useDialog, type DropdownOption } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
+import { statusKindOf } from '@/hooks/common/status-tag';
 import AgentAvatar from '@/components/ai/agent-avatar.vue';
 import { AI_ACTIONS } from '@/constants/ai';
 import { useRouterPush } from '@/hooks/common/router';
@@ -287,12 +289,7 @@ onMounted(load);
           <div class="agent-card__identity">
             <div class="agent-card__title-row">
               <h3 :title="agent.name">{{ agent.name }}</h3>
-              <NTag
-                size="small"
-                :type="agent.status === 'enabled' ? 'success' : agent.status === 'draft' ? 'warning' : 'default'"
-              >
-                {{ $t(`page.aiAgents.status.${agent.status}`) }}
-              </NTag>
+              <StatusTag :kind="statusKindOf('agentStatus', agent.status)" :label="$t(`page.aiAgents.status.${agent.status}`)" />
             </div>
             <code :title="agent.code">{{ agent.code }}</code>
           </div>
@@ -304,14 +301,14 @@ onMounted(load);
         </p>
 
         <div class="agent-card__tags">
-          <NTag size="small" :bordered="false">{{ $t(`page.aiAgents.source.${agent.source}`) }}</NTag>
-          <NTag size="small" :bordered="false">{{ $t(`page.aiAgents.visibility.${agent.visibility}`) }}</NTag>
-          <NTag v-if="agent.has_draft" size="small" type="warning" :bordered="false">
-            {{ $t('page.aiAgents.hasDraft') }}
-          </NTag>
-          <NTag v-if="agent.contract_key" size="small" type="info" :bordered="false">
-            {{ $t('page.aiAgents.builtinManaged') }} · {{ agent.contract_key }}@{{ agent.contract_version }}
-          </NTag>
+          <StatusTag :kind="statusKindOf('source', agent.source)" :label="$t(`page.aiAgents.source.${agent.source}`)" />
+          <StatusTag :kind="statusKindOf('visibility', agent.visibility)" :label="$t(`page.aiAgents.visibility.${agent.visibility}`)" />
+          <StatusTag v-if="agent.has_draft" kind="warning" :label="$t('page.aiAgents.hasDraft')" />
+          <StatusTag
+            v-if="agent.contract_key"
+            kind="info"
+            :label="`${$t('page.aiAgents.builtinManaged')} · ${agent.contract_key}@${agent.contract_version}`"
+          />
         </div>
 
         <div class="agent-card__meta">

@@ -21,11 +21,11 @@ import {
   NSwitch,
   NTabPane,
   NTabs,
-  NTag,
   NThing,
   useDialog,
   useMessage
 } from 'naive-ui';
+import StatusTag from '@/components/common/status-tag.vue';
 import { AI_ACTIONS } from '@/constants/ai';
 import { ATTACHMENT_RESOURCE_TYPES } from '@/constants/attachment';
 import { useRouterPush } from '@/hooks/common/router';
@@ -850,7 +850,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
               <NCollapseItem :title="$t('page.agentBuilder.builtinBaseTitle')" name="builtin-base">
                 <NSpace vertical size="small">
                   <NSpace align="center" size="small">
-                    <NTag size="small" type="info">{{ $t('page.agentBuilder.systemManaged') }}</NTag>
+                    <StatusTag kind="info" :label="$t('page.agentBuilder.systemManaged')" />
                     <span class="text-xs text-gray-500">{{ agent?.contract_key }}@{{ agent?.contract_version }}</span>
                   </NSpace>
                   <NAlert type="info">{{ $t('page.agentBuilder.builtinBaseHint') }}</NAlert>
@@ -1045,15 +1045,9 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                         <NSpace justify="space-between" class="w-full">
                           <NSpace>
                             <span>{{ binding.name || binding.tool_id }}</span>
-                            <NTag v-if="binding.required" size="small" type="warning">
-                              {{ $t('page.agentBuilder.requiredTool') }}
-                            </NTag>
-                            <NTag v-if="binding.loading_mode === 'conditional'" size="small" type="info">
-                              {{ $t('page.agentBuilder.conditionalLoading') }}
-                            </NTag>
-                            <NTag v-if="binding.binding_group === 'tool_discovery'" size="small" type="info">
-                              {{ $t('page.agentBuilder.toolDiscovery') }}
-                            </NTag>
+                            <StatusTag v-if="binding.required" kind="warning" :label="$t('page.agentBuilder.requiredTool')" />
+                            <StatusTag v-if="binding.loading_mode === 'conditional'" kind="info" :label="$t('page.agentBuilder.conditionalLoading')" />
+                            <StatusTag v-if="binding.binding_group === 'tool_discovery'" kind="info" :label="$t('page.agentBuilder.toolDiscovery')" />
                           </NSpace>
                           <NButton
                             v-if="can(AI_ACTIONS.agentToolUnbind) && !binding.required"
@@ -1168,7 +1162,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
         >
           <div class="shrink-0 border-b px-12px py-8px font-600">
             {{ $t('page.agentBuilder.panePreview') }}
-            <NTag size="small" type="info" class="ml-8px">{{ $t('page.agentBuilder.previewLiveTag') }}</NTag>
+            <StatusTag kind="info" class="ml-8px" :label="$t('page.agentBuilder.previewLiveTag')" />
           </div>
           <div class="min-h-0 flex flex-1 flex-col overflow-hidden px-12px py-10px">
             <div class="mb-8px shrink-0 text-12px text-gray-500">{{ previewRunSummary }}</div>
@@ -1224,9 +1218,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
               >
                 <div class="mb-4px flex items-center gap-6px text-12px text-gray-500">
                   <span>assistant</span>
-                  <NTag v-if="previewStreaming" size="small" type="info" :bordered="false">
-                    {{ previewStepType || 'streaming' }}
-                  </NTag>
+                  <StatusTag v-if="previewStreaming" kind="processing" :label="previewStepType || 'streaming'" />
                 </div>
                 <ReasoningPanel
                   v-if="previewReasoningText"
@@ -1276,7 +1268,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                 <NCollapseItem :title="$t('page.agentBuilder.builtinBaseTitle')" name="builtin-base-mobile">
                   <NSpace vertical size="small">
                     <NSpace align="center" size="small">
-                      <NTag size="small" type="info">{{ $t('page.agentBuilder.systemManaged') }}</NTag>
+                      <StatusTag kind="info" :label="$t('page.agentBuilder.systemManaged')" />
                       <span class="text-xs text-gray-500">{{ agent?.contract_key }}@{{ agent?.contract_version }}</span>
                     </NSpace>
                     <NAlert type="info">{{ $t('page.agentBuilder.builtinBaseHint') }}</NAlert>

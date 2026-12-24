@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import StatusTag from '@/components/common/status-tag.vue';
+</script>
+
 <template>
-  <NTag type="error" size="small" :bordered="false">{{ $t('common.shellExtensionUnavailable') }}</NTag>
+  <StatusTag kind="danger" :label="$t('common.shellExtensionUnavailable')" />
 </template>
