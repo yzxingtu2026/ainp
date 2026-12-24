@@ -19,6 +19,7 @@
 ## 已沉淀规范
 
 - [前端技术栈（Soybean Admin + Naive UI）](./frontend-stack.md)
+- [后台视觉与扩展契约](./frontend-visual-contract.md)
 - [图标库（Iconify + mdi）](./icon-library.md)
 - [后端统一日志](./logging.md)
 - [API 响应与错误](./api-response.md)
