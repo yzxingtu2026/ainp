@@ -166,6 +166,12 @@ describe('overflow threshold', () => {
     expect(aliasClick).toHaveBeenCalledWith(row);
   });
 
+  it('wraps the overflow trigger in a DOM element so the confirm popover anchors to it', () => {
+    const { actions } = fourActions();
+    const wrapper = mountActions(actions);
+    expect(wrapper.find('.table-actions__more-trigger .table-actions__more').exists()).toBe(true);
+  });
+
   it('renders overflow danger options in red and confirms before running', async () => {
     const { actions, deleteClick } = fourActions();
     const wrapper = mountActions(actions);

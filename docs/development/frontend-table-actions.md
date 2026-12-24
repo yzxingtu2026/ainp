@@ -47,11 +47,24 @@ const { column, render, isEmpty } = useTableActions<R>(actions, {
 
 ```ts
 const modelActions = useTableActions<Api.AI.Deployment>([
-  { key: 'edit', i18nKey: 'common.edit', permission: AI_ACTIONS.deploymentUpdate, onClick: openEditor },
-  { key: 'bindAlias', i18nKey: 'aiModel.bindAlias', permission: AI_ACTIONS.aliasUpsert, onClick: openAlias },
+  {
+    key: 'edit',
+    i18nKey: 'common.edit',
+    kind: 'primary',
+    permission: AI_ACTIONS.deploymentUpdate,
+    onClick: openEditor
+  },
+  {
+    key: 'bindAlias',
+    i18nKey: 'aiModel.bindAlias',
+    kind: 'primary',
+    permission: AI_ACTIONS.aliasUpsert,
+    onClick: openAlias
+  },
   {
     key: 'disable',
     i18nKey: 'aiModel.disabled',
+    kind: 'primary',
     permission: AI_ACTIONS.deploymentStatus,
     visible: row => row.status === 'enabled',
     onClick: toggle
@@ -59,6 +72,7 @@ const modelActions = useTableActions<Api.AI.Deployment>([
   {
     key: 'enable',
     i18nKey: 'aiModel.enabled',
+    kind: 'primary',
     permission: AI_ACTIONS.deploymentStatus,
     visible: row => row.status !== 'enabled',
     onClick: toggle

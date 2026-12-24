@@ -144,22 +144,24 @@ function cancelPendingDanger() {
         @clickoutside="cancelPendingDanger"
       >
         <template #trigger>
-          <NDropdown
-            trigger="manual"
-            :show="dropdownShow"
-            :options="dropdownOptions"
-            @select="handleSelect"
-            @clickoutside="dropdownShow = false"
-          >
-            <NButton
-              text
-              class="table-actions__link table-actions__more"
-              :aria-label="$t('common.more')"
-              @click="toggleDropdown"
+          <span class="table-actions__more-trigger">
+            <NDropdown
+              trigger="manual"
+              :show="dropdownShow"
+              :options="dropdownOptions"
+              @select="handleSelect"
+              @clickoutside="dropdownShow = false"
             >
-              <SvgIcon icon="mdi:dots-horizontal" />
-            </NButton>
-          </NDropdown>
+              <NButton
+                text
+                class="table-actions__link table-actions__more"
+                :aria-label="$t('common.more')"
+                @click="toggleDropdown"
+              >
+                <SvgIcon icon="mdi:dots-horizontal" />
+              </NButton>
+            </NDropdown>
+          </span>
         </template>
         <template v-if="pendingDanger">
           <div v-if="pendingDanger.confirm?.title" class="table-actions__confirm-title">
@@ -183,6 +185,10 @@ function cancelPendingDanger() {
   width: 1px;
   height: 14px;
   background-color: v-bind('themeVars.dividerColor');
+}
+.table-actions__more-trigger {
+  display: inline-flex;
+  align-items: center;
 }
 .table-actions__confirm-title {
   font-weight: 500;
