@@ -46,12 +46,12 @@ Issue #394 引入的主题配置收敛契约：主题抽屉从"全量自由个�
 
 ## 门禁（并入 #392）
 
-`frontend/scripts/check-theme-contract.mjs` 扫描 `src`（排除测试与 `.d.ts`），违例即红：
+`frontend/scripts/check-theme-contract.mjs` 扫描 `src/` 和 `examples/`（排除测试与类型声明），违例即红：
 
 1. `updateThemeColors` 以语义 key 或非 `'primary'` 字面量调用（框架 store 实现自身白名单豁免）；
 2. 启用态 `NColorPicker` 绑定语义色 / 遍历全部 `themeColors` key 渲染取色器（锁定 disabled 展示豁免）;
 3. 在 `status-tag.css` 之外定义冻结的 `--status-tag-*` token；
-4. 业务层（views/components/layouts/hooks）直写 `otherColor`。
+4. 业务层直写 `otherColor`、语义 `themeColors` 或覆盖语义色变量。
 
 白名单即豁免机制（`THEME_CONTRACT_ALLOWLIST`，框架内部实现），新增条目须评审。
 

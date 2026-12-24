@@ -184,6 +184,9 @@ jobs:
       - name: Verify frontend baseline
         if: steps.scope.outputs.runtime == 'true'
         run: pnpm baseline:verify
+      - name: Admin visual contract and downstream extension
+        if: steps.scope.outputs.runtime == 'true'
+        run: pnpm test:visual-contract
       - name: AppSelect architecture check
         if: steps.scope.outputs.runtime == 'true'
         run: pnpm test:app-select-architecture

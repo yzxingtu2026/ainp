@@ -2,6 +2,8 @@
 
 ## 稳定边界
 
+菜单、列表操作、状态标签和主题按[后台视觉与扩展契约](./frontend-visual-contract.md)接入。文中列出的组件和 hook 是基线内供业务页面使用的公开入口，升级时执行 `pnpm test:visual-contract`。
+
 AINP Vue 管理后台使用编译期静态装配。`frontend/src/composition/contract.ts`、`define-app.ts` 和 `index.ts` 是首期稳定契约；`application.ts` 是产品 Composition Root。Elegant Router 生成文件、平台 Store 和 `frontend/src` 其他实现仍属于 AINP 基线内部，不是公共 npm API。
 
 下游从固定 SemVer Tag/Commit 初始化基线，只替换自有 `application.ts` 并在自有目录注册页面、i18n、Store 初始化器和 service。平台页面从稳定入口显式选择 `corePages`、`systemPages`、`operationsPages`、`aiPages`、`demoPages`；未引用的模块不进入依赖图。禁止深层导入 AINP 内部实现，禁止修改 `router/elegant/imports.ts`、`routes.ts`、`transform.ts`，也禁止 URL、文件路径拼接或后端字符串触发动态 import。

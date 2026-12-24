@@ -1,8 +1,7 @@
-import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { FRONTEND_ROOT, componentNames, parseVisualSource, visualSources } from './visual-sources.mjs';
 
 /**
  * Theme contract gate (Issue #394, merged into the #392 contract gate).
@@ -20,27 +19,6 @@ export const THEME_CONTRACT_ALLOWLIST = new Map([
 ]);
 
 const STATUS_TAG_TOKEN_FILE = 'src/styles/css/status-tag.css';
-const BUSINESS_DIRS = ['src/views', 'src/components', 'src/layouts', 'src/hooks'];
-const SCAN_EXTENSIONS = new Set(['.vue', '.ts', '.css', '.scss']);
-
-async function collectFiles(directory) {
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-  const nested = await Promise.all(
-    entries.map(entry => {
-      const target = path.join(directory, entry.name);
-      if (entry.isDirectory()) return collectFiles(target);
-      if (entry.name.endsWith('.d.ts') || entry.name.includes('.test.')) return [];
-      return SCAN_EXTENSIONS.has(path.extname(entry.name)) ? [target] : [];
-    })
-  );
-  return nested.flat();
-}
 
 function stripImports(source) {
   return source.replace(/import\s+[\s\S]*?from\s+['"][^'"]+['"];?/g, '').replace(/import\s+['"][^'"]+['"];?/g, '');
@@ -48,7 +26,7 @@ function stripImports(source) {
 
 function findSemanticUpdateCalls(source) {
   const violations = [];
-  const callPattern = /updateThemeColors\(\s*([^,)\s]+)/g;
+  const callPattern = /updateThemeColors\s*\(\s*([^,)\s]+)/g;
   for (const match of source.matchAll(callPattern)) {
     const firstArg = match[1];
     if (/^['"](info|success|warning|error)['"]$/.test(firstArg)) {
@@ -60,43 +38,75 @@ function findSemanticUpdateCalls(source) {
   return violations;
 }
 
-function findFreeSemanticPickers(source) {
+function findFreeSemanticPickers(file, source) {
   const violations = [];
-  const pickerPattern = /<(?:NColorPicker|n-color-picker)\b[^>]*>/g;
-  for (const match of source.matchAll(pickerPattern)) {
-    const tag = match[0];
-    if (/\bdisabled\b/.test(tag)) continue;
-    if (/otherColor|themeColors\.(info|success|warning|error)|themeColors\[/.test(tag)) {
+  if (!/NColorPicker|n-color-picker|type\s*=\s*['"]color/.test(source)) return violations;
+  const { scripts, tags } = parseVisualSource(file, source);
+  const names = componentNames(scripts, 'NColorPicker');
+  names.add('n-color-picker');
+  const semantic =
+    /\botherColor\b|\bthemeColors\s*\[(?!\s*['"]primary['"]\s*\])|\b(?:info|success|warning|error)(?:Color)?\b/;
+  for (const tag of tags) {
+    const native =
+      tag.tag === 'input' && tag.props.some(prop => prop.name === 'type' && prop.value?.content === 'color');
+    if (!native && !names.has(tag.tag)) continue;
+    const disabled = tag.props.some(
+      prop =>
+        prop.name === 'disabled' ||
+        (prop.name === 'bind' && prop.arg?.content === 'disabled' && prop.exp?.content === 'true')
+    );
+    if (!disabled && tag.props.some(prop => semantic.test(prop.exp?.content || ''))) {
       violations.push('enabled NColorPicker bound to a semantic color');
     }
   }
-  if (/v-for="[^"]*\bin\s+themeStore\.themeColors"/.test(source) && /NColorPicker|n-color-picker/.test(source)) {
+  function visit(node) {
+    if (ts.isCallExpression(node) && names.has(node.arguments[0]?.text)) {
+      const props = node.arguments[1]?.getText() || '';
+      if (semantic.test(props) && !/\bdisabled:\s*true\b/.test(props)) {
+        violations.push('enabled NColorPicker bound to a semantic color');
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  scripts.forEach(visit);
+  if (
+    tags.some(tag =>
+      tag.props.some(prop => prop.name === 'for' && /\b(?:in|of)\s+(?:\w+\.)?themeColors\b/.test(prop.exp?.content))
+    )
+  ) {
     violations.push('color pickers iterated over all themeColors keys (semantic colors must stay locked)');
   }
   return violations;
 }
 
-export async function findThemeContractViolations(root = DEFAULT_ROOT) {
+export async function findThemeContractViolations(root = FRONTEND_ROOT) {
   const violations = [];
-  for (const file of await collectFiles(path.join(root, 'src'))) {
-    const relativePath = path.relative(root, file).split(path.sep).join('/');
-    const source = stripImports(await readFile(file, 'utf8'));
+  for await (const { file: relativePath, source: raw } of visualSources(root, true)) {
+    const source = stripImports(raw.replace(/<!--[\s\S]*?-->|\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, ''));
     const fileIssues = [];
 
     const frozenTokenPattern =
-      /--status-tag-(?:tint-alpha|(?:success|warning|info|danger|neutral|processing)-(?:text-)?color)\s*:/;
+      /--status-tag-(?:tint-alpha|(?:success|warning|info|danger|neutral|processing)-(?:text-)?color)(?:['"]?\s*:|['"]\s*,)/;
     if (relativePath !== STATUS_TAG_TOKEN_FILE && frozenTokenPattern.test(source)) {
       fileIssues.push('overrides frozen --status-tag-* semantic tokens');
     }
 
     if (!THEME_CONTRACT_ALLOWLIST.has(relativePath)) {
       fileIssues.push(...findSemanticUpdateCalls(source));
-      fileIssues.push(...findFreeSemanticPickers(source));
+      fileIssues.push(...findFreeSemanticPickers(relativePath, raw));
 
-      if (BUSINESS_DIRS.some(dir => relativePath.startsWith(`${dir}/`))) {
-        if (/\botherColor\s*(\.\w+|\[[^\]]*\])?\s*[:=][^=]/.test(source)) {
-          fileIssues.push('writes otherColor directly; semantic colors are controlled by the theme store');
-        }
+      if (
+        /--(?:success|warning|error|info)-color(?:-\d+)?(?:['"]?\s*:|['"]\s*,)|\b(?:success|warning|error|info)Color['"]?\s*:/.test(
+          source
+        )
+      ) {
+        fileIssues.push('overrides semantic theme colors');
+      }
+      if (/\bthemeColors\s*(?:\.(?:success|warning|error|info)|\[[^\]]+\])\s*=(?!=)/.test(source)) {
+        fileIssues.push('writes themeColors directly');
+      }
+      if (/\botherColor['"]?\s*(\.\w+|\[[^\]]*\])?\s*[:=][^=]/.test(source)) {
+        fileIssues.push('writes otherColor directly; semantic colors are controlled by the theme store');
       }
     }
 

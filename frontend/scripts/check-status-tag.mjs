@@ -1,8 +1,7 @@
-import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
-
-const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { pathToFileURL } from 'node:url';
+import ts from 'typescript';
+import { FRONTEND_ROOT, componentNames, parseVisualSource, visualSources } from './visual-sources.mjs';
 
 /**
  * Whitelist of legitimate non-status/type NTag usages (Issue #393 / #392 gate).
@@ -10,49 +9,45 @@ const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
  * Entries below are interactive chips, code meta info, count badges or error-message bodies.
  * Adding an entry requires review; do not use it to bypass the StatusTag contract.
  */
+// Match the reviewed use as well as its path. A second status tag must still fail in the same file.
 export const STATUS_TAG_ALLOWLIST = new Map([
-  ['src/components/common/code-viewer.vue', 'code language meta tag'],
-  ['src/views/ai/models/index.vue', 'closable alias chips (interactive)'],
-  ['src/views/notification/list/index.vue', 'unread count badge'],
-  ['src/views/operations/notification-deliveries/index.vue', 'error message body block'],
-  ['src/views/system/profile/index.vue', 'role name entity chips']
+  [
+    'src/components/common/code-viewer.vue',
+    /{{\s*language\s*}}|>(?:ts|js|json|go|python|sql|yaml|html|css|sh|bash)<\//i
+  ], // code language
+  ['src/views/ai/models/index.vue', /\bclosable\b/], // interactive alias chip
+  ['src/views/notification/list/index.vue', /\bunreadCount\b/], // unread count
+  ['src/views/operations/notification-deliveries/index.vue', /\bdetail\.last_error\b/], // error body
+  ['src/views/system/profile/index.vue', /\brole\.name\b/] // role entity
 ]);
 
-async function collectVueFiles(directory) {
-  let entries;
-  try {
-    entries = await readdir(directory, { withFileTypes: true });
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-  const nested = await Promise.all(
-    entries.map(entry => {
-      const target = path.join(directory, entry.name);
-      return entry.isDirectory() ? collectVueFiles(target) : path.extname(entry.name) === '.vue' ? [target] : [];
-    })
-  );
-  return nested.flat();
-}
-
-function stripImports(source) {
-  return source.replace(/import\s+[\s\S]*?from\s+['"][^'"]+['"];?/g, '').replace(/import\s+['"][^'"]+['"];?/g, '');
-}
-
-export async function findStatusTagViolations(root = DEFAULT_ROOT) {
+export async function findStatusTagViolations(root = FRONTEND_ROOT) {
   const violations = [];
-  for (const sub of ['src/views', 'src/components']) {
-    for (const file of await collectVueFiles(path.join(root, sub))) {
-      const relativePath = path.relative(root, file).split(path.sep).join('/');
-      if (STATUS_TAG_ALLOWLIST.has(relativePath)) continue;
-      const source = await readFile(file, 'utf8');
-      const usages = stripImports(source).match(/\bNTag\b|\bn-tag\b/g);
-      if (usages) {
-        violations.push(
-          `${relativePath}: bare NTag (${usages.length}) must use StatusTag/renderStatusTag or be allowlisted`
+  for await (const { file, source } of visualSources(root)) {
+    if (!/\bNTag\b|\bn-tag\b/.test(source)) continue;
+    const { scripts, tags } = parseVisualSource(file, source);
+    const names = componentNames(scripts, 'NTag');
+    names.add('n-tag');
+    const allowed = STATUS_TAG_ALLOWLIST.get(file);
+    let usages = 0;
+    for (const tag of tags) {
+      const dynamic =
+        tag.tag === 'component' &&
+        tag.props.some(
+          prop =>
+            (prop.name === 'is' && names.has(prop.value?.content)) ||
+            (prop.arg?.content === 'is' && names.has(prop.exp?.content?.replace(/['"]/g, '')))
         );
-      }
+      if ((!dynamic && !names.has(tag.tag)) || allowed?.test(tag.loc.source)) continue;
+      usages += tag.isSelfClosing ? 1 : 2;
     }
+    function visit(node) {
+      if (ts.isImportDeclaration(node)) return;
+      if (ts.isIdentifier(node) && names.has(node.text) && !allowed?.test(node.parent.getText())) usages++;
+      ts.forEachChild(node, visit);
+    }
+    scripts.forEach(visit);
+    if (usages) violations.push(`${file}: bare NTag (${usages}) must use StatusTag/renderStatusTag or be allowlisted`);
   }
   return violations.sort();
 }

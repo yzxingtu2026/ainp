@@ -95,7 +95,7 @@ const { kindOf, renderTag } = useStatusTag('presence');
 
 ## 门禁
 
-`frontend/scripts/check-status-tag.mjs` 扫描 `src/views` 与 `src/components` 的 `.vue`，禁止白名单外的裸 `NTag`（状态/类型必须经 StatusTag）。白名单即豁免机制，新增条目须评审。并入 #392 契约门禁。
+`frontend/scripts/check-status-tag.mjs` 扫描 `src/` 与 `examples/` 中的 Vue 与 JS/TS（含 JSX/TSX），禁止白名单外的裸 `NTag`（状态/类型必须经 StatusTag）。白名单按路径和用途豁免，新增条目须评审。该检查已接入[后台视觉与扩展契约](./frontend-visual-contract.md)门禁。
 
 ## 测试
 
