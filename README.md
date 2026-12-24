@@ -145,7 +145,7 @@ curl -fsS "$PUBLIC_BASE_URL/healthz"
 
 ### 本地开发
 
-环境要求：Go 1.25+、Node.js 20.19+、pnpm、PostgreSQL 17+（含 pgvector）、Redis。
+环境要求：Go 1.25+、Node.js 20.19+、pnpm 10.5+、PostgreSQL 17+（含 pgvector）、Redis。
 
 ```bash
 # 后端 API
