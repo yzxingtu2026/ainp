@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import type { DataTableColumns } from 'naive-ui';
 import {
   NButton,
@@ -15,6 +15,7 @@ import {
   NSpace,
 } from 'naive-ui';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { $t } from '@/locales';
 import { fetchAuditLogDetail, fetchAuditLogList } from '@/service/api';
 import { formatDateTime } from '@/utils/datetime';
@@ -63,6 +64,14 @@ const actor = (row: Api.Operations.AuditLog) => {
   const identity = [row.actor_type, row.user_id].filter(Boolean).join(': ');
   return row.actor_name ? `${row.actor_name} (${identity})` : identity || '-';
 };
+const auditLogActions = useTableActions<Api.Operations.AuditLog>([
+  {
+    key: 'detail',
+    i18nKey: 'common.detail',
+    kind: 'primary',
+    onClick: row => openDetail(row.id)
+  }
+]);
 const columns = computed<DataTableColumns<Api.Operations.AuditLog>>(() => [
   { title: $t('auditLog.occurredAt'), key: 'occurred_at', width: 180, render: r => formatDateTime(r.occurred_at) },
   { title: $t('auditLog.actor'), key: 'user_id', width: 180, ellipsis: { tooltip: true }, render: actor },
@@ -92,13 +101,7 @@ const columns = computed<DataTableColumns<Api.Operations.AuditLog>>(() => [
   { title: $t('auditLog.client'), key: 'client', width: 110 },
   { title: $t('auditLog.summary'), key: 'summary', minWidth: 180, ellipsis: { tooltip: true } },
   { title: $t('auditLog.requestId'), key: 'request_id', width: 190, ellipsis: { tooltip: true } },
-  {
-    title: $t('common.action'),
-    key: 'action',
-    width: 90,
-    fixed: 'right',
-    render: r => h(NButton, { size: 'small', onClick: () => openDetail(r.id) }, { default: () => $t('common.detail') })
-  }
+  auditLogActions.column
 ]);
 function payload(): Api.Operations.AuditLogQuery {
   return {

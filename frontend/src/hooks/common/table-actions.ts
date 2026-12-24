@@ -1,6 +1,6 @@
 import { computed, h } from 'vue';
 import type { Component, ComputedRef, VNode } from 'vue';
-import type { DataTableColumn } from 'naive-ui';
+import type { DataTableBaseColumn } from 'naive-ui';
 import { $t } from '@/locales';
 import { useAuthStore } from '@/store/modules/auth';
 import TableActionsComponent from '@/components/common/table-actions.vue';
@@ -17,7 +17,7 @@ export interface UseTableActionsOptions {
 }
 
 export interface UseTableActionsResult<R> {
-  column: DataTableColumn<R>;
+  column: DataTableBaseColumn<R> & { key: 'actions' };
   render: (row: R) => VNode;
   isEmpty: ComputedRef<boolean>;
 }
@@ -38,7 +38,7 @@ export function useTableActions<R>(
     return h(TableActionsComponent as Component, { row, actions, maxVisible });
   }
 
-  const column: DataTableColumn<R> = {
+  const column: DataTableBaseColumn<R> & { key: 'actions' } = {
     key: 'actions',
     get title() {
       return $t('common.operate');

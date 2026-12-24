@@ -378,9 +378,10 @@ const modelActions = useTableActions<Api.AI.Deployment>([
   {
     key: 'disable',
     i18nKey: 'aiModel.disabled',
-    kind: 'primary',
+    kind: 'danger',
     permission: AI_ACTIONS.deploymentStatus,
     visible: row => row.status === 'enabled',
+    confirm: { i18nKey: 'common.confirmDisable', positiveText: $t('common.confirm') },
     onClick: toggle
   },
   {
@@ -535,8 +536,8 @@ watch(
         <NFormItem label="模型类型">
           <AppSelect
             :value="form.model_type"
-            @update:value="changeModelType"
             :options="MODEL_TYPES.map(x => ({ label: x, value: x }))"
+            @update:value="changeModelType"
           />
         </NFormItem>
         <NFormItem :label="$t('aiModel.deploymentProtocol')" required>

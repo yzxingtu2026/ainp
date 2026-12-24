@@ -1,8 +1,9 @@
 <script setup lang="tsx">
-import { computed, h, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import type { DataTableColumns, FormInst, SelectOption } from 'naive-ui';
-import { NButton, NPopconfirm, NSpace } from 'naive-ui';
+import { NButton, NSpace } from 'naive-ui';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { REG_PWD, REG_SYSTEM_USERNAME } from '@/constants/reg';
 import { ACTIVATION_STATUS } from '@/constants/codeset';
 import { SYSTEM_ACTIONS } from '@/constants/system';
@@ -103,6 +104,55 @@ function roleNames(row: Api.Account.Record) {
   return row.roles.map(role => role.name || role.code).join(', ') || '-';
 }
 
+const accountActions = useTableActions<Api.Account.Record>([
+  {
+    key: 'edit',
+    i18nKey: 'common.edit',
+    kind: 'primary',
+    permission: SYSTEM_ACTIONS.accountUpdate,
+    onClick: openEditor
+  },
+  {
+    key: 'assignRoles',
+    i18nKey: 'page.account.assignRoles',
+    kind: 'primary',
+    permission: SYSTEM_ACTIONS.accountRolesUpdate,
+    onClick: openRoles
+  },
+  {
+    key: 'resetPassword',
+    i18nKey: 'page.account.resetPassword',
+    kind: 'primary',
+    permission: SYSTEM_ACTIONS.accountPasswordReset,
+    onClick: openPassword
+  },
+  {
+    key: 'identities',
+    i18nKey: 'page.account.externalIdentities',
+    kind: 'primary',
+    permission: SYSTEM_ACTIONS.accountIdentityManage,
+    onClick: openIdentities
+  },
+  {
+    key: 'disable',
+    i18nKey: 'page.account.disable',
+    kind: 'danger',
+    permission: SYSTEM_ACTIONS.accountStatusUpdate,
+    visible: row => row.status === ACTIVATION_STATUS.enabled,
+    disabled: isCurrentAccount,
+    confirm: { i18nKey: 'page.account.confirmDisable', positiveText: $t('common.confirm') },
+    onClick: row => handleStatus(row, ACTIVATION_STATUS.disabled)
+  },
+  {
+    key: 'enable',
+    i18nKey: 'page.account.enable',
+    kind: 'primary',
+    permission: SYSTEM_ACTIONS.accountStatusUpdate,
+    visible: row => row.status !== ACTIVATION_STATUS.enabled,
+    onClick: row => handleStatus(row, ACTIVATION_STATUS.enabled)
+  }
+]);
+
 const columns = computed<NaiveUI.TableColumn<Api.Account.Record>[]>(() => [
   { title: $t('page.account.username'), key: 'username', sortField: 'username', minWidth: 140 },
   { title: $t('page.account.displayName'), key: 'display_name', minWidth: 140 },
@@ -135,77 +185,7 @@ const columns = computed<NaiveUI.TableColumn<Api.Account.Record>[]>(() => [
     width: 160,
     render: row => formatDateTime(row.updated_at)
   },
-  {
-    title: $t('common.action'),
-    key: 'actions',
-    width: 460,
-    fixed: 'right',
-    render: row =>
-      h(NSpace, null, {
-        default: () =>
-          [
-            can(SYSTEM_ACTIONS.accountUpdate)
-              ? h(NButton, { size: 'small', onClick: () => openEditor(row) }, { default: () => $t('common.edit') })
-              : null,
-            can(SYSTEM_ACTIONS.accountRolesUpdate)
-              ? h(
-                  NButton,
-                  { size: 'small', type: 'primary', ghost: true, onClick: () => openRoles(row) },
-                  { default: () => $t('page.account.assignRoles') }
-                )
-              : null,
-            can(SYSTEM_ACTIONS.accountPasswordReset)
-              ? h(
-                  NButton,
-                  { size: 'small', onClick: () => openPassword(row) },
-                  { default: () => $t('page.account.resetPassword') }
-                )
-              : null,
-            can(SYSTEM_ACTIONS.accountIdentityManage)
-              ? h(
-                  NButton,
-                  { size: 'small', onClick: () => openIdentities(row) },
-                  { default: () => $t('page.account.externalIdentities') }
-                )
-              : null,
-            can(SYSTEM_ACTIONS.accountStatusUpdate)
-              ? h(
-                  NPopconfirm,
-                  {
-                    onPositiveClick: () =>
-                      handleStatus(
-                        row,
-                        row.status === ACTIVATION_STATUS.enabled
-                          ? ACTIVATION_STATUS.disabled
-                          : ACTIVATION_STATUS.enabled
-                      )
-                  },
-                  {
-                    trigger: () =>
-                      h(
-                        NButton,
-                        {
-                          size: 'small',
-                          type: row.status === ACTIVATION_STATUS.enabled ? 'warning' : 'success',
-                          disabled: isCurrentAccount(row) && row.status === ACTIVATION_STATUS.enabled
-                        },
-                        {
-                          default: () =>
-                            row.status === ACTIVATION_STATUS.enabled
-                              ? $t('page.account.disable')
-                              : $t('page.account.enable')
-                        }
-                      ),
-                    default: () =>
-                      row.status === ACTIVATION_STATUS.enabled
-                        ? $t('page.account.confirmDisable')
-                        : $t('page.account.confirmEnable')
-                  }
-                )
-              : null
-          ].filter(Boolean)
-      })
-  }
+  ...(accountActions.isEmpty.value ? [] : [accountActions.column])
 ]);
 
 const { sortableColumns, onUpdateSorter } = useTableSort(columns, async sort => {
@@ -289,6 +269,16 @@ function openPassword(account: Api.Account.Record) {
   passwordVisible.value = true;
 }
 
+const identityActions = useTableActions<Api.Account.ManagedIdentity>([
+  {
+    key: 'unbind',
+    i18nKey: 'page.account.unbindIdentity',
+    kind: 'danger',
+    confirm: { i18nKey: 'page.account.confirmUnbindIdentity', positiveText: $t('common.confirm') },
+    onClick: removeIdentity
+  }
+]);
+
 const identityColumns = computed<DataTableColumns<Api.Account.ManagedIdentity>>(() => [
   { title: $t('page.account.identityProvider'), key: 'provider', minWidth: 130 },
   {
@@ -303,25 +293,7 @@ const identityColumns = computed<DataTableColumns<Api.Account.ManagedIdentity>>(
     width: 170,
     render: row => formatDateTime(row.verified_at)
   },
-  {
-    title: $t('common.action'),
-    key: 'actions',
-    width: 100,
-    render: row =>
-      h(
-        NPopconfirm,
-        { onPositiveClick: () => removeIdentity(row) },
-        {
-          trigger: () =>
-            h(
-              NButton,
-              { size: 'small', type: 'error', ghost: true },
-              { default: () => $t('page.account.unbindIdentity') }
-            ),
-          default: () => $t('page.account.confirmUnbindIdentity')
-        }
-      )
-  }
+  identityActions.column
 ]);
 
 async function loadIdentities() {

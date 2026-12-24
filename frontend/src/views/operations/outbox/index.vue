@@ -1,16 +1,15 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import type { DataTableColumns } from 'naive-ui';
-import { NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NPagination, NPopconfirm, NSpace } from 'naive-ui';
+import { NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDrawer, NDrawerContent, NInput, NPagination, NSpace } from 'naive-ui';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
-import { useAuth } from '@/hooks/business/auth';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { OPERATIONS_ACTIONS } from '@/constants/operations';
 import { $t } from '@/locales';
 import { fetchOutboxDetail, fetchOutboxList, fetchRetryOutbox } from '@/service/api';
 import { formatDateTime } from '@/utils/datetime';
 
 defineOptions({ name: 'OperationsOutbox' });
-const { hasAuth } = useAuth();
 const loading = ref(false);
 const rows = ref<Api.Operations.OutboxEvent[]>([]);
 const total = ref(0);
@@ -19,16 +18,31 @@ const detail = ref<Api.Operations.OutboxDetail | null>(null);
 const drawer = ref(false);
 const statuses = ['pending', 'processing', 'published', 'failed', 'dead'];
 const statusOptions = computed(() => statuses.map(value => ({ value, label: $t(`operations.status.${value}` as any) })));
+const outboxActions = useTableActions<Api.Operations.OutboxEvent>([
+  {
+    key: 'detail',
+    i18nKey: 'common.detail',
+    kind: 'primary',
+    permission: OPERATIONS_ACTIONS.outboxListDeliveries,
+    onClick: row => openDetail(row.id)
+  },
+  {
+    key: 'retry',
+    i18nKey: 'operations.retry',
+    kind: 'danger',
+    permission: OPERATIONS_ACTIONS.outboxRetry,
+    visible: row => ['failed', 'dead'].includes(row.status),
+    confirm: { i18nKey: 'operations.confirmAction', positiveText: $t('common.confirm') },
+    onClick: row => retry(row.id)
+  }
+]);
 const columns = computed<DataTableColumns<Api.Operations.OutboxEvent>>(() => [
   { title: $t('operations.eventType'), key: 'event_type', ellipsis: { tooltip: true } },
   { title: $t('operations.aggregate'), key: 'aggregate_id', ellipsis: { tooltip: true }, render: r => `${r.aggregate_type || '-'}/${r.aggregate_id || '-'}` },
   { title: $t('operations.statusLabel'), key: 'status', width: 120, render: renderStatusTag(r => statusKindOf('run', r.status), r => $t(`operations.status.${r.status}` as any)) },
   { title: $t('operations.attempts'), key: 'attempts', width: 90 },
   { title: $t('operations.occurredAt'), key: 'occurred_at', width: 180, render: r => formatDateTime(r.occurred_at) },
-  { title: $t('common.action'), key: 'action', width: 170, render: r => h(NSpace, null, { default: () => [
-    ...(hasAuth(OPERATIONS_ACTIONS.outboxListDeliveries) ? [h(NButton, { size: 'small', onClick: () => openDetail(r.id) }, { default: () => $t('common.detail') })] : []),
-    ...(hasAuth(OPERATIONS_ACTIONS.outboxRetry) && ['failed', 'dead'].includes(r.status) ? [h(NPopconfirm, { onPositiveClick: () => retry(r.id) }, { trigger: () => h(NButton, { size: 'small', type: 'primary' }, { default: () => $t('operations.retry') }), default: () => $t('operations.confirmAction') })] : [])
-  ] }) }
+  ...(outboxActions.isEmpty.value ? [] : [outboxActions.column])
 ]);
 async function load() {
   loading.value = true;

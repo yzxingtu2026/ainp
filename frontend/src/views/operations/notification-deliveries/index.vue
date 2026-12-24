@@ -1,20 +1,19 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import type { DataTableColumns } from 'naive-ui';
 import {
-  NButton, NCard, NDataTable, NDescriptions, NDescriptionsItem, NDivider,
-  NDrawer, NDrawerContent, NEmpty, NPagination, NPopconfirm, NSpace, NTag
+  NCard, NDataTable, NDescriptions, NDescriptionsItem, NDivider,
+  NDrawer, NDrawerContent, NEmpty, NPagination, NSpace, NTag
 } from 'naive-ui';
 import StatusTag from '@/components/common/status-tag.vue';
 import { renderStatusTag, statusKindOf } from '@/hooks/common/status-tag';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { $t } from '@/locales';
-import { useAuth } from '@/hooks/business/auth';
 import { OPERATIONS_ACTIONS } from '@/constants/operations';
 import { fetchDeliveryDetail, fetchDeliveryList, fetchRetryDelivery } from '@/service/api';
 import { formatDateTime } from '@/utils/datetime';
 
 defineOptions({ name: 'OperationsNotificationDeliveries' });
-const { hasAuth } = useAuth();
 
 const loading = ref(false);
 const records = ref<Api.Operations.DeliveryItem[]>([]);
@@ -60,6 +59,25 @@ const channelOptions = computed(() =>
   }))
 );
 
+const deliveryActions = useTableActions<Api.Operations.DeliveryItem>([
+  {
+    key: 'detail',
+    i18nKey: 'common.detail',
+    kind: 'primary',
+    permission: OPERATIONS_ACTIONS.notificationDeliveryGet,
+    onClick: openDetail
+  },
+  {
+    key: 'retry',
+    i18nKey: 'notificationAdmin.retry',
+    kind: 'danger',
+    permission: OPERATIONS_ACTIONS.notificationDeliveryRetry,
+    visible: row => row.status === 'failed' || row.status === 'dead',
+    confirm: { i18nKey: 'notificationAdmin.retryConfirm', positiveText: $t('common.confirm') },
+    onClick: handleRetry
+  }
+]);
+
 const columns = computed<DataTableColumns<Api.Operations.DeliveryItem>>(() => [
   {
     title: $t('notificationAdmin.colChannel'),
@@ -95,38 +113,7 @@ const columns = computed<DataTableColumns<Api.Operations.DeliveryItem>>(() => [
     width: 170,
     render: row => formatDateTime(row.created_at)
   },
-  {
-    title: $t('common.action'),
-    key: 'actions',
-    width: 160,
-    fixed: 'right',
-    render: row =>
-      h(NSpace, null, {
-        default: () => [
-          ...(hasAuth(OPERATIONS_ACTIONS.notificationDeliveryGet)
-            ? [
-                h(
-                  NButton,
-                  { size: 'small', type: 'info', ghost: true, onClick: () => openDetail(row) },
-                  { default: () => $t('common.detail') }
-                )
-              ]
-            : []),
-          ...(hasAuth(OPERATIONS_ACTIONS.notificationDeliveryRetry) && (row.status === 'failed' || row.status === 'dead')
-            ? [
-                h(
-                  NPopconfirm,
-                  { onPositiveClick: () => handleRetry(row) },
-                  {
-                    trigger: () => h(NButton, { size: 'small', type: 'primary' }, { default: () => $t('notificationAdmin.retry') }),
-                    default: () => $t('notificationAdmin.retryConfirm')
-                  }
-                )
-              ]
-            : [])
-        ]
-      })
-  }
+  ...(deliveryActions.isEmpty.value ? [] : [deliveryActions.column])
 ]);
 
 async function loadList() {
