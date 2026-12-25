@@ -14,6 +14,8 @@ interface Props {
   showIcons: boolean;
   /** 分组标题是否显示图标，独立于子菜单项图标 */
   showGroupIcons?: boolean;
+  /** 分组是否渲染为可折叠目录而非常展开分区 */
+  collapsibleGroups?: boolean;
   /** 本层菜单树根本身就是子菜单（标签分割侧栏 / 嵌套层），根级图标也受 showIcons 控制 */
   rootIsSubmenu?: boolean;
   /** 选中路径，用于初始展开与祖先高亮 */
@@ -25,6 +27,7 @@ interface Props {
 const props = withDefaults(defineProps<Props>(), {
   rootIsSubmenu: false,
   showGroupIcons: false,
+  collapsibleGroups: false,
   activePath: () => [],
   nested: false
 });
@@ -48,7 +51,7 @@ function hasChildren(menu: App.Global.Menu) {
 }
 
 function isGroup(menu: App.Global.Menu) {
-  return isInlineGroup(menu, props.rootIsSubmenu);
+  return isInlineGroup(menu, props.rootIsSubmenu, props.collapsibleGroups);
 }
 
 function keepIcon() {

@@ -13,6 +13,8 @@ declare namespace App {
       showIcons: boolean;
       /** Whether group titles render icons, independent from submenu item icons */
       showGroupIcons: boolean;
+      /** Whether groups render as collapsible directories instead of always-open sections */
+      collapsibleGroups: boolean;
       /** Whether submenu leaf items render in a compact two-column grid */
       twoColumn: boolean;
     }
@@ -929,6 +931,8 @@ declare namespace App {
             showIconsTip: string;
             showGroupIcons: string;
             showGroupIconsTip: string;
+            collapsibleGroups: string;
+            collapsibleGroupsTip: string;
             twoColumn: string;
             twoColumnTip: string;
           };

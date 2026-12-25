@@ -690,6 +690,9 @@ const local: App.I18n.Schema = {
           'When off, submenu items show text only; top-level tabs/entries and the collapsed sider always keep icons',
         showGroupIcons: 'Group Title Icons',
         showGroupIconsTip: 'Independent from submenu item icons; controls whether group titles carry an icon',
+        collapsibleGroups: 'Collapsible Groups',
+        collapsibleGroupsTip:
+          'When on, groups become collapsible directories expanded only along the active path; when off, groups stay always open',
         twoColumn: 'Compact Two Columns',
         twoColumnTip:
           'Submenu leaf items render in a compact two-column grid; group titles and collapsible directories span both columns; collapsed sider falls back to one column'

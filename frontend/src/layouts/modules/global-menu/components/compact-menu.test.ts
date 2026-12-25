@@ -106,3 +106,17 @@ describe('compact group title icons', () => {
     hidden.unmount();
   });
 });
+
+describe('compact collapsible groups', () => {
+  it('renders groups as toggleable rows expanded along the active path', async () => {
+    const wrapper = mountCompact({ collapsibleGroups: true });
+    expect(wrapper.findAll('.compact-menu__title')).toHaveLength(0);
+    expect(wrapper.text()).toContain('智能体');
+    const aiRow = wrapper.findAll('.compact-menu__row').find(row => row.text().includes('AI 中心'))!;
+    await aiRow.trigger('click');
+    expect(wrapper.text()).not.toContain('智能体');
+    await aiRow.trigger('click');
+    expect(wrapper.text()).toContain('智能体');
+    wrapper.unmount();
+  });
+});

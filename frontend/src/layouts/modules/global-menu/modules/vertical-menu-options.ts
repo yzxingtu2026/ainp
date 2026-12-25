@@ -7,13 +7,15 @@ export interface VerticalMenuStyle {
   showIcons?: boolean;
   /** 分组标题是否显示图标，独立于子菜单项图标 */
   showGroupIcons?: boolean;
+  /** 分组是否渲染为可折叠目录而非常展开分区 */
+  collapsibleGroups?: boolean;
   /** 传入的菜单树根本身就是子菜单（顶层标签分割侧栏），根级图标也受 showIcons 控制 */
   rootIsSubmenu?: boolean;
 }
 
 /** 顶级非 demo 目录 → 常展开分组；单列树与两列紧凑共用同一分组语义 */
-export function isInlineGroup(menu: App.Global.Menu, rootIsSubmenu: boolean): boolean {
-  return Boolean(menu.children?.length) && !rootIsSubmenu && normalizeMenuZone(menu.zone) !== 'demo';
+export function isInlineGroup(menu: App.Global.Menu, rootIsSubmenu: boolean, collapsibleGroups = false): boolean {
+  return Boolean(menu.children?.length) && !rootIsSubmenu && !collapsibleGroups && normalizeMenuZone(menu.zone) !== 'demo';
 }
 
 /**
@@ -29,8 +31,11 @@ export function transformMenusToVerticalOptions(
 ): MenuOption[] {
   const showIcons = style.showIcons !== false;
   const showGroupIcons = style.showGroupIcons === true;
+  const collapsibleGroups = style.collapsibleGroups === true;
   const rootIsSubmenu = style.rootIsSubmenu === true;
-  return menus.map(menu => toVerticalOption(menu, collapsed, true, showIcons, showGroupIcons, rootIsSubmenu));
+  return menus.map(menu =>
+    toVerticalOption(menu, collapsed, true, showIcons, showGroupIcons, collapsibleGroups, rootIsSubmenu)
+  );
 }
 
 function toVerticalOption(
@@ -39,13 +44,16 @@ function toVerticalOption(
   topLevel: boolean,
   showIcons: boolean,
   showGroupIcons: boolean,
+  collapsibleGroups: boolean,
   rootIsSubmenu: boolean
 ): MenuOption {
   const children = menu.children?.length
-    ? menu.children.map(child => toVerticalOption(child, collapsed, false, showIcons, showGroupIcons, rootIsSubmenu))
+    ? menu.children.map(child =>
+        toVerticalOption(child, collapsed, false, showIcons, showGroupIcons, collapsibleGroups, rootIsSubmenu)
+      )
     : undefined;
 
-  if (children && !collapsed && topLevel && isInlineGroup(menu, rootIsSubmenu)) {
+  if (children && !collapsed && topLevel && isInlineGroup(menu, rootIsSubmenu, collapsibleGroups)) {
     return {
       type: 'group',
       key: menu.key,

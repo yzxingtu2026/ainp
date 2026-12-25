@@ -109,3 +109,12 @@ test('group titles render an icon only while showGroupIcons is on', () => {
   const aiHidden = hidden.find(item => item.key === 'ai') as { label: unknown };
   assert.equal(aiHidden.label, 'ai');
 });
+
+test('collapsibleGroups turns always-open groups into collapsible submenus', () => {
+  const options = transformMenusToVerticalOptions(menus, false, { collapsibleGroups: true });
+  const ai = options.find(item => item.key === 'ai') as { type?: string; children?: unknown[] };
+  assert.notEqual(ai.type, 'group');
+  assert.ok(ai.children?.length);
+  const demo = options.find(item => item.key === 'demo') as { type?: string };
+  assert.notEqual(demo.type, 'group');
+});

@@ -34,6 +34,7 @@ const siderOptions = computed(() =>
   transformMenusToVerticalOptions(secondLevelMenus.value, false, {
     showIcons: submenuStyle.value.showIcons,
     showGroupIcons: submenuStyle.value.showGroupIcons,
+    collapsibleGroups: submenuStyle.value.collapsibleGroups,
     rootIsSubmenu: true
   })
 );
@@ -92,6 +93,7 @@ watch(
         :selected-key="selectedKey"
         :show-icons="submenuStyle.showIcons"
         :show-group-icons="submenuStyle.showGroupIcons"
+        :collapsible-groups="submenuStyle.collapsibleGroups"
         root-is-submenu
         :active-path="activePath"
         @select="routerPushByKeyWithMetaQuery"

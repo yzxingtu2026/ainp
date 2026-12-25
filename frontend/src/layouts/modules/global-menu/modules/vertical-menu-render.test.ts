@@ -88,3 +88,19 @@ describe('vertical grouped menu rendering', () => {
     wrapper.unmount();
   });
 });
+
+describe('collapsible groups rendering', () => {
+  it('renders groups as submenus without group titles when collapsibleGroups is on', () => {
+    const wrapper = mount(NMenu, {
+      props: {
+        options: transformMenusToVerticalOptions(menus, false, { collapsibleGroups: true }),
+        value: 'ai_agents',
+        expandedKeys: ['ai']
+      }
+    });
+    expect(wrapper.findAll('.n-menu-item-group-title').length).toBe(0);
+    expect(wrapper.findAll('.n-submenu').length).toBeGreaterThan(0);
+    expect(wrapper.text()).toContain('智能体');
+    wrapper.unmount();
+  });
+});

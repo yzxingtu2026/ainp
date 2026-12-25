@@ -32,7 +32,8 @@ const useCompact = computed(() => submenuStyle.value.twoColumn && !appStore.side
 const menuOptions = computed(() =>
   transformMenusToVerticalOptions(routeStore.menus, appStore.siderCollapse, {
     showIcons: submenuStyle.value.showIcons,
-    showGroupIcons: submenuStyle.value.showGroupIcons
+    showGroupIcons: submenuStyle.value.showGroupIcons,
+    collapsibleGroups: submenuStyle.value.collapsibleGroups
   })
 );
 
@@ -71,6 +72,7 @@ watch(
         :selected-key="selectedKey"
         :show-icons="submenuStyle.showIcons"
         :show-group-icons="submenuStyle.showGroupIcons"
+        :collapsible-groups="submenuStyle.collapsibleGroups"
         :active-path="activePath"
         @select="routerPushByKeyWithMetaQuery"
       />
