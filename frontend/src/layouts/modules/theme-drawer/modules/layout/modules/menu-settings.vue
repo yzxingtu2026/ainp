@@ -19,6 +19,12 @@ const themeStore = useThemeStore();
       </template>
       <NSwitch v-model:value="themeStore.submenuStyle.showIcons" />
     </SettingItem>
+    <SettingItem :label="$t('theme.layout.submenu.showGroupIcons')">
+      <template #suffix>
+        <IconTooltip :desc="$t('theme.layout.submenu.showGroupIconsTip')" />
+      </template>
+      <NSwitch v-model:value="themeStore.submenuStyle.showGroupIcons" />
+    </SettingItem>
     <SettingItem :label="$t('theme.layout.submenu.twoColumn')">
       <template #suffix>
         <IconTooltip :desc="$t('theme.layout.submenu.twoColumnTip')" />

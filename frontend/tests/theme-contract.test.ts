@@ -286,8 +286,8 @@ describe('appearance UI convergence', () => {
 
     const settings = initThemeSettings();
     expect(settings.layout.mode).toBe('vertical');
-    expect(settings.layout.submenu.vertical).toEqual({ showIcons: true, twoColumn: false });
-    expect(settings.layout.submenu['top-hybrid-header-first']).toEqual({ showIcons: false, twoColumn: false });
+    expect(settings.layout.submenu.vertical).toEqual({ showIcons: true, showGroupIcons: false, twoColumn: false });
+    expect(settings.layout.submenu['top-hybrid-header-first']).toEqual({ showIcons: false, showGroupIcons: false, twoColumn: false });
   });
 
   it('submenu knobs are stored per layout mode', () => {

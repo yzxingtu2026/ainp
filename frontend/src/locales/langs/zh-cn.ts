@@ -667,6 +667,8 @@ const local: App.I18n.Schema = {
         title: '子菜单样式',
         showIcons: '子菜单显示图标',
         showIconsTip: '关闭后子菜单仅显示文字；顶级标签/条目与侧栏收起态始终保留图标',
+        showGroupIcons: '分组标题显示图标',
+        showGroupIconsTip: '独立于子菜单图标开关，控制分组标题是否带图标',
         twoColumn: '两列紧凑布局',
         twoColumnTip: '子菜单叶子项按两列紧凑排布，分组标题与可折叠目录跨两列；侧栏收起态回落单列'
       },

@@ -1,9 +1,12 @@
 import type { MenuOption } from 'naive-ui';
+import { h } from 'vue';
 import { normalizeMenuZone } from '@/utils/menu-zone';
 
 export interface VerticalMenuStyle {
   /** 子菜单项是否显示图标；顶级条目与收起态始终保留图标 */
   showIcons?: boolean;
+  /** 分组标题是否显示图标，独立于子菜单项图标 */
+  showGroupIcons?: boolean;
   /** 传入的菜单树根本身就是子菜单（顶层标签分割侧栏），根级图标也受 showIcons 控制 */
   rootIsSubmenu?: boolean;
 }
@@ -25,8 +28,9 @@ export function transformMenusToVerticalOptions(
   style: VerticalMenuStyle = {}
 ): MenuOption[] {
   const showIcons = style.showIcons !== false;
+  const showGroupIcons = style.showGroupIcons === true;
   const rootIsSubmenu = style.rootIsSubmenu === true;
-  return menus.map(menu => toVerticalOption(menu, collapsed, true, showIcons, rootIsSubmenu));
+  return menus.map(menu => toVerticalOption(menu, collapsed, true, showIcons, showGroupIcons, rootIsSubmenu));
 }
 
 function toVerticalOption(
@@ -34,17 +38,25 @@ function toVerticalOption(
   collapsed: boolean,
   topLevel: boolean,
   showIcons: boolean,
+  showGroupIcons: boolean,
   rootIsSubmenu: boolean
 ): MenuOption {
   const children = menu.children?.length
-    ? menu.children.map(child => toVerticalOption(child, collapsed, false, showIcons, rootIsSubmenu))
+    ? menu.children.map(child => toVerticalOption(child, collapsed, false, showIcons, showGroupIcons, rootIsSubmenu))
     : undefined;
 
   if (children && !collapsed && topLevel && isInlineGroup(menu, rootIsSubmenu)) {
     return {
       type: 'group',
       key: menu.key,
-      label: menu.label,
+      label:
+        showGroupIcons && menu.icon
+          ? () =>
+              h('span', { class: 'vertical-group-title' }, [
+                h('span', { class: 'vertical-group-title__icon' }, menu.icon!()),
+                menu.label
+              ])
+          : menu.label,
       children
     };
   }

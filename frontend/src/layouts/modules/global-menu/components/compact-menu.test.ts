@@ -96,3 +96,13 @@ describe('compact two-column menu', () => {
     wrapper.unmount();
   });
 });
+describe('compact group title icons', () => {
+  it('follows the showIcons knob', () => {
+    const shown = mountCompact({ showGroupIcons: true });
+    expect(shown.find('.compact-menu__title .menu-icon').exists()).toBe(true);
+    shown.unmount();
+    const hidden = mountCompact({ showGroupIcons: false });
+    expect(hidden.find('.compact-menu__title .menu-icon').exists()).toBe(false);
+    hidden.unmount();
+  });
+});

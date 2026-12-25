@@ -70,4 +70,21 @@ describe('vertical grouped menu rendering', () => {
     expect(wrapper.findAll('.menu-icon').length).toBe(2);
     wrapper.unmount();
   });
+
+  it('renders the group title icon while showGroupIcons is on', () => {
+    const withIcons = menus.map(item => ({
+      ...item,
+      icon: () => h('i', { class: 'menu-icon' }),
+      children: item.children?.map(child => ({ ...child, icon: () => h('i', { class: 'menu-icon' }) }))
+    }));
+    const wrapper = mount(NMenu, {
+      props: {
+        options: transformMenusToVerticalOptions(withIcons, false, { showGroupIcons: true }),
+        value: 'ai_agents',
+        expandedKeys: []
+      }
+    });
+    expect(wrapper.find('.n-menu-item-group-title .menu-icon').exists()).toBe(true);
+    wrapper.unmount();
+  });
 });

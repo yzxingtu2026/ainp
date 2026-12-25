@@ -12,6 +12,8 @@ interface Props {
   selectedKey: string;
   /** 子菜单项是否显示图标 */
   showIcons: boolean;
+  /** 分组标题是否显示图标，独立于子菜单项图标 */
+  showGroupIcons?: boolean;
   /** 本层菜单树根本身就是子菜单（标签分割侧栏 / 嵌套层），根级图标也受 showIcons 控制 */
   rootIsSubmenu?: boolean;
   /** 选中路径，用于初始展开与祖先高亮 */
@@ -22,6 +24,7 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), {
   rootIsSubmenu: false,
+  showGroupIcons: false,
   activePath: () => [],
   nested: false
 });
@@ -64,7 +67,10 @@ function toggle(key: string) {
   <div class="compact-menu" :class="{ 'compact-menu--nested': nested }">
     <template v-for="menu in menus" :key="menu.key">
       <template v-if="isGroup(menu)">
-        <div class="compact-menu__title">{{ menu.label }}</div>
+        <div class="compact-menu__title">
+          <span v-if="showGroupIcons && menu.icon" class="compact-menu__title-icon"><component :is="menu.icon" /></span>
+          {{ menu.label }}
+        </div>
         <CompactMenu
           :menus="menu.children!"
           :selected-key="selectedKey"
@@ -136,8 +142,16 @@ function toggle(key: string) {
   margin-top: 12px;
   display: flex;
   align-items: center;
+  gap: 6px;
   font-size: 12px;
   opacity: 0.65;
+}
+
+.compact-menu__title-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-size: 15px;
 }
 
 .compact-menu > .compact-menu__title:first-child {

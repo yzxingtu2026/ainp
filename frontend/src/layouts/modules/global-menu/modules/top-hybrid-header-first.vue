@@ -33,6 +33,7 @@ const submenuStyle = computed(() => themeStore.submenuStyle);
 const siderOptions = computed(() =>
   transformMenusToVerticalOptions(secondLevelMenus.value, false, {
     showIcons: submenuStyle.value.showIcons,
+    showGroupIcons: submenuStyle.value.showGroupIcons,
     rootIsSubmenu: true
   })
 );
@@ -90,6 +91,7 @@ watch(
         :menus="secondLevelMenus"
         :selected-key="selectedKey"
         :show-icons="submenuStyle.showIcons"
+        :show-group-icons="submenuStyle.showGroupIcons"
         root-is-submenu
         :active-path="activePath"
         @select="routerPushByKeyWithMetaQuery"

@@ -99,3 +99,13 @@ test('rootIsSubmenu subjects root icons to showIcons as well', () => {
   const shown = transformMenusToVerticalOptions(withIcons, false, { showIcons: true, rootIsSubmenu: true });
   for (const option of shown) assert.ok(option.icon);
 });
+
+test('group titles render an icon only while showGroupIcons is on', () => {
+  const withIcons = menus.map(item => ({ ...item, icon: () => h('i') }));
+  const shown = transformMenusToVerticalOptions(withIcons, false, { showGroupIcons: true });
+  const ai = shown.find(item => item.key === 'ai') as { label: unknown };
+  assert.equal(typeof ai.label, 'function');
+  const hidden = transformMenusToVerticalOptions(withIcons, false, { showGroupIcons: false });
+  const aiHidden = hidden.find(item => item.key === 'ai') as { label: unknown };
+  assert.equal(aiHidden.label, 'ai');
+});

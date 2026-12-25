@@ -11,6 +11,8 @@ declare namespace App {
     interface ThemeSubmenuStyle {
       /** Whether submenu items render icons (top-level tabs/entries always keep icons) */
       showIcons: boolean;
+      /** Whether group titles render icons, independent from submenu item icons */
+      showGroupIcons: boolean;
       /** Whether submenu leaf items render in a compact two-column grid */
       twoColumn: boolean;
     }
@@ -925,6 +927,8 @@ declare namespace App {
             title: string;
             showIcons: string;
             showIconsTip: string;
+            showGroupIcons: string;
+            showGroupIconsTip: string;
             twoColumn: string;
             twoColumnTip: string;
           };

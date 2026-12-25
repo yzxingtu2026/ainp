@@ -16,8 +16,8 @@ export const LOCKED_SIDER_COLLAPSED_WIDTH = 64;
 export const THEME_LAYOUT_MODES: readonly UnionKey.ThemeLayoutMode[] = ['vertical', 'top-hybrid-header-first'];
 
 export const DEFAULT_SUBMENU_STYLE: Record<UnionKey.ThemeLayoutMode, App.Theme.ThemeSubmenuStyle> = {
-  vertical: { showIcons: true, twoColumn: false },
-  'top-hybrid-header-first': { showIcons: false, twoColumn: false }
+  vertical: { showIcons: true, showGroupIcons: false, twoColumn: false },
+  'top-hybrid-header-first': { showIcons: false, showGroupIcons: false, twoColumn: false }
 };
 
 export interface ThemeSemanticPalette {
@@ -67,6 +67,8 @@ export function normalizeThemeSettings(settings: App.Theme.ThemeSetting): App.Th
         key,
         {
           showIcons: typeof persisted?.showIcons === 'boolean' ? persisted.showIcons : fallback.showIcons,
+          showGroupIcons:
+            typeof persisted?.showGroupIcons === 'boolean' ? persisted.showGroupIcons : fallback.showGroupIcons,
           twoColumn: typeof persisted?.twoColumn === 'boolean' ? persisted.twoColumn : fallback.twoColumn
         }
       ];

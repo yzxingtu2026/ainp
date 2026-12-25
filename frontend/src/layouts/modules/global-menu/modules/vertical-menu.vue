@@ -30,7 +30,10 @@ const submenuStyle = computed(() => themeStore.submenuStyle);
 const useCompact = computed(() => submenuStyle.value.twoColumn && !appStore.siderCollapse);
 
 const menuOptions = computed(() =>
-  transformMenusToVerticalOptions(routeStore.menus, appStore.siderCollapse, { showIcons: submenuStyle.value.showIcons })
+  transformMenusToVerticalOptions(routeStore.menus, appStore.siderCollapse, {
+    showIcons: submenuStyle.value.showIcons,
+    showGroupIcons: submenuStyle.value.showGroupIcons
+  })
 );
 
 const activePath = computed(() => routeStore.getSelectedMenuKeyPath(selectedKey.value));
@@ -67,6 +70,7 @@ watch(
         :menus="routeStore.menus"
         :selected-key="selectedKey"
         :show-icons="submenuStyle.showIcons"
+        :show-group-icons="submenuStyle.showGroupIcons"
         :active-path="activePath"
         @select="routerPushByKeyWithMetaQuery"
       />
@@ -94,6 +98,19 @@ watch(
   height: 28px;
   margin-top: 16px;
   font-size: 12px;
+}
+
+.vertical-group-menu :deep(.vertical-group-title) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vertical-group-menu :deep(.vertical-group-title__icon) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-size: 15px;
 }
 
 .vertical-group-menu :deep(.n-menu-item-group:first-child .n-menu-item-group-title) {
