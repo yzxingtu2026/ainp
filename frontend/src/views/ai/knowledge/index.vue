@@ -137,7 +137,6 @@ const baseColumns = computed<DataTableColumns<Api.AI.KnowledgeBase>>(() => [
         { default: () => row.name }
       )
   },
-  { title: $t('page.knowledge.code'), key: 'code', width: 140, ellipsis: { tooltip: true } },
   {
     title: $t('page.knowledge.status'),
     key: 'status',

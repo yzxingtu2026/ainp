@@ -986,7 +986,6 @@ const local: App.I18n.Schema = {
       allStatus: '全部状态',
       selectBase: '请选择一个知识库',
       name: '名称',
-      code: '代码',
       status: '状态',
       updatedAt: '更新时间',
       description: '描述',

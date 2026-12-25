@@ -1031,7 +1031,6 @@ declare namespace App {
           allStatus: string;
           selectBase: string;
           name: string;
-          code: string;
           status: string;
           updatedAt: string;
           description: string;

@@ -1011,7 +1011,6 @@ const local: App.I18n.Schema = {
       allStatus: 'All statuses',
       selectBase: 'Select a knowledge base',
       name: 'Name',
-      code: 'Code',
       status: 'Status',
       updatedAt: 'Updated at',
       description: 'Description',
