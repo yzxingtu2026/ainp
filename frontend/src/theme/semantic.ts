@@ -16,7 +16,7 @@ export const LOCKED_SIDER_COLLAPSED_WIDTH = 64;
 export const THEME_LAYOUT_MODES: readonly UnionKey.ThemeLayoutMode[] = ['vertical', 'top-hybrid-header-first'];
 
 export const DEFAULT_SUBMENU_STYLE: Record<UnionKey.ThemeLayoutMode, App.Theme.ThemeSubmenuStyle> = {
-  vertical: { showIcons: true, showGroupIcons: false, twoColumn: false },
+  vertical: { showIcons: false, showGroupIcons: true, twoColumn: true },
   'top-hybrid-header-first': { showIcons: false, showGroupIcons: false, twoColumn: false }
 };
 

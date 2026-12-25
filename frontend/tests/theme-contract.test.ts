@@ -286,24 +286,25 @@ describe('appearance UI convergence', () => {
 
     const settings = initThemeSettings();
     expect(settings.layout.mode).toBe('vertical');
-    expect(settings.layout.submenu.vertical).toEqual({ showIcons: true, showGroupIcons: false, twoColumn: false });
+    expect(settings.layout.submenu.vertical).toEqual({ showIcons: false, showGroupIcons: true, twoColumn: true });
     expect(settings.layout.submenu['top-hybrid-header-first']).toEqual({ showIcons: false, showGroupIcons: false, twoColumn: false });
   });
 
   it('submenu knobs are stored per layout mode', () => {
     const store = useThemeStore();
-    expect(store.submenuStyle.showIcons).toBe(true);
-    expect(store.submenuStyle.twoColumn).toBe(false);
+    expect(store.submenuStyle.showIcons).toBe(false);
+    expect(store.submenuStyle.showGroupIcons).toBe(true);
+    expect(store.submenuStyle.twoColumn).toBe(true);
 
-    store.submenuStyle.twoColumn = true;
+    store.submenuStyle.twoColumn = false;
     store.setThemeLayout('top-hybrid-header-first');
     expect(store.submenuStyle.showIcons).toBe(false);
     expect(store.submenuStyle.twoColumn).toBe(false);
 
     store.submenuStyle.showIcons = true;
     store.setThemeLayout('vertical');
-    expect(store.submenuStyle.showIcons).toBe(true);
-    expect(store.submenuStyle.twoColumn).toBe(true);
+    expect(store.submenuStyle.showIcons).toBe(false);
+    expect(store.submenuStyle.twoColumn).toBe(false);
   });
 
   it('sider widths stay locked and only tab split exposes auto-select', async () => {

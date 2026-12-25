@@ -3,7 +3,7 @@ import { DEFAULT_SUBMENU_STYLE } from './semantic';
 
 /** Default theme settings */
 export const themeSettings: App.Theme.ThemeSetting = {
-  themeScheme: 'light',
+  themeScheme: 'auto',
   grayscale: false,
   colourWeakness: false,
   recommendColor: false,
@@ -28,10 +28,10 @@ export const themeSettings: App.Theme.ThemeSetting = {
     animateMode: 'fade-slide'
   },
   header: {
-    height: 40,
+    height: 30,
     breadcrumb: {
       visible: true,
-      showIcon: true
+      showIcon: false
     },
     multilingual: {
       visible: true
@@ -43,7 +43,7 @@ export const themeSettings: App.Theme.ThemeSetting = {
   tab: {
     visible: true,
     cache: true,
-    height: 35,
+    height: 33,
     mode: 'chrome',
     closeTabByMiddleClick: false
   },
@@ -57,7 +57,7 @@ export const themeSettings: App.Theme.ThemeSetting = {
   footer: {
     visible: true,
     fixed: false,
-    height: 32,
+    height: 25,
     right: true
   },
   watermark: {
