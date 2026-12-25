@@ -1,0 +1,49 @@
+{
+  "code": "inbox-overview",
+  "name": "我的未读通知",
+  "enabled": true,
+  "graph_json": {
+    "schema_version": 1,
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger.manual",
+        "name": "手动运行",
+        "description": "在当前租户下查看我的站内通知。",
+        "position": { "x": 0, "y": 164 },
+        "config": {}
+      },
+      {
+        "id": "count",
+        "type": "action",
+        "name": "统计未读数量",
+        "position": { "x": 390, "y": 0 },
+        "config": { "action_id": "system.notification_unread_count", "arguments": {} }
+      },
+      {
+        "id": "list",
+        "type": "action",
+        "name": "读取未读通知",
+        "position": { "x": 390, "y": 250 },
+        "config": {
+          "action_id": "system.notification_list",
+          "arguments": { "page": 1, "page_size": 5, "unread_only": true, "exclude_archived": true }
+        }
+      },
+      {
+        "id": "end",
+        "type": "end",
+        "name": "汇总未读通知",
+        "description": "返回未读总数和最近五条未读通知。",
+        "position": { "x": 790, "y": 164 },
+        "config": { "mapping": { "unread_count": "$nodes/count/unread_count", "items": "$nodes/list/items" } }
+      }
+    ],
+    "edges": [
+      { "source": "start", "target": "count" },
+      { "source": "start", "target": "list" },
+      { "source": "count", "target": "end" },
+      { "source": "list", "target": "end" }
+    ]
+  }
+}

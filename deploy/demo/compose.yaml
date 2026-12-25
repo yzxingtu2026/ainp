@@ -1,6 +1,7 @@
 name: ainp-demo
 
 x-backend: &backend
+  platform: ${AINP_IMAGE_PLATFORM:-}
   image: ${AINP_IMAGE_REGISTRY:-ghcr.io}/yzxingtu2026/ainp-backend:${AINP_IMAGE_TAG:?set AINP_IMAGE_TAG to vMAJOR.MINOR.PATCH}
   restart: unless-stopped
   environment:
@@ -25,6 +26,7 @@ x-backend: &backend
 
 services:
   storage-init:
+    platform: ${AINP_IMAGE_PLATFORM:-}
     image: ${AINP_IMAGE_REGISTRY:-ghcr.io}/yzxingtu2026/ainp-backend:${AINP_IMAGE_TAG:?set AINP_IMAGE_TAG to vMAJOR.MINOR.PATCH}
     user: "0:0"
     restart: "no"
@@ -123,6 +125,7 @@ services:
         condition: service_healthy
 
   web:
+    platform: ${AINP_IMAGE_PLATFORM:-}
     image: ${AINP_IMAGE_REGISTRY:-ghcr.io}/yzxingtu2026/ainp-web:${AINP_IMAGE_TAG:?set AINP_IMAGE_TAG to vMAJOR.MINOR.PATCH}
     restart: unless-stopped
     ports:
