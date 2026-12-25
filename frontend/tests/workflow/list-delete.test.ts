@@ -151,7 +151,10 @@ it('returns to the preceding page after deleting the last row', async () => {
 });
 it('confirms a danger action selected from the more dropdown before deleting', async () => {
   ['workflow.get', 'workflow.run_list', 'workflow.update', 'workflow.delete'].forEach(key => api.permissions.add(key));
-  api.request.mockResolvedValueOnce({ data: { revision: 8 } }).mockResolvedValueOnce({ data: { items: [], total: 0 } });
+  api.request
+    .mockResolvedValueOnce({ data: { items: [], total: 0 } })
+    .mockResolvedValueOnce({ data: { revision: 8 } })
+    .mockResolvedValueOnce({ data: { items: [], total: 0 } });
   const wrapper = renderList();
   await flushPromises();
   await wrapper.get('.table-actions__more').trigger('click');

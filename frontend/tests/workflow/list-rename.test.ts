@@ -178,6 +178,7 @@ it('trims the submitted name and blocks blank or unchanged submissions', async (
 });
 it('collapses rename and delete into the more dropdown beyond three visible actions', async () => {
   ['workflow.get', 'workflow.run_list', 'workflow.update', 'workflow.delete'].forEach(key => api.permissions.add(key));
+  api.request.mockResolvedValueOnce({ data: { items: [], total: 0 } });
   const wrapper = renderList();
   await flushPromises();
   expect(wrapper.findAll('.table-actions__link:not(.table-actions__more)').map(link => link.text())).toEqual([
