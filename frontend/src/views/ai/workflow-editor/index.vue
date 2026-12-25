@@ -1925,7 +1925,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                   <NButton
                     v-if="
                       data.kind === 'iteration' &&
-                      !Object.keys(isObject(data.config.output) ? data.config.output : {}).length
+                        !Object.keys(isObject(data.config.output) ? data.config.output : {}).length
                     "
                     size="tiny"
                     quaternary
@@ -1938,7 +1938,7 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                   <small
                     v-if="
                       data.kind === 'iteration' &&
-                      !Object.keys(isObject(data.config.output) ? data.config.output : {}).length
+                        !Object.keys(isObject(data.config.output) ? data.config.output : {}).length
                     "
                     class="text-xs opacity-60"
                   >
@@ -1967,8 +1967,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                     :live="records[id] ?? null"
                     :hide-error="
                       !!canvasFailure &&
-                      (records[id]?.id === canvasFailure.record.parent_run_id ||
-                        records[id]?.id === canvasFailure.record.id)
+                        (records[id]?.id === canvasFailure.record.parent_run_id ||
+                          records[id]?.id === canvasFailure.record.id)
                     "
                     :active-run="activeRun"
                     :skipped="skipped.has(id)"
@@ -2200,13 +2200,13 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
                 ? { templateKeys: configTemplates, display: templateDisplay, templateSample }
                 : ['branch', 'aggregate', 'iteration.set_variable'].includes(selected.type)
                   ? {
-                      graph: selectedContext!.graph,
-                      nodeId: selected.id,
-                      ...(selected.type === 'branch' && {
-                        canvasId: selectedId,
-                        dropTarget: bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null
-                      })
-                    }
+                    graph: selectedContext!.graph,
+                    nodeId: selected.id,
+                    ...(selected.type === 'branch' && {
+                      canvasId: selectedId,
+                      dropTarget: bindDrag?.target?.nodeId === selectedId ? bindDrag.target : null
+                    })
+                  }
                   : {}
             "
             :catalog="
@@ -2219,8 +2219,8 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
           <NButton
             v-if="
               selected.type !== 'iteration' &&
-              !selectedContext?.parent &&
-              graph.nodes.some(node => node.type === 'iteration' && bindingSources(graph, selected!.id).has(node.id))
+                !selectedContext?.parent &&
+                graph.nodes.some(node => node.type === 'iteration' && bindingSources(graph, selected!.id).has(node.id))
             "
             class="mb-3"
             :disabled="!editable"
@@ -2304,9 +2304,9 @@ watch([code, () => auth.userInfo.tenantId, () => auth.userInfo.userId], load, { 
               type="primary"
               :disabled="
                 !loopChoice ||
-                !loopField.trim() ||
-                Boolean(loopComposer?.targetId && !loopTargetField.trim()) ||
-                Boolean(loopMode === 'flatten' && loopSourceSchema?.type && loopSourceSchema.type !== 'array')
+                  !loopField.trim() ||
+                  Boolean(loopComposer?.targetId && !loopTargetField.trim()) ||
+                  Boolean(loopMode === 'flatten' && loopSourceSchema?.type && loopSourceSchema.type !== 'array')
               "
               @click="saveLoopBinding"
             >

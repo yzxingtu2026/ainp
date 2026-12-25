@@ -330,8 +330,8 @@ function confirm() {
                         <NButton
                           v-if="
                             thumbs.failedIds[item.id] &&
-                            item.thumb_status === 'ready' &&
-                            (isImageContentType(item.content_type) || isVideoContentType(item.content_type))
+                              item.thumb_status === 'ready' &&
+                              (isImageContentType(item.content_type) || isVideoContentType(item.content_type))
                           "
                           size="tiny"
                           quaternary
