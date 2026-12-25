@@ -1,243 +1,147 @@
 <div align="center">
 
-<img src="frontend/public/brand/ainp-logo.svg" alt="AINP Logo" width="128" />
+<img src="frontend/public/brand/ainp-logo.svg" alt="AINP Logo" width="80" />
 
-# AINP
+# AINP · AI Native Platform
 
-**AI Native Platform — 面向企业业务的 AI 原生 SaaS 能力平台**
+**让 AI 和员工用同一套业务规则办事。**
 
-让 AI 成为企业系统的一级参与者：理解业务能力、编排标准动作、遵守治理边界。
+[在线体验](#在线体验) · [5 分钟 Docker Demo](docs/guides/docker-demo.md) · [4 分 22 秒视频](https://www.bilibili.com/video/BV1tcS4zcEMq/) · [开发文档](docs/development/README.md)
 
-[![Release](https://img.shields.io/badge/release-v0.8.0-blue)](https://github.com/yzxingtu2026/ainp/releases)
-[![License](https://img.shields.io/badge/license-MITNC--NC-orange)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/yzxingtu2026/ainp)](https://github.com/yzxingtu2026/ainp/releases)
+[![License](https://img.shields.io/badge/license-source--available-orange)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)](platform/go.mod)
 [![Vue](https://img.shields.io/badge/Vue-3-4FC08D?logo=vuedotjs&logoColor=white)](frontend/)
 
 </div>
 
----
+AINP 是面向企业软件和行业 SaaS 团队的 AI 原生开发平台。把一项业务操作注册为 **Action**，就能按需让后台页面、HTTP API、工作流、Agent 和 MCP 客户端复用它。开发者在一处定义权限、业务校验和审计规则，并决定哪些操作对 AI 开放、哪些需要人工确认。
 
-## 简介
+## 在线体验
 
-AINP 是一个以**业务能力（Capability）、标准动作（Action）和元数据（Metadata）**为核心的企业级应用平台。它提供一套可持续扩展的基础框架，让 CRM、OA、WMS、MES、SRM、BI、Agent Studio、Workflow Studio 和插件市场等产品共享统一的开发模型、运行时与治理体系。
+[打开 AINP 演示站](https://demo.ainp.yzxingtu.com/home) · [哔哩哔哩](https://www.bilibili.com/video/BV1tcS4zcEMq/) · [YouTube](https://www.youtube.com/watch?v=08PJ3qn0v-s)
 
-传统企业软件围绕页面、接口和数据表组织功能，AI 只能作为外围助手接入。AINP 从一开始就把 AI 视为系统的一级参与者：AI 面向业务能力理解和规划，通过统一注册的标准动作执行操作，并始终遵守权限、租户、审批与审计边界。
-
-AINP 已在元智星图及合作伙伴的多个系统中落地应用，涵盖医疗、餐饮、电商等多个领域，真实推动企业应用全面向智能组织转型。
-
-## 产品演示
-
-[![AINP 完整产品演示](docs/demo/assets/ainp-cover-1280x720.jpg)](https://www.bilibili.com/video/BV1tcS4zcEMq/)
-
-完整演示（4 分 22 秒），涵盖 AI 操作业务系统、一句话搭建工作流、多模态生成与长期记忆：
-
-- 📺 [哔哩哔哩（国内推荐）](https://www.bilibili.com/video/BV1tcS4zcEMq/)
-- 🌏 [YouTube（海外）](https://www.youtube.com/watch?v=08PJ3qn0v-s)
-
-### 在线演示
-
-- 演示地址：https://demo.ainp.yzxingtu.com/home
 - 用户名：`demo`
 - 密码：`Demo@123`
 
-## 核心特性
+公共演示站使用共享账号，请只用示例数据。想在自己的环境试用，可以[用 Docker 创建本地管理员](docs/guides/docker-demo.md)，无需模型密钥。
 
-- **常驻 AI Workspace**：AI 工作区与业务工作区长期并存，在当前业务上下文中对话、发起任务、检查 Tool Call、处理审批。
-- **Agent Runtime**：基于 [Eino](https://github.com/cloudwego/eino) 的 Run/Step 状态机、工具确认暂停、可靠恢复与分进程 Worker 拓扑。
-- **Workflow Studio**：可视化流程编排，每个 Action 都是工作流节点，可组合人工操作、规则判断、AI 分析、审批与通知，并配有工作流 Copilot。
-- **知识库**：多格式文档摄取（含中文 PDF）、CJK 友好分块、pgvector 向量检索、在线预览与编辑。
-- **多模态生成**：图像、视频、音频生成统一接入多家供应商，同步/后台异步任务自动选路。
-- **自主记忆**：索引 + 主题文件的长期记忆模型，支持观察沉淀、纠正更新与经验积累。
-- **MCP 开放接口**：Streamable HTTP + OAuth 2.1（PKCE）授权，标准 MCP 客户端可直接发现并调用平台工具。
-- **沙箱脚本执行器**：工作流脚本节点在隔离沙箱中运行，标准输入/输出契约，作业记录全程可查。
-- **多租户与治理内建**：租户隔离、RBAC 权限、菜单自动生成、审计日志、高风险操作审批，从第一天生效。
-- **下游组装**：业务项目以 Go Module + 前端基线组合出独立产品，共享平台内核并独立发布。
+### 工作流动态演示
 
-## 核心理念
+[![AINP 工作流动态演示：从自然语言需求到可视化流程](docs/demo/assets/ainp-workflow-demo.gif)](https://www.bilibili.com/video/BV1tcS4zcEMq/)
 
-平台围绕三个 Registry 构建统一的业务描述与运行机制：
+*从工作要求开始，AI 生成工作流节点和参数，开发者在画布中检查并调整流程。*
 
-| Registry | 回答的问题 | 内容 |
-| --- | --- | --- |
-| **Capability** | 企业「具备什么业务能力」 | 采购、库存、销售、审批、知识库、AI 对话等业务领域 |
-| **Action** | 业务能力「如何执行」 | 所有操作的唯一标准入口，如 `purchase.create`、`inventory.in` |
-| **Metadata** | 能力如何「治理与展示」 | 权限、菜单、审计、OpenAPI、AI/MCP 暴露策略、工作流配置 |
+### 本地可复现示例
 
-HTTP API、工作流、Agent Tool 和 MCP Tool 最终都调用同一个 Action。AI 不直接访问数据库，也不绕过业务规则。基于统一元数据，平台自动生成或装配路由、菜单、权限、文档、工具定义与审计能力。
+[![AINP 工作流试运行成功。手动触发后，并行统计未读数量、读取通知列表，再汇总输出。](docs/demo/assets/ainp-inbox-workflow.png)](docs/guides/docker-demo.md#复现图中的工作流)
 
-业务开发者只需注册 Capability、Action 与 Menu：
+*「我的未读通知」工作流在本地 Demo 中试运行。两个只读操作并行执行，汇总未读总数和最近五条未读通知。* [复现这条工作流](docs/guides/docker-demo.md#复现图中的工作流)
 
-```go
-app.RegisterCapability(Capability{ID: "purchase", Name: "采购", Module: "erp"})
+## 从一个业务动作看 AINP
 
-app.RegisterAction(Action{
-    ID:      "purchase.order_create",
-    Handler: CreatePurchaseOrder,
-    Meta: Metadata{
-        Capability: "purchase",
-        Audit:      true,
-        HTTP:       &HTTPMeta{Method: "POST", Path: "/api/v1/purchase/orders"},
-        AI:         &AIMeta{ExposeTool: true, Risk: "medium"},
-    },
-})
-```
+员工问 AI「我有几条未读通知？」时，AI 怎么知道该查谁的消息？后台右上角的[通知铃铛](frontend/src/layouts/modules/global-header/components/notification-bell.vue)又该怎么查？
 
-字段约定见 [Action / Metadata 注册规范](docs/development/action-metadata.md)。
+[通知模块](platform/modules/system/notifications/notification_register.go)把这项查询注册成 `system.notification_unread_count`。HTTP 入口是 `POST /api/v1/notifications/unread-count`，上图的「统计未读数量」节点引用同一个 Action。服务端根据登录身份查询当前用户的通知，调用方无需传入用户 ID。经授权的 Agent 和 MCP 客户端也可以调用该工具。
 
-## 与同类开源项目的定位对比
+| 开发者定义什么 | 以通知查询为例 |
+| --- | --- |
+| **Capability** 组织业务能力 | 通知属于 `system` 能力域。 |
+| **Action** 实现具体操作 | 统计当前用户的未读通知数，返回 `unread_count`。 |
+| **Metadata** 描述谁能调用、如何调用 | 要求登录，声明 HTTP 路径、工具输入输出、只读属性和风险等级。 |
 
-AINP 与 [Dify](https://github.com/langgenius/dify)、[n8n](https://github.com/n8n-io/n8n)、[NocoBase](https://github.com/nocobase/nocobase) 各有侧重，互不替代：
+写操作还有额外约束。在[下游订单示例](platform/examples/downstream/modules/orders/catalog/register.go)中，`orders.create_with_image` 要求 `orders:create` 权限和幂等键，记录审计日志，并要求内部 Agent 在写入前请求确认。[订单服务](platform/examples/downstream/modules/orders/catalog/service.go)在同一事务中创建订单并绑定图片。
 
-| 维度 | Dify | n8n | NocoBase | AINP |
-| --- | --- | --- | --- | --- |
-| 核心定位 | LLM 应用开发平台 | 通用工作流自动化 | 低代码业务数据建模 | AI 原生企业业务平台 |
-| AI 的角色 | 应用本身（聊天机器人 / Agent / RAG 管线） | 自动化节点（AI 能力嵌入流程） | 插件化助手能力 | 一级参与者：面向业务能力理解与规划，经标准 Action 执行 |
-| 业务建模 | 以 AI 应用为中心，业务系统靠外部集成 | 以集成与自动化为中心，无业务能力模型 | 数据表 / 表单 / 页面，AI 以插件叠加 | Capability / Action / Metadata 三注册表，业务与 AI 共享同一模型 |
-| 治理边界 | 应用级权限与日志 | 执行级凭据与日志 | 面向数据与页面的角色权限 | 多租户、RBAC、审计、高风险审批内建于运行时，对 AI 同等生效 |
-| 典型场景 | 构建独立 AI 应用 | 连接系统、自动化流程 | 快速组装表单类管理系统 | AI 在治理边界内直接操作企业业务系统 |
+开发自己的业务模块，可以从 [Action 注册规范](docs/development/action-metadata.md)、[AI 工具开发](docs/development/ai-tool-development.md)和[下游应用装配](docs/development/downstream-composition.md)开始。
 
-一句话概括：Dify 解决「如何构建 AI 应用」，n8n 解决「如何连接系统」，NocoBase 解决「如何快速搭业务系统」，AINP 解决「**如何让 AI 以一级公民身份在治理边界内参与业务**」——HTTP API、工作流、Agent Tool 与 MCP Tool 调用同一个 Action，AI 不绕过业务规则、权限与审计。
+## 可以用它做什么
 
-选型建议：需要独立 AI 应用或通用自动化，Dify / n8n 更直接；需要以表单和数据为中心快速组装管理系统，NocoBase 更轻量；需要 AI 深度参与业务操作并受企业级治理约束，选 AINP。
+| 场景 | 入口与示例 |
+| --- | --- |
+| 给业务后台接入助手 | [AI 工作台](docs/development/global-ai-assistant.md)读取经服务端校验的[页面上下文](docs/development/page-context.md)，用户可以查看工具调用、确认操作、继续任务。 |
+| 把重复工作编排成流程 | [工作流编辑器](docs/development/workflow.md)可组合业务动作、条件、循环、Agent 和[沙箱脚本](docs/guides/workflow-script-io.md)。[商品短片示例](docs/guides/workflow-product-agent.md)从商品图出发，生成文案、分镜和三段视频素材，需配置相应模型。 |
+| 让助手参考企业资料 | [知识库](docs/development/ai-knowledge-runtime.md)支持中文 PDF、分块和向量检索。[个人记忆](docs/development/ai-memory-runtime.md)支持纠正与遗忘。 |
+| 在多套行业应用中复用平台 | 通过 Go Module 和[前端基线](docs/development/frontend-downstream-composition.md)装配独立应用，共用[租户隔离](docs/development/tenant-data-access.md)、[角色权限](docs/development/role-management.md)和[审计](docs/development/audit.md)。 |
 
-## 整体架构
+元智星图及合作伙伴已在医疗、餐饮、电商等领域使用 AINP。仓库包含平台和开发示例，具体行业功能由下游应用装配。
+
+<details>
+<summary>选型时可以参考哪些项目？</summary>
+
+构建独立的 AI 应用可以了解 [Dify](https://github.com/langgenius/dify)，跨系统自动化可以了解 [n8n](https://github.com/n8n-io/n8n)，通过数据模型和表单搭建后台可以了解 [NocoBase](https://github.com/nocobase/nocobase)。如果团队正在开发业务系统，希望页面、工作流和 AI 共用一套业务逻辑，可以先用上面的通知和订单示例评估 AINP。
+
+</details>
+
+## 架构与开发
 
 ```text
-                  Browser
-        ┌────────────┴────────────┐
-        │                         │
-     Vue 3 SPA              AI Workspace
-        │                         │
-        └──────── API / SSE ──────┘
-                  │
-┌─────────────────────────────────────────────┐
-│          AI Native Platform (Go)            │
-├─────────────────────────────────────────────┤
-│ Capability / Action / Metadata Registry     │
-├─────────────────────────────────────────────┤
-│ HTTP API │ MCP │ Workflow │ Agent Runtime   │
-│ Scheduler│ Queue │ Notification │ Audit     │
-│ Knowledge│ Memory │ Sandbox │ Config Center │
-├─────────────────────────────────────────────┤
-│ System │ Tenant │ Permission │ Operations   │
-│ 行业应用（医疗 / 餐饮 / 电商 等）            │
-├─────────────────────────────────────────────┤
-│ PostgreSQL + pgvector │ Redis │ Asynq       │
-└─────────────────────────────────────────────┘
+管理后台 / AI 工作台      工作流       MCP 客户端
+       │                  │              │
+     HTTP API          流程节点       授权工具
+       └──────────────────┼──────────────┘
+                   Action Registry
+               身份与权限 · 校验 · 审计
+                          │
+                业务模块 / 后台任务
+                          │
+             PostgreSQL + pgvector · Redis
 ```
 
-AI 执行链的核心约束：
+- **后端**使用 Go、Gin、GORM 和 Eino。API 与 Worker 独立运行，[Agent Runtime](docs/development/ai-agent-runtime.md)负责分步执行、暂停与恢复，[后台任务](docs/development/background-jobs.md)通过 Asynq 分队列消费。
+- **前端**使用 Vue 3、TypeScript、Vite、Pinia、Naive UI 和 Soybean Admin。工作台通过 SSE 接收执行事件。
+- **外部客户端**可通过 [MCP 和 OAuth](docs/development/mcp-oauth.md)发现已授权的工具。工具能否执行还取决于当前身份、授权范围和操作风险。
 
-- AI 只通过已注册的 Action 执行业务操作。
-- Action 统一应用鉴权、租户隔离、校验、审计和事务规则。
-- 复杂任务通过 Workflow 编排，而非由模型自由串联数据库操作。
-- 高风险操作必须支持审批、人工确认和完整追踪。
+<details>
+<summary>从源码启动开发环境</summary>
 
-运行架构详见 [Eino Runtime](docs/architecture/eino-runtime.md)。
-
-## 快速开始
-
-### Docker Compose 演示部署
-
-环境要求：Docker 24+ 与 Docker Compose v2。
+准备 Go 1.25.6+、Node.js 20.19+、pnpm 10.5+、PostgreSQL 17（含 pgvector）和 Redis。下面各终端均从仓库根目录开始。
 
 ```bash
-git clone https://github.com/yzxingtu2026/ainp.git
-cd ainp
-
-cp deploy/demo/.env.example deploy/demo/.env
-# 编辑 deploy/demo/.env：
-#   - 替换全部示例密钥（POSTGRES_PASSWORD / JWT_SECRET / CREDENTIAL_ENCRYPTION_KEY 等）
-#   - AINP_IMAGE_TAG 固定为正式版本，如 v0.8.0
-#   - PUBLIC_BASE_URL 填实际访问的 HTTPS 同源地址（不带尾部斜杠）
-
-docker compose --env-file deploy/demo/.env -f deploy/demo/compose.yaml up -d
-
-# 校验：status 为 ok 且 version 与部署 Tag 一致
-curl -fsS "$PUBLIC_BASE_URL/healthz"
-```
-
-演示栈包含 API、通用 Worker、AI Worker、PostgreSQL（pgvector）与 Redis，Web 镜像内置同源反向代理。生产部署的 TLS 透传、MCP 路径、迁移与备份约定见 [容器部署基线](docs/deployment/containers.md)；原生二进制部署见 [二进制部署 SOP](docs/development/binary-deployment.md)。
-
-### 本地开发
-
-环境要求：Go 1.25+、Node.js 20.19+、pnpm 10.5+、PostgreSQL 17+（含 pgvector）、Redis。
-
-```bash
-# 后端 API
+# 终端 1 · 仅首次复制配置，填写数据库、Redis 和本地密钥后启动 API
 cd platform
-cp configs/config.example.yaml configs/config.yaml   # 按本地环境修改数据库/Redis 等配置
+cp -n configs/config.example.yaml configs/config.yaml
 go run ./cmd/ainp
+```
 
-# 独立 Worker（另开终端）
-go run ./cmd/ainp-worker
-
-# 前端（另开终端）
+```bash
+# 终端 2 · 启动前端
 cd frontend
 pnpm install
 pnpm dev
 ```
 
-后端目录与模块边界见 [backend-layout](docs/development/backend-layout.md)，前端技术栈约束见 [frontend-stack](docs/development/frontend-stack.md)。
+访问 [本地开发站](http://localhost:9527)。若进入安装向导，完成初始化后重启 API。启用了后台任务且关闭内嵌 Worker 时，再用独立终端启动 Worker。
 
-## 技术栈
-
-| 层 | 选型 |
-| --- | --- |
-| 后端 | Go · Gin · GORM · Eino · Asynq · gocron |
-| 前端 | Vue 3 · TypeScript · Vite · Pinia · Naive UI · Soybean Admin · Monaco · Tiptap · ECharts |
-| 数据 | PostgreSQL 17+（pgvector）· Redis |
-| 协议 | 统一 API 信封 · OpenAPI · MCP（Streamable HTTP + OAuth 2.1）· SSE |
-
-## 项目结构
-
-```text
-ainp/
-├── platform/                 # Go module: github.com/yzxingtu2026/ainp/platform
-│   ├── cmd/                  # ainp(API) / ainp-worker / ainp-migrate / ainp-archcheck
-│   ├── framework/            # action, aiagentruntime, aiknowledge, aimemory,
-│   │                         # workflow, mcpserver, sandboxrunner, tenant, audit...
-│   ├── modules/              # system, operations, ai, workflow, demo
-│   ├── configs/
-│   ├── migrations/
-│   └── tests/                # 公开 API 集成测试与真实模型测试契约
-├── frontend/                 # Soybean Admin + Naive UI 管理端与 AI Workspace
-├── deploy/                   # 演示 Compose 与部署基线
-├── docker/                   # backend / web 镜像构建
-├── docs/                     # 架构、开发与部署文档
-└── scripts/                  # 发布与工程脚本
+```bash
+# 终端 3 · 独立 Worker
+cd platform
+go run ./cmd/ainp-worker
 ```
 
-## 文档
+</details>
 
-- [开发规范索引](docs/development/README.md) — Action/元数据、多租户、审计、附件、Outbox、设置系统等公共约定
-- [Eino 运行架构](docs/architecture/eino-runtime.md) · [中间件扩展](docs/guides/eino-middleware.md) · [升级指引](docs/guides/eino-upgrade.md)
-- [容器部署基线](docs/deployment/containers.md) · [二进制部署 SOP](docs/development/binary-deployment.md)
-- [测试环境契约](platform/tests/README.md) — 真实 LLM 测试环境变量与数据库夹具约定
+| 目录 | 内容 |
+| --- | --- |
+| [platform/](platform/) | API、Worker、迁移工具、[框架](platform/framework/)、[业务模块](platform/modules/)和[示例应用](platform/examples/) |
+| [frontend/](frontend/) | 管理后台、AI 工作台与工作流画布 |
+| [runner/](runner/) | [沙箱执行器](docs/development/sandbox-runner.md) |
+| [deploy/](deploy/) · [docker/](docker/) · [scripts/](scripts/) | [Docker Demo](docs/guides/docker-demo.md)、[镜像构建与容器运维](docs/deployment/containers.md)、[二进制部署](docs/development/binary-deployment.md) |
+| [docs/](docs/) | [开发规范](docs/development/README.md)、[Eino 运行架构](docs/architecture/eino-runtime.md)、[中间件扩展](docs/guides/eino-middleware.md)与[升级说明](docs/guides/eino-upgrade.md) |
 
-## 路线图
+## 路线图与贡献
 
-- **已交付（v0.8.0）**：平台核心（三 Registry、多租户、RBAC、审计）、AI Workspace、Agent Runtime、Workflow Studio、知识库、多模态生成、自主记忆、MCP 开放接口、沙箱执行器、下游组装与发布链路。
-- **行业落地**：已在元智星图及合作伙伴的多个系统中应用，涵盖医疗、餐饮、电商等领域，持续推动企业应用向智能组织转型。
-- **规划中**：Plugin Marketplace、Organization/Department 层级、租户自定义域名、更多行业场景覆盖。
+已发布的变更见 [Releases](https://github.com/yzxingtu2026/ainp/releases)。规划中的方向包括插件市场、组织与部门层级、租户自定义域名和更多行业场景。
 
-## 参与贡献
+欢迎[反馈问题](https://github.com/yzxingtu2026/ainp/issues)或提交 Pull Request。反馈部署问题时，请附系统架构、镜像版本、复现步骤和脱敏日志。请勿上传 `.env`、令牌或业务数据。
 
-欢迎提交 Issue 与 Pull Request。
-
-- `main` 为受保护分支，所有变更通过 PR 合入；提交前请确保后端与前端 CI 门禁通过。
-- 后端测试统一放置在 `platform/tests`，通过公开 API 覆盖；真实模型测试按 [测试环境契约](platform/tests/README.md) 编写，环境变量缺失时优雅跳过。
-- 新增或调整公共能力时，请同步更新 `docs/development/` 对应规范。
-- 团队协作与 Agent 规则见 `.agents/rules/`。
+`main` 为受保护分支，变更通过 PR 合入。提交前请检查前后端 CI。后端测试通过公开 API 覆盖，放在 [platform/tests](platform/tests/README.md)。调整公共能力时，请同步更新对应的[开发文档](docs/development/README.md)。协作约定见[团队规则](.agents/rules/main.md)。
 
 ## 许可证
 
-本项目采用 **[AINP License](LICENSE)**：以社区最新的 [MIT + NO CLAUDE（MITNC-1.0）](https://github.com/the-shop/mitnc) 许可证为基底，附加非商业条款。要点：
+[AINP License](LICENSE) 是源码可用（source-available）许可，含非商业条款和特定主体排除条款，未获 OSI 开源认证。
 
-- **学习免费**：个人学习、研究、实验、教育与非营利使用完全免费，可自由使用、修改与分发。
-- **组织内部免费**：任何组织（含商业公司）内部业务使用、开发、测试与评估免费。
-- **商业需授权**：对外销售、提供托管/SaaS 服务、嵌入商业产品分发等商业使用，需取得单独的商业授权（通过仓库 Issue 联系）。
-- **禁止 Claude 使用**：完整保留 MITNC Section 2 —— Anthropic, PBC 及其关联方、Claude 系列模型与爬虫不得以任何方式使用本作品（含训练、评估、蒸馏），并含明确的 TDM 退出声明。
-- 分发与衍生作品须保留上述条款（商业授权除外）。
+- 在许可范围内，个人学习、研究等非商业用途以及单一组织内部业务使用、开发、测试与评估免费。
+- 对外销售、提供商业托管或 SaaS 服务、嵌入商业产品分发等用途需要单独书面授权。可通过[仓库 Issue](https://github.com/yzxingtu2026/ainp/issues)联系元智星图。
+- 适用 [LICENSE](LICENSE) 第 2 条对 Anthropic 及相关主体和系统的限制。分发和衍生作品须保留许可要求，另有书面商业授权的按约定执行。
 
-> 说明：因含非商业与排除条款，本许可证属于 source-available 许可，并非 OSI 认证的开源许可证。本软件按「现状」提供，不附带任何担保。
+完整条件及免责声明以 [LICENSE](LICENSE) 为准。

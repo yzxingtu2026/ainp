@@ -25,14 +25,11 @@ docker build -f docker/web.Dockerfile --build-arg VERSION=dev --build-arg COMMIT
 
 ## 演示 Compose
 
-复制 `deploy/demo/.env.example` 为 `deploy/demo/.env`，替换其中全部示例密钥，并将 `AINP_IMAGE_TAG` 固定为完整 SemVer Tag。`AINP_IMAGE_REGISTRY` 默认使用 `ghcr.io`；受限网络可改为可信的 GHCR 镜像代理（例如 `ghcr.nju.edu.cn`），Compose 拉取与部署 digest 记录会统一使用该地址。代理必须完整同步 `yzxingtu2026/ainp-backend`、`yzxingtu2026/ainp-web` 的不可变 Tag，且其可用性与内容一致性由部署方验证。然后运行：
+首次在本机安装请按 [5 分钟 Docker Demo](../guides/docker-demo.md) 创建 `.env` 和管理员账号。示例默认只在 `127.0.0.1:8080` 提供 HTTP 服务。`AINP_IMAGE_PLATFORM` 只指定 AINP 镜像的运行平台，未设置时由 Docker 选择。PostgreSQL 和 Redis 跟随主机架构。
 
-```bash
-docker compose --env-file deploy/demo/.env -f deploy/demo/compose.yaml config
-docker compose --env-file deploy/demo/.env -f deploy/demo/compose.yaml up -d
-```
+已有实例请复用原来的 `deploy/demo/.env` 和持久化卷。`AINP_IMAGE_TAG` 必须固定为两个镜像均已发布的完整 SemVer Tag。`AINP_IMAGE_REGISTRY` 默认为 `ghcr.io`，受限网络可改为可信的 GHCR 镜像代理（例如 `ghcr.nju.edu.cn`）。代理必须完整同步 `yzxingtu2026/ainp-backend` 和 `yzxingtu2026/ainp-web` 的不可变 Tag，部署方应核验内容一致性。升级前请先阅读[数据库迁移与自动更新](#数据库迁移与自动更新)。
 
-`PUBLIC_BASE_URL` 必须是用户实际访问的 HTTPS 同源地址且不带尾部斜杠。公网入口应由宿主机 TLS 反向代理转发到 `WEB_BIND_ADDR:WEB_PORT`；PostgreSQL 和 Redis 不发布宿主端口。
+公网部署前，必须把 `PUBLIC_BASE_URL` 改为用户实际访问的 HTTPS 同源地址，去掉尾部斜杠。公网入口应由宿主机 TLS 反向代理转发到 `WEB_BIND_ADDR:WEB_PORT`。PostgreSQL 和 Redis 不发布宿主端口。
 
 内置 Web 镜像将 `client_max_body_size` 设为 `256m`，覆盖当前租户附件策略允许的 `200 MB` 上限及 multipart 协议开销，`/api/` 读取超时为 300 秒。宿主机 TLS 代理或 Kubernetes Ingress 必须配置不低于租户有效 `attachment.upload_policy.max_size_mb` 加 64 KiB 的请求体上限，并为最慢合法上传保留足够的读取/发送超时；否则请求会在到达 AINP 前失败。提高代理上限不会扩大应用权限，AINP 仍按 prepare expected size、Transfer Token transport、租户策略和 MIME 探测 fail-closed。代理错误与 AINP JSON 信封不同，部署监控应分别诊断 413/408/499/504 和应用 `message_key`。
 
