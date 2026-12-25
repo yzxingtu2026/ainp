@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { h } from 'vue';
 import { NMenu } from 'naive-ui';
 import { transformMenusToVerticalOptions } from './vertical-menu-options';
 
@@ -50,6 +51,56 @@ describe('vertical grouped menu rendering', () => {
     });
     expect(wrapper.findAll('.n-menu-item-group-title').length).toBe(0);
     expect(wrapper.findAll('.n-submenu').length).toBeGreaterThan(0);
+    wrapper.unmount();
+  });
+
+  it('drops submenu icons when showIcons is off while top-level keeps its icon', () => {
+    const withIcons = menus.map(item => ({
+      ...item,
+      icon: () => h('i', { class: 'menu-icon' }),
+      children: item.children?.map(child => ({ ...child, icon: () => h('i', { class: 'menu-icon' }) }))
+    }));
+    const wrapper = mount(NMenu, {
+      props: {
+        options: transformMenusToVerticalOptions(withIcons, false, { showIcons: false }),
+        value: 'ai_agents',
+        expandedKeys: []
+      }
+    });
+    expect(wrapper.findAll('.menu-icon').length).toBe(2);
+    wrapper.unmount();
+  });
+
+  it('renders the group title icon while showGroupIcons is on', () => {
+    const withIcons = menus.map(item => ({
+      ...item,
+      icon: () => h('i', { class: 'menu-icon' }),
+      children: item.children?.map(child => ({ ...child, icon: () => h('i', { class: 'menu-icon' }) }))
+    }));
+    const wrapper = mount(NMenu, {
+      props: {
+        options: transformMenusToVerticalOptions(withIcons, false, { showGroupIcons: true }),
+        value: 'ai_agents',
+        expandedKeys: []
+      }
+    });
+    expect(wrapper.find('.n-menu-item-group-title .menu-icon').exists()).toBe(true);
+    wrapper.unmount();
+  });
+});
+
+describe('collapsible groups rendering', () => {
+  it('renders groups as submenus without group titles when collapsibleGroups is on', () => {
+    const wrapper = mount(NMenu, {
+      props: {
+        options: transformMenusToVerticalOptions(menus, false, { collapsibleGroups: true }),
+        value: 'ai_agents',
+        expandedKeys: ['ai']
+      }
+    });
+    expect(wrapper.findAll('.n-menu-item-group-title').length).toBe(0);
+    expect(wrapper.findAll('.n-submenu').length).toBeGreaterThan(0);
+    expect(wrapper.text()).toContain('智能体');
     wrapper.unmount();
   });
 });

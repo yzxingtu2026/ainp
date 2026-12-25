@@ -135,3 +135,21 @@ test('allows framework projections, toolbar buttons, normal fixed columns, liter
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /passed/);
 });
+
+test('flags resurrected removed layout modes but allows the AdminLayout direction', async t => {
+  const root = await fixture(t, {
+    'src/layouts/modules/theme-drawer/modules/layout/modules/layout-mode.vue':
+      '<template><div data-mode="vertical-mix" /></template>',
+    'src/layouts/modules/global-menu/index.vue':
+      "<script setup lang=\"ts\">const map = { horizontal: HorizontalMenu };</script>",
+    'src/constants/app.ts': "const record = { 'top-hybrid-sidebar-first': 'x' };",
+    'src/layouts/base-layout/index.vue':
+      "<script setup lang=\"ts\">const horizontal = 'horizontal'; const mode = vertical ? vertical : horizontal;</script>"
+  });
+  const run = spawnSync(process.execPath, [cli, root], { encoding: 'utf8' });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /layout-mode.vue: removed layout mode 'vertical-mix'/);
+  assert.match(run.stderr, /global-menu\/index.vue: removed layout mode 'horizontal'/);
+  assert.match(run.stderr, /constants\/app.ts: removed layout mode 'top-hybrid-sidebar-first'/);
+  assert.doesNotMatch(run.stderr, /base-layout/);
+});

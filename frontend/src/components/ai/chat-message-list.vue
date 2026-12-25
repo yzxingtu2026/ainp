@@ -784,12 +784,12 @@ function onConfirmationResolved(status: 'approved' | 'rejected', result?: Api.AI
                   <img
                     v-if="
                       mediaItemFor(attachmentMeta[segment.media.key]) &&
-                      thumbs.urls[mediaItemFor(attachmentMeta[segment.media.key])!.id]
+                        thumbs.urls[mediaItemFor(attachmentMeta[segment.media.key])!.id]
                     "
                     :src="thumbs.urls[mediaItemFor(attachmentMeta[segment.media.key])!.id]"
                     :alt="
                       mediaItemFor(attachmentMeta[segment.media.key])?.original_name ||
-                      $t(segment.video ? 'chat.videoAttachment' : 'chat.imageAttachment')
+                        $t(segment.video ? 'chat.videoAttachment' : 'chat.imageAttachment')
                     "
                     class="user-image-card__img"
                   />

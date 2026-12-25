@@ -24,16 +24,8 @@ const label = computed(() => {
   return meta?.title || $t('page.aiWorkspace.title');
 });
 const selected = computed(() => Boolean(launcherRoute.value && route.path.startsWith(launcherRoute.value.path)));
-const collapsed = computed(() => props.location === 'sider' && appStore.siderCollapse);
-const iconOnly = computed(
-  () =>
-    props.location === 'header' ||
-    (props.location === 'sider' &&
-      (collapsed.value ||
-        themeStore.layout.mode === 'vertical-mix' ||
-        themeStore.layout.mode === 'vertical-hybrid-header-first' ||
-        themeStore.layout.mode === 'top-hybrid-sidebar-first'))
-);
+const collapsed = computed(() => props.location === 'sider' && appStore.siderCollapse && themeStore.layout.mode === 'vertical');
+const iconOnly = computed(() => props.location === 'header' || (props.location === 'sider' && collapsed.value));
 
 const aiAssistantStore = useAiAssistantStore();
 

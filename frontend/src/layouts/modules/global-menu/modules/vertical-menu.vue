@@ -9,6 +9,7 @@ import { useThemeStore } from '@/store/modules/theme';
 import { useRouteStore } from '@/store/modules/route';
 import { useRouterPush } from '@/hooks/common/router';
 import { useMenu } from '../context';
+import CompactMenu from '../components/compact-menu.vue';
 import { transformMenusToVerticalOptions } from './vertical-menu-options';
 
 defineOptions({
@@ -24,7 +25,19 @@ const { selectedKey } = useMenu();
 
 const inverted = computed(() => !themeStore.darkMode && themeStore.sider.inverted);
 
-const menuOptions = computed(() => transformMenusToVerticalOptions(routeStore.menus, appStore.siderCollapse));
+const submenuStyle = computed(() => themeStore.submenuStyle);
+
+const useCompact = computed(() => submenuStyle.value.twoColumn && !appStore.siderCollapse);
+
+const menuOptions = computed(() =>
+  transformMenusToVerticalOptions(routeStore.menus, appStore.siderCollapse, {
+    showIcons: submenuStyle.value.showIcons,
+    showGroupIcons: submenuStyle.value.showGroupIcons,
+    collapsibleGroups: submenuStyle.value.collapsibleGroups
+  })
+);
+
+const activePath = computed(() => routeStore.getSelectedMenuKeyPath(selectedKey.value));
 
 const menuThemeOverrides = computed<GlobalThemeOverrides['Menu']>(() => ({
   itemHeight: '44px',
@@ -53,7 +66,18 @@ watch(
 <template>
   <Teleport :to="`#${GLOBAL_SIDER_MENU_ID}`">
     <SimpleScrollbar>
+      <CompactMenu
+        v-if="useCompact"
+        :menus="routeStore.menus"
+        :selected-key="selectedKey"
+        :show-icons="submenuStyle.showIcons"
+        :show-group-icons="submenuStyle.showGroupIcons"
+        :collapsible-groups="submenuStyle.collapsibleGroups"
+        :active-path="activePath"
+        @select="routerPushByKeyWithMetaQuery"
+      />
       <NMenu
+        v-else
         v-model:expanded-keys="expandedKeys"
         class="vertical-group-menu"
         mode="vertical"
@@ -76,6 +100,19 @@ watch(
   height: 28px;
   margin-top: 16px;
   font-size: 12px;
+}
+
+.vertical-group-menu :deep(.vertical-group-title) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vertical-group-menu :deep(.vertical-group-title__icon) {
+  flex: none;
+  display: flex;
+  align-items: center;
+  font-size: 15px;
 }
 
 .vertical-group-menu :deep(.n-menu-item-group:first-child .n-menu-item-group-title) {

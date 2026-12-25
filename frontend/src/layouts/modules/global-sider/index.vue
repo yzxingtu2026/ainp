@@ -13,12 +13,7 @@ defineOptions({
 const appStore = useAppStore();
 const themeStore = useThemeStore();
 
-const isTopHybridSidebarFirst = computed(() => themeStore.layout.mode === 'top-hybrid-sidebar-first');
-const isTopHybridHeaderFirst = computed(() => themeStore.layout.mode === 'top-hybrid-header-first');
-const darkMenu = computed(
-  () =>
-    !themeStore.darkMode && !isTopHybridSidebarFirst.value && !isTopHybridHeaderFirst.value && themeStore.sider.inverted
-);
+const darkMenu = computed(() => !themeStore.darkMode && themeStore.layout.mode === 'vertical' && themeStore.sider.inverted);
 const showLogo = computed(() => themeStore.layout.mode === 'vertical');
 const showSiderToggler = computed(() => showLogo.value && !appStore.isMobile);
 const menuWrapperClass = computed(() => (showLogo.value ? 'flex-1-hidden' : 'min-h-0 flex-1 overflow-visible'));

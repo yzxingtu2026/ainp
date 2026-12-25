@@ -38,26 +38,6 @@ const layoutConfig: LayoutConfig = {
     menuClass: 'w-1/3 h-full',
     mainClass: 'w-2/3 h-3/4'
   },
-  'vertical-mix': {
-    placement: 'bottom',
-    menuClass: 'w-1/4 h-full',
-    mainClass: 'w-2/3 h-3/4'
-  },
-  'vertical-hybrid-header-first': {
-    placement: 'bottom',
-    menuClass: 'w-1/4 h-full',
-    mainClass: 'w-2/3 h-3/4'
-  },
-  horizontal: {
-    placement: 'bottom',
-    menuClass: 'w-full h-1/4',
-    mainClass: 'w-full h-3/4'
-  },
-  'top-hybrid-sidebar-first': {
-    placement: 'bottom',
-    menuClass: 'w-full h-1/4',
-    mainClass: 'w-2/3 h-3/4'
-  },
   'top-hybrid-header-first': {
     placement: 'bottom',
     menuClass: 'w-full h-1/4',
@@ -73,7 +53,7 @@ function handleChangeMode(mode: UnionKey.ThemeLayoutMode) {
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-x-16px gap-y-12px md:grid-cols-3">
+  <div class="grid grid-cols-2 gap-x-16px gap-y-12px">
     <div
       v-for="(item, key) in layoutConfig"
       :key="key"

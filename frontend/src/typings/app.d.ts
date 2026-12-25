@@ -7,6 +7,18 @@ declare namespace App {
     /** NaiveUI theme overrides that can be specified in preset */
     type NaiveUIThemeOverride = import('naive-ui').GlobalThemeOverrides;
 
+    /** Submenu display style knobs shared by both layout modes */
+    interface ThemeSubmenuStyle {
+      /** Whether submenu items render icons (top-level tabs/entries always keep icons) */
+      showIcons: boolean;
+      /** Whether group titles render icons, independent from submenu item icons */
+      showGroupIcons: boolean;
+      /** Whether groups render as collapsible directories instead of always-open sections */
+      collapsibleGroups: boolean;
+      /** Whether submenu leaf items render in a compact two-column grid */
+      twoColumn: boolean;
+    }
+
     /** Theme setting */
     interface ThemeSetting {
       /** Theme scheme */
@@ -31,6 +43,8 @@ declare namespace App {
         mode: UnionKey.ThemeLayoutMode;
         /** Scroll mode */
         scrollMode: UnionKey.ThemeScrollMode;
+        /** Submenu display style, stored per layout mode */
+        submenu: Record<UnionKey.ThemeLayoutMode, ThemeSubmenuStyle>;
       };
       /** Page */
       page: {
@@ -87,16 +101,7 @@ declare namespace App {
         width: number;
         /** Collapsed sider width */
         collapsedWidth: number;
-        /** Sider width when the layout is 'vertical-mix', 'top-hybrid-sidebar-first', or 'top-hybrid-header-first' */
-        mixWidth: number;
-        /**
-         * Collapsed sider width when the layout is 'vertical-mix', 'top-hybrid-sidebar-first', or
-         * 'top-hybrid-header-first'
-         */
-        mixCollapsedWidth: number;
-        /** Child menu width when the layout is 'vertical-mix', 'top-hybrid-sidebar-first', or 'top-hybrid-header-first' */
-        mixChildMenuWidth: number;
-        /** Whether to auto select the first submenu */
+        /** Whether to auto select the first submenu when a top-level tab is clicked */
         autoSelectFirstMenu: boolean;
       };
       /** Footer */
@@ -107,10 +112,7 @@ declare namespace App {
         fixed: boolean;
         /** Footer height */
         height: number;
-        /**
-         * Whether float the footer to the right when the layout is 'top-hybrid-sidebar-first' or
-         * 'top-hybrid-header-first'
-         */
+        /** Whether float the footer to the right when the layout is 'top-hybrid-header-first' */
         right: boolean;
       };
       /** Watermark */
@@ -923,6 +925,17 @@ declare namespace App {
           layoutMode: { title: string } & Record<UnionKey.ThemeLayoutMode, string> & {
               [K in `${UnionKey.ThemeLayoutMode}_detail`]: string;
             };
+          submenu: {
+            title: string;
+            showIcons: string;
+            showIconsTip: string;
+            showGroupIcons: string;
+            showGroupIconsTip: string;
+            collapsibleGroups: string;
+            collapsibleGroupsTip: string;
+            twoColumn: string;
+            twoColumnTip: string;
+          };
           tab: {
             title: string;
             visible: string;
@@ -947,9 +960,6 @@ declare namespace App {
             width: string;
             collapsedWidth: string;
             widthLockedDesc: string;
-            mixWidth: string;
-            mixCollapsedWidth: string;
-            mixChildMenuWidth: string;
             autoSelectFirstMenu: string;
             autoSelectFirstMenuTip: string;
           };
@@ -1021,7 +1031,6 @@ declare namespace App {
           allStatus: string;
           selectBase: string;
           name: string;
-          code: string;
           status: string;
           updatedAt: string;
           description: string;

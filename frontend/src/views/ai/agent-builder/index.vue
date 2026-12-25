@@ -1076,8 +1076,8 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                         size="small"
                         :disabled="
                           !can(AI_ACTIONS.agentKnowledgeBind) ||
-                          !can(AI_ACTIONS.agentKnowledgeList) ||
-                          !can(AI_ACTIONS.knowledgeBaseList)
+                            !can(AI_ACTIONS.agentKnowledgeList) ||
+                            !can(AI_ACTIONS.knowledgeBaseList)
                         "
                         @click="knowledgePickerVisible = true"
                       >
@@ -1094,7 +1094,7 @@ function startResize(side: 'left' | 'right', event: MouseEvent) {
                           :title="knowledgeBaseByID.get(binding.knowledge_base_id)?.name || binding.knowledge_base_id"
                           :description="
                             knowledgeBaseByID.get(binding.knowledge_base_id)?.description ||
-                            $t('page.agentBuilder.noKnowledgeDescription')
+                              $t('page.agentBuilder.noKnowledgeDescription')
                           "
                         >
                           <template #header-extra>

@@ -137,11 +137,10 @@ const baseColumns = computed<DataTableColumns<Api.AI.KnowledgeBase>>(() => [
         { default: () => row.name }
       )
   },
-  { title: $t('page.knowledge.code'), key: 'code', width: 140, ellipsis: { tooltip: true } },
   {
     title: $t('page.knowledge.status'),
     key: 'status',
-    width: 100,
+    width: 140,
     render: row => h(CodeTag, { codeSet: CODESET_KEYS.knowledgeBaseStatus, value: row.status })
   },
   {
@@ -201,7 +200,7 @@ const documentColumns = computed<DataTableColumns<Api.AI.KnowledgeDocument>>(() 
   {
     title: $t('page.knowledge.ingestionStatus'),
     key: 'ingestion_status',
-    width: 120,
+    width: 140,
     render: row => {
       const tag = () =>
         h(CodeTag, {

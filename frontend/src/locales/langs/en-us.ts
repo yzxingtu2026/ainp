@@ -186,7 +186,7 @@ const local: App.I18n.Schema = {
     edit: 'Open editor',
     create: 'Create workflow',
     confirmDelete:
-      'Delete workflow “{name}”? Run history will be kept, but you will no longer be able to access or restore the workflow.',
+      'Delete this workflow? Run history will be kept, but you will no longer be able to access or restore the workflow.',
     rename: 'Rename',
     renameConflict: 'The workflow has been updated by someone else. Refresh and try again',
     renameFailed: 'Rename failed. Please try again later',
@@ -678,21 +678,24 @@ const local: App.I18n.Schema = {
       layoutMode: {
         title: 'Layout Mode',
         vertical: 'Vertical Mode',
-        horizontal: 'Horizontal Mode',
-        'vertical-mix': 'Vertical Mix Mode',
-        'vertical-hybrid-header-first': 'Left Hybrid Header-First',
-        'top-hybrid-sidebar-first': 'Top-Hybrid Sidebar-First',
-        'top-hybrid-header-first': 'Top-Hybrid Header-First',
-        vertical_detail: 'Vertical menu layout, with the menu on the left and content on the right.',
-        'vertical-mix_detail':
-          'Vertical mix-menu layout, with the primary menu on the dark left side and the secondary menu on the lighter left side.',
-        'vertical-hybrid-header-first_detail':
-          'Left hybrid layout, with the primary menu at the top, the secondary menu on the dark left side, and the tertiary menu on the lighter left side.',
-        horizontal_detail: 'Horizontal menu layout, with the menu at the top and content below.',
-        'top-hybrid-sidebar-first_detail':
-          'Top hybrid layout, with the primary menu on the left and the secondary menu at the top.',
+        'top-hybrid-header-first': 'Top Tab Split',
+        vertical_detail: 'Single-column grouped menu layout, with the menu on the left and content on the right.',
         'top-hybrid-header-first_detail':
-          'Top hybrid layout, with the primary menu at the top and the secondary menu on the left.'
+          'Top-level menus split into icon + text tabs in the header, with the submenu in the left sider.'
+      },
+      submenu: {
+        title: 'Submenu Style',
+        showIcons: 'Submenu Icons',
+        showIconsTip:
+          'When off, submenu items show text only; top-level tabs/entries and the collapsed sider always keep icons',
+        showGroupIcons: 'Group Title Icons',
+        showGroupIconsTip: 'Independent from submenu item icons; controls whether group titles carry an icon',
+        collapsibleGroups: 'Collapsible Groups',
+        collapsibleGroupsTip:
+          'When on, groups become collapsible directories expanded only along the active path; when off, groups stay always open',
+        twoColumn: 'Compact Two Columns',
+        twoColumnTip:
+          'Submenu leaf items render in a compact two-column grid; group titles and collapsible directories span both columns; collapsed sider falls back to one column'
       },
       tab: {
         title: 'Tab Settings',
@@ -723,9 +726,6 @@ const local: App.I18n.Schema = {
         width: 'Sider Width',
         collapsedWidth: 'Sider Collapsed Width',
         widthLockedDesc: 'Sider widths are locked by the layout contract (232 expanded / 64 collapsed)',
-        mixWidth: 'Mix Sider Width',
-        mixCollapsedWidth: 'Mix Sider Collapse Width',
-        mixChildMenuWidth: 'Mix Child Menu Width',
         autoSelectFirstMenu: 'Auto Select First Submenu',
         autoSelectFirstMenuTip:
           'When a first-level menu is clicked, the first submenu is automatically selected and navigated to the deepest level'
@@ -1011,7 +1011,6 @@ const local: App.I18n.Schema = {
       allStatus: 'All statuses',
       selectBase: 'Select a knowledge base',
       name: 'Name',
-      code: 'Code',
       status: 'Status',
       updatedAt: 'Updated at',
       description: 'Description',

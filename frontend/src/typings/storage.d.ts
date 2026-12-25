@@ -16,8 +16,6 @@ declare namespace StorageType {
     lang: App.I18n.LangType;
     /** The token */
     token: string;
-    /** Fixed sider with mix-menu */
-    mixSiderFixed: CommonType.YesOrNo;
     /** Collapsed sider preference (desktop) */
     siderCollapse: CommonType.YesOrNo;
     /** The theme color */
