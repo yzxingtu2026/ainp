@@ -26,6 +26,14 @@ AINP 是面向企业软件和行业 SaaS 团队的 AI 原生开发平台。把�
 
 公共演示站使用共享账号，请只用示例数据。想在自己的环境试用，可以[用 Docker 创建本地管理员](docs/guides/docker-demo.md)，无需模型密钥。
 
+### 工作流动态演示
+
+[![AINP 工作流动态演示：从自然语言需求到可视化流程](docs/demo/assets/ainp-workflow-demo.gif)](https://www.bilibili.com/video/BV1tcS4zcEMq/)
+
+*从工作要求开始，AI 生成工作流节点和参数，开发者在画布中检查并调整流程。*
+
+### 本地可复现示例
+
 [![AINP 工作流试运行成功。手动触发后，并行统计未读数量、读取通知列表，再汇总输出。](docs/demo/assets/ainp-inbox-workflow.png)](docs/guides/docker-demo.md#复现图中的工作流)
 
 *「我的未读通知」工作流在本地 Demo 中试运行。两个只读操作并行执行，汇总未读总数和最近五条未读通知。* [复现这条工作流](docs/guides/docker-demo.md#复现图中的工作流)
