@@ -1,4 +1,5 @@
 import { adminApplication } from '@admin-application';
+import { DEFAULT_SUBMENU_STYLE } from './semantic';
 
 /** Default theme settings */
 export const themeSettings: App.Theme.ThemeSetting = {
@@ -17,7 +18,10 @@ export const themeSettings: App.Theme.ThemeSetting = {
   isInfoFollowPrimary: true,
   layout: {
     mode: 'vertical',
-    scrollMode: 'content'
+    scrollMode: 'content',
+    submenu: Object.fromEntries(
+      Object.entries(DEFAULT_SUBMENU_STYLE).map(([key, style]) => [key, { ...style }])
+    ) as App.Theme.ThemeSetting['layout']['submenu']
   },
   page: {
     animate: true,
@@ -48,9 +52,6 @@ export const themeSettings: App.Theme.ThemeSetting = {
     inverted: false,
     width: 232,
     collapsedWidth: 64,
-    mixWidth: 90,
-    mixCollapsedWidth: 64,
-    mixChildMenuWidth: 200,
     autoSelectFirstMenu: false
   },
   footer: {

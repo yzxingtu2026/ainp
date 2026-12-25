@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mount } from '@vue/test-utils';
+import { h } from 'vue';
 import { NMenu } from 'naive-ui';
 import { transformMenusToVerticalOptions } from './vertical-menu-options';
 
@@ -50,6 +51,23 @@ describe('vertical grouped menu rendering', () => {
     });
     expect(wrapper.findAll('.n-menu-item-group-title').length).toBe(0);
     expect(wrapper.findAll('.n-submenu').length).toBeGreaterThan(0);
+    wrapper.unmount();
+  });
+
+  it('drops submenu icons when showIcons is off while top-level keeps its icon', () => {
+    const withIcons = menus.map(item => ({
+      ...item,
+      icon: () => h('i', { class: 'menu-icon' }),
+      children: item.children?.map(child => ({ ...child, icon: () => h('i', { class: 'menu-icon' }) }))
+    }));
+    const wrapper = mount(NMenu, {
+      props: {
+        options: transformMenusToVerticalOptions(withIcons, false, { showIcons: false }),
+        value: 'ai_agents',
+        expandedKeys: []
+      }
+    });
+    expect(wrapper.findAll('.menu-icon').length).toBe(2);
     wrapper.unmount();
   });
 });

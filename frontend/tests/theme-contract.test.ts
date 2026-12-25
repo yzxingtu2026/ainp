@@ -275,20 +275,51 @@ describe('appearance UI convergence', () => {
     wrapper.unmount();
   });
 
-  it('mix knobs only render for their own layout modes', async () => {
+  it('removed layout modes fall back to vertical with per-mode submenu defaults', () => {
+    vi.stubEnv('PROD', true);
+    (globalThis as Record<string, unknown>).BUILD_TIME = 'test-build';
+
+    localStg.set('themeSettings', {
+      ...themeSettings,
+      layout: { ...themeSettings.layout, mode: 'vertical-mix' }
+    } as unknown as App.Theme.ThemeSetting);
+
+    const settings = initThemeSettings();
+    expect(settings.layout.mode).toBe('vertical');
+    expect(settings.layout.submenu.vertical).toEqual({ showIcons: true, twoColumn: false });
+    expect(settings.layout.submenu['top-hybrid-header-first']).toEqual({ showIcons: false, twoColumn: false });
+  });
+
+  it('submenu knobs are stored per layout mode', () => {
+    const store = useThemeStore();
+    expect(store.submenuStyle.showIcons).toBe(true);
+    expect(store.submenuStyle.twoColumn).toBe(false);
+
+    store.submenuStyle.twoColumn = true;
+    store.setThemeLayout('top-hybrid-header-first');
+    expect(store.submenuStyle.showIcons).toBe(false);
+    expect(store.submenuStyle.twoColumn).toBe(false);
+
+    store.submenuStyle.showIcons = true;
+    store.setThemeLayout('vertical');
+    expect(store.submenuStyle.showIcons).toBe(true);
+    expect(store.submenuStyle.twoColumn).toBe(true);
+  });
+
+  it('sider widths stay locked and only tab split exposes auto-select', async () => {
     const store = useThemeStore();
     const wrapper = mountWithStore(SiderSettings);
     expect(wrapper.findAll('.input-number-stub')).toHaveLength(0);
+    expect(wrapper.findAll('.switch-stub')).toHaveLength(0);
+    expect(wrapper.text()).toContain(`${LOCKED_SIDER_WIDTH}px`);
+    expect(wrapper.text()).toContain(`${LOCKED_SIDER_COLLAPSED_WIDTH}px`);
 
-    store.setThemeLayout('vertical-mix');
+    store.setThemeLayout('top-hybrid-header-first');
     await vi.waitFor(() => {
-      expect(wrapper.findAll('.input-number-stub')).toHaveLength(3);
+      expect(wrapper.findAll('.switch-stub')).toHaveLength(1);
     });
-
-    store.setThemeLayout('top-hybrid-sidebar-first');
-    await vi.waitFor(() => {
-      expect(wrapper.findAll('.input-number-stub')).toHaveLength(2);
-    });
+    expect(wrapper.findAll('.input-number-stub')).toHaveLength(0);
+    expect(wrapper.text()).toContain(`${LOCKED_SIDER_WIDTH}px`);
     wrapper.unmount();
   });
 

@@ -24,7 +24,7 @@ const appStore = useAppStore();
 const themeStore = useThemeStore();
 const aiAssistantStore = useAiAssistantStore();
 const route = useRoute();
-const { secondLevelMenus, childLevelMenus, isActiveFirstLevelMenuHasChildren } = provideMixMenuContext();
+const { isActiveFirstLevelMenuHasChildren } = provideMixMenuContext();
 
 const GlobalMenu = defineAsyncComponent(() => import('../modules/global-menu/index.vue'));
 const immersive = computed(() => Boolean(route.meta.immersive));
@@ -41,7 +41,7 @@ const aiPanelWidth = computed(() => {
 const layoutMode = computed(() => {
   const vertical: LayoutMode = 'vertical';
   const horizontal: LayoutMode = 'horizontal';
-  return themeStore.layout.mode.includes(vertical) ? vertical : horizontal;
+  return themeStore.layout.mode === 'vertical' ? vertical : horizontal;
 });
 
 const headerProps = computed(() => {
@@ -53,83 +53,32 @@ const headerProps = computed(() => {
       showMenu: false,
       showMenuToggler: appStore.isMobile
     },
-    'vertical-mix': {
-      showLogo: false,
-      showMenu: false,
-      showMenuToggler: false
-    },
-    'vertical-hybrid-header-first': {
-      showLogo: !isActiveFirstLevelMenuHasChildren.value,
-      showMenu: true,
-      showMenuToggler: false
-    },
-    horizontal: {
-      showLogo: true,
-      showMenu: true,
-      showMenuToggler: false
-    },
-    'top-hybrid-sidebar-first': {
-      showLogo: true,
-      showMenu: true,
-      showMenuToggler: false
-    },
     'top-hybrid-header-first': {
       showLogo: true,
       showMenu: true,
-      showMenuToggler: isActiveFirstLevelMenuHasChildren.value
+      showMenuToggler: false
     }
   };
 
   return headerPropsConfig[mode];
 });
 
-const siderVisible = computed(() => themeStore.layout.mode !== 'horizontal');
-
-const isVerticalMix = computed(() => themeStore.layout.mode === 'vertical-mix');
-
-const isVerticalHybridHeaderFirst = computed(() => themeStore.layout.mode === 'vertical-hybrid-header-first');
-
-const isTopHybridSidebarFirst = computed(() => themeStore.layout.mode === 'top-hybrid-sidebar-first');
-
 const isTopHybridHeaderFirst = computed(() => themeStore.layout.mode === 'top-hybrid-header-first');
 
-const siderWidth = computed(() => getSiderAndCollapsedWidth(false));
-
-const siderCollapsedWidth = computed(() => getSiderAndCollapsedWidth(true));
-
-function getSiderAndCollapsedWidth(isCollapsed: boolean) {
-  const {
-    mixChildMenuWidth,
-    collapsedWidth,
-    width: themeWidth,
-    mixCollapsedWidth,
-    mixWidth: themeMixWidth
-  } = themeStore.sider;
-
-  const width = isCollapsed ? collapsedWidth : themeWidth;
-  const mixWidth = isCollapsed ? mixCollapsedWidth : themeMixWidth;
-
+// 顶层标签分割侧栏固定宽度、不可折叠；无子菜单的顶级项隐藏侧栏
+const siderWidth = computed(() => {
   if (isTopHybridHeaderFirst.value) {
-    return isActiveFirstLevelMenuHasChildren.value ? width : 0;
+    return isActiveFirstLevelMenuHasChildren.value ? themeStore.sider.width : 0;
   }
+  return themeStore.sider.width;
+});
 
-  if (isVerticalHybridHeaderFirst.value && !isActiveFirstLevelMenuHasChildren.value) {
-    return 0;
+const siderCollapsedWidth = computed(() => {
+  if (isTopHybridHeaderFirst.value) {
+    return siderWidth.value;
   }
-
-  const isMixMode = isVerticalMix.value || isTopHybridSidebarFirst.value || isVerticalHybridHeaderFirst.value;
-  let finalWidth = isMixMode ? mixWidth : width;
-
-  if (isVerticalMix.value && appStore.mixSiderFixed && secondLevelMenus.value.length) {
-    finalWidth += mixChildMenuWidth;
-  }
-
-  if (isVerticalHybridHeaderFirst.value && appStore.mixSiderFixed && childLevelMenus.value.length) {
-    finalWidth += mixChildMenuWidth;
-  }
-
-  return finalWidth;
-}
+  return themeStore.sider.collapsedWidth;
+});
 </script>
 
 <template>
@@ -145,7 +94,7 @@ function getSiderAndCollapsedWidth(isCollapsed: boolean) {
     :tab-visible="themeStore.tab.visible && !immersive"
     :tab-height="themeStore.tab.height"
     :content-class="appStore.contentXScrollable ? 'overflow-x-hidden' : ''"
-    :sider-visible="siderVisible"
+    :sider-visible="true"
     :sider-width="siderWidth"
     :sider-collapsed-width="siderCollapsedWidth"
     :right-panel-visible="aiPanelVisible"

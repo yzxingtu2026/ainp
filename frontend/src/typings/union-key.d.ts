@@ -27,19 +27,10 @@ declare namespace UnionKey {
   /**
    * The layout mode
    *
-   * - vertical: the vertical menu in left
-   * - horizontal: the horizontal menu in top
-   * - vertical-mix: two vertical mixed menus in left
-   * - top-hybrid-sidebar-first: the vertical first level menus in left and horizontal child level menus in top
-   * - top-hybrid-header-first: the horizontal first level menus in top and vertical child level menus in left
+   * - vertical: single-column grouped tree in left sider (locked presentation)
+   * - top-hybrid-header-first: top-level tab split, first level tabs in header and submenu in left sider
    */
-  type ThemeLayoutMode =
-    | 'vertical'
-    | 'horizontal'
-    | 'vertical-mix'
-    | 'vertical-hybrid-header-first'
-    | 'top-hybrid-sidebar-first'
-    | 'top-hybrid-header-first';
+  type ThemeLayoutMode = 'vertical' | 'top-hybrid-header-first';
 
   /**
    * The scroll mode when content overflow

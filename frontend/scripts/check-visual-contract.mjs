@@ -58,6 +58,14 @@ const MENU_FILE = /(?:^|\/)(?:[^/]*menu[^/]*|router|route|global-sider|sidebar)(
 const ZONES = ['overview', 'business', 'platform', 'demo'];
 const GROUP_ID = /^(?:ai|operations|system|demo)\.root$/;
 const GROUP_TITLE = /^(AI\s*中心|运维管理|运维|系统管理|系统|演示)$/;
+const REMOVED_LAYOUT_MODES = ['vertical-mix', 'vertical-hybrid-header-first', 'top-hybrid-sidebar-first'];
+// 'horizontal' survives only as the AdminLayout direction in base-layout; mode-selection surfaces must not use it.
+const MODE_SELECTION_FILE = /(?:theme-drawer|global-menu|constants\/app|store\/modules\/(?:theme|app))/;
+
+function isRemovedLayoutMode(text, file) {
+  if (REMOVED_LAYOUT_MODES.includes(text)) return true;
+  return text === 'horizontal' && MODE_SELECTION_FILE.test(file);
+}
 
 function isMenuObject(node, file) {
   const fields = properties(node);
@@ -167,11 +175,34 @@ async function findColumnAndMenuViolations(root) {
   return violations;
 }
 
+async function findRemovedLayoutModeViolations(root) {
+  const violations = [];
+  for await (const { file, source } of visualSources(root)) {
+    const { scripts, tags } = parseVisualSource(file, source);
+    const found = new Set();
+    function visit(node) {
+      if (ts.isStringLiteralLike(node) && isRemovedLayoutMode(node.text, file)) found.add(node.text);
+      if (ts.isPropertyAssignment(node) && ts.isIdentifier(node.name) && isRemovedLayoutMode(node.name.text, file))
+        found.add(node.name.text);
+      ts.forEachChild(node, visit);
+    }
+    scripts.forEach(visit);
+    for (const tag of tags) {
+      for (const prop of tag.props) {
+        if (prop.value && isRemovedLayoutMode(prop.value.content, file)) found.add(prop.value.content);
+      }
+    }
+    for (const mode of found) violations.push(`${file}: removed layout mode '${mode}' must not be resurrected`);
+  }
+  return violations;
+}
+
 export async function findVisualContractViolations(root = FRONTEND_ROOT) {
   const results = await Promise.all([
     findColumnAndMenuViolations(root),
     findStatusTagViolations(root),
-    findThemeContractViolations(root)
+    findThemeContractViolations(root),
+    findRemovedLayoutModeViolations(root)
   ]);
   return results.flat().sort();
 }

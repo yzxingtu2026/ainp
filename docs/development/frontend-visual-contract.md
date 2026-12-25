@@ -36,6 +36,12 @@ for _, entry := range entries {
 
 默认 vertical 侧栏把有可见子项的顶级目录映射成常展开分组。禁止前端按组名、ID 或路径重建目录、维护局部权重表、指定业务 zone 或用超大 Order 模拟钉底。AI 工作台使用框架保留的 `global_ai_launcher` 钉底槽，在滚动区外，仍由授权控制。下游不得覆盖、移除或注入同名入口。
 
+## 布局模式与子菜单样式
+
+布局模式收敛为两个：`vertical`（左侧单列分组树，呈现锁定）与 `top-hybrid-header-first`（顶层标签分割：顶栏为图标+文字标签，侧栏承载当前标签的子菜单）。旧模式 `vertical-mix`、`vertical-hybrid-header-first`、`horizontal`、`top-hybrid-sidebar-first` 已删除，持久化旧值经 `normalizeThemeSettings` 回落 `vertical`；门禁禁止在前端源码复活这些模式字面量。
+
+子菜单样式开关按模式独立存储于 `layout.submenu`：`showIcons`（vertical 默认开、标签分割默认关）与 `twoColumn`（默认关，叶子项两列紧凑、分组标题与可折叠目录跨两列）。顶级标签/条目与侧栏收起态始终保留图标；收起态回落单列图标树。标签分割侧栏固定宽度 232、不可折叠；无子菜单的顶级项隐藏侧栏并直接导航。下游不得新增布局模式或绕过开关手写子菜单呈现。
+
 生产组合不启用后端 `host.WithDemo`，前端从 `modules`、页面导入和构建模块清单中排除 `demo`。仅在展示组合显式启用。不要靠隐藏菜单或调整排序排除演示代码。见[下游装配](./frontend-downstream-composition.md)。
 
 ## 接入列表与行操作

@@ -44,7 +44,7 @@
     "test:knowledge-document-edit": "vitest run --config vitest.config.ts src/hooks/business/knowledge-document-edit.test.ts",
     "test:list-page-overflow": "node --test scripts/check-list-page-overflow.test.mjs && node scripts/check-list-page-overflow.mjs",
     "test:markdown-editor": "vitest run --config vitest.config.ts src/components/common/markdown-editor.test.ts",
-    "test:menu": "tsx --test src/store/modules/route/shared.test.ts src/utils/menu-zone.test.ts src/layouts/modules/global-menu/modules/vertical-menu-options.test.ts && vitest run --config vitest.config.ts src/layouts/modules/global-sider/index.test.ts src/layouts/modules/global-menu/modules/vertical-menu-render.test.ts",
+    "test:menu": "tsx --test src/store/modules/route/shared.test.ts src/utils/menu-zone.test.ts src/layouts/modules/global-menu/modules/vertical-menu-options.test.ts && vitest run --config vitest.config.ts src/layouts/modules/global-sider/index.test.ts src/layouts/modules/global-menu/modules/vertical-menu-render.test.ts src/layouts/modules/global-menu/components/compact-menu.test.ts",
     "test:redirect-auth": "tsx --test src/utils/auth-redirect.test.ts",
     "test:request-error-boundary": "tsx --test src/service/request/error.test.ts && node --test scripts/check-request-error-boundary.test.mjs && node scripts/check-request-error-boundary.mjs",
     "test:runners": "vitest run tests/ai/runner-detail.test.ts tests/ai/runners.test.ts tests/ai/runner-jobs.test.ts tests/ai/code-viewer.test.ts tests/ai/runner-job-run-link.test.ts && tsx --test tests/ai/runner-script.node.test.ts",

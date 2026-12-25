@@ -62,6 +62,9 @@ export const useThemeStore = defineStore(SetupStoreId.Theme, () => {
   /** Naive theme */
   const naiveTheme = computed(() => getNaiveTheme(themeColors.value, settings.value, naiveThemeOverrides.value));
 
+  /** Submenu display style of the active layout mode */
+  const submenuStyle = computed(() => settings.value.layout.submenu[settings.value.layout.mode]);
+
   /**
    * Settings json
    *
@@ -327,6 +330,7 @@ export const useThemeStore = defineStore(SetupStoreId.Theme, () => {
     darkMode,
     themeColors,
     naiveTheme,
+    submenuStyle,
     settingsJson,
     watermarkContent,
     setGrayscale,

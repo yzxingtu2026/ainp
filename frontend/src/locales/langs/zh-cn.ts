@@ -659,18 +659,16 @@ const local: App.I18n.Schema = {
       layoutMode: {
         title: '布局模式',
         vertical: '左侧菜单模式',
-        'vertical-mix': '左侧菜单混合模式',
-        'vertical-hybrid-header-first': '左侧混合-顶部优先',
-        horizontal: '顶部菜单模式',
-        'top-hybrid-sidebar-first': '顶部混合-侧边优先',
-        'top-hybrid-header-first': '顶部混合-顶部优先',
-        vertical_detail: '左侧菜单布局，菜单在左，内容在右。',
-        'vertical-mix_detail': '左侧双菜单布局，一级菜单在左侧深色区域，二级菜单在左侧浅色区域。',
-        'vertical-hybrid-header-first_detail':
-          '左侧混合布局，一级菜单在顶部，二级菜单在左侧深色区域，三级菜单在左侧浅色区域。',
-        horizontal_detail: '顶部菜单布局，菜单在顶部，内容在下方。',
-        'top-hybrid-sidebar-first_detail': '顶部混合布局，一级菜单在左侧，二级菜单在顶部。',
-        'top-hybrid-header-first_detail': '顶部混合布局，一级菜单在顶部，二级菜单在左侧。'
+        'top-hybrid-header-first': '顶层标签分割',
+        vertical_detail: '左侧单列分组菜单布局，菜单在左，内容在右。',
+        'top-hybrid-header-first_detail': '顶级菜单以图标+文字标签分割于顶部，子菜单在左侧侧栏。'
+      },
+      submenu: {
+        title: '子菜单样式',
+        showIcons: '子菜单显示图标',
+        showIconsTip: '关闭后子菜单仅显示文字；顶级标签/条目与侧栏收起态始终保留图标',
+        twoColumn: '两列紧凑布局',
+        twoColumnTip: '子菜单叶子项按两列紧凑排布，分组标题与可折叠目录跨两列；侧栏收起态回落单列'
       },
       tab: {
         title: '标签栏设置',
@@ -701,9 +699,6 @@ const local: App.I18n.Schema = {
         width: '侧边栏宽度',
         collapsedWidth: '侧边栏折叠宽度',
         widthLockedDesc: '侧边栏宽度由布局契约锁定（展开 232 / 收起 64）',
-        mixWidth: '混合布局侧边栏宽度',
-        mixCollapsedWidth: '混合布局侧边栏折叠宽度',
-        mixChildMenuWidth: '混合布局子菜单宽度',
         autoSelectFirstMenu: '自动选择第一个子菜单',
         autoSelectFirstMenuTip: '点击一级菜单时，自动选择并导航到第一个子菜单的最深层级'
       },
