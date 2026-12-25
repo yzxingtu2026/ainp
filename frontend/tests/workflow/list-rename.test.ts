@@ -16,7 +16,9 @@ vi.mock('@/hooks/common/table', () => ({
   toListPageQuery: ({ page, pageSize }: { page: number; pageSize: number }) => ({ page, page_size: pageSize })
 }));
 vi.mock('@/hooks/business/auth', () => ({ useAuth: () => ({ hasAuth: (key: string) => api.permissions.has(key) }) }));
-vi.mock('@/store/modules/auth', () => ({ useAuthStore: () => ({ userInfo: { userId: 'u', tenantId: 't' } }) }));
+vi.mock('@/store/modules/auth', () => ({
+  useAuthStore: () => ({ userInfo: { userId: 'u', tenantId: 't', buttons: Array.from(api.permissions) } })
+}));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/components/common/code-tag.vue', () => ({ default: {} }));
 vi.mock('@/views/ai/workflows/connectors.vue', () => ({ default: {} }));
@@ -37,10 +39,22 @@ function renderList() {
         NCard: box,
         NTabs: box,
         NTabPane: box,
-        NSpin: box,
-        NTable: { template: '<table><slot /></table>' },
-        NSpace: box,
+        NDataTable: {
+          props: ['columns', 'data'],
+          template:
+            '<div class="table"><div v-for="r in data" :key="r.code" class="row">' +
+            '<span v-for="col in columns" :key="col.key" class="cell"><component :is="renderCell(col, r)" /></span>' +
+            '</div></div>',
+          methods: {
+            renderCell(col: { render?: (r: unknown) => unknown; key: string }, r: Record<string, unknown>) {
+              return () => (col.render ? col.render(r) : String(r[col.key] ?? ''));
+            }
+          }
+        },
         NSwitch: true,
+        NTooltip: box,
+        NDropdown: box,
+        SvgIcon: true,
         NButton: {
           props: ['disabled', 'loading'],
           template: '<button :disabled="disabled"><slot /></button>'
@@ -85,7 +99,7 @@ it('renames with the current revision, keeps code immutable and reloads on succe
   api.request.mockResolvedValueOnce({ data: { revision: 8 } }).mockResolvedValueOnce(renamed);
   const wrapper = renderList();
   await flushPromises();
-  await wrapper.get('tbody button').trigger('click');
+  await wrapper.get('.row button').trigger('click');
   const inputs = wrapper.findAll('.modal input');
   expect(inputs[0].attributes('readonly')).toBeDefined();
   expect((inputs[0].element as HTMLInputElement).value).toBe('orders');
@@ -101,7 +115,7 @@ it('renames with the current revision, keeps code immutable and reloads on succe
   expect(JSON.parse(request.data)).toEqual({ code: 'orders', revision: 7, name: '新名称' });
   expect(api.request.mock.calls[2][0].url).toBe('/api/v1/workflows/list');
   expect(wrapper.find('.modal').exists()).toBe(false);
-  expect(wrapper.get('tbody').text()).toContain('新名称');
+  expect(wrapper.get('.table').text()).toContain('新名称');
   wrapper.unmount();
 });
 
@@ -110,7 +124,7 @@ it('keeps the modal and draft on revision conflict with a Chinese prompt', async
   api.request.mockResolvedValueOnce({ data: null, error: { isAxiosError: true, response: { data: { code: 40004 } } } });
   const wrapper = renderList();
   await flushPromises();
-  await wrapper.get('tbody button').trigger('click');
+  await wrapper.get('.row button').trigger('click');
   await wrapper.findAll('.modal input')[1].setValue('新名称');
   await wrapper.get('.modal button').trigger('click');
   await flushPromises();
@@ -132,7 +146,7 @@ it('shows the English conflict prompt and delegates other failures to the envelo
     });
   const wrapper = renderList();
   await flushPromises();
-  await wrapper.get('tbody button').trigger('click');
+  await wrapper.get('.row button').trigger('click');
   await wrapper.findAll('.modal input')[1].setValue('Renamed');
   await wrapper.get('.modal button').trigger('click');
   await flushPromises();
@@ -149,7 +163,7 @@ it('trims the submitted name and blocks blank or unchanged submissions', async (
   api.request.mockResolvedValueOnce({ data: { revision: 8 } }).mockResolvedValueOnce(list);
   const wrapper = renderList();
   await flushPromises();
-  await wrapper.get('tbody button').trigger('click');
+  await wrapper.get('.row button').trigger('click');
   const nameInput = wrapper.findAll('.modal input')[1];
   await nameInput.setValue('   ');
   expect(wrapper.get('.modal button').attributes('disabled')).toBeDefined();

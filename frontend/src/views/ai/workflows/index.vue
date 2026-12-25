@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, h, onScopeDispose, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { NSwitch } from 'naive-ui';
+import type { DataTableColumns } from 'naive-ui';
 import { $t } from '@/locales';
 import { workflows } from '@/service/api/workflows';
 import type { Run, Workflow } from '@/service/api/workflows';
 import { getRequestErrorMessage, isRevisionConflictError } from '@/service/request';
 import { useAuth } from '@/hooks/business/auth';
+import { useTableActions } from '@/hooks/common/table-actions';
 import { useAuthStore } from '@/store/modules/auth';
 import { useIdempotentAction } from '@/utils/idempotency';
 import { formatDateTime } from '@/utils/datetime';
@@ -133,6 +136,79 @@ watch(
 onScopeDispose(() => {
   generation++;
 });
+
+const workflowActions = useTableActions<Workflow>(
+  [
+    {
+      key: 'edit',
+      i18nKey: 'workflow.edit',
+      kind: 'primary',
+      permission: 'workflow.get',
+      onClick: row => edit(row)
+    },
+    {
+      key: 'runs',
+      i18nKey: 'workflow.runs',
+      permission: 'workflow.run_list',
+      visible: () => hasAuth('workflow.get'),
+      onClick: row => edit(row, true)
+    },
+    {
+      key: 'rename',
+      i18nKey: 'workflow.rename',
+      permission: 'workflow.update',
+      onClick: openRename
+    },
+    {
+      key: 'delete',
+      i18nKey: 'common.delete',
+      kind: 'danger',
+      permission: 'workflow.delete',
+      confirm: { i18nKey: 'workflow.confirmDelete' },
+      disabled: () => deleting.value,
+      onClick: remove
+    }
+  ],
+  { maxVisible: 4 }
+);
+
+const columns = computed<DataTableColumns<Workflow>>(() => [
+  {
+    key: 'name',
+    title: $t('workflow.name'),
+    minWidth: 220,
+    render: row => h('div', [h('strong', row.name), h('div', { class: 'text-12px opacity-60' }, row.code)])
+  },
+  {
+    key: 'enabled',
+    title: $t('workflow.enabled'),
+    width: 90,
+    render: row =>
+      h(NSwitch, {
+        value: row.enabled,
+        disabled: !hasAuth('workflow.update'),
+        'onUpdate:value': (value: boolean) => toggle(row, value)
+      })
+  },
+  ...(hasAuth('workflow.run_list')
+    ? [
+        {
+          key: 'latest',
+          title: $t('workflow.latest'),
+          width: 220,
+          render: (row: Workflow) => {
+            const run = latest.value[row.code];
+            if (!run) return '—';
+            return h('div', { class: 'flex-y-center gap-8px' }, [
+              h(CodeTag, { codeSet: 'workflow.run_status', value: run.status }),
+              formatDateTime(run.started_at)
+            ]);
+          }
+        }
+      ]
+    : []),
+  ...(workflowActions.isEmpty.value ? [] : [workflowActions.column])
+]);
 </script>
 
 <template>
@@ -152,65 +228,13 @@ onScopeDispose(() => {
     </template>
     <NTabs type="line">
       <NTabPane name="workflows" :tab="$t('menu.ai.workflows.title')">
-        <NSpin :show="loading">
-          <NTable>
-            <thead>
-              <tr>
-                <th>{{ $t('workflow.name') }}</th>
-                <th>{{ $t('workflow.enabled') }}</th>
-                <th v-if="hasAuth('workflow.run_list')">{{ $t('workflow.latest') }}</th>
-                <th>{{ $t('common.action') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="item in items" :key="item.code">
-                <td>
-                  <strong>{{ item.name }}</strong>
-                  <div>{{ item.code }}</div>
-                </td>
-                <td>
-                  <NSwitch
-                    :value="item.enabled"
-                    :disabled="!hasAuth('workflow.update')"
-                    @update:value="v => toggle(item, v)"
-                  />
-                </td>
-                <td v-if="hasAuth('workflow.run_list')">
-                  <template v-if="latest[item.code]">
-                    <CodeTag code-set="workflow.run_status" :value="latest[item.code]!.status" />
-                    {{ formatDateTime(latest[item.code]?.started_at) }}
-                  </template>
-                  <span v-else>—</span>
-                </td>
-                <td>
-                  <NSpace>
-                    <template v-if="hasAuth('workflow.get')">
-                      <NButton size="small" @click="edit(item)">{{ $t('workflow.edit') }}</NButton>
-                      <NButton v-if="hasAuth('workflow.run_list')" size="small" @click="edit(item, true)">
-                        {{ $t('workflow.runs') }}
-                      </NButton>
-                    </template>
-                    <NButton v-if="hasAuth('workflow.update')" size="small" @click="openRename(item)">
-                      {{ $t('workflow.rename') }}
-                    </NButton>
-                    <NPopconfirm
-                      v-if="hasAuth('workflow.delete')"
-                      :positive-text="$t('common.delete')"
-                      :negative-text="$t('common.cancel')"
-                      :positive-button-props="{ type: 'error', loading: deleting }"
-                      @positive-click="remove(item)"
-                    >
-                      <template #trigger>
-                        <NButton size="small" type="error" :disabled="deleting">{{ $t('common.delete') }}</NButton>
-                      </template>
-                      {{ $t('workflow.confirmDelete', { name: item.name }) }}
-                    </NPopconfirm>
-                  </NSpace>
-                </td>
-              </tr>
-            </tbody>
-          </NTable>
-        </NSpin>
+        <NDataTable
+          :columns="columns"
+          :data="items"
+          :row-key="(row: Workflow) => row.code"
+          :loading="loading"
+          :scroll-x="760"
+        />
         <NPagination v-if="total > 20" v-model:page="page" class="mt-16px" :page-size="20" :item-count="total" />
       </NTabPane>
       <NTabPane v-if="hasAuth('workflow.connector_list')" name="connectors" :tab="$t('workflow.connectors')">

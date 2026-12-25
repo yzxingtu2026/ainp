@@ -182,7 +182,7 @@ const local: App.I18n.Schema = {
     latest: '最近运行',
     edit: '进入编辑器',
     create: '创建工作流',
-    confirmDelete: '确认删除工作流「{name}」吗？运行历史将保留，但工作流将不再可访问且不可恢复。',
+    confirmDelete: '确认删除该工作流？运行历史将保留，但工作流将不再可访问且不可恢复。',
     rename: '重命名',
     renameConflict: '工作流已被他人更新，请刷新后重试',
     renameFailed: '重命名失败，请稍后重试',

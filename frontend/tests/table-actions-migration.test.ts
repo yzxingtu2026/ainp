@@ -11,6 +11,7 @@ const migratedPages = [
   'ai/providers/index.vue',
   'ai/models/index.vue',
   'ai/knowledge/index.vue',
+  'ai/workflows/index.vue',
   'system/attachments/index.vue',
   'system/accounts/index.vue',
   'system/roles/index.vue',
