@@ -176,3 +176,22 @@ it('trims the submitted name and blocks blank or unchanged submissions', async (
   expect(JSON.parse(api.request.mock.calls[1][0].data).name).toBe('新名称');
   wrapper.unmount();
 });
+it('collapses rename and delete into the more dropdown beyond three visible actions', async () => {
+  ['workflow.get', 'workflow.run_list', 'workflow.update', 'workflow.delete'].forEach(key => api.permissions.add(key));
+  const wrapper = renderList();
+  await flushPromises();
+  expect(wrapper.findAll('.table-actions__link:not(.table-actions__more)').map(link => link.text())).toEqual([
+    '进入编辑器',
+    '运行历史'
+  ]);
+  await wrapper.get('.table-actions__more').trigger('click');
+  await flushPromises();
+  const options = Array.from(document.querySelectorAll('.n-dropdown-option-body'));
+  expect(options.map(option => option.textContent?.trim())).toEqual(['重命名', '删除']);
+  (options.find(option => option.textContent?.trim() === '重命名') as HTMLElement).click();
+  await flushPromises();
+  expect(wrapper.find('.modal').exists()).toBe(true);
+  expect(wrapper.findAll('.modal input')[0].attributes('readonly')).toBeDefined();
+  wrapper.unmount();
+  document.body.innerHTML = '';
+});

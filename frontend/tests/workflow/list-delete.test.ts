@@ -149,3 +149,24 @@ it('returns to the preceding page after deleting the last row', async () => {
   await flushPromises();
   expect(api.request.mock.calls.map(([req]) => JSON.parse(req.data).page)).toEqual([1, 2, undefined, 1]);
 });
+it('confirms a danger action selected from the more dropdown before deleting', async () => {
+  ['workflow.get', 'workflow.run_list', 'workflow.update', 'workflow.delete'].forEach(key => api.permissions.add(key));
+  api.request.mockResolvedValueOnce({ data: { revision: 8 } }).mockResolvedValueOnce({ data: { items: [], total: 0 } });
+  const wrapper = renderList();
+  await flushPromises();
+  await wrapper.get('.table-actions__more').trigger('click');
+  await flushPromises();
+  const options = Array.from(document.querySelectorAll('.n-dropdown-option-body'));
+  const deleteOption = options.find(option => option.textContent?.trim() === '删除') as HTMLElement;
+  expect(deleteOption.innerHTML).toContain('color');
+  const base = api.request.mock.calls.length;
+  deleteOption.click();
+  await flushPromises();
+  expect(api.request).toHaveBeenCalledTimes(base);
+  expect(document.body.textContent).toContain('运行历史将保留，但工作流将不再可访问且不可恢复');
+  positiveButton()!.click();
+  await flushPromises();
+  expect(api.request.mock.calls[base][0].url).toBe('/api/v1/workflows/delete');
+  expect(api.request.mock.calls[base + 1][0].url).toBe('/api/v1/workflows/list');
+  expect(wrapper.find('.row').exists()).toBe(false);
+});

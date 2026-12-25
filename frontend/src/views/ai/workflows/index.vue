@@ -137,40 +137,37 @@ onScopeDispose(() => {
   generation++;
 });
 
-const workflowActions = useTableActions<Workflow>(
-  [
-    {
-      key: 'edit',
-      i18nKey: 'workflow.edit',
-      kind: 'primary',
-      permission: 'workflow.get',
-      onClick: row => edit(row)
-    },
-    {
-      key: 'runs',
-      i18nKey: 'workflow.runs',
-      permission: 'workflow.run_list',
-      visible: () => hasAuth('workflow.get'),
-      onClick: row => edit(row, true)
-    },
-    {
-      key: 'rename',
-      i18nKey: 'workflow.rename',
-      permission: 'workflow.update',
-      onClick: openRename
-    },
-    {
-      key: 'delete',
-      i18nKey: 'common.delete',
-      kind: 'danger',
-      permission: 'workflow.delete',
-      confirm: { i18nKey: 'workflow.confirmDelete' },
-      disabled: () => deleting.value,
-      onClick: remove
-    }
-  ],
-  { maxVisible: 4 }
-);
+const workflowActions = useTableActions<Workflow>([
+  {
+    key: 'edit',
+    i18nKey: 'workflow.edit',
+    kind: 'primary',
+    permission: 'workflow.get',
+    onClick: row => edit(row)
+  },
+  {
+    key: 'runs',
+    i18nKey: 'workflow.runs',
+    permission: 'workflow.run_list',
+    visible: () => hasAuth('workflow.get'),
+    onClick: row => edit(row, true)
+  },
+  {
+    key: 'rename',
+    i18nKey: 'workflow.rename',
+    permission: 'workflow.update',
+    onClick: openRename
+  },
+  {
+    key: 'delete',
+    i18nKey: 'common.delete',
+    kind: 'danger',
+    permission: 'workflow.delete',
+    confirm: { i18nKey: 'workflow.confirmDelete' },
+    disabled: () => deleting.value,
+    onClick: remove
+  }
+]);
 
 const columns = computed<DataTableColumns<Workflow>>(() => [
   {
